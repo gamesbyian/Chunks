@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /**
  * Observed (not inferred) growth of a torrent's libtorrent counters.
@@ -125,17 +127,19 @@ internal class LocalProgressHistory(
         hash.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
 }
 
-private enum class PayloadWaitReason(val message: String) {
-    ERROR("Check the transfer error in Details."),
-    FILE_SELECTION("Waiting for file selection."),
-    QUEUE_SLOT("Waiting for an automatic queue slot."),
-    STOPPED("The transfer is stopped."),
-    CHECKING("Checking local files."),
-    METADATA("Waiting for torrent metadata."),
-    UPLOAD_ONLY("Upload-only mode prevents new download requests."),
-    NO_PAYLOAD("No payload bytes selected."),
-    COMPLETE("Selected files are complete."),
-    UNKNOWN("Download activity is unknown.")
+private enum class PayloadWaitReason(private val messageMessage: Message) {
+    ERROR(message("model.local_progress_history.check_the_transfer_error_in_details", "Check the transfer error in Details.")),
+    FILE_SELECTION(message("model.local_progress_history.waiting_for_file_selection", "Waiting for file selection.")),
+    QUEUE_SLOT(message("model.local_progress_history.waiting_for_an_automatic_queue_slot", "Waiting for an automatic queue slot.")),
+    STOPPED(message("model.local_progress_history.the_transfer_is_stopped", "The transfer is stopped.")),
+    CHECKING(message("model.local_progress_history.checking_local_files", "Checking local files.")),
+    METADATA(message("model.local_progress_history.waiting_for_torrent_metadata", "Waiting for torrent metadata.")),
+    UPLOAD_ONLY(message("model.local_progress_history.upload_only_mode_prevents_new_download_requests",
+        "Upload-only mode prevents new download requests.")),
+    NO_PAYLOAD(message("model.local_progress_history.no_payload_bytes_selected", "No payload bytes selected.")),
+    COMPLETE(message("model.local_progress_history.selected_files_are_complete", "Selected files are complete.")),
+    UNKNOWN(message("model.local_progress_history.download_activity_is_unknown", "Download activity is unknown."));
+    val message: String get() = messageMessage.text
 }
 
 /** Describe current native evidence only. A flat counter alone does not identify a fault. */

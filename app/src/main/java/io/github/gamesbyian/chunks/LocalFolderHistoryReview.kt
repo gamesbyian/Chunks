@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalFolderHistoryReview(history: LocalFolderHistory, owner: LocalFolderOwner, engine: LocalTorrentEngine) {
@@ -43,27 +44,33 @@ internal fun LocalFolderHistoryReview(history: LocalFolderHistory, owner: LocalF
                     try {
                         entries = withContext(Dispatchers.IO) {
                             val records = history.review(owner, engine) { ensureActive() }
-                            if (LocalEngineHolder.current() !== engine) listOf("Transfer changed. Reopen Details.")
+                            if (LocalEngineHolder.current() !== engine) listOf(tr("local_folder_history_review.transfer_changed_reopen_details",
+                                "Transfer changed. Reopen Details."))
                             else records
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        entries = listOf("Folder history unavailable. Check both folders.")
+                        entries = listOf(tr("local_folder_history_review.folder_history_unavailable_check_both_folders",
+                            "Folder history unavailable. Check both folders."))
                     } finally { busy = false }
                 }
             }
         }
-    ) { Text(if (entries == null) "Review folder operations" else "Hide folder operations") }
+    ) { Text(if (entries == null) tr("local_folder_history_review.review_folder_operations", "Review folder operations") else tr("local_folder_history_review.hide_folder_operations",
+        "Hide folder operations")) }
     entries?.let { records ->
         Column {
-            Text(if (records.isEmpty()) "No folder operations recorded." else
-                "Folder history at review time. No action was repeated. Unconfirmed operations may have changed files.",
+            Text(if (records.isEmpty()) tr("local_folder_history_review.no_folder_operations_recorded", "No folder operations recorded.") else
+                tr("local_folder_history_review.folder_history_at_review_time_no_action",
+                    "Folder history at review time. No action was repeated. Unconfirmed operations may have changed files."),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             records.drop(page * 5).take(5).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             ResponsiveActionGroup(maxColumns = 2) { place ->
-                if (page > 0) OutlinedButton(onClick = { page-- }, modifier = place) { Text("Newer records") }
-                if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }, modifier = place) { Text("Older records") }
+                if (page > 0) OutlinedButton(onClick = { page-- }, modifier = place) { Text(tr("local_folder_history_review.newer_records",
+                    "Newer records")) }
+                if ((page + 1) * 5 < records.size) OutlinedButton(onClick = { page++ }, modifier = place) { Text(tr("local_folder_history_review.older_records",
+                    "Older records")) }
             }
         }
     }

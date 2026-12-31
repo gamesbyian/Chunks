@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.SettingEditOutcome
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What one client's section reads, shows and changes. [F] is the setting being edited, [T] its reviewed value. */
 internal class ReviewedClientSetting<S : Any, F : Any, T : Any>(
@@ -48,9 +49,11 @@ internal fun <S : Any, F : Any, T : Any> ReviewedClientSection(owner: Any, setti
         Text(setting.title, style = MaterialTheme.typography.titleMedium)
         val current = read.current
         Text(when {
-            applying -> "Changing this client's ${setting.noun}…"
-            read.loading -> "Reading this client's ${setting.noun}…"
-            current == null -> "Could not confirm this client's ${setting.noun}."
+            applying -> tr("reviewed_client_section.changing_this_clients", "Changing this client's {noun}…", setting.noun)
+            read.loading -> tr("reviewed_client_section.reading_this_clients", "Reading this client's {noun}…", setting.noun)
+            current == null -> tr("reviewed_client_section.could_not_confirm_this_clients",
+                "Could not confirm this client's {noun}.",
+                setting.noun)
             else -> setting.status(current)
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (current != null) setting.values(current) {
@@ -72,15 +75,26 @@ internal fun <S : Any, F : Any, T : Any> ReviewedClientSection(owner: Any, setti
             }
         }
         OutlinedButton(onClick = read::refresh, enabled = !read.loading && !applying,
-            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh ${setting.noun}") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("reviewed_client_section.refresh",
+                "Refresh {noun}",
+                setting.noun)) }
     }
 }
 
 private fun reviewedClientResult(outcome: SettingEditOutcome<*>, noun: String): String = when (outcome) {
-    is SettingEditOutcome.Verified -> "Changed: the client now reports the new $noun."
-    is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that $noun."
-    is SettingEditOutcome.ChangedSinceReview -> "No change sent: the $noun changed since you reviewed it. Check it again."
-    is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
-    is SettingEditOutcome.Pending -> "The client accepted the request but does not yet report it. Check before trying again."
-    is SettingEditOutcome.Uncertain -> "Not confirmed: the client may have changed its $noun. Check it before trying again."
+    is SettingEditOutcome.Verified -> tr("reviewed_client_section.changed_the_client_now_reports_the_new",
+        "Changed: the client now reports the new {noun}.",
+        noun)
+    is SettingEditOutcome.Unchanged -> tr("reviewed_client_section.no_change_sent_the_client_already_reports",
+        "No change sent: the client already reports that {noun}.",
+        noun)
+    is SettingEditOutcome.ChangedSinceReview -> tr("reviewed_client_section.no_change_sent_the_changed_since_you",
+        "No change sent: the {noun} changed since you reviewed it. Check it again.",
+        noun)
+    is SettingEditOutcome.Refused -> tr("common.no_change_sent", "No change sent: {removeSuffix}.", outcome.reason.removeSuffix("."))
+    is SettingEditOutcome.Pending -> tr("reviewed_client_section.the_client_accepted_the_request_but_does",
+        "The client accepted the request but does not yet report it. Check before trying again.")
+    is SettingEditOutcome.Uncertain -> tr("reviewed_client_section.not_confirmed_the_client_may_have_changed",
+        "Not confirmed: the client may have changed its {noun}. Check it before trying again.",
+        noun)
 }

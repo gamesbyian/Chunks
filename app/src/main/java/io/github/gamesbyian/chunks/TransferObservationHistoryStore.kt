@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.ObservedChange
 import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import java.util.UUID
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Opt-in durable observations for an authorized owner and exact transfer. No torrent metadata is stored. */
 internal class TransferObservationHistoryStore(context: Context, private val clock: () -> Long = System::currentTimeMillis) {
@@ -40,24 +41,27 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     /** A cancelled or stale UI edit cannot reset a newer review's retained observations. */
     fun edit(scope: String, hash: String, expectedGeneration: String?, edit: Edit,
         authorize: () -> Boolean = { true }): History? = synchronized(lock) {
-        check(authorize()) { "History owner is unavailable" }
+        check(authorize()) { tr("transfer_observation_history_store.history_owner_is_unavailable", "History owner is unavailable") }
         val key = transferObservationHistoryKey(scope, hash)
         val now = clock()
         val slotsUsed = pruneExpired(now)
         val before = readKey(key)
-        check(before?.generation == expectedGeneration) { "History changed before the edit" }
+        check(before?.generation == expectedGeneration) { tr("transfer_observation_history_store.history_changed_before_the_edit",
+            "History changed before the edit") }
         val next = when (edit) {
             Edit.ENABLE -> {
-                check(before == null && slotsUsed < MAX_HISTORIES) { "History slots are full" }
+                check(before == null && slotsUsed < MAX_HISTORIES) { tr("transfer_observation_history_store.history_slots_are_full",
+                    "History slots are full") }
                 History(now, emptyList(), UUID.randomUUID().toString())
             }
             Edit.CLEAR -> {
-                check(before != null) { "History is not enabled" }
+                check(before != null) { tr("transfer_observation_history_store.history_is_not_enabled", "History is not enabled") }
                 History(maxOf(now, before.enabledAfter), emptyList(), UUID.randomUUID().toString())
             }
             Edit.DISABLE -> null
         }
-        check(authorize()) { "History owner changed before the edit" }
+        check(authorize()) { tr("transfer_observation_history_store.history_owner_changed_before_the_edit",
+            "History owner changed before the edit") }
         commit(key, next)
         next
     }
@@ -97,7 +101,8 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     }).put(history.generation).toString()
 
     private fun readKey(key: String): History? {
-        check(key !in unverified) { "A history write could not be confirmed" }
+        check(key !in unverified) { tr("transfer_observation_history_store.a_history_write_could_not_be_confirmed",
+            "A history write could not be confirmed") }
         return decode(prefs.getString(key, null))
     }
 
@@ -127,7 +132,7 @@ internal class TransferObservationHistoryStore(context: Context, private val clo
     private fun timestamp(row: JSONArray, index: Int): Long = when (val value = row.get(index)) {
         is Int -> value.toLong().also { check(it >= 0) }
         is Long -> value.also { check(it in 0 until Long.MAX_VALUE) }
-        else -> error("Invalid history timestamp")
+        else -> error(tr("transfer_observation_history_store.invalid_history_timestamp", "Invalid history timestamp"))
     }
 
     companion object {

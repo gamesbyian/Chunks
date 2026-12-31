@@ -5,9 +5,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
-internal enum class Section(val label: String) {
-    TRANSFERS("Transfers"), COMBINED("All clients"), PLACES("Places"), ORGANIZE("Organize"), SERVER("Connections"), ARCHIVES("ZIP review"), CREATE("Create"), SEEDING("Seeding rules"), MEDIA("Artwork & info"), LOCAL("Transfers on this device"), OPTIONS("Options"), ADD_CHOOSE("Add"), ROUTING("Smart Routing"), NAMES("Names"), SNAPSHOT("Inventory backup"), SNAPSHOT_INSPECT("Inspect backup"), DISCOVER("Discover")
+internal enum class Section(private val labelMessage: Message) {
+    TRANSFERS(message("common.transfers", "Transfers")), COMBINED(message("common.all_clients", "All clients")), PLACES(message("screen_returns.places", "Places")), ORGANIZE(message("common.organize", "Organize")), SERVER(message("common.connections",
+        "Connections")), ARCHIVES(message("screen_returns.zip_review",
+        "ZIP review")), CREATE(message("screen_returns.create",
+        "Create")), SEEDING(message("common.seeding_rules_2",
+        "Seeding rules")), MEDIA(message("screen_returns.artwork_info",
+        "Artwork & info")), LOCAL(message("common.transfers_on_this_device",
+        "Transfers on this device")), OPTIONS(message("common.options",
+        "Options")), ADD_CHOOSE(message("common.add",
+        "Add")), ROUTING(message("common.smart_routing",
+        "Smart Routing")), NAMES(message("screen_returns.names",
+        "Names")), SNAPSHOT(message("screen_returns.inventory_backup",
+        "Inventory backup")), SNAPSHOT_INSPECT(message("screen_returns.inspect_backup",
+        "Inspect backup")), DISCOVER(message("common.discover",
+        "Discover"));
+    val label: String get() = labelMessage.text
 }
 
 // Only privacy-gated, non-mutating navigation is kept through Activity/process

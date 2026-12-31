@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.UnknownHostException
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 private const val MAX_SERVICE_BODY_BYTES = 1024 * 1024
 
@@ -23,14 +24,16 @@ internal fun interface ServiceHttp {
      * device; any other [IOException] means the request may have been received.
      */
     fun postJson(uri: URI, headers: Map<String, String>, body: ByteArray, current: () -> Boolean): Pair<Int, ByteArray> =
-        throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
+        throw ServiceRequestNotSent(tr("service_http.this_service_connection_cannot_send_requests_nothing",
+            "This service connection cannot send requests. Nothing was sent."))
 
     /**
      * One GET that asks the service to act (such as a Plex library scan), never retried. Like [postJson],
      * [ServiceRequestNotSent] proves nothing left the device; any other [IOException] means it may have been received.
      */
     fun sendGet(uri: URI, headers: Map<String, String>, current: () -> Boolean): Pair<Int, ByteArray> =
-        throw ServiceRequestNotSent("This service connection cannot send requests. Nothing was sent.")
+        throw ServiceRequestNotSent(tr("service_http.this_service_connection_cannot_send_requests_nothing",
+            "This service connection cannot send requests. Nothing was sent."))
 }
 
 internal enum class ServiceHttpProblem { INVALID_ADDRESS, HOST_UNAVAILABLE, PRIVATE_ADDRESS, REPLY_TOO_LARGE }

@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One v2 or hybrid qBittorrent job, seen by the panels and checked workflows that take a client and a 40-digit hash.
@@ -13,7 +14,8 @@ internal class QBittorrentRegisteredView(
 ) : TorrentClient, AssignedClientLabels {
     private val locator = registration.locator
     override val actionEnvironment get() = client.actionEnvironment
-    private class Changed : IOException("qBittorrent no longer lists this exact transfer")
+    private class Changed : IOException(tr("rpc.q_bittorrent_registered_view.qbittorrent_no_longer_lists_this_exact_transfer",
+        "qBittorrent no longer lists this exact transfer"))
 
     private fun own(hash: String) { if (!hash.equals(locator, ignoreCase = true)) throw Changed() }
 
@@ -25,7 +27,8 @@ internal class QBittorrentRegisteredView(
 
     private suspend fun write(hash: String, block: suspend () -> Unit) {
         own(hash)
-        if (!client.registered(registration)) throw ClientRefusedException("The transfer changed. Nothing was sent")
+        if (!client.registered(registration)) throw ClientRefusedException(tr("rpc.q_bittorrent_registered_view.the_transfer_changed_nothing_was_sent",
+            "The transfer changed. Nothing was sent"))
         block()
     }
 
@@ -73,7 +76,8 @@ internal class QBittorrentRegisteredView(
     override suspend fun showsOnlyFirst(existing: String, absent: String) = client.showsOnlyFirst(existing, absent)
     override suspend fun rename(hash: String, change: ClientRename) = write(hash) { client.rename(hash, change) }
 
-    private fun elsewhere(): Nothing = throw ClientRefusedException("This transfer has its own verified control for that")
+    private fun elsewhere(): Nothing = throw ClientRefusedException(tr("rpc.q_bittorrent_registered_view.this_transfer_has_its_own_verified_control",
+        "This transfer has its own verified control for that"))
     override suspend fun add(request: ClientAddRequest) = elsewhere()
     override suspend fun setStarted(hash: String, started: Boolean) = elsewhere()
     override suspend fun remove(hash: String, deleteData: Boolean) = elsewhere()

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.RemoteFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Presentation of one exact server file and its priority control.
@@ -59,7 +60,7 @@ internal fun RemoteFilePageRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FileTypeMark(file.path)
                     Text(styledFacts, modifier = Modifier.weight(1f)
-                        .exactValues { bytes("Size", file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
+                        .exactValues { bytes(tr("common.size", "Size"), file.sizeBytes) }, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RemoteFilePriorityToggle(index, file, expanded, actionEnabled, onToggle, modifier = Modifier.weight(1f))
@@ -76,7 +77,7 @@ internal fun RemoteFilePageRow(
                     // The condensed row stays compact; expanding the exact file
                     // reveals its complete path without truncation. Speak the
                     // complete identity even when only three lines fit visually.
-                    modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) }.semantics {
+                    modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), file.sizeBytes) }.semantics {
                         contentDescription = fileFacts
                     },
                     maxLines = if (expanded) Int.MAX_VALUE else 3,
@@ -106,16 +107,19 @@ private fun RemoteFilePriorityToggle(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val actionName = if (expanded) "Close priority options" else "Change priority"
+    val actionName = if (expanded) tr("remote_file_page_row.close_priority_options", "Close priority options") else tr("remote_file_page_row.change_priority", "Change priority")
     OutlinedButton(onClick = onToggle, enabled = actionEnabled,
         modifier = modifier.heightIn(min = 48.dp).semantics {
-            contentDescription = "$actionName for file ${index + 1}: ${file.path}"
+            contentDescription = tr("remote_file_page_row.for_file",
+                "{actionName} for file {index}: {path}",
+                actionName, index + 1, file.path)
             stateDescription = when {
-                !actionEnabled -> "Unavailable until the current client view permits priority changes"
-                expanded -> "Expanded"
-                else -> "Collapsed"
+                !actionEnabled -> tr("remote_file_page_row.unavailable_until_the_current_client_view_permits",
+                    "Unavailable until the current client view permits priority changes")
+                expanded -> tr("common.expanded", "Expanded")
+                else -> tr("common.collapsed", "Collapsed")
             }
         }, contentPadding = CompactButtonPadding) {
-        Text(if (expanded) "Close" else "Priority")
+        Text(if (expanded) tr("common.close", "Close") else tr("common.priority", "Priority"))
     }
 }

@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
 import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Finish in Order on any [TorrentClient] reached through the one shared
@@ -99,7 +100,8 @@ internal class ClientFinishInOrderPort(
         }
 
         fun toClient(planner: Int): ClientFilePriority {
-            require(planner in 0..FinishInOrderPlanner.HIGH) { "Unsupported Finish in Order priority" }
+            require(planner in 0..FinishInOrderPlanner.HIGH) { tr("common.unsupported_finish_in_order_priority",
+                "Unsupported Finish in Order priority") }
             return when {
                 planner == 0 -> ClientFilePriority.SKIP
                 planner >= FinishInOrderPlanner.HIGH -> ClientFilePriority.HIGH

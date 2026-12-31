@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Client-wide download defaults. Each value is null where the client has none. The default and
@@ -32,7 +33,8 @@ internal class ClientDownloadsEditor(
         override suspend fun write(reviewed: NativeDownloads, field: DownloadsField, target: Boolean) =
             client.setNativeDownloads(reviewed, field, target)
         override fun representable(reviewed: NativeDownloads, field: DownloadsField, target: Boolean) =
-            if (valueOf(reviewed, field) == null) "This client has no such download setting" else null
+            if (valueOf(reviewed, field) == null) tr("rpc.client_downloads_edit.this_client_has_no_such_download_setting",
+                "This client has no such download setting") else null
         override fun satisfies(observed: NativeDownloads, field: DownloadsField, target: Boolean) =
             valueOf(observed, field) == target
         override fun unchangedExcept(reviewed: NativeDownloads, observed: NativeDownloads, field: DownloadsField) =
@@ -69,8 +71,10 @@ internal class ClientDefaultFolderEditor(
         override suspend fun write(reviewed: NativeDownloads, field: Unit, target: String) =
             client.setNativeDefaultDirectory(reviewed, target)
         override fun representable(reviewed: NativeDownloads, field: Unit, target: String) = when {
-            reviewed.defaultDirectory == null -> "This client does not report its default folder"
-            !validDefaultFolder(target) -> "Enter an absolute folder such as /data/downloads"
+            reviewed.defaultDirectory == null -> tr("rpc.client_downloads_edit.this_client_does_not_report_its_default",
+                "This client does not report its default folder")
+            !validDefaultFolder(target) -> tr("common.enter_an_absolute_folder_such_as_data",
+                "Enter an absolute folder such as /data/downloads")
             else -> null
         }
         override fun satisfies(observed: NativeDownloads, field: Unit, target: String) =
@@ -84,8 +88,10 @@ internal class ClientDefaultFolderEditor(
         override suspend fun write(reviewed: NativeDownloads, field: Unit, target: NativeDownloads.Directory) =
             client.setNativeSecondDirectory(reviewed, target)
         override fun representable(reviewed: NativeDownloads, field: Unit, target: NativeDownloads.Directory) = when {
-            reviewed.incompleteDirectory == null -> "This client does not report that folder"
-            !validDefaultFolder(target.path) -> "Enter an absolute folder such as /data/unfinished"
+            reviewed.incompleteDirectory == null -> tr("rpc.client_downloads_edit.this_client_does_not_report_that_folder",
+                "This client does not report that folder")
+            !validDefaultFolder(target.path) -> tr("rpc.client_downloads_edit.enter_an_absolute_folder_such_as_data",
+                "Enter an absolute folder such as /data/unfinished")
             else -> null
         }
         override fun satisfies(observed: NativeDownloads, field: Unit, target: NativeDownloads.Directory) =

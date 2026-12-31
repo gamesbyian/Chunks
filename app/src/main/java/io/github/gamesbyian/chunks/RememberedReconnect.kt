@@ -37,6 +37,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** When a failed read-only check of a remembered client is worth repeating without being asked, and how soon. */
 internal object ReconnectPolicy {
@@ -195,7 +196,7 @@ internal fun RememberedReconnectEffect(
 internal fun WaitingAdd(destinationPicker: @Composable () -> Unit, onBack: () -> Unit, notice: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Add a transfer", style = MaterialTheme.typography.titleLarge)
+        Text(tr("common.add_a_transfer", "Add a transfer"), style = MaterialTheme.typography.titleLarge)
         destinationPicker()
         notice()
         UniversalAddBackAction(onBack)
@@ -211,28 +212,39 @@ internal fun ReconnectNotice(client: String, state: RememberedReconnect, scope: 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             Text(when (phase) {
-                RememberedReconnect.Phase.CONNECTING -> "Connecting to $client…"
-                RememberedReconnect.Phase.WAITING -> "$client can't be reached. Trying again…"
-                RememberedReconnect.Phase.UNREACHED -> "$client can't be reached."
-                RememberedReconnect.Phase.NEEDS_PERSON -> if (state.signInRefused) "$client refused the saved login." else "$client needs attention."
-                RememberedReconnect.Phase.IDLE -> "$client isn't connected."
+                RememberedReconnect.Phase.CONNECTING -> tr("remembered_reconnect.connecting_to", "Connecting to {client}…", client)
+                RememberedReconnect.Phase.WAITING -> tr("remembered_reconnect.cant_be_reached_trying_again",
+                    "{client} can't be reached. Trying again…",
+                    client)
+                RememberedReconnect.Phase.UNREACHED -> tr("remembered_reconnect.cant_be_reached", "{client} can't be reached.", client)
+                RememberedReconnect.Phase.NEEDS_PERSON -> if (state.signInRefused) tr("remembered_reconnect.refused_the_saved_login",
+                    "{client} refused the saved login.",
+                    client) else tr("remembered_reconnect.needs_attention",
+                    "{client} needs attention.",
+                    client)
+                RememberedReconnect.Phase.IDLE -> tr("remembered_reconnect.isnt_connected", "{client} isn't connected.", client)
             }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall)
         }
         if (!busy) state.message?.takeIf { phase != RememberedReconnect.Phase.IDLE && !state.signInRefused }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall) }
-        Text("Your torrent is kept. Nothing is added until you tap Add.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("remembered_reconnect.your_torrent_is_kept_nothing_is_added", "Your torrent is kept. Nothing is added until you tap Add."), style = MaterialTheme.typography.bodySmall)
         if (!busy) ResponsiveActionGroup(maxColumns = 2) { place ->
-            if (!state.signInRefused) Button(onClick = onTry, modifier = place.testTag("add-reconnect-try")) { Text("Try again") }
+            if (!state.signInRefused) Button(onClick = onTry, modifier = place.testTag("add-reconnect-try")) { Text(tr("common.try_again",
+                "Try again")) }
             OutlinedButton(onClick = onSignIn, modifier = place.testTag("add-reconnect-sign-in")) {
-                Text(if (state.signInRefused) "Sign in" else "Connection settings") }
+                Text(if (state.signInRefused) tr("remembered_reconnect.sign_in", "Sign in") else tr("remembered_reconnect.connection_settings", "Connection settings")) }
         }
     }
 }
 
 /** The same, in a few words, for the strip above the footer. A lasting problem is shown with the client itself. */
 internal fun reconnectStripItem(client: String?, state: RememberedReconnect, scope: String?): StripItem? = when (state.phaseFor(scope)) {
-    RememberedReconnect.Phase.CONNECTING -> StripItem("reconnect", "Connecting to ${client ?: "rTorrent"}", true)
-    RememberedReconnect.Phase.WAITING -> StripItem("reconnect", "${client ?: "rTorrent"} can't be reached. Trying again", true)
+    RememberedReconnect.Phase.CONNECTING -> StripItem("reconnect", tr("remembered_reconnect.connecting_to_2",
+        "Connecting to {client}",
+        client ?: tr("common.rtorrent", "rTorrent")), true)
+    RememberedReconnect.Phase.WAITING -> StripItem("reconnect", tr("remembered_reconnect.cant_be_reached_trying_again_2",
+        "{client} can't be reached. Trying again",
+        client ?: tr("common.rtorrent", "rTorrent")), true)
     else -> null
 }
 

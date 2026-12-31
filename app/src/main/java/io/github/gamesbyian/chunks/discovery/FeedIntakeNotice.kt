@@ -8,6 +8,7 @@ import android.content.Intent
 import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.MainActivity
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O027/O165: tells the person that a feed rule they asked about added something. Counts only, never names or sources. */
 internal object FeedIntakeNotice {
@@ -46,12 +47,18 @@ internal object FeedIntakeNotice {
     }
 
     fun words(added: Int, unconfirmed: Int): Pair<String, String> {
-        fun transfers(count: Int) = if (count == 1) "1 transfer" else "$count transfers"
-        val review = "Discover lists what your feed rules did."
+        fun transfers(count: Int) = if (count == 1) "1 transfer" else tr("common.transfers_2", "{count} transfers", count)
+        val review = tr("discovery.feed_intake_notice.discover_lists_what_your_feed_rules_did", "Discover lists what your feed rules did.")
         return when {
-            unconfirmed == 0 -> "${transfers(added)} added by feed rules" to review
-            added == 0 -> "${transfers(unconfirmed)} from feed rules not confirmed" to "Check the client. Nothing is sent again. $review"
-            else -> "${transfers(added)} added by feed rules" to "$unconfirmed more not confirmed. Check the client. $review"
+            unconfirmed == 0 -> tr("discovery.feed_intake_notice.added_by_feed_rules", "{transfers} added by feed rules", transfers(added)) to review
+            added == 0 -> tr("discovery.feed_intake_notice.from_feed_rules_not_confirmed",
+                "{transfers} from feed rules not confirmed",
+                transfers(unconfirmed)) to tr("discovery.feed_intake_notice.check_the_client_nothing_is_sent_again",
+                "Check the client. Nothing is sent again. {review}",
+                review)
+            else -> tr("discovery.feed_intake_notice.added_by_feed_rules", "{transfers} added by feed rules", transfers(added)) to tr("discovery.feed_intake_notice.more_not_confirmed_check_the_client",
+                "{unconfirmed} more not confirmed. Check the client. {review}",
+                unconfirmed, review)
         }
     }
 }

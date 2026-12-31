@@ -36,6 +36,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One file of a transfer that is complete on its remote client. [authorized] is the route's own current check;
@@ -61,7 +62,7 @@ internal object RemoteFileSave {
         // A name that Downloads can hold is kept. Otherwise only plain characters are.
         if (given.length <= 120 && OwnedMediaStoreDocumentPublication.zipMemberMime(name) != null) return name
         val stem = given.replace(Regex("[^A-Za-z0-9._() -]"), "_")
-            .dropWhile { !it.isLetterOrDigit() }.take(120).ifEmpty { "Remote file" }
+            .dropWhile { !it.isLetterOrDigit() }.take(120).ifEmpty { tr("remote_file_handoff.remote_file", "Remote file") }
         val candidate = stem + "." + name.substringAfterLast('.', "bin")
         return if (OwnedMediaStoreDocumentPublication.zipMemberMime(candidate) != null) candidate else "$stem.bin"
     }
@@ -76,9 +77,11 @@ internal object RemoteFileSave {
              progress: (writing: Boolean, bytes: Long) -> Unit): OwnedMediaStoreDocumentPublication.Receipt {
         fun live() = !cancelled() && file.authorized()
         require(file.size in 0L..OwnedMediaStoreDocumentPublication.MAX_VERIFIED_BYTES)
-        if (!live()) throw IOException("This file is no longer available to save.")
+        if (!live()) throw IOException(tr("remote_file_handoff.this_file_is_no_longer_available_to",
+            "This file is no longer available to save."))
         if (!hasRoom(file.size, StatFs(Environment.getExternalStorageDirectory().path).availableBytes))
-            throw IOException("Not enough free space on this device for this file.")
+            throw IOException(tr("remote_file_handoff.not_enough_free_space_on_this_device",
+                "Not enough free space on this device for this file."))
         val expected = file.sha256 ?: digest(file.bytes(::live), file.size) { progress(false, it) }
         val name = downloadsName(file.name)
         return OwnedMediaStoreDocumentPublication.publishVerified(context, name,
@@ -114,7 +117,9 @@ private fun RemoteFileActionDialog(file: RemoteHandoffFile, source: String, open
             catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 notice = (error as? IOException)?.message?.takeIf { it.endsWith('.') }
-                    ?: if (openWithApps) "This file could not be read. Find it again." else "This file could not be read. Try again."
+                    ?: if (openWithApps) tr("remote_file_handoff.this_file_could_not_be_read_find",
+                        "This file could not be read. Find it again.") else tr("remote_file_handoff.this_file_could_not_be_read_try",
+                        "This file could not be read. Try again.")
             } finally { task = null }
         }
     }
@@ -124,41 +129,49 @@ private fun RemoteFileActionDialog(file: RemoteHandoffFile, source: String, open
         }
         val uri = prepared?.let { LocalPayloadAccess.issue(context, it) }
         if (prepared == null || uri == null) {
-            notice = "Not opened. This client's transfers must be unlocked without protection, the file must still be " +
-                "where it was found, and at most eight files can be open to other apps."
+            notice = tr("remote_file_handoff.not_opened_this_clients_transfers_must_be",
+                "Not opened. This client's transfers must be unlocked without protection, the file must still be where it was found, " +
+                "and at most eight files can be open to other apps.")
         } else try {
             context.startActivity(LocalPayloadAccess.chooser(uri, prepared.mime, share))
-            notice = "Choose an app. Whether it can play or seek in this file depends on the app."
+            notice = tr("remote_file_handoff.choose_an_app_whether_it_can_play",
+                "Choose an app. Whether it can play or seek in this file depends on the app.")
         } catch (_: Exception) {
             LocalPayloadAccess.revoke(context, uri)
-            notice = "No app here can open this file."
+            notice = tr("remote_file_handoff.no_app_here_can_open_this_file", "No app here can open this file.")
         }
     }
 
     val canClose = openWithApps || task == null
     ReviewableAlertDialog(
         onDismissRequest = { if (canClose) close() },
-        title = { Text(if (openWithApps) "Use ${file.name}" else "Download ${file.name}") },
+        title = { Text(if (openWithApps) tr("remote_file_handoff.use", "Use {fileName}", file.name) else tr("remote_file_handoff.download", "Download {fileName}", file.name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (openWithApps) {
-                    Text("$size from $source.")
-                    Text("An app you choose reads only the parts it asks for. Each part is checked against the torrent first" +
-                        (if (file.unproven > 0) ", except ${Formatter.formatFileSize(context, file.unproven)} at the ends of this file" else "") + ". Access is " +
-                        "read-only and ends after 10 minutes without reading, or 6 hours. Some apps read the whole file.")
-                    HandoffButton("Open with…", task == null) { open(false) }
-                    HandoffButton("Share…", task == null) { open(true) }
-                } else Text("$size from $source to Downloads on this device.")
+                    Text(tr("remote_file_handoff.from", "{size} from {source}.", size, source))
+                    Text(tr("remote_file_handoff.an_app_you_choose_reads_only_the",
+                        "An app you choose reads only the parts it asks for. Each part is checked against the torrent first{detail}. " +
+                        "Access is read-only and ends after 10 minutes without reading, or 6 hours. Some apps read the whole file.",
+                        (if (file.unproven > 0) tr("remote_file_handoff.except_at_the_ends_of_this_file",
+                            ", except {context} at the ends of this file",
+                            Formatter.formatFileSize(context, file.unproven)) else "")))
+                    HandoffButton(tr("common.open_with", "Open with…"), task == null) { open(false) }
+                    HandoffButton(tr("common.share_2", "Share…"), task == null) { open(true) }
+                } else Text(tr("remote_file_handoff.from_to_downloads_on_this_device",
+                    "{size} from {source} to Downloads on this device.",
+                    size, source))
                 RemoteFileSaveControls(file, size, task, ::run, intro = openWithApps) { notice = it }
-                if (openWithApps) HandoffButton("Stop access for other apps", task == null) {
+                if (openWithApps) HandoffButton(tr("common.stop_access_for_other_apps", "Stop access for other apps"), task == null) {
                     LocalPayloadAccess.revokeAll(context)
-                    notice = "Other apps can no longer read files through Chunks. They keep what they already read."
+                    notice = tr("common.other_apps_can_no_longer_read_files",
+                        "Other apps can no longer read files through Chunks. They keep what they already read.")
                 }
                 notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             }
         },
         confirmButton = {
-            TextButton(onClick = close, enabled = canClose, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+            TextButton(onClick = close, enabled = canClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.close", "Close")) }
         }
     )
 }
@@ -169,10 +182,14 @@ private fun RemoteFileSaveControls(file: RemoteHandoffFile, size: String, task: 
     val context = LocalContext.current
     var bytes by remember(file) { mutableLongStateOf(0L) }
     var writing by remember(file) { mutableStateOf<Boolean?>(null) }
-    val twice = if (file.sha256 == null) " and reads the file twice" else ""
-    Text(if (intro) "If an app cannot read it this way, save a copy to Downloads. It uses $size here$twice. Keep this open until it finishes."
-        else "This uses $size here$twice, to check the copy. Keep this open until it finishes.")
-    HandoffButton("Save a copy to Downloads", task == null) {
+    val twice = if (file.sha256 == null) tr("remote_file_handoff.and_reads_the_file_twice", " and reads the file twice") else ""
+    Text(if (intro) tr("remote_file_handoff.if_an_app_cannot_read_it_this",
+        "If an app cannot read it this way, save a copy to Downloads. It uses {size} here{twice}. Keep this open until it finishes.",
+        size, twice)
+        else tr("remote_file_handoff.this_uses_here_to_check_the_copy",
+            "This uses {size} here{twice}, to check the copy. Keep this open until it finishes.",
+            size, twice))
+    HandoffButton(tr("remote_file_handoff.save_a_copy_to_downloads", "Save a copy to Downloads"), task == null) {
         run {
             try {
                 val saved = withContext(Dispatchers.IO) {
@@ -182,15 +199,20 @@ private fun RemoteFileSaveControls(file: RemoteHandoffFile, size: String, task: 
                         bytes = count
                     }
                 }
-                notice("Saved ${saved.publishedName} in Downloads. All ${saved.sizeBytes} bytes were read back and match.")
+                notice(tr("remote_file_handoff.saved_in_downloads_all_bytes_were_read",
+                    "Saved {publishedName} in Downloads. All {sizeBytes} bytes were read back and match.",
+                    saved.publishedName, saved.sizeBytes))
             } finally { writing = null }
         }
     }
     writing?.let { write ->
-        Text((if (write) "Saving: " else "Checking: ") + "${Formatter.formatFileSize(context, bytes)} of $size")
-        HandoffButton("Cancel copy", task != null) {
+        Text((if (write) tr("remote_file_handoff.saving", "Saving: ") else tr("remote_file_handoff.checking", "Checking: ")) + tr("remote_file_handoff.of",
+            "{context} of {size}",
+            Formatter.formatFileSize(context, bytes), size))
+        HandoffButton(tr("remote_file_handoff.cancel_copy", "Cancel copy"), task != null) {
             task?.cancel()
-            notice("Copy cancelled. An unfinished file, if any, is listed in Downloads history.")
+            notice(tr("remote_file_handoff.copy_cancelled_an_unfinished_file_if_any",
+                "Copy cancelled. An unfinished file, if any, is listed in Downloads history."))
         }
     }
 }

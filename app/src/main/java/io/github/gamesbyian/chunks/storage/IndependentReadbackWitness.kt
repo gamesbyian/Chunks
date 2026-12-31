@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.storage
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Read-only byte evidence from a newly opened stream whose identity the caller has checked. */
 internal object IndependentReadbackWitness {
@@ -41,7 +42,8 @@ internal object IndependentReadbackWitness {
             val requested = minOf(buffer.size, expected.size - offset)
             val count = input.read(buffer, 0, requested)
             if (count < 0) return false
-            if (count !in 1..requested) throw IOException("Readback made no progress")
+            if (count !in 1..requested) throw IOException(tr("storage.independent_readback_witness.readback_made_no_progress",
+                "Readback made no progress"))
             for (index in 0 until count) if (buffer[index] != expected[offset + index]) return false
             offset += count
         }

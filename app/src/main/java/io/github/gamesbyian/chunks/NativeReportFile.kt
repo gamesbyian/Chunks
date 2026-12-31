@@ -17,6 +17,7 @@ import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One existing numeric report, with no profile, job identifier or durable URI permission. */
 @Composable
@@ -37,7 +38,9 @@ internal fun NativeReportFile(
         fun unchanged() = latest() && latestText == exact && lifecycle == TransferPrivacyRuntime.lifecycleRevision
         val file = "chunks-${client.wire}.txt"
         OutlinedButton(onClick = { if (unchanged()) SaveFile.start(context, file, "text/plain", exact.toByteArray(Charsets.US_ASCII)) },
-            enabled = !sharing && !request.pending, modifier = target) { Text("Save file · ${client.title}") }
+            enabled = !sharing && !request.pending, modifier = target) { Text(tr("native_report_file.save_file",
+                "Save file · {clientTitle}",
+                client.title)) }
         SaveFileNotice(file)
         OutlinedButton(onClick = {
             if (!sharing && unchanged()) {
@@ -46,23 +49,27 @@ internal fun NativeReportFile(
                     try {
                         check(PortableNativeSettings.parse(client, exact) == values)
                         OwnedDiagnosticShare.shareReviewed(context, file,
-                            exact.toByteArray(Charsets.US_ASCII), "text/plain", "settings report", ::unchanged)
-                        notice = "Opened sharing. Saving depends on the receiving app."
+                            exact.toByteArray(Charsets.US_ASCII), "text/plain", tr("native_report_file.settings_report", "settings report"), ::unchanged)
+                        notice = tr("common.opened_sharing_saving_depends_on_the_receiving",
+                            "Opened sharing. Saving depends on the receiving app.")
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        notice = "Could not share this report. Review the current settings again."
+                        notice = tr("native_report_file.could_not_share_this_report_review_the",
+                            "Could not share this report. Review the current settings again.")
                     } finally { sharing = false }
                 }
             }
         }, enabled = !sharing && !request.pending, modifier = target) {
-            Text("Share report · ${client.title}")
+            Text(tr("native_report_file.share_report", "Share report · {clientTitle}", client.title))
         }
         if (notice.isNotEmpty()) Text(notice)
     }
     // The dedicated BiglyBT connection closes on STOP, including a trip to the picker.
     if (client == Client.BIGLYBT) {
-        Text("Leaving this screen closes the BiglyBT connection. Paste a report below or open a file from Manage before connecting to a saved account.")
+        Text(tr("native_report_file.leaving_this_screen_closes_the_biglybt_connection",
+            "Leaving this screen closes the BiglyBT connection. Paste a report below or open a file from Manage before connecting to " +
+            "a saved account."))
         return
     }
     ReportPicker(client, lifecycle, current, exact != null, !sharing, request, { notice = it }, compared)
@@ -102,11 +109,11 @@ private fun ReportPicker(
             try { picker.launch(arrayOf("text/plain", "application/octet-stream")) }
             catch (_: android.content.ActivityNotFoundException) {
                 request.awaiting = false
-                notice("No document picker available.")
+                notice(tr("common.no_document_picker_available", "No document picker available."))
             }
         }
     }, enabled = enabled && !request.pending, modifier = target) {
-        Text(if (uri != null) "Reading settings…" else "Open report · ${client.title}")
+        Text(if (uri != null) tr("common.reading_settings", "Reading settings…") else tr("native_report_file.open_report", "Open report · {clientTitle}", client.title))
     }
 }
 
@@ -130,8 +137,10 @@ internal fun BiglyReportImport(owner: Any, enabled: Boolean, open: (BiglyAccount
             notice = it
         }) {
             report = it
-            notice = if (it == null) "Choose a valid BiglyBT settings report."
-                else "Report ready. Connect to compare these settings, then review each change separately."
+            notice = if (it == null) tr("native_report_file.choose_a_valid_biglybt_settings_report",
+                "Choose a valid BiglyBT settings report.")
+                else tr("native_report_file.report_ready_connect_to_compare_these_settings",
+                    "Report ready. Connect to compare these settings, then review each change separately.")
         }
         if (notice.isNotEmpty()) Text(notice)
         report?.let { values ->
@@ -142,7 +151,7 @@ internal fun BiglyReportImport(owner: Any, enabled: Boolean, open: (BiglyAccount
                     open(BiglyAccount.Panel.Compare(values))
                 }
             }, enabled = enabled && !request.pending, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Connect and compare BiglyBT settings")
+                Text(tr("native_report_file.connect_and_compare_biglybt_settings", "Connect and compare BiglyBT settings"))
             }
         }
     }

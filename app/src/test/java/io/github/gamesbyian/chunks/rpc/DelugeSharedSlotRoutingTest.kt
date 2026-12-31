@@ -176,7 +176,7 @@ class DelugeSharedSlotRoutingTest {
         ca.torrents()
         ui.switchSlotAfterNextCore = b // an outside actor moves the slot while the read executes
         val read = attempt { ca.torrents() }
-        assertTrue("read bracket must fail when the slot moved during it: $read", read != null && "IOException" in read)
+        assertTrue("read bracket must fail when the slot moved during it: $read", read != null && "DaemonProblem" in read)
         // The slot now sits on B, which Chunks never bound: not Chunks' own doing, so never rebound.
         assertTrue("moved slot stays refused", attempt { ca.torrents() } != null)
 

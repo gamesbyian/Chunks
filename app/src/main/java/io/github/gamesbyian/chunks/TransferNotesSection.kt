@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only compose inside the exact client's already-authorized Details route. */
 @Composable
@@ -73,7 +74,8 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
             draft = note.text
             editing = false
             writeUnverified = note.writeUnverified
-            if (reload != 0 && !writeUnverified) status = "Current saved note loaded."
+            if (reload != 0 && !writeUnverified) status = tr("transfer_notes_section.current_saved_note_loaded",
+                "Current saved note loaded.")
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: RuntimeException) {
@@ -84,7 +86,7 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
     fun requestSave(expected: String, proposed: String) {
         if (saving) return
         saving = true
-        status = "Saving private note…"
+        status = tr("transfer_notes_section.saving_private_note", "Saving private note…")
         coroutine.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -96,15 +98,18 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                         writeUnverified = false
                         draft = result.observed
                         editing = false
-                        status = if (proposed.isEmpty()) "Private note cleared." else "Private note saved."
+                        status = if (proposed.isEmpty()) tr("transfer_notes_section.private_note_cleared", "Private note cleared.") else tr("transfer_notes_section.private_note_saved",
+                            "Private note saved.")
                     }
                     TransferNotesStore.SaveStatus.CONFLICT -> {
                         unavailable = true
-                        status = "The note changed. Reload it before editing again."
+                        status = tr("transfer_notes_section.the_note_changed_reload_it_before_editing",
+                            "The note changed. Reload it before editing again.")
                     }
                     TransferNotesStore.SaveStatus.UNVERIFIED -> {
                         writeUnverified = true
-                        status = "Save could not be verified. Review the observed note before saving again."
+                        status = tr("transfer_notes_section.save_could_not_be_verified_review_the",
+                            "Save could not be verified. Review the observed note before saving again.")
                     }
                 }
             } catch (cancel: CancellationException) {
@@ -112,7 +117,8 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
             } catch (_: RuntimeException) {
                 unavailable = true
                 observed = null
-                status = "Save outcome uncertain. Reload the current note."
+                status = tr("transfer_notes_section.save_outcome_uncertain_reload_the_current_note",
+                    "Save outcome uncertain. Reload the current note.")
             } finally {
                 saving = false
             }
@@ -121,40 +127,47 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Private note", style = MaterialTheme.typography.titleSmall,
+            Text(tr("transfer_notes_section.private_note", "Private note"), style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
-            Text("Stored in Chunks on this device for this client and transfer.",
+            Text(tr("transfer_notes_section.stored_in_chunks_on_this_device_for",
+                "Stored in Chunks on this device for this client and transfer."),
                 style = MaterialTheme.typography.bodySmall)
             val current = observed
             when {
                 unavailable -> {
-                    Text(if (current == null) "Saved note unavailable." else "Review required before editing.",
+                    Text(if (current == null) tr("transfer_notes_section.saved_note_unavailable", "Saved note unavailable.") else tr("transfer_notes_section.review_required_before_editing",
+                        "Review required before editing."),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    if (editing) Text("Reloading discards your unsaved draft.", style = MaterialTheme.typography.bodySmall)
+                    if (editing) Text(tr("transfer_notes_section.reloading_discards_your_unsaved_draft",
+                        "Reloading discards your unsaved draft."), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { reload++ }, enabled = !saving,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Reload current note") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("transfer_notes_section.reload_current_note",
+                            "Reload current note")) }
                 }
-                current == null -> Text("Loading saved note…",
+                current == null -> Text(tr("transfer_notes_section.loading_saved_note", "Loading saved note…"),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 writeUnverified -> {
-                    Text("Current note is not confirmed saved.",
+                    Text(tr("transfer_notes_section.current_note_is_not_confirmed_saved", "Current note is not confirmed saved."),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    Text(if (current.isEmpty()) "No note text currently observed." else current)
+                    Text(if (current.isEmpty()) tr("transfer_notes_section.no_note_text_currently_observed",
+                        "No note text currently observed.") else current)
                     if (editing && draft != current) {
-                        Text("Your submitted draft:", style = MaterialTheme.typography.bodySmall)
+                        Text(tr("transfer_notes_section.your_submitted_draft", "Your submitted draft:"), style = MaterialTheme.typography.bodySmall)
                         Text(draft)
                         OutlinedButton(onClick = { requestSave(current, draft) }, enabled = !saving,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Save submitted draft instead") }
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("transfer_notes_section.save_submitted_draft_instead",
+                                "Save submitted draft instead")) }
                     }
                     ResponsiveActionGroup(maxColumns = 2) { place ->
                         OutlinedButton(onClick = { requestSave(current, current) }, enabled = !saving,
-                            modifier = place) { Text("Confirm save observed note") }
+                            modifier = place) { Text(tr("transfer_notes_section.confirm_save_observed_note", "Confirm save observed note")) }
                         OutlinedButton(onClick = { reload++ }, enabled = !saving,
-                            modifier = place) { Text("Reload current note") }
+                            modifier = place) { Text(tr("transfer_notes_section.reload_current_note", "Reload current note")) }
                     }
                 }
                 editing -> {
-                    Text("Unsaved changes are discarded when leaving or locking Details.",
+                    Text(tr("transfer_notes_section.unsaved_changes_are_discarded_when_leaving_or",
+                        "Unsaved changes are discarded when leaving or locking Details."),
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = draft, onValueChange = {
@@ -162,7 +175,7 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                                 draft = it
                                 status = null
                             }
-                        }, label = { Text("Transfer note") }, enabled = !saving,
+                        }, label = { Text(tr("transfer_notes_section.transfer_note", "Transfer note")) }, enabled = !saving,
                         minLines = 3, maxLines = 8,
                         modifier = Modifier.fillMaxWidth().testTag("private-transfer-note-input")
                     )
@@ -172,14 +185,16 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                             enabled = !saving && draft != current,
                             onClick = { requestSave(current, draft) },
                             modifier = place
-                        ) { Text(if (saving) "Saving…" else if (draft.isEmpty()) "Save empty note (clear)" else "Save private note") }
+                        ) { Text(if (saving) tr("common.saving", "Saving…") else if (draft.isEmpty()) tr("transfer_notes_section.save_empty_note_clear",
+                            "Save empty note (clear)") else tr("transfer_notes_section.save_private_note",
+                            "Save private note")) }
                         OutlinedButton(onClick = { draft = current; editing = false; status = null },
-                            enabled = !saving, modifier = place) { Text("Cancel note edit") }
+                            enabled = !saving, modifier = place) { Text(tr("transfer_notes_section.cancel_note_edit", "Cancel note edit")) }
                     }
                 }
                 else -> {
                     if (current.isEmpty()) {
-                        Text("No private note")
+                        Text(tr("transfer_notes_section.no_private_note", "No private note"))
                         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && copyOwner != null &&
                             !localRegistration.isNullOrBlank()) {
                             EarlierLocalRecordReview(infoHash, localRegistration, copyOwner, "note",
@@ -191,11 +206,12 @@ private fun ScopedTransferNotes(scope: String, infoHash: String, store: Transfer
                             overflow = TextOverflow.Ellipsis)
                         OutlinedButton(onClick = { showFull = !showFull },
                             modifier = Modifier.heightIn(min = 48.dp).semantics {
-                                stateDescription = if (showFull) "Expanded" else "Collapsed"
-                            }) { Text(if (showFull) "Show less note" else "Show full note") }
+                                stateDescription = if (showFull) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
+                            }) { Text(if (showFull) tr("transfer_notes_section.show_less_note", "Show less note") else tr("transfer_notes_section.show_full_note", "Show full note")) }
                     }
                     OutlinedButton(onClick = { draft = current; editing = true; status = null },
-                        modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, "Edit private note") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, tr("transfer_notes_section.edit_private_note",
+                            "Edit private note")) }
                     PrivateTransferNoteShare(scope, infoHash, current, store, copyOwner) { reload++ }
                 }
             }
@@ -251,16 +267,24 @@ internal fun <T : Any> EarlierLocalRecordReview(
         val touch = Modifier.heightIn(min = 48.dp)
         if (selected == null) {
             OutlinedButton(onClick = { review(null) }, enabled = !busy, modifier = touch) {
-                Text("Review earlier Local $label")
+                Text(tr("transfer_notes_section.review_earlier_local", "Review earlier Local {label}", label))
             }
         } else if (current()) {
-            Text("Saved under the v1 hash, possibly for an earlier registration. Copy only what you recognize. The original stays unchanged.")
+            Text(tr("transfer_notes_section.saved_under_the_v1_hash_possibly_for",
+                "Saved under the v1 hash, possibly for an earlier registration. Copy only what you recognize. The original stays " +
+                "unchanged."))
             display(selected)
             ResponsiveActionGroup(maxColumns = 2) { cell ->
-                OutlinedButton(onClick = { review(selected) }, modifier = cell) { Text("Copy $label to this hybrid transfer") }
-                OutlinedButton(onClick = { choice = null }, modifier = cell) { Text("Cancel $label copy") }
+                OutlinedButton(onClick = { review(selected) }, modifier = cell) { Text(tr("transfer_notes_section.copy_to_this_hybrid_transfer",
+                    "Copy {label} to this hybrid transfer",
+                    label)) }
+                OutlinedButton(onClick = { choice = null }, modifier = cell) { Text(tr("transfer_notes_section.cancel_copy",
+                    "Cancel {label} copy",
+                    label)) }
             }
         }
-        if (problem) Text("Could not confirm earlier $label for this transfer. Reload to check saved values.")
+        if (problem) Text(tr("transfer_notes_section.could_not_confirm_earlier_for_this_transfer",
+            "Could not confirm earlier {label} for this transfer. Reload to check saved values.",
+            label))
     }
 }

@@ -27,6 +27,10 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O027 / F01.05: automatic intake from one subscribed RSS/Atom feed into one exact saved typed client.
@@ -46,10 +50,12 @@ internal object FeedAutoIntake {
     const val INTERVAL_MS = 60L * 60_000
     const val MAX_BASELINE = 1000
     const val MAX_JOURNAL = 200
-    private const val STOPPED = "Automatic intake stopped before sending"
+    private val STOPPED: String get() = tr("discovery.feed_auto_intake.automatic_intake_stopped_before_sending",
+        "Automatic intake stopped before sending")
     private const val LABEL_TRIES = 20
     private const val LABEL_WAIT_MS = 500L
-    private val TRANSIENT_REFUSALS = setOf("Client session unavailable", "Could not verify the client first")
+    private val TRANSIENT_REFUSALS by localized { setOf(tr("common.client_session_unavailable", "Client session unavailable"), tr("common.could_not_verify_the_client_first",
+        "Could not verify the client first")) }
     /**
      * Refusals worth another try at the next check: the site or network was unavailable, the check stopped, or a saved
      * sign-in the person can renew was expired or unreadable (those make no request). Anything else is final.
@@ -75,8 +81,10 @@ internal object FeedAutoIntake {
     internal fun sameSite(link: String, feedUrl: String): Boolean =
         io.github.gamesbyian.chunks.DownloadSignIn.origin(link)?.let { it == io.github.gamesbyian.chunks.DownloadSignIn.origin(feedUrl) } == true
 
-    internal const val RULE_CHANGED = "The feed or its saved filter changed, so nothing is added. Set this rule up again"
-    internal const val TOO_LONG = "The first check was incomplete. Use a feed with at most 500 items"
+    internal val RULE_CHANGED: String get() = tr("discovery.feed_auto_intake.the_feed_or_its_saved_filter_changed",
+        "The feed or its saved filter changed, so nothing is added. Set this rule up again")
+    internal val TOO_LONG: String get() = tr("discovery.feed_auto_intake.the_first_check_was_incomplete_use_a",
+        "The first check was incomplete. Use a feed with at most 500 items")
 
     data class Rule(
         val feedId: String,
@@ -141,14 +149,18 @@ internal object FeedAutoIntake {
         val intervalMillis get() = intervalHours * INTERVAL_MS
     }
 
-    enum class State(val wire: String, val description: String, val open: Boolean = false) {
-        SUBMITTING("submitting", "Submission recorded, awaiting confirmation", open = true),
-        ADDED("added", "Added and confirmed"),
-        OBSERVED("observed", "Requested state seen on a later check. Original Add unconfirmed"),
-        PENDING("pending", "Requested state not confirmed"),
-        PRESENT("present", "Already in this client"),
-        REFUSED("refused", "Refused before sending"),
-        UNCERTAIN("uncertain", "Not confirmed. Not sent again; check the client", open = true)
+    enum class State(val wire: String, private val descriptionMessage: Message, val open: Boolean = false) {
+        SUBMITTING("submitting", message("discovery.feed_auto_intake.submission_recorded_awaiting_confirmation",
+            "Submission recorded, awaiting confirmation"), open = true),
+        ADDED("added", message("discovery.feed_auto_intake.added_and_confirmed", "Added and confirmed")),
+        OBSERVED("observed", message("discovery.feed_auto_intake.requested_state_seen_on_a_later_check",
+            "Requested state seen on a later check. Original Add unconfirmed")),
+        PENDING("pending", message("common.requested_state_not_confirmed", "Requested state not confirmed")),
+        PRESENT("present", message("common.already_in_this_client", "Already in this client")),
+        REFUSED("refused", message("common.refused_before_sending", "Refused before sending")),
+        UNCERTAIN("uncertain", message("discovery.feed_auto_intake.not_confirmed_not_sent_again_check_the",
+            "Not confirmed. Not sent again; check the client"), open = true);
+        val description: String get() = descriptionMessage.text
     }
 
     data class Record(val key: String, val feedId: String, val profileId: String, val hash: String, val state: State,
@@ -508,21 +520,23 @@ internal object FeedAutoIntake {
         suspend fun add(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?): ClientOperationOutcome
         suspend fun addFolder(request: ClientAddRequest, eligible: () -> Boolean,
                               beforeAdd: suspend () -> String?): ClientOperationOutcome =
-            ClientOperationOutcome.Refused(request.source.infoHash, "Unsupported Local folder")
+            ClientOperationOutcome.Refused(request.source.infoHash, tr("common.unsupported_local_folder", "Unsupported Local folder"))
         suspend fun observe(hash: String): ObservedJob?
         /** Whether v2 and hybrid items can be added here now. Throws when unsure. */
         suspend fun acceptsFull(): Boolean = false
         /** Registers one v2 or hybrid item under its complete identity. */
         suspend fun addFull(item: FullFeedItem, folder: String?, start: Boolean, eligible: () -> Boolean,
                             beforeAdd: () -> String?): ClientOperationOutcome =
-            ClientOperationOutcome.Refused(item.key, "This client does not keep complete v2 identities")
+            ClientOperationOutcome.Refused(item.key, tr("discovery.feed_auto_intake.this_client_does_not_keep_complete_v2",
+                "This client does not keep complete v2 identities"))
         /** True only when the client shows [label] on the job afterwards. */
         suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean = false
     }
 
     /** Null when [folder] can be sent to a client exactly as it is written. */
     fun folderProblem(folder: String): String? = if (io.github.gamesbyian.chunks.rpc.ClientHashes.usableDirectory(folder)) null
-        else "Enter the full folder path on the client, starting with /."
+        else tr("discovery.feed_auto_intake.enter_the_full_folder_path_on_the",
+            "Enter the full folder path on the client, starting with /.")
 
     /** Admits one write at a time where a client's writes are shared with other owners. Null: not now, and nothing was sent. */
     interface Exclusive {
@@ -549,7 +563,8 @@ internal object FeedAutoIntake {
         },
         private val notice: (confirmed: Boolean, local: Boolean) -> Unit = { _, _ -> }
     ) {
-        private class IntakeRevoked : CancellationException("Intake authorization ended")
+        private class IntakeRevoked : CancellationException(tr("discovery.feed_auto_intake.intake_authorization_ended",
+            "Intake authorization ended"))
 
         /** One pass for [profileId]. Returns the number of Add requests sent. */
         internal suspend fun tick(profileId: String, ownerCurrent: () -> Boolean, exclusive: Exclusive = Exclusive.None,
@@ -597,7 +612,8 @@ internal object FeedAutoIntake {
                                 }
                             }
                         } catch (_: IntakeRevoked) {
-                            if (approved()) ClientOperationOutcome.Uncertain(hash, "Authorization ended during Add")
+                            if (approved()) ClientOperationOutcome.Uncertain(hash, tr("discovery.feed_auto_intake.authorization_ended_during_add",
+                                "Authorization ended during Add"))
                             else ClientOperationOutcome.Refused(hash, STOPPED)
                         }
                     }
@@ -617,7 +633,7 @@ internal object FeedAutoIntake {
                                     val identity = fullIdentity(hash)
                                     exclusive.run {
                                         if (identity != null) full(ops.client)?.label(identity, profileId, label, eligible) == true
-                                        else AddClientLabel.set(ops.client, profileId, hash, label, "The client", eligible).set
+                                        else AddClientLabel.set(ops.client, profileId, hash, label, tr("common.the_client", "The client"), eligible).set
                                     }?.let { return@withContext it }
                                 }
                                 false
@@ -628,7 +644,8 @@ internal object FeedAutoIntake {
                     }
                     override suspend fun observe(hash: String): ObservedJob? = fullIdentity(hash)?.let { identity ->
                         // Without a port nothing can be read: an error leaves the record as it is.
-                        (full(operations().client) ?: throw java.io.IOException("Unsupported client")).observe(identity)
+                        (full(operations().client) ?: throw java.io.IOException(tr("discovery.feed_auto_intake.unsupported_client",
+                            "Unsupported client"))).observe(identity)
                     } ?: if (fullIdentity(hash) != null) null else if (observe != null) observe(hash) else operations().client.torrent(hash)
                         ?.takeIf { it.hash.equals(hash, ignoreCase = true) && it.reportedBep52 == null }?.let { ObservedJob(it.runState.started) }
                 }
@@ -820,14 +837,14 @@ internal object FeedAutoIntake {
                     if (attempted) store.settle(key, State.UNCERTAIN, clock()) else store.withdraw(record)
                     throw cancel
                 } catch (_: Exception) {
-                    if (attempted) ClientOperationOutcome.Uncertain(hash, "No confirmed reply")
+                    if (attempted) ClientOperationOutcome.Uncertain(hash, tr("common.no_confirmed_reply", "No confirmed reply"))
                     else ClientOperationOutcome.Refused(hash, STOPPED)
                 }
                 when (outcome) {
                     is ClientOperationOutcome.Verified -> State.ADDED
                     is ClientOperationOutcome.Pending -> State.PENDING
                     is ClientOperationOutcome.Refused -> when (outcome.reason) {
-                        "Already in this client" -> State.PRESENT
+                        tr("common.already_in_this_client", "Already in this client") -> State.PRESENT
                         // Nothing was sent. Forget the record and keep the item for the next check.
                         in TRANSIENT_REFUSALS, STOPPED -> null
                         else -> State.REFUSED

@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.engine.LocalArchivePiecePlan
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** RAR and 7z hold a private decoded stage while streaming new Downloads rows. */
 internal object LocalArchiveSpace {
@@ -60,13 +61,22 @@ internal object LocalArchiveSpace {
         val privatePeak = Math.addExact(temporary, decoded)
         val peak = Math.addExact(privatePeak, output)
         return buildList {
-            add("Estimated additional space for this save · up to $privatePeak private bytes and $output Downloads bytes.")
-            add("Peak on one volume · $peak bytes before filesystem overhead.")
-            add(cache?.let { "Private storage available · $it bytes" } ?: "Private storage space unknown")
-            add(shared?.let { "Downloads available · $it bytes" } ?: "Downloads space unknown")
-            if (shared != null && !fits(output, shared)) add("New outputs may exceed the Downloads safety margin. Free space or choose fewer files.")
-            else if (cache != null && cache < privatePeak) add("Private staging may exceed available space.")
-            add("Previously saved files may need less space. The source stays in place.")
+            add(tr("local_archive_space.estimated_additional_space_for_this_save_up",
+                "Estimated additional space for this save · up to {privatePeak} private bytes and {output} Downloads bytes.",
+                privatePeak, output))
+            add(tr("local_archive_space.peak_on_one_volume_bytes_before_filesystem",
+                "Peak on one volume · {peak} bytes before filesystem overhead.",
+                peak))
+            add(cache?.let { tr("local_archive_space.private_storage_available_bytes", "Private storage available · {value} bytes", it) } ?: tr("local_archive_space.private_storage_space_unknown",
+                "Private storage space unknown"))
+            add(shared?.let { tr("local_archive_space.downloads_available_bytes", "Downloads available · {value} bytes", it) } ?: tr("local_archive_space.downloads_space_unknown",
+                "Downloads space unknown"))
+            if (shared != null && !fits(output, shared)) add(tr("local_archive_space.new_outputs_may_exceed_the_downloads_safety",
+                "New outputs may exceed the Downloads safety margin. Free space or choose fewer files."))
+            else if (cache != null && cache < privatePeak) add(tr("local_archive_space.private_staging_may_exceed_available_space",
+                "Private staging may exceed available space."))
+            add(tr("local_archive_space.previously_saved_files_may_need_less_space",
+                "Previously saved files may need less space. The source stays in place."))
         }.joinToString("\n")
     }
 }
@@ -75,7 +85,7 @@ internal object LocalArchiveSpace {
 internal fun ArchiveSpaceReview(input: Long, decoded: Long, output: Long) {
     val app = LocalContext.current.applicationContext
     androidx.compose.runtime.key(input, decoded, output) {
-        val text by produceState("Checking storage…") {
+        val text by produceState(tr("common.checking_storage", "Checking storage…")) {
             value = withContext(Dispatchers.IO) {
                 LocalArchiveSpace.report(input, decoded, output, LocalArchiveSpace.free(app.cacheDir),
                     LocalArchiveSpace.downloads())

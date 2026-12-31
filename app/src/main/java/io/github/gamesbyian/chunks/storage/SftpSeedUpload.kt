@@ -11,6 +11,7 @@ import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Writes one new torrent's files into a folder it creates itself. Every folder and file is created exclusively, so
@@ -72,8 +73,10 @@ internal class SftpSeedUpload(
     private fun write(path: String, part: SeedUpload.Part, progress: (Long) -> Unit) {
         active()
         val held = if (path in files || unsure == path) sizeOf(path) else null
-        if (held != null && held > part.size) throw Changed("The server kept a different size")
-        if (held == null && path in files) throw Changed("An uploaded file is no longer on the server")
+        if (held != null && held > part.size) throw Changed(tr("storage.sftp_seed_upload.the_server_kept_a_different_size",
+            "The server kept a different size"))
+        if (held == null && path in files) throw Changed(tr("storage.sftp_seed_upload.an_uploaded_file_is_no_longer_on",
+            "An uploaded file is no longer on the server"))
         unsure = path
         val modes = if (held == null) EnumSet.of(OpenMode.WRITE, OpenMode.CREAT, OpenMode.EXCL) else EnumSet.of(OpenMode.WRITE)
         sftp.open(path, modes).use { file ->
@@ -101,7 +104,8 @@ internal class SftpSeedUpload(
             // Collects every outstanding server reply, including a full disk or quota.
             output.flush()
             val stored = file.fetchAttributes()
-            if (stored.has(FileAttributes.Flag.SIZE) && stored.size != part.size) throw Changed("The server kept a different size")
+            if (stored.has(FileAttributes.Flag.SIZE) && stored.size != part.size) throw Changed(tr("storage.sftp_seed_upload.the_server_kept_a_different_size",
+                "The server kept a different size"))
         }
     }
 
@@ -149,7 +153,8 @@ internal class SftpSeedUpload(
 
     private fun sizeOf(path: String): Long? {
         val stored = lookup { sftp.lstat(path) } ?: return null
-        if (stored.type != FileMode.Type.REGULAR || !stored.has(FileAttributes.Flag.SIZE)) throw Changed("The server kept something else there")
+        if (stored.type != FileMode.Type.REGULAR || !stored.has(FileAttributes.Flag.SIZE)) throw Changed(tr("storage.sftp_seed_upload.the_server_kept_something_else_there",
+            "The server kept something else there"))
         return stored.size
     }
 
@@ -174,7 +179,7 @@ internal class SftpSeedUpload(
         sftp = ssh.newSFTPClient()
     }
 
-    private fun active() { if (!current()) throw IOException("Upload stopped") }
+    private fun active() { if (!current()) throw IOException(tr("common.upload_stopped", "Upload stopped")) }
 
     override fun close() {
         runCatching { sftp.close() }

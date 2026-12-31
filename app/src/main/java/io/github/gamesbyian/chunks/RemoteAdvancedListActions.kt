@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Advanced remote-list actions belong to its persistent Options destination.
@@ -36,11 +37,14 @@ internal fun RemoteAdvancedListActions(
                 onClick = onToggleSelection,
                 enabled = enabled,
                 modifier = place) {
-                Text(if (selecting) "Exit batch selection" else "Select transfers for a batch")
+                Text(if (selecting) tr("remote_advanced_list_actions.exit_batch_selection", "Exit batch selection") else tr("remote_advanced_list_actions.select_transfers_for_a_batch",
+                    "Select transfers for a batch"))
             }
             if (optionsOpen) OutlinedButton(
                 onClick = onToggleTools,
-                modifier = place.semantics { stateDescription = if (toolsOpen) "Expanded" else "Collapsed" }) { Text(if (toolsOpen) "Hide tools" else "More tools") }
+                modifier = place.semantics { stateDescription = if (toolsOpen) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) { Text(if (toolsOpen) tr("remote_advanced_list_actions.hide_tools",
+                    "Hide tools") else tr("remote_advanced_list_actions.more_tools",
+                    "More tools")) }
         }
     }
 }

@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * "Seed a copy on this device" for a created torrent. The local engine can only
@@ -61,19 +62,24 @@ internal object CreateSeedCopy {
             request.entries.any { entry ->
                 entry.path.isEmpty() || entry.path.size > 64 ||
                     entry.path.any { !safeSegment(it) } || entry.sizeBytes < 0
-            }) return Outcome.Refused("The torrent has an unsafe copy destination. Nothing was copied.")
+            }) return Outcome.Refused(tr("create.create_seed_copy.the_torrent_has_an_unsafe_copy_destination",
+                "The torrent has an unsafe copy destination. Nothing was copied."))
         val base = root.toPath()
         if (!root.isAbsolute || !Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS) ||
             Files.isSymbolicLink(base))
-            return Outcome.Refused("The copy destination is unavailable or indirect.")
+            return Outcome.Refused(tr("create.create_seed_copy.the_copy_destination_is_unavailable_or_indirect",
+                "The copy destination is unavailable or indirect."))
         val target = File(root, request.name)
         val targetPath = target.toPath()
         // File.exists() follows links and can miss dangling symlinks.
         if (!Files.notExists(targetPath, LinkOption.NOFOLLOW_LINKS)) return Outcome.Refused(
-            "Something named \"${request.name}\" is already in this folder. Nothing was copied or replaced.")
+            tr("create.create_seed_copy.something_named_is_already_in_this_folder",
+                "Something named \"{requestName}\" is already in this folder. Nothing was copied or replaced.",
+                request.name))
         if (root.usableSpace < SPACE_MARGIN ||
             root.usableSpace - SPACE_MARGIN < expected.totalBytes)
-            return Outcome.Refused("Not enough free space here for a copy. Nothing was copied.")
+            return Outcome.Refused(tr("create.create_seed_copy.not_enough_free_space_here_for_a",
+                "Not enough free space here for a copy. Nothing was copied."))
 
         val single = request.entries.size == 1 && request.entries[0].path == listOf(request.name)
         // A created pathname can be replaced while FileChannel is still open.
@@ -91,7 +97,8 @@ internal object CreateSeedCopy {
                 (if (directory) attributes.isDirectory else attributes.isRegularFile)
         } catch (_: Exception) { false }
         val rootKey = keyAt(base) ?: return Outcome.Refused(
-            "The copy destination cannot prove filesystem identity. Nothing was copied.")
+            tr("create.create_seed_copy.the_copy_destination_cannot_prove_filesystem_identity",
+                "The copy destination cannot prove filesystem identity. Nothing was copied."))
         val ownedFiles = ArrayList<OwnedPath>()
         val ownedDirs = ArrayList<OwnedPath>()
         val ownedDirSet = HashSet<java.nio.file.Path>()
@@ -128,7 +135,8 @@ internal object CreateSeedCopy {
                 // folder (or a pre-existing dangling symlink).
                 Files.createDirectory(targetPath)
                 ownedDirs.add(OwnedPath(targetPath, keyAt(targetPath)))
-                check(ownedDirs.last().fileKey != null) { "New folder identity is unavailable" }
+                check(ownedDirs.last().fileKey != null) { tr("create.create_seed_copy.new_folder_identity_is_unavailable",
+                    "New folder identity is unavailable") }
                 ownedDirSet.add(targetPath)
             }
             var copied = 0L
@@ -141,17 +149,17 @@ internal object CreateSeedCopy {
                             Files.createDirectory(parent)
                             ownedDirs.add(OwnedPath(parent, keyAt(parent)))
                             check(ownedDirs.last().fileKey != null) {
-                                "New folder identity is unavailable"
+                                tr("create.create_seed_copy.new_folder_identity_is_unavailable", "New folder identity is unavailable")
                             }
                         }
                     }
                     parent.resolve(entry.path.last())
                 }
                 check(path.startsWith(if (single) base else targetPath)) {
-                    "Copy path escapes its destination"
+                    tr("create.create_seed_copy.copy_path_escapes_its_destination", "Copy path escapes its destination")
                 }
                 check(parentChainStillDirect(path)) {
-                    "Copy destination changed or became indirect"
+                    tr("create.create_seed_copy.copy_destination_changed_or_became_indirect", "Copy destination changed or became indirect")
                 }
                 // Write the final file through an EXCLUSIVE non-following
                 // descriptor. No predictable .chunks-part file or rename.
@@ -159,7 +167,7 @@ internal object CreateSeedCopy {
                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { out ->
                     ownedFiles.add(OwnedPath(path, keyAt(path)))
                     check(ownedFiles.last().fileKey != null) {
-                        "New file identity is unavailable"
+                        tr("create.create_seed_copy.new_file_identity_is_unavailable", "New file identity is unavailable")
                     }
                     entry.open().use { input ->
                         val buffer = ByteArray(64 * 1024)
@@ -170,7 +178,8 @@ internal object CreateSeedCopy {
                             val count = input.read(buffer)
                             if (count < 0) break
                             if (count == 0) {
-                                check(++zeroReads <= 16) { "Copy source stopped making progress" }
+                                check(++zeroReads <= 16) { tr("create.create_seed_copy.copy_source_stopped_making_progress",
+                                    "Copy source stopped making progress") }
                                 continue
                             }
                             zeroReads = 0
@@ -179,23 +188,27 @@ internal object CreateSeedCopy {
                             // amount of space before the later hash check.
                             check(count.toLong() <= remaining &&
                                 count.toLong() <= expected.totalBytes - copied) {
-                                "Copy source is larger than its reviewed torrent"
+                                tr("create.create_seed_copy.copy_source_is_larger_than_its_reviewed",
+                                    "Copy source is larger than its reviewed torrent")
                             }
                             val chunk = ByteBuffer.wrap(buffer, 0, count)
                             while (chunk.hasRemaining()) {
-                                check(out.write(chunk) > 0) { "Copy write stopped making progress" }
+                                check(out.write(chunk) > 0) { tr("create.create_seed_copy.copy_write_stopped_making_progress",
+                                    "Copy write stopped making progress") }
                             }
                             copied += count
                             remaining -= count
                             onProgress(copied)
                         }
-                        check(remaining == 0L) { "Copy source is shorter than its reviewed torrent" }
+                        check(remaining == 0L) { tr("create.create_seed_copy.copy_source_is_shorter_than_its_reviewed",
+                            "Copy source is shorter than its reviewed torrent") }
                     }
                     out.force(true)
                 }
                 check(parentChainStillDirect(path) &&
                     definitelyOwned(ownedFiles.last(), directory = false)) {
-                    "Copy output or destination changed while writing"
+                    tr("create.create_seed_copy.copy_output_or_destination_changed_while_writing",
+                        "Copy output or destination changed while writing")
                 }
                 // The rebuild is a second read of the newly copied payload.
                 // A sibling-file copy may have allowed an earlier output to
@@ -206,50 +219,66 @@ internal object CreateSeedCopy {
                 TorrentMetainfoBuilder.Entry(entry.path, entry.sizeBytes) {
                     check(parentChainStillDirect(path) &&
                         definitelyOwned(owned, directory = false)) {
-                        "Copied file identity changed before hash verification"
+                        tr("create.create_seed_copy.copied_file_identity_changed_before_hash_verification",
+                            "Copied file identity changed before hash verification")
                     }
                     Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)
                 }
             }
         } catch (e: Exception) {
-            val suffix = "Any partial files were kept for manual review at ${target.path}."
+            val suffix = tr("create.create_seed_copy.any_partial_files_were_kept_for_manual",
+                "Any partial files were kept for manual review at {path}.",
+                target.path)
             return Outcome.Refused(
-                (if (e is TorrentMetainfoBuilder.Cancelled) "Cancelled."
-                    else "The copy failed (${e.message ?: "read or write error"}).") + " " + suffix
+                (if (e is TorrentMetainfoBuilder.Cancelled) tr("common.cancelled", "Cancelled.")
+                    else tr("create.create_seed_copy.the_copy_failed",
+                        "The copy failed ({eMessage}).",
+                        e.message ?: tr("create.create_seed_copy.read_or_write_error", "read or write error"))) + " " + suffix
             )
         }
         val rebuilt = try {
             TorrentMetainfoBuilder.buildForShare(request.copy(entries = copies, pieceLength = expected.pieceLength),
                 v2Only = pureV2, isCancelled = isCancelled)
         } catch (_: TorrentMetainfoBuilder.Cancelled) {
-            return Outcome.Refused("Cancelled. No transfer was started. Review the copy at ${target.path}.")
+            return Outcome.Refused(tr("create.create_seed_copy.cancelled_no_transfer_was_started_review_the",
+                "Cancelled. No transfer was started. Review the copy at {path}.",
+                target.path))
         } catch (e: Exception) { null }
         if (rebuilt == null || !rebuilt.torrent.contentEquals(definition) ||
             (rebuilt as? TorrentMetainfoBuilder.Result)?.infoHashV1 != identity.v1 ||
             rebuilt.infoHashV2 != identity.v2) return Outcome.Refused(
-            "The files changed after the torrent was created, so the copy does not match it. " +
-                "The copy is kept at ${target.path}; create the torrent again to seed it.")
+            tr("create.create_seed_copy.the_files_changed_after_the_torrent_was",
+                "The files changed after the torrent was created, so the copy does not match it. The copy is kept at {path}; create " +
+                "the torrent again to seed it.",
+                target.path))
         // Revalidate every copy, not only the last file's path, before giving
         // libtorrent its save root. External racing mutation after this point
         // is still an unresolved native ownership/TOCTOU acceptance boundary.
         if (ownedFiles.any { !parentChainStillDirect(it.path) ||
                 !definitelyOwned(it, directory = false) }) return Outcome.Refused(
-            "The copied files changed ownership before seeding. No torrent was started. " +
-                "Review the copy at ${target.path}.")
+            tr("create.create_seed_copy.the_copied_files_changed_ownership_before_seeding",
+                "The copied files changed ownership before seeding. No torrent was started. Review the copy at {path}.",
+                target.path))
 
         // Never send a BEP 52 definition through the unchecked v1 registration path.
-        if (isCancelled()) return Outcome.Refused("Cancelled. No transfer was started. Review the copy at ${target.path}.")
+        if (isCancelled()) return Outcome.Refused(tr("create.create_seed_copy.cancelled_no_transfer_was_started_review_the",
+            "Cancelled. No transfer was started. Review the copy at {path}.",
+            target.path))
         try {
             val added = if (identity.v2 == null) engine.addStopped(definition, root) else {
                 val verified = try { TorrentMetainfoReader.inspectV2(definition).identity }
                     catch (_: IllegalArgumentException) { null }
                 if (verified != identity)
-                    return Outcome.Refused("The created torrent could not be verified. The copy is kept at ${target.path}.")
+                    return Outcome.Refused(tr("create.create_seed_copy.the_created_torrent_could_not_be_verified",
+                        "The created torrent could not be verified. The copy is kept at {path}.",
+                        target.path))
                 engine.addStoppedChecked(definition, root, identity)
             }
             if (added !is LocalAddResult.AddedStopped) return Outcome.Refused(
-                ((added as? LocalAddResult.Refused)?.reason ?: "The local engine did not accept the torrent") +
-                    ". The copy is kept at ${target.path}.")
+                tr("create.create_seed_copy.the_copy_is_kept_at",
+                    "{reason}. The copy is kept at {path}.",
+                    ((added as? LocalAddResult.Refused)?.reason ?: tr("create.create_seed_copy.the_local_engine_did_not_accept_the",
+                    "The local engine did not accept the torrent")), target.path))
             val created = added.status
             val hash = created.infoHash
             if (hash != identity.legacyLocator() || created.nativeReviewToken.isBlank() ||
@@ -263,8 +292,8 @@ internal object CreateSeedCopy {
                 if (row.state == LocalTransferState.SEEDING && row.progressPpm == 1_000_000) break
                 if (System.nanoTime() >= deadline) {
                     if (engine.setRegisteredStarted(created, false).outcome != LocalCommandOutcome.VERIFIED) return Outcome.Unconfirmed(target)
-                    return Outcome.Refused("The local engine could not verify every piece of the copy. " +
-                        "The torrent is stopped in On this device.")
+                    return Outcome.Refused(tr("create.create_seed_copy.the_local_engine_could_not_verify_every",
+                        "The local engine could not verify every piece of the copy. The torrent is stopped in On this device."))
                 }
                 Thread.sleep(200)
             }

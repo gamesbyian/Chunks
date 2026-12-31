@@ -49,6 +49,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Every interface colour in one place, by meaning. A choice applies and is saved at once. Client colours are not here:
@@ -69,7 +70,7 @@ internal fun InterfaceColourOptions(onClients: (() -> Unit)?) {
         scope.launch { try { failed = !ColourChoices.choose(context, next, state) } finally { saving = false } }
     }
     SettingsCard {
-        Text("Colours", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text(tr("common.colours", "Colours"), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         ColourPreview(picking)
         Column {
             ColourGroup.entries.forEach { group ->
@@ -87,18 +88,19 @@ internal fun InterfaceColourOptions(onClients: (() -> Unit)?) {
                     if (group != ColourGroup.RATIO || state.ratio) group.roles.forEach { role ->
                         ColourRoleRow(role, picking == role) { picking = if (picking == role) null else role }
                         if (picking == role) HueChoices(state.hues[role], role::shown, "${group.title}, ${role.label}", !saving,
-                            none = "Theme colour") { save(state.with(role, it)) }
+                            none = tr("interface_colour_options.theme_colour", "Theme colour")) { save(state.with(role, it)) }
                     }
                     if (group.roles.any { it.chosen }) TextButton(onClick = { save(state.without(group.roles)) }, enabled = !saving,
                         modifier = Modifier.heightIn(min = 48.dp).testTag("colours.reset.${group.name}")) {
-                        Text("Reset ${group.title.lowercase()}")
+                        Text(tr("interface_colour_options.reset", "Reset {groupTitle}", group.title.lowercase()))
                     }
                 }
             }
         }
         if (state.hues.isNotEmpty()) OutlinedButton(onClick = { save(state.without(ColourRole.entries)) }, enabled = !saving,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("colours.reset")) { Text("Reset all colours") }
-        if (failed) Text("Could not save this colour.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("colours.reset")) { Text(tr("interface_colour_options.reset_all_colours",
+                "Reset all colours")) }
+        if (failed) Text(tr("common.could_not_save_this_colour", "Could not save this colour."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
     ClientColourOptions(onClients)
 }
@@ -106,7 +108,7 @@ internal fun InterfaceColourOptions(onClients: (() -> Unit)?) {
 @Composable
 private fun ColourGroupHeader(group: ColourGroup, open: Boolean, onClick: () -> Unit) =
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
-        .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }.testTag("colours.group.${group.name}"),
+        .semantics { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }.testTag("colours.group.${group.name}"),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(group.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
         if (!open) group.roles.take(6).forEach { Swatch(it.color, 12) }
@@ -115,8 +117,9 @@ private fun ColourGroupHeader(group: ColourGroup, open: Boolean, onClick: () -> 
 
 @Composable
 private fun ColourRoleRow(role: ColourRole, open: Boolean, onClick: () -> Unit) {
-    val chosen = ColourChoices.state.hues[role]?.label ?: "Theme colour"
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Choose colour", onClick = onClick)
+    val chosen = ColourChoices.state.hues[role]?.label ?: tr("interface_colour_options.theme_colour", "Theme colour")
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = tr("interface_colour_options.choose_colour",
+        "Choose colour"), onClick = onClick)
         .semantics(mergeDescendants = true) { stateDescription = chosen + if (open) ", expanded" else "" }.testTag("colours.role.${role.name}"),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Swatch(role.color, 22)
@@ -144,7 +147,9 @@ internal fun HueChoices(
                 Swatch(shown(hue), 14)
                 Text(name)
             }
-        }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$spoken colour $name" })
+        }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = tr("interface_colour_options.colour",
+            "{spoken} colour {name}",
+            spoken, name) })
     }
 }
 
@@ -153,7 +158,8 @@ internal fun HueChoices(
 private fun ColourPreview(picking: ColourRole?) {
     val state = ChunksTone.entries.firstOrNull { it.badge == picking || it.progress == picking }
     // On the page's own ground, as in the list.
-    Box(Modifier.background(ChunksColors.Canvas, RoundedCornerShape(14.dp)).padding(8.dp).testTag("colours.preview").clearAndSetSemantics { contentDescription = "Example transfers in these colours" }) {
+    Box(Modifier.background(ChunksColors.Canvas, RoundedCornerShape(14.dp)).padding(8.dp).testTag("colours.preview").clearAndSetSemantics { contentDescription = tr("interface_colour_options.example_transfers_in_these_colours",
+        "Example transfers in these colours") }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ExampleCard(state?.takeUnless { it == ChunksTone.COMPLETE } ?: ChunksTone.ACTIVE, EnvironmentHue.CYAN)
             ExampleCard(ChunksTone.COMPLETE, EnvironmentHue.BLUE)
@@ -170,14 +176,14 @@ private fun ExampleCard(tone: ChunksTone, hue: EnvironmentHue) {
     val row = remember(tone) {
         UnifiedTransferObservation(
             key = UnifiedTransferKey.of(EXAMPLE, (if (complete) "c" else "a").repeat(40)),
-            displayName = if (complete) "Example that is sharing" else "Example transfer",
-            originalName = "Example", sizeBytes = 4L shl 30, progressPpm = if (complete) 1_000_000 else 620_000,
+            displayName = if (complete) tr("interface_colour_options.example_that_is_sharing", "Example that is sharing") else tr("interface_colour_options.example_transfer", "Example transfer"),
+            originalName = tr("interface_colour_options.example", "Example"), sizeBytes = 4L shl 30, progressPpm = if (complete) 1_000_000 else 620_000,
             started = when (tone) { ChunksTone.PAUSED -> false; ChunksTone.INACTIVE -> null; else -> true },
             downloadBytesPerSecond = if (tone == ChunksTone.ACTIVE) 5L shl 20 else 0, uploadBytesPerSecond = if (moving) 900L shl 10 else 0,
             peers = 12, hasError = tone == ChunksTone.ERROR, ratioThousandths = if (complete) 1_350 else 420,
             checkingExistingData = tone == ChunksTone.CHECKING)
     }
-    CombinedTransferRow(row, "Example client", hue, source = remember(row) {
+    CombinedTransferRow(row, tr("interface_colour_options.example_client", "Example client"), hue, source = remember(row) {
         EnvironmentTransferSnapshot(EXAMPLE, EnvironmentAvailability.LIVE, true, 1L, listOf(row)) },
         onDetails = { }, onToggleExpanded = { }, presentation = TransferRowPresentation(textOnly = true))
 }
@@ -198,22 +204,24 @@ private fun ClientColourOptions(onClients: (() -> Unit)?) {
             saving = true
             scope.launch {
                 val saved = withContext(Dispatchers.IO) { EnvironmentColourStore(context).setShowEnvironmentColours(requested) }
-                notice = if (saved) null else "Could not save Show client colours."
+                notice = if (saved) null else tr("interface_colour_options.could_not_save_show_client_colours",
+                    "Could not save Show client colours.")
                 saving = false
             }
         }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Show client colours", modifier = Modifier.weight(1f))
+            Text(tr("common.show_client_colours", "Show client colours"), modifier = Modifier.weight(1f))
             ChunksSwitch(identity = "client-colours", checked = shown, onCheckedChange = null)
         }
-        (notice ?: "Colour preference could not be read.".takeIf { appearance.readFailed })?.let {
+        (notice ?: tr("interface_colour_options.colour_preference_could_not_be_read", "Colour preference could not be read.").takeIf { appearance.readFailed })?.let {
             SelectableMessage(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        Text("Client colours can be changed in each client's settings.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("interface_colour_options.client_colours_can_be_changed_in_each",
+            "Client colours can be changed in each client's settings."), style = MaterialTheme.typography.bodySmall)
         if (onClients != null) OutlinedButton(onClick = onClients,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("colours.clients")) {
-            GlyphLabel(R.drawable.chunks_glyph_connections, "Client settings")
+            GlyphLabel(R.drawable.chunks_glyph_connections, tr("common.client_settings", "Client settings"))
         }
         // Connections holds remote clients only, so this device's own colour is here.
-        EnvironmentColourPreference(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, "Local")
+        EnvironmentColourPreference(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, tr("common.local", "Local"))
     }
 }

@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.routing.SmartRoutingEvaluator
 import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
 import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Side-effect-free first phase of Smart Routing. This deliberately has no
@@ -92,7 +93,8 @@ internal object SmartRoutingPreview {
         init {
             require(rules.size <= 500)
             val ids = HashSet<String>(rules.size)
-            require(rules.all { ids.add(it.id) }) { "Duplicate routing rule IDs" }
+            require(rules.all { ids.add(it.id) }) { tr("model.smart_routing_preview.duplicate_routing_rule_ids",
+                "Duplicate routing rule IDs") }
         }
 
         val entries: List<IndexedValue<Rule>> = rules.withIndex().sortedByDescending { it.value.priority }

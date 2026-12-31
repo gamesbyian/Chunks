@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A tracker-bearing public fallback only. Never manufacture a link from a list locator. */
 internal fun usablePublicTrackerMagnet(link: String): Boolean {
@@ -145,14 +146,15 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         val witness = readingOwner
         if (busy || !witness.current()) return
         busy = true
-        notice = "Checking the selected client…"
+        notice = tr("snapshots.public_transfer_snapshot.checking_the_selected_client", "Checking the selected client…")
         scope.launch {
             try {
                 check(withTimeoutOrNull(45_000) { block { witness.current() } } != null)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "Could not verify a public v1 transfer with trackers. Check the client and refresh the list."
+                notice = tr("snapshots.public_transfer_snapshot.could_not_verify_a_public_v1_transfer",
+                    "Could not verify a public v1 transfer with trackers. Check the client and refresh the list.")
                 ready = null
             } finally { busy = false }
         }
@@ -168,19 +170,23 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
             require(jobs.size <= SnapshotInventoryCaptureV1.MAX_LISTED &&
                 jobs.distinctBy { it.hash }.size == jobs.size && current())
             rows = jobs.map { it.hash to it.name }
-            notice = if (jobs.isEmpty()) "No transfers available." else ""
+            notice = if (jobs.isEmpty()) tr("common.no_transfers_available", "No transfers available.") else ""
         }
-    }) { Text(if (list == null) "Choose a transfer for a magnet snapshot" else "Close snapshot list") }
+    }) { Text(if (list == null) tr("snapshots.public_transfer_snapshot.choose_a_transfer_for_a_magnet_snapshot",
+        "Choose a transfer for a magnet snapshot") else tr("snapshots.public_transfer_snapshot.close_snapshot_list",
+        "Close snapshot list")) }
     if (!list.isNullOrEmpty() && readingOwner.current()) {
-        Text("Choose one public v1 transfer. The client must confirm its magnet and metadata. " +
-            "Tracker addresses can contain passkeys. No payload, folder or original .torrent is included.")
+        Text(tr("snapshots.public_transfer_snapshot.choose_one_public_v1_transfer_the_client",
+            "Choose one public v1 transfer. The client must confirm its magnet and metadata. Tracker addresses can contain passkeys. " +
+            "No payload, folder or original .torrent is included."))
         SnapshotSelection(list, chosen, !busy) { selected ->
             chosen = selected.filterKeys { it !in chosen }
             notice = ""
         }
     }
-    if (fixed != null) Text("A public v1 magnet snapshot can be opened in Add. Tracker addresses may contain " +
-        "passkeys. No payload, folder or original .torrent is included.")
+    if (fixed != null) Text(tr("snapshots.public_transfer_snapshot.a_public_v1_magnet_snapshot_can_be",
+        "A public v1 magnet snapshot can be opened in Add. Tracker addresses may contain passkeys. No payload, folder or original " +
+        ".torrent is included."))
     val selection = fixed ?: chosen.entries.singleOrNull()?.toPair()
     if (selection != null && readingOwner.current()) {
         fun review(includeAlias: Boolean) {
@@ -190,7 +196,8 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
                     TransferAliasStore(context).get(aliasScope, selection.first)
                 } else null
                 if (includeAlias && alias == null) {
-                    notice = "No saved Chunks display name for this transfer. Review the tracker snapshot without a name override."
+                    notice = tr("snapshots.public_transfer_snapshot.no_saved_chunks_display_name_for_this",
+                        "No saved Chunks display name for this transfer. Review the tracker snapshot without a name override.")
                     return@runRead
                 }
                 fun valid() = current() && (!includeAlias || TransferAliasStore.revision == revision)
@@ -202,21 +209,26 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(enabled = !busy, modifier = place, onClick = { review(false) }) {
-                Text("Review snapshot with tracker addresses")
+                Text(tr("snapshots.public_transfer_snapshot.review_snapshot_with_tracker_addresses",
+                    "Review snapshot with tracker addresses"))
             }
             OutlinedButton(enabled = !busy, modifier = place, onClick = { review(true) }) {
-                Text("Review trackers and saved Chunks display name")
+                Text(tr("snapshots.public_transfer_snapshot.review_trackers_and_saved_chunks_display_name",
+                    "Review trackers and saved Chunks display name"))
             }
         }
         val file = "chunks-${source.wire.removeSuffix("-magnet")}-magnet.chunksnap"
         SaveFileNotice(file)
         ready?.let { reviewed ->
             ReviewableAlertDialog(onDismissRequest = { if (!busy) ready = null },
-                title = { Text("Export one magnet fallback?") },
-                text = { Text("${selection.second}\n${selection.first}\n${reviewed.archive.bytes.size} bytes\n" +
-                    reviewed.alias?.let { "Saved Chunks display name · $it\n" }.orEmpty() +
-                    "This file includes the transfer name, v1 hash and tracker addresses that may contain passkeys. " +
-                    "Choose a trusted place or app. Add needs peers to recover metadata and may fail.") },
+                title = { Text(tr("snapshots.public_transfer_snapshot.export_one_magnet_fallback", "Export one magnet fallback?")) },
+                text = { Text(tr("snapshots.public_transfer_snapshot.bytes_this_file_includes_the_transfer_name",
+                    "{second}\n{selectionFirst}\n{archiveBytesCount} bytes\n{alias}This file includes the transfer name, v1 hash and " +
+                    "tracker addresses that may contain passkeys. Choose a trusted place or app. Add needs peers to recover metadata " +
+                    "and may fail.",
+                    selection.second, selection.first, reviewed.archive.bytes.size, reviewed.alias?.let { tr("snapshots.public_transfer_snapshot.saved_chunks_display_name",
+                        "Saved Chunks display name · {value}\n",
+                        it) }.orEmpty())) },
                 confirmButton = {
                     for (toFile in listOf(true, false)) TextButton(enabled = !busy, onClick = {
                         runRead { current ->
@@ -229,13 +241,15 @@ private fun PublicMagnetReview(client: TorrentClient, source: SnapshotManifestV1
                             } == reviewed.alias)
                             check(reviewed.archive.matchesSource(client::torrent, fetch, ::same) && same())
                             if (toFile) SaveFile.start(context, file, "application/octet-stream", reviewed.archive.bytes)
-                            else OwnedDiagnosticShare.shareReviewed(context, file, reviewed.archive.bytes, "application/octet-stream", "magnet snapshot", ::same)
+                            else OwnedDiagnosticShare.shareReviewed(context, file, reviewed.archive.bytes, "application/octet-stream", tr("snapshots.public_transfer_snapshot.magnet_snapshot",
+                                "magnet snapshot"), ::same)
                             ready = null
-                            notice = if (toFile) "" else "Opened sharing. Saving depends on the receiving app."
+                            notice = if (toFile) "" else tr("common.opened_sharing_saving_depends_on_the_receiving",
+                                "Opened sharing. Saving depends on the receiving app.")
                         }
-                    }) { Text(if (toFile) "Save file" else "Share snapshot file") }
+                    }) { Text(if (toFile) tr("common.save_file", "Save file") else tr("common.share_snapshot_file", "Share snapshot file")) }
                 }, dismissButton = {
-                    TextButton(enabled = !busy, onClick = { ready = null }) { Text("Cancel") }
+                    TextButton(enabled = !busy, onClick = { ready = null }) { Text(tr("common.cancel", "Cancel")) }
                 })
         }
     }

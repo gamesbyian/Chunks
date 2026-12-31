@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /** The one admission rule for a tracker or web seed address, on this device and on a remote client. */
 internal object SourceAddresses {
     fun trackerAdmitted(url: String): Boolean =
@@ -22,6 +24,6 @@ internal object SourceAddresses {
         val uri = java.net.URI(url.trim())
         val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT).orEmpty()
         val host = uri.host?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
-        if (host == null || scheme !in setOf("http", "https", "udp")) "" to "unreadable address" else scheme to host
-    } catch (_: Exception) { "" to "unreadable address" }
+        if (host == null || scheme !in setOf("http", "https", "udp")) "" to tr("common.unreadable_address", "unreadable address") else scheme to host
+    } catch (_: Exception) { "" to tr("common.unreadable_address", "unreadable address") }
 }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
@@ -49,10 +50,12 @@ internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
         confirmedTarget = null
         draft = latest?.saved?.toString().orEmpty()
         notice = when {
-            latest == null -> "Web seed limit unavailable."
+            latest == null -> tr("local_web_seed_limit_options.web_seed_limit_unavailable", "Web seed limit unavailable.")
             target == null -> ""
-            applied && latest.saved == target && latest.editable -> "Web seed limit saved."
-            else -> "Change unconfirmed. Check the current settings before trying again."
+            applied && latest.saved == target && latest.editable -> tr("local_web_seed_limit_options.web_seed_limit_saved",
+                "Web seed limit saved.")
+            else -> tr("local_web_seed_limit_options.change_unconfirmed_check_the_current_settings_before",
+                "Change unconfirmed. Check the current settings before trying again.")
         }
         busy = false
     }
@@ -64,45 +67,54 @@ internal fun LocalWebSeedLimitOptions(modifier: Modifier = Modifier) {
         val current = observed
         val target = confirmedTarget
         if (current != null) {
-            Text("Saved · ${current.saved} per transfer")
+            Text(tr("local_web_seed_limit_options.saved_per_transfer", "Saved · {saved} per transfer", current.saved))
             Text(when {
-                current.engine == null -> "Engine stopped. The limit applies at next start."
-                current.running == null -> "Running limit unavailable."
-                else -> "Running · ${current.running} per transfer"
+                current.engine == null -> tr("local_web_seed_limit_options.engine_stopped_the_limit_applies_at_next",
+                    "Engine stopped. The limit applies at next start.")
+                current.running == null -> tr("local_web_seed_limit_options.running_limit_unavailable", "Running limit unavailable.")
+                else -> tr("local_web_seed_limit_options.running_per_transfer", "Running · {running} per transfer", current.running)
             })
-            Text("Each Local transfer can use several web servers. Lowering this limit leaves open connections in place.")
-            if (!current.editable) Text("The saved and running settings could not be matched. Refresh to check again.")
+            Text(tr("local_web_seed_limit_options.each_local_transfer_can_use_several_web",
+                "Each Local transfer can use several web servers. Lowering this limit leaves open connections in place."))
+            if (!current.editable) Text(tr("local_web_seed_limit_options.the_saved_and_running_settings_could_not",
+                "The saved and running settings could not be matched. Refresh to check again."))
             else if (target != null) {
-                Text("Change the web seed limit from ${current.saved} to $target per transfer?",
+                Text(tr("local_web_seed_limit_options.change_the_web_seed_limit_from_to",
+                    "Change the web seed limit from {saved} to {target} per transfer?",
+                    current.saved, target),
                     Modifier.semantics { heading() })
-                Text("This affects future connections for every Local transfer. More servers may see your address " +
-                    "and requested files. This does not change the mirror list or start a transfer.")
+                Text(tr("local_web_seed_limit_options.this_affects_future_connections_for_every_local",
+                    "This affects future connections for every Local transfer. More servers may see your address and requested files. " +
+                    "This does not change the mirror list or start a transfer."))
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     Button(onClick = {
                         busy = true
                         scope.launch { refresh(current, target) }
-                    }, enabled = !busy, modifier = place) { Text("Apply web seed limit") }
-                    TextButton(onClick = { confirmedTarget = null }, enabled = !busy, modifier = place) { Text("Cancel") }
+                    }, enabled = !busy, modifier = place) { Text(tr("local_web_seed_limit_options.apply_web_seed_limit",
+                        "Apply web seed limit")) }
+                    TextButton(onClick = { confirmedTarget = null }, enabled = !busy, modifier = place) { Text(tr("common.cancel", "Cancel")) }
                 }
             } else {
                 val value = draft.toIntOrNull()?.takeIf { it in LocalWebSeedLimit.range && it.toString() == draft }
                 OutlinedTextField(value = draft, onValueChange = { draft = it; notice = "" },
-                    label = { Text("Connections per transfer") }, singleLine = true, enabled = !busy,
-                    supportingText = { Text("1 to 20 · Native default 3") }, isError = value == null,
+                    label = { Text(tr("local_web_seed_limit_options.connections_per_transfer", "Connections per transfer")) }, singleLine = true, enabled = !busy,
+                    supportingText = { Text(tr("local_web_seed_limit_options.1_to_20_native_default_3", "1 to 20 · Native default 3")) }, isError = value == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("local.webSeedLimit.value"))
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     TextButton(onClick = { draft = LocalWebSeedLimit.DEFAULT.toString(); notice = "" },
-                        enabled = !busy, modifier = place) { Text("Use web seed default") }
+                        enabled = !busy, modifier = place) { Text(tr("local_web_seed_limit_options.use_web_seed_default",
+                            "Use web seed default")) }
                     if (value != null && value != current.saved) Button(onClick = { confirmedTarget = value },
-                        enabled = !busy, modifier = place) { Text("Review web seed limit") }
+                        enabled = !busy, modifier = place) { Text(tr("local_web_seed_limit_options.review_web_seed_limit",
+                            "Review web seed limit")) }
                 }
             }
         }
         if (!busy && target == null) TextButton(onClick = {
             busy = true
             scope.launch { refresh() }
-        }) { Text("Refresh web seed limit") }
+        }) { Text(tr("local_web_seed_limit_options.refresh_web_seed_limit", "Refresh web seed limit")) }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

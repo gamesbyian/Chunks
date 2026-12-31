@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Keep legacy v1 keys unchanged. Neither alias of a hybrid can authorize a retry. */
 private fun watchdogIdentity(key: String): TorrentIdentity? {
@@ -363,21 +364,34 @@ internal object LocalWatchdog {
 
     fun describe(w: LocalWatchdogPolicy.Watch): String {
         fun time(at: Long) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at))
-        val last = (w.lastAttemptAt?.let { " Last retry " + time(it) + "." } ?: "") +
-            (w.cause?.let { " Error reported: $it." } ?: "")
+        val last = (w.lastAttemptAt?.let { tr("local_watchdog.last_retry", " Last retry {time}.", time(it)) } ?: "") +
+            (w.cause?.let { tr("local_watchdog.error_reported", " Error reported: {value}.", it) } ?: "")
         return when (w.ended) {
-            LocalWatchdogPolicy.Ended.GAVE_UP -> "Stopped watching after ${LocalWatchdogPolicy.MAX_ATTEMPTS} retries did not keep it running.$last"
-            LocalWatchdogPolicy.Ended.UNCERTAIN -> "Stopped watching: Chunks could not confirm its last retry, so it will not send another.$last"
-            LocalWatchdogPolicy.Ended.REFUSED -> "Stopped watching: the last retry was refused by a safety check. Open the transfer to see why.$last"
+            LocalWatchdogPolicy.Ended.GAVE_UP -> tr("local_watchdog.stopped_watching_after_retries_did_not_keep",
+                "Stopped watching after {maxATTEMPTS} retries did not keep it running.{last}",
+                LocalWatchdogPolicy.MAX_ATTEMPTS, last)
+            LocalWatchdogPolicy.Ended.UNCERTAIN -> tr("local_watchdog.stopped_watching_chunks_could_not_confirm_its",
+                "Stopped watching: Chunks could not confirm its last retry, so it will not send another.{last}",
+                last)
+            LocalWatchdogPolicy.Ended.REFUSED -> tr("local_watchdog.stopped_watching_the_last_retry_was_refused",
+                "Stopped watching: the last retry was refused by a safety check. Open the transfer to see why.{last}",
+                last)
             LocalWatchdogPolicy.Ended.REVIEW_REQUIRED ->
-                (if (w.pending) "The previous retry could not be confirmed. " else "") +
-                    "Review the current native transfer before watching it again.$last"
+                (if (w.pending) tr("local_watchdog.the_previous_retry_could_not_be_confirmed",
+                    "The previous retry could not be confirmed. ") else "") +
+                    tr("local_watchdog.review_the_current_native_transfer_before_watching",
+                        "Review the current native transfer before watching it again.{last}",
+                        last)
             null -> when {
-                w.pending -> "A retry was sent and is being confirmed."
-                w.failingSince != null -> "It stopped with an error. Retry ${w.attempts + 1} of ${LocalWatchdogPolicy.MAX_ATTEMPTS} " +
-                    "is due " + (w.nextAttemptAt?.let { "after ${time(it)}" } ?: "later") + ", while online.$last"
-                w.armed -> "Watching. Retries used: ${w.attempts} of ${LocalWatchdogPolicy.MAX_ATTEMPTS}.$last"
-                else -> "Watching starts the next time this transfer is running."
+                w.pending -> tr("local_watchdog.a_retry_was_sent_and_is_being", "A retry was sent and is being confirmed.")
+                w.failingSince != null -> tr("local_watchdog.it_stopped_with_an_error_retry_of",
+                    "It stopped with an error. Retry {attempts} of {maxATTEMPTS} is due {nextAttemptAt}, while online.{last}",
+                    w.attempts + 1, LocalWatchdogPolicy.MAX_ATTEMPTS, (w.nextAttemptAt?.let { tr("local_watchdog.after", "after {time}", time(it)) } ?: tr("local_watchdog.later", "later")), last)
+                w.armed -> tr("local_watchdog.watching_retries_used_of",
+                    "Watching. Retries used: {attempts} of {maxATTEMPTS}.{last}",
+                    w.attempts, LocalWatchdogPolicy.MAX_ATTEMPTS, last)
+                else -> tr("local_watchdog.watching_starts_the_next_time_this_transfer",
+                    "Watching starts the next time this transfer is running.")
             }
         }
     }
@@ -473,23 +487,24 @@ internal fun LocalDetailsWatchdog(
             try {
                 val saved = withContext(Dispatchers.IO) { save() }
                 read()
-                message = if (saved) success else "The change could not be saved."
+                message = if (saved) success else tr("common.the_change_could_not_be_saved", "The change could not be saved.")
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                message = "The change could not be saved."
+                message = tr("common.the_change_could_not_be_saved", "The change could not be saved.")
             } finally {
                 busy = false
             }
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Retry after errors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("Optional. After an engine or disk error, Chunks starts it again up to ${LocalWatchdogPolicy.MAX_ATTEMPTS} " +
-            "times, waiting ${(0 until LocalWatchdogPolicy.MAX_ATTEMPTS).joinToString(", ") {
-                (LocalWatchdogPolicy.backoffMs(it) / 60_000).toString() }} minutes, while online and while its engine " +
-            "service runs. Never used after you or a rule paused it, a safety check refused it, or a retry was not " +
-            "confirmed.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_watchdog.retry_after_errors", "Retry after errors"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text(tr("local_watchdog.optional_after_an_engine_or_disk_error",
+            "Optional. After an engine or disk error, Chunks starts it again up to {maxATTEMPTS} times, waiting {value} minutes, " +
+            "while online and while its engine service runs. Never used after you or a rule paused it, a safety check refused it, or " +
+            "a retry was not confirmed.",
+            LocalWatchdogPolicy.MAX_ATTEMPTS, (0 until LocalWatchdogPolicy.MAX_ATTEMPTS).joinToString(", ") {
+                (LocalWatchdogPolicy.backoffMs(it) / 60_000).toString() }), style = MaterialTheme.typography.bodySmall)
         val w = watch
         val target = registration
         if (loaded) {
@@ -515,7 +530,7 @@ internal fun LocalDetailsWatchdog(
                             }
                         }
                     }, enabled = !busy && !copying, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Copy reviewed retry status")
+                        Text(tr("local_watchdog.copy_reviewed_retry_status", "Copy reviewed retry status"))
                     }
                 }
             }
@@ -526,10 +541,11 @@ internal fun LocalDetailsWatchdog(
                     enabled = !busy,
                     onClick = {
                         val checked = !w.unmeteredOnly
-                        change(if (checked) "Retries wait for an unmetered connection."
-                            else "Retries can use any online connection.") { port.setUnmeteredOnly(infoHash, target, checked) }
+                        change(if (checked) tr("local_watchdog.retries_wait_for_an_unmetered_connection",
+                            "Retries wait for an unmetered connection.")
+                            else tr("local_watchdog.retries_can_use_any_online_connection", "Retries can use any online connection.")) { port.setUnmeteredOnly(infoHash, target, checked) }
                     },
-                    label = { Text("Retry only on unmetered networks") },
+                    label = { Text(tr("local_watchdog.retry_only_on_unmetered_networks", "Retry only on unmetered networks")) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
@@ -537,27 +553,29 @@ internal fun LocalDetailsWatchdog(
                     enabled = !busy,
                     onClick = {
                         val checked = !w.notifyWhenEnded
-                        change(if (checked) "Watch end notice enabled." else "Watch end notice disabled.") {
+                        change(if (checked) tr("local_watchdog.watch_end_notice_enabled", "Watch end notice enabled.") else tr("local_watchdog.watch_end_notice_disabled",
+                            "Watch end notice disabled.")) {
                             port.setNotifyWhenEnded(infoHash, target, checked)
                         }
                     },
-                    label = { Text("Notify when retries end after a failure") },
+                    label = { Text(tr("local_watchdog.notify_when_retries_end_after_a_failure", "Notify when retries end after a failure")) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
-                if (w.notifyWhenEnded) Text("Requires Android notifications and the This device transfer privacy lock off. " +
-                    "The notice leaves out transfer details.", style = MaterialTheme.typography.bodySmall)
+                if (w.notifyWhenEnded) Text(tr("local_watchdog.requires_android_notifications_and_the_this_device",
+                    "Requires Android notifications and the This device transfer privacy lock off. The notice leaves out transfer " +
+                    "details."), style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(onClick = {
                 if (target == null) return@OutlinedButton
                 val on = w == null || again
-                change(if (on) "Chunks watches this transfer for errors."
-                    else "Chunks no longer watches this transfer.") { port.setWatched(infoHash, target, on) }
+                change(if (on) tr("local_watchdog.chunks_watches_this_transfer_for_errors", "Chunks watches this transfer for errors.")
+                    else tr("local_watchdog.chunks_no_longer_watches_this_transfer", "Chunks no longer watches this transfer.")) { port.setWatched(infoHash, target, on) }
             }, enabled = !busy && target != null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(WATCHDOG_TAG)) {
                 Text(when {
-                    w == null -> "Watch this transfer for errors"
-                    again -> "Watch again"
-                    else -> "Stop watching"
+                    w == null -> tr("local_watchdog.watch_this_transfer_for_errors", "Watch this transfer for errors")
+                    again -> tr("local_watchdog.watch_again", "Watch again")
+                    else -> tr("common.stop_watching", "Stop watching")
                 })
             }
         }
@@ -568,20 +586,28 @@ internal fun LocalDetailsWatchdog(
 
 internal fun watchdogReceipt(watch: LocalWatchdogPolicy.Watch, displayedState: String): String = buildList {
     add(displayedState)
-    add("Retries used · ${watch.attempts} of ${LocalWatchdogPolicy.MAX_ATTEMPTS}")
-    add("Network requirement · " + if (watch.unmeteredOnly) "Unmetered connection" else "Online connection")
-    add("End notice preference · " + if (watch.notifyWhenEnded) "On" else "Off")
-    watch.lastAttemptAt?.let { add("Last retry · ${Instant.ofEpochMilli(it)}") }
-    watch.cause?.let { add("Reported error · $it") }
-    watch.nextAttemptAt?.let { add("Earliest retry assessment · ${Instant.ofEpochMilli(it)}") }
-    watch.history.forEach { add("Retry ${Instant.ofEpochMilli(it.at)} · ${attemptLabel(it.outcome)}") }
+    add(tr("local_watchdog.retries_used_of", "Retries used · {attempts} of {maxATTEMPTS}", watch.attempts, LocalWatchdogPolicy.MAX_ATTEMPTS))
+    add(tr("local_watchdog.network_requirement_unmetered_connection",
+        "Network requirement · {unmeteredOnly, select, yes {Unmetered connection} other {Online connection}}",
+        watch.unmeteredOnly))
+    add(tr("local_watchdog.end_notice_preference_on",
+        "End notice preference · {notifyWhenEnded, select, yes {On} other {Off}}",
+        watch.notifyWhenEnded))
+    watch.lastAttemptAt?.let { add(tr("local_watchdog.last_retry_2", "Last retry · {value}", Instant.ofEpochMilli(it))) }
+    watch.cause?.let { add(tr("local_watchdog.reported_error", "Reported error · {value}", it)) }
+    watch.nextAttemptAt?.let { add(tr("local_watchdog.earliest_retry_assessment",
+        "Earliest retry assessment · {value}",
+        Instant.ofEpochMilli(it))) }
+    watch.history.forEach { add(tr("local_watchdog.retry",
+        "Retry {at} · {attemptLabel}",
+        Instant.ofEpochMilli(it.at), attemptLabel(it.outcome))) }
 }.joinToString("\n")
 
 private fun attemptLabel(outcome: LocalCommandOutcome) = when (outcome) {
-    LocalCommandOutcome.VERIFIED -> "start confirmed"
-    LocalCommandOutcome.REFUSED -> "refused"
-    LocalCommandOutcome.UNCERTAIN -> "not confirmed"
-    LocalCommandOutcome.NOT_FOUND -> "transfer not found"
+    LocalCommandOutcome.VERIFIED -> tr("local_watchdog.start_confirmed", "start confirmed")
+    LocalCommandOutcome.REFUSED -> tr("common.refused", "refused")
+    LocalCommandOutcome.UNCERTAIN -> tr("local_watchdog.not_confirmed", "not confirmed")
+    LocalCommandOutcome.NOT_FOUND -> tr("local_watchdog.transfer_not_found", "transfer not found")
 }
 
 internal const val WATCHDOG_TAG = "chunks.details.local.watchdog"

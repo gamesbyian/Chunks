@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.ScheduledJobRun
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Optional background feed checks (D-DISCOVERY-20261029; INTAKE-QUEUE-AND-POLICIES "Subscriptions").
@@ -344,9 +345,11 @@ internal class DiscoveryWatchStore(context: Context) {
     fun replaceIndexerKey(sources: FeedSubscriptionStore, expected: FeedSubscription, key: String):
         FeedSubscriptionStore.Saved = synchronized(settingsLock) {
         if (sources.ticket(expected) == null || !FeedSubscription.validApiKey(key.trim()))
-            return@synchronized FeedSubscriptionStore.Saved.Refused("Check the indexer and replacement key.")
+            return@synchronized FeedSubscriptionStore.Saved.Refused(tr("discovery.discovery_watch.check_the_indexer_and_replacement_key",
+                "Check the indexer and replacement key."))
         if (prefs in unconfirmedSearches || !retireSearchSources(setOf(expected.id)))
-            return@synchronized FeedSubscriptionStore.Saved.Refused("Could not confirm the scheduled search was stopped. The key was not replaced.")
+            return@synchronized FeedSubscriptionStore.Saved.Refused(tr("discovery.discovery_watch.could_not_confirm_the_scheduled_search_was",
+                "Could not confirm the scheduled search was stopped. The key was not replaced."))
         sources.replaceApiKey(expected.id, key)
     }
 
@@ -473,10 +476,13 @@ internal class DiscoveryWatchStore(context: Context) {
 internal object DiscoveryWatch {
     const val JOB_ID = 4110
     const val NOTIFICATION_ID = 4111
-    const val TITLE = "New items in your feeds"
+    val TITLE: String get() = tr("discovery.discovery_watch.new_items_in_your_feeds", "New items in your feeds")
 
-    fun notice(count: Int): String = (if (count == 1) "1 new feed item" else "$count new feed items") +
-        " to review in Discover. Nothing was added."
+    fun notice(count: Int): String = tr("discovery.discovery_watch.to_review_in_discover_nothing_was_added",
+        "{detail} to review in Discover. Nothing was added.",
+        (if (count == 1) tr("discovery.discovery_watch.1_new_feed_item", "1 new feed item") else tr("discovery.discovery_watch.new_feed_items",
+        "{count} new feed items",
+        count)))
 
     /**
      * Schedule or cancel the periodic check to match the saved switches. Not persisted across
@@ -624,8 +630,10 @@ internal object DiscoveryWatch {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             manager.notify(NOTIFICATION_ID, Notification.Builder(context, AppNoticeChannel.DISCOVERY.id)
                 .setSmallIcon(android.R.drawable.stat_notify_more)
-                .setContentTitle(if (includesSearches) "New items in Discover" else TITLE)
-                .setContentText(if (includesSearches) "$count new ${if (count == 1) "item" else "items"} to review in Discover. Nothing was added."
+                .setContentTitle(if (includesSearches) tr("discovery.discovery_watch.new_items_in_discover", "New items in Discover") else TITLE)
+                .setContentText(if (includesSearches) tr("discovery.discovery_watch.new_item_to_review_in_discover_nothing",
+                    "{count} new {count, plural, one {item} other {items}} to review in Discover. Nothing was added.",
+                    count)
                     else notice(count))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)

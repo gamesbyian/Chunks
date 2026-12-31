@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Actual entry points to the existing Add flows. The current view subset,
@@ -37,18 +38,24 @@ internal fun CombinedAddActions(
 ) {
     val sharedKind = when {
         pendingSharedTorrent -> ".torrent"
-        pendingSharedLink -> "torrent link"
-        pendingSharedMagnet -> "magnet"
+        pendingSharedLink -> tr("combined_add_actions.torrent_link", "torrent link")
+        pendingSharedMagnet -> tr("common.magnet", "magnet")
         else -> null
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(if (sharedKind != null) "Choose a destination for the shared $sharedKind" else "Add a download",
+        Text(if (sharedKind != null) tr("combined_add_actions.choose_a_destination_for_the_shared",
+            "Choose a destination for the shared {sharedKind}",
+            sharedKind) else tr("combined_add_actions.add_a_download",
+            "Add a download"),
             style = MaterialTheme.typography.titleMedium)
         if (sharedKind != null) Text(
-            "A shared $sharedKind is ready. Choose where to review it. Nothing is added until you confirm.",
+            tr("combined_add_actions.a_shared_is_ready_choose_where_to",
+                "A shared {sharedKind} is ready. Choose where to review it. Nothing is added until you confirm.",
+                sharedKind),
             style = MaterialTheme.typography.bodySmall
         )
-        if (readingSharedTorrent) Text("Checking the shared .torrent on this device…",
+        if (readingSharedTorrent) Text(tr("combined_add_actions.checking_the_shared_torrent_on_this_device",
+            "Checking the shared .torrent on this device…"),
             style = MaterialTheme.typography.bodySmall)
         if (sharedTorrentError != null) Text(sharedTorrentError,
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -57,24 +64,32 @@ internal fun CombinedAddActions(
         // row or truncated into a misleading destination identity.
         OutlinedButton(onClick = onOpenLocal, enabled = !readingSharedTorrent,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                contentDescription = if (sharedKind != null) "Review shared $sharedKind on this device"
-                    else "Add download on this device"
+                contentDescription = if (sharedKind != null) tr("combined_add_actions.review_shared_on_this_device",
+                    "Review shared {sharedKind} on this device",
+                    sharedKind)
+                    else tr("combined_add_actions.add_download_on_this_device", "Add download on this device")
             }) { DestinationLabel(localHue,
-                if (sharedKind != null) "Review on this device" else "Add on this device") }
+                if (sharedKind != null) tr("combined_add_actions.review_on_this_device", "Review on this device") else tr("common.add_on_this_device", "Add on this device")) }
         if (!serverLabel.isNullOrBlank() && onAddToRemoteClient != null) {
             OutlinedButton(onClick = onAddToRemoteClient, enabled = !readingSharedTorrent,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                    contentDescription = if (sharedKind != null) "Review shared $sharedKind on $serverLabel"
-                        else "Add download on $serverLabel"
+                    contentDescription = if (sharedKind != null) tr("combined_add_actions.review_shared_on",
+                        "Review shared {sharedKind} on {serverLabel}",
+                        sharedKind, serverLabel)
+                        else tr("combined_add_actions.add_download_on", "Add download on {serverLabel}", serverLabel)
                 }) { DestinationLabel(serverHue,
-                    if (sharedKind != null) "Review on $serverLabel" else "Add on $serverLabel") }
+                    if (sharedKind != null) tr("combined_add_actions.review_on", "Review on {serverLabel}", serverLabel) else tr("combined_add_actions.add_on",
+                        "Add on {serverLabel}",
+                        serverLabel)) }
         }
         if (hasOtherSavedServers) Text(
-            "Other saved remote clients need their own connection before adding.",
+            tr("combined_add_actions.other_saved_remote_clients_need_their_own",
+                "Other saved remote clients need their own connection before adding."),
             style = MaterialTheme.typography.bodySmall
         )
         if (onAddToRemoteClient != null || hasOtherSavedServers) Text(
-            "Choosing which downloads to view never changes the Add destination.",
+            tr("combined_add_actions.choosing_which_downloads_to_view_never_changes",
+                "Choosing which downloads to view never changes the Add destination."),
             style = MaterialTheme.typography.bodySmall
         )
     }

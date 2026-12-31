@@ -3,13 +3,14 @@ package io.github.gamesbyian.chunks.model
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Full metainfo digests. A 20-byte v2 wire locator never belongs in this type. */
 data class TorrentIdentity(val v1: String?, val v2: String?) {
     init {
-        require(v1 != null || v2 != null) { "Missing torrent identity" }
-        require(v1 == null || v1.length == 40 && v1.all(::isLowerHex)) { "Invalid v1 digest" }
-        require(v2 == null || v2.length == 64 && v2.all(::isLowerHex)) { "Invalid v2 digest" }
+        require(v1 != null || v2 != null) { tr("model.torrent_identity.missing_torrent_identity", "Missing torrent identity") }
+        require(v1 == null || v1.length == 40 && v1.all(::isLowerHex)) { tr("model.torrent_identity.invalid_v1_digest", "Invalid v1 digest") }
+        require(v2 == null || v2.length == 64 && v2.all(::isLowerHex)) { tr("model.torrent_identity.invalid_v2_digest", "Invalid v2 digest") }
     }
 
     /** Retain both digests as one record. Unversioned keys require metainfo-backed migration. */
@@ -55,7 +56,8 @@ internal class TorrentMagnetTopics private constructor(val btih: String?, val bt
     companion object {
         fun parse(magnet: String): TorrentMagnetTopics {
             require(magnet.length <= 8192 && magnet.startsWith("magnet:?", ignoreCase = true) &&
-                magnet.none { it.isISOControl() || it == '#' }) { "Expected a bounded magnet link" }
+                magnet.none { it.isISOControl() || it == '#' }) { tr("common.expected_a_bounded_magnet_link",
+                    "Expected a bounded magnet link") }
             var btih: String? = null
             var btmh: String? = null
             for (query in magnet.substring(8).split('&')) {
@@ -64,26 +66,31 @@ internal class TorrentMagnetTopics private constructor(val btih: String?, val bt
                 val topic = URLDecoder.decode(pair[1], "UTF-8")
                 when {
                     topic.startsWith("urn:btih:", ignoreCase = true) -> {
-                        require(btih == null) { "Duplicate v1 magnet topic" }
+                        require(btih == null) { tr("model.torrent_identity.duplicate_v1_magnet_topic", "Duplicate v1 magnet topic") }
                         val hash = topic.substring(9)
                         btih = when (hash.length) {
                             40 -> hash.lowercase(Locale.ROOT)
-                                .also { require(it.all(::isLowerHex)) { "Invalid v1 magnet digest" } }
-                            32 -> requireNotNull(decodeBase32Btih(hash)) { "Invalid base32 magnet digest" }
-                            else -> throw IllegalArgumentException("Invalid v1 magnet digest length")
+                                .also { require(it.all(::isLowerHex)) { tr("model.torrent_identity.invalid_v1_magnet_digest",
+                                    "Invalid v1 magnet digest") } }
+                            32 -> requireNotNull(decodeBase32Btih(hash)) { tr("model.torrent_identity.invalid_base32_magnet_digest",
+                                "Invalid base32 magnet digest") }
+                            else -> throw IllegalArgumentException(tr("model.torrent_identity.invalid_v1_magnet_digest_length",
+                                "Invalid v1 magnet digest length"))
                         }
                     }
                     topic.startsWith("urn:btmh:", ignoreCase = true) -> {
-                        require(btmh == null) { "Duplicate v2 magnet topic" }
+                        require(btmh == null) { tr("model.torrent_identity.duplicate_v2_magnet_topic", "Duplicate v2 magnet topic") }
                         val hash = topic.substring(9).lowercase(Locale.ROOT)
                         require(hash.length == 68 && hash.startsWith("1220") && hash.all(::isLowerHex)) {
-                            "Expected a full SHA-256 multihash magnet topic"
+                            tr("model.torrent_identity.expected_a_full_sha_256_multihash_magnet",
+                                "Expected a full SHA-256 multihash magnet topic")
                         }
                         btmh = hash.substring(4)
                     }
                 }
             }
-            require(btih != null || btmh != null) { "Missing supported magnet topic" }
+            require(btih != null || btmh != null) { tr("model.torrent_identity.missing_supported_magnet_topic",
+                "Missing supported magnet topic") }
             return TorrentMagnetTopics(btih, btmh)
         }
 

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Finish in Order (#415): a *rolling* per-file completion policy for one
@@ -46,9 +47,12 @@ internal object FinishInOrderPlanner {
         val lookahead: Int = 1
     ) {
         init {
-            require(order.size in 2..MAX_FILES) { "Finish in Order needs 2–$MAX_FILES files" }
-            require(order.map { it.index }.toSet().size == order.size) { "Duplicate file in order" }
-            require(lookahead in 0..MAX_LOOKAHEAD) { "Unsupported lookahead" }
+            require(order.size in 2..MAX_FILES) { tr("engine.finish_in_order_planner.finish_in_order_needs_2_files",
+                "Finish in Order needs 2–{maxFILES} files",
+                MAX_FILES) }
+            require(order.map { it.index }.toSet().size == order.size) { tr("engine.finish_in_order_planner.duplicate_file_in_order",
+                "Duplicate file in order") }
+            require(lookahead in 0..MAX_LOOKAHEAD) { tr("engine.finish_in_order_planner.unsupported_lookahead", "Unsupported lookahead") }
         }
     }
 
@@ -165,18 +169,23 @@ internal object FinishInOrderPlanner {
     fun policyFor(mode: Mode, files: List<LocalTransferFile>, order: List<Int>, lookahead: Int = 1): Policy {
         val byIndex = files.associateBy { it.index }
         return Policy(mode, order.map { index ->
-            val file = requireNotNull(byIndex[index]) { "File $index is not in this torrent" }
+            val file = requireNotNull(byIndex[index]) { tr("engine.finish_in_order_planner.file_is_not_in_this_torrent",
+                "File {index} is not in this torrent",
+                index) }
             OrderedFile(file.index, file.path, file.sizeBytes)
         }, lookahead)
     }
 
     /** Exact policy identity, including unrelated duplicate indices, before any use of priorities. */
     fun identityProblem(policy: Policy, byIndex: Map<Int, Observed>, observationCount: Int): String? {
-        if (byIndex.size != observationCount) return "Duplicate file observation"
+        if (byIndex.size != observationCount) return tr("engine.finish_in_order_planner.duplicate_file_observation",
+            "Duplicate file observation")
         for (entry in policy.order) {
-            val now = byIndex[entry.index] ?: return "A file in the reviewed order is missing"
+            val now = byIndex[entry.index] ?: return tr("engine.finish_in_order_planner.a_file_in_the_reviewed_order_is",
+                "A file in the reviewed order is missing")
             if (now.file.path != entry.path || now.file.sizeBytes != entry.sizeBytes)
-                return "Files changed since the order was reviewed"
+                return tr("engine.finish_in_order_planner.files_changed_since_the_order_was_reviewed",
+                    "Files changed since the order was reviewed")
         }
         return null
     }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Sends one reviewed change and confirms its exact result against a fresh observation. */
 internal object ReviewedRemoteMetadataEdit {
@@ -38,14 +39,16 @@ internal object ReviewedRemoteMetadataEdit {
                     } catch (refused: ClientLabelRefusedException) {
                         return@remote Result.Refused(refused.reason)
                     } catch (_: ClientRefusedException) {
-                        return@remote Result.Refused("The remote client refused the change.")
+                        return@remote Result.Refused(tr("common.the_remote_client_refused_the_change",
+                            "The remote client refused the change."))
                     } catch (_: Exception) {
                         true
                     }
                     confirm(before, wanted, labels = action == TransferActionKind.LABELS, lost, waitMs, read)
                 } catch (_: RemoteWriteOwnerFence.OwnerChanged) {
                     if (attempted) Result.Uncertain
-                    else Result.Refused("The connection or this view changed. Nothing was sent.")
+                    else Result.Refused(tr("reviewed_remote_metadata_edit.the_connection_or_this_view_changed_nothing",
+                        "The connection or this view changed. Nothing was sent."))
                 }
             }
         }
@@ -71,13 +74,18 @@ internal object ReviewedRemoteMetadataEdit {
         return when {
             last == null || lost && last == before -> Result.Uncertain
             last == before -> {
-                val unchanged = if (labels) "labels have not changed" else "list has not changed"
-                Result.NotConfirmed("The remote client answered, but its $unchanged.")
+                val unchanged = if (labels) tr("reviewed_remote_metadata_edit.labels_have_not_changed", "labels have not changed") else tr("reviewed_remote_metadata_edit.list_has_not_changed",
+                    "list has not changed")
+                Result.NotConfirmed(tr("reviewed_remote_metadata_edit.the_remote_client_answered_but_its",
+                    "The remote client answered, but its {unchanged}.",
+                    unchanged))
             }
             else -> {
-                val noun = if (labels) "labels" else "list"
-                val pronoun = if (labels) "them" else "it"
-                Result.NotConfirmed("The $noun changed, but not in exactly the way that was asked. Check $pronoun again.")
+                val noun = if (labels) tr("reviewed_remote_metadata_edit.labels", "labels") else tr("reviewed_remote_metadata_edit.list", "list")
+                val pronoun = if (labels) tr("common.them", "them") else tr("common.it", "it")
+                Result.NotConfirmed(tr("reviewed_remote_metadata_edit.the_changed_but_not_in_exactly_the",
+                    "The {noun} changed, but not in exactly the way that was asked. Check {pronoun} again.",
+                    noun, pronoun))
             }
         }
     }

@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion
 import io.github.gamesbyian.chunks.model.SmartRoutingPreview
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Universal Add's Smart Routing decisions as pure functions (A2611-02: Add routing consumer).
@@ -46,7 +47,7 @@ internal object AddRouting {
     fun accountLabel(id: String, label: String, client: String, roster: List<String>): String {
         val reference = protocolAccountReference(id) ?: return label
         val collisions = roster.filter { protocolAccountReference(it) == reference }.distinct().sorted()
-        val suffix = if (collisions.size > 1) " · Account ${collisions.indexOf(id) + 1}" else ""
+        val suffix = if (collisions.size > 1) tr("add_routing_model.account", " · Account {indexOf}", collisions.indexOf(id) + 1) else ""
         return "$client · $reference$suffix · $label"
     }
 
@@ -62,7 +63,8 @@ internal object AddRouting {
         startNow: Boolean,
         localPlaceKnown: Boolean = false
     ): List<SmartRoutingPreview.Destination> = buildList {
-        add(SmartRoutingPreview.Destination(EnvironmentSnapshots.LOCAL.value, true, true, localPlaceKnown, "This device"))
+        add(SmartRoutingPreview.Destination(EnvironmentSnapshots.LOCAL.value, true, true, localPlaceKnown, tr("common.this_device_2",
+            "This device")))
         val writable = protocolProfiles.filter { it.addOperations != null }
         val roster = listOfNotNull(connectedRTorrentId) + writable.map { it.id }
         connectedRTorrentId?.let {

@@ -2,14 +2,17 @@ package io.github.gamesbyian.chunks.engine
 
 import org.libtorrent4j.swig.add_torrent_params
 import org.libtorrent4j.swig.bitfield
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** libtorrent writes a full piece mask even for a short tail, then pads the mask to whole bytes.
  * Finished blocks may still include virtual padding. Never translate them to verified payload bytes. */
 internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blocks: Long,
                                      val payload: String? = null) {
-    fun describe() = if (pieces == 0) "No unfinished pieces recorded."
-        else "Unfinished pieces recorded · $pieces\nSaved block claims · $finished of $blocks in those pieces. " +
-            "These may include padding and have not passed a whole-piece check." + payload?.let { "\n$it" }.orEmpty()
+    fun describe() = if (pieces == 0) tr("engine.local_saved_blocks.no_unfinished_pieces_recorded", "No unfinished pieces recorded.")
+        else tr("engine.local_saved_blocks.unfinished_pieces_recorded_saved_block_claims_of",
+            "Unfinished pieces recorded · {pieces}\nSaved block claims · {finished} of {blocks} in those pieces. These may include " +
+            "padding and have not passed a whole-piece check.{payload}",
+            pieces, finished, blocks, payload?.let { "\n$it" }.orEmpty())
 
     companion object {
         private const val BLOCK = 16384
@@ -87,13 +90,19 @@ internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blo
                 if (bytes == 0L) continue
                 claimed += bytes
                 affected++
-                if (examples.size < 8) examples += "Index $index · $bytes bytes"
+                if (examples.size < 8) examples += tr("engine.local_saved_blocks.index_bytes",
+                    "Index {index} · {bytes} bytes",
+                    index, bytes)
             }
             if (end != total) return null
             return buildList {
-                add("Unverified payload in saved blocks · $claimed bytes across $affected files, excluding padding")
+                add(tr("engine.local_saved_blocks.unverified_payload_in_saved_blocks_bytes_across",
+                    "Unverified payload in saved blocks · {claimed} bytes across {affected} files, excluding padding",
+                    claimed, affected))
                 addAll(examples)
-                if (affected > examples.size) add("${affected - examples.size} more files")
+                if (affected > examples.size) add(tr("engine.local_saved_blocks.more_files",
+                    "{affected} more files",
+                    affected - examples.size))
             }.joinToString("\n")
         }
     }

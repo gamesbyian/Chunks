@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A failed read of the server list, with its repair beside it. The action
@@ -24,15 +25,15 @@ internal fun RefreshProblemNotice(
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ChunksBanner("Refresh problem", message, ChunksTone.ERROR)
+        ChunksBanner(tr("refresh_problem_notice.refresh_problem", "Refresh problem"), message, ChunksTone.ERROR)
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = onRefresh, enabled = !refreshing,
                 modifier = place) {
-                Text(if (refreshing) "Refreshing…" else "Refresh list again")
+                Text(if (refreshing) tr("common.refreshing", "Refreshing…") else tr("refresh_problem_notice.refresh_list_again", "Refresh list again"))
             }
             if (onOpenServer != null) OutlinedButton(onClick = onOpenServer,
                 modifier = place) {
-                Text("Open Connections")
+                Text(tr("refresh_problem_notice.open_connections", "Open Connections"))
             }
         }
     }

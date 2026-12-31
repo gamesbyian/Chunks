@@ -9,6 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Separate, exact-tenant ruTorrent File Manager capability.
@@ -117,7 +118,8 @@ internal object RuTorrentFileManager {
             else emptyList()
             val body = if (status == 200) {
                 val result = response.body.byteStream().readAtMost(MAX_RESPONSE_BYTES + 1)
-                if (result.size > MAX_RESPONSE_BYTES) throw IOException("Oversized File Manager response")
+                if (result.size > MAX_RESPONSE_BYTES) throw IOException(tr("rpc.ru_torrent_file_manager.oversized_file_manager_response",
+                    "Oversized File Manager response"))
                 result.toString(Charsets.UTF_8)
             } else ""
             Reply(status, body, challenges)
@@ -262,10 +264,12 @@ internal object RuTorrentFileManager {
                         // discards duplicate rows. Neither is acceptable as
                         // authoritative filesystem inventory evidence.
                         val name = entries.getJSONObject(index).opt("name") as? String
-                            ?: throw IOException("File Manager name is not a string")
+                            ?: throw IOException(tr("rpc.ru_torrent_file_manager.file_manager_name_is_not_a_string",
+                                "File Manager name is not a string"))
                         if (name.length !in 1..255 ||
                             name.any { it.code < 32 || it.code == 127 } ||
-                            !add(name)) throw IOException("Ambiguous File Manager listing")
+                            !add(name)) throw IOException(tr("rpc.ru_torrent_file_manager.ambiguous_file_manager_listing",
+                                "Ambiguous File Manager listing"))
                     }
                 }
             }

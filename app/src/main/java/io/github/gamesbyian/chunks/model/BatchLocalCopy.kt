@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.engine.LocalAddResult
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Batch **Copy Transfer to the local device**: add each selected server transfer to the
@@ -17,13 +20,17 @@ internal object BatchLocalCopy {
 
     data class Item(val infoHash: String, val name: String, val sourceDirectory: String? = null)
 
-    enum class Result(val label: String) {
-        ADDED("added to the local device (metadata only; start it when ready)"),
-        ALREADY_ON_LOCAL("already on the local device (not added again)"),
-        REFUSED("not added (the local device refused it)"),
-        NO_MAGNET("skipped: no matching v1-only magnet"),
-        UNCONFIRMED("not confirmed — check the local device list; not retried"),
-        NOT_RUN("not attempted (the batch stopped earlier)")
+    enum class Result(private val labelMessage: Message) {
+        ADDED(message("model.batch_local_copy.added_to_the_local_device_metadata_only",
+            "added to the local device (metadata only; start it when ready)")),
+        ALREADY_ON_LOCAL(message("model.batch_local_copy.already_on_the_local_device_not_added",
+            "already on the local device (not added again)")),
+        REFUSED(message("model.batch_local_copy.not_added_the_local_device_refused_it", "not added (the local device refused it)")),
+        NO_MAGNET(message("model.batch_local_copy.skipped_no_matching_v1_only_magnet", "skipped: no matching v1-only magnet")),
+        UNCONFIRMED(message("model.batch_local_copy.not_confirmed_check_the_local_device_list",
+            "not confirmed — check the local device list; not retried")),
+        NOT_RUN(message("common.not_attempted_the_batch_stopped_earlier", "not attempted (the batch stopped earlier)"));
+        val label: String get() = labelMessage.text
     }
 
     /** A positive local Add/duplicate classification is insufficient on its
@@ -35,17 +42,18 @@ internal object BatchLocalCopy {
 
     data class Report(val results: List<Pair<Item, Result>>) {
         fun count(r: Result) = results.count { it.second == r }
-        fun summary(): String = "${count(Result.ADDED)} added to the local device, ${count(Result.ALREADY_ON_LOCAL)} " +
-            "already there" + listOf(Result.REFUSED, Result.NO_MAGNET, Result.UNCONFIRMED, Result.NOT_RUN)
-                .filter { count(it) > 0 }.joinToString("") { ", ${count(it)} ${it.name.lowercase(Locale.ROOT).replace('_', ' ')}" } +
-            ". Remote transfers were not changed; local jobs wait for metadata and download only after you start them."
+        fun summary(): String = tr("model.batch_local_copy.added_to_the_local_device_already_there",
+            "{added} added to the local device, {alreadyONLOCAL} already there{filter}. Remote transfers were not changed; local jobs " +
+            "wait for metadata and download only after you start them.",
+            count(Result.ADDED), count(Result.ALREADY_ON_LOCAL), listOf(Result.REFUSED, Result.NO_MAGNET, Result.UNCONFIRMED, Result.NOT_RUN)
+                .filter { count(it) > 0 }.joinToString("") { ", ${count(it)} ${it.name.lowercase(Locale.ROOT).replace('_', ' ')}" })
     }
 
     fun validate(items: List<Item>): String? = when {
-        items.isEmpty() -> "Select at least one transfer."
-        items.size > MAX_ITEMS -> "Copy at most $MAX_ITEMS transfers at a time."
+        items.isEmpty() -> tr("common.select_at_least_one_transfer", "Select at least one transfer.")
+        items.size > MAX_ITEMS -> tr("common.copy_at_most_transfers_at_a_time", "Copy at most {maxITEMS} transfers at a time.", MAX_ITEMS)
         items.map { it.infoHash.lowercase(Locale.ROOT) }.toSet().size != items.size ->
-            "The selection contains a duplicate transfer."
+            tr("common.the_selection_contains_a_duplicate_transfer", "The selection contains a duplicate transfer.")
         else -> null
     }
 
@@ -80,7 +88,7 @@ internal object BatchLocalCopy {
                     else { stopped = true; Result.UNCONFIRMED }
                 }
                 is LocalAddResult.Refused ->
-                    if (outcome.reason.contains("already", ignoreCase = true)) Result.ALREADY_ON_LOCAL
+                    if (outcome.alreadyHere) Result.ALREADY_ON_LOCAL
                     else Result.REFUSED
                 null -> { stopped = true; Result.UNCONFIRMED }
             }

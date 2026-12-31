@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.Settlement
 import java.io.IOException
 import java.util.zip.ZipFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Bounded #809 second adapter: several ZIP members to fresh independent
@@ -52,11 +53,13 @@ internal object LocalMultiZipMediaStoreExport {
         cancelled: () -> Boolean = { false }
     ): Result {
         if (source.scheme != "content" || cancelled())
-            return Result(State.BLOCKED, "No ZIP publication was started.")
+            return Result(State.BLOCKED, tr("local_multi_zip_media_store_export.no_zip_publication_was_started",
+                "No ZIP publication was started."))
         val staged = LocalZipDocumentInspector.stage(context, source, cancelled = cancelled)
         return staged.use { owned ->
             val file = owned.file ?: return@use Result(State.BLOCKED,
-                owned.failure ?: "The ZIP cannot be reopened safely.")
+                owned.failure ?: tr("local_multi_zip_media_store_export.the_zip_cannot_be_reopened_safely",
+                    "The ZIP cannot be reopened safely."))
             val observation = ZipPayloadVerifier.observe(file, maxExpandedBytes = MAX_TOTAL_BYTES,
                 cancelled = cancelled, captureMemberDigests = true)
             val inventory = observation.inventory
@@ -67,10 +70,13 @@ internal object LocalMultiZipMediaStoreExport {
                 verified.verifiedFiles != inventory.fileCount ||
                 (verified.actualOutputBytes ?: -1L) !in 0L..MAX_TOTAL_BYTES)
                 return@use Result(State.BLOCKED,
-                    "Only 2 to $MAX_FILES verified files up to 1 GiB in total are supported. No destination was created.")
+                    tr("local_multi_zip_media_store_export.only_2_to_verified_files_up_to",
+                        "Only 2 to {maxFILES} verified files up to 1 GiB in total are supported. No destination was created.",
+                        MAX_FILES))
             LocalDownloadsCopyNames.shortage(context, verified.actualOutputBytes ?: 0L)?.let { return@use Result(State.BLOCKED, it) }
             val zip = try { ZipFile(file) } catch (_: Exception) {
-                return@use Result(State.BLOCKED, "The ZIP changed. No destination was created.")
+                return@use Result(State.BLOCKED, tr("local_multi_zip_media_store_export.the_zip_changed_no_destination_was_created",
+                    "The ZIP changed. No destination was created."))
             }
             zip.use { extractChecked(context, it, observation, cancelled) }
         }
@@ -86,17 +92,19 @@ internal object LocalMultiZipMediaStoreExport {
             val files = LocalSingleZipMediaStoreExport.files(zip)
             val names = names(files.map { it.first })
             if (names == null || files.size != inventory.fileCount || files.any { it.first !in inventory.names } ||
-                files.sumOf { it.second.size } != verified.actualOutputBytes) throw IOException("ZIP inventory changed")
+                files.sumOf { it.second.size } != verified.actualOutputBytes) throw IOException(tr("local_multi_zip_media_store_export.zip_inventory_changed",
+                    "ZIP inventory changed"))
             files.map { (path, entry) ->
                 Member(path, entry, names.getValue(path),
-                    observation.memberDigests[entry.name] ?: throw IOException("Unverified ZIP member"))
+                    observation.memberDigests[entry.name] ?: throw IOException(tr("common.unverified_zip_member", "Unverified ZIP member")))
             }
         } catch (_: Exception) {
             return Result(State.BLOCKED,
-                "The ZIP changed, was cancelled or failed verification. No destination was created.")
+                tr("local_multi_zip_media_store_export.the_zip_changed_was_cancelled_or_failed",
+                    "The ZIP changed, was cancelled or failed verification. No destination was created."))
         }
         if (cancelled()) return Result(State.BLOCKED,
-            "Cancelled before any Downloads creation.")
+            tr("local_multi_zip_media_store_export.cancelled_before_any_downloads_creation", "Cancelled before any Downloads creation."))
         // No destination row may be created without a durably recorded
         // complete batch intent. This private journal is informational
         // only, and can NEVER authorize provider cleanup or retries.
@@ -104,7 +112,8 @@ internal object LocalMultiZipMediaStoreExport {
             OwnedMediaStoreZipBatchJournal.begin(context, members.map { it.name })
         } catch (_: Exception) {
             return Result(State.BLOCKED,
-                "The batch intent could not be saved durably. Nothing was published.")
+                tr("local_multi_zip_media_store_export.the_batch_intent_could_not_be_saved",
+                    "The batch intent could not be saved durably. Nothing was published."))
         }
         val publication = batch.publishReviewed(stop = cancelled) { index ->
             val member = members[index]
@@ -121,14 +130,22 @@ internal object LocalMultiZipMediaStoreExport {
         return when (publication.settlement) {
             Settlement.STOPPED, Settlement.STOP_UNCONFIRMED -> Result(
                 if (publication.settlement == Settlement.STOPPED) State.PARTIAL else State.NEEDS_ATTENTION,
-                "Stopped after ${receipts.size} verified new file(s). Earlier files were preserved.", receipts, remaining)
+                tr("local_multi_zip_media_store_export.stopped_after_verified_new_file_s_earlier",
+                    "Stopped after {receiptsCount} verified new file(s). Earlier files were preserved.",
+                    receipts.size), receipts, remaining)
             Settlement.ROW_UNCERTAIN -> Result(State.NEEDS_ATTENTION,
-                "Earlier copies were preserved. The current row or batch journal may be incomplete; review exact operation records. No automatic retry or cleanup.",
+                tr("local_multi_zip_media_store_export.earlier_copies_were_preserved_the_current_row",
+                    "Earlier copies were preserved. The current row or batch journal may be incomplete; review exact operation " +
+                    "records. No automatic retry or cleanup."),
                 receipts, remaining)
             Settlement.FINISHED -> Result(State.EXPORTED,
-                "Created ${receipts.size} distinct verified Downloads files. Original ZIP preserved.", receipts)
+                tr("local_multi_zip_media_store_export.created_distinct_verified_downloads_files_original_zip",
+                    "Created {receiptsCount} distinct verified Downloads files. Original ZIP preserved.",
+                    receipts.size), receipts)
             Settlement.FINISH_UNCONFIRMED -> Result(State.NEEDS_ATTENTION,
-                "Every file has an exact verified receipt, but batch completion was not saved durably. Review the batch operation record.",
+                tr("local_multi_zip_media_store_export.every_file_has_an_exact_verified_receipt",
+                    "Every file has an exact verified receipt, but batch completion was not saved durably. Review the batch operation " +
+                    "record."),
                 receipts)
         }
     }

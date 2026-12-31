@@ -10,6 +10,9 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One private write-ahead receipt per independently dispatched folder operation.
@@ -20,8 +23,12 @@ internal class LocalFolderHistory(root: () -> File) {
     constructor(directory: File) : this({ directory })
     private val privateRoot by lazy(root)
 
-    enum class Action(val label: String) {
-        CANDIDATE("Independent cross-seed copy"), COPY("Copy files"), SWITCH("Switch to copy"), FIND("Use found folder"), REMOVE("Remove originals")
+    enum class Action(private val labelMessage: Message) {
+        CANDIDATE(message("engine.local_folder_history.independent_cross_seed_copy", "Independent cross-seed copy")), COPY(message("engine.local_folder_history.copy_files", "Copy files")), SWITCH(message("engine.local_folder_history.switch_to_copy",
+            "Switch to copy")), FIND(message("engine.local_folder_history.use_found_folder",
+            "Use found folder")), REMOVE(message("engine.local_folder_history.remove_originals",
+            "Remove originals"));
+        val label: String get() = labelMessage.text
     }
 
     private fun directory(owner: LocalFolderOwner) =
@@ -74,11 +81,14 @@ internal class LocalFolderHistory(root: () -> File) {
         return writeRecord(owner, action, from, to, null, refused, describe, dispatch)
     }
 
-    enum class CandidateResult(val message: String) {
-        REFUSED("No copy made."),
-        CLEANED("Copy stopped and cleaned up."),
-        REMAINS("Unverified files may remain. Check the destination before Add."),
-        VERIFIED("The independent copy matched the candidate pieces. No job was added.")
+    enum class CandidateResult(private val messageMessage: Message) {
+        REFUSED(message("engine.local_folder_history.no_copy_made", "No copy made.")),
+        CLEANED(message("engine.local_folder_history.copy_stopped_and_cleaned_up", "Copy stopped and cleaned up.")),
+        REMAINS(message("engine.local_folder_history.unverified_files_may_remain_check_the_destination",
+            "Unverified files may remain. Check the destination before Add.")),
+        VERIFIED(message("engine.local_folder_history.the_independent_copy_matched_the_candidate_pieces",
+            "The independent copy matched the candidate pieces. No job was added."));
+        val message: String get() = messageMessage.text
     }
 
     fun candidate(owner: LocalFolderOwner, to: File, target: TorrentIdentity, dispatch: () -> CandidateResult) =
@@ -144,11 +154,16 @@ internal class LocalFolderHistory(root: () -> File) {
             current.savePath == owner.place && proof?.identity == owner.identity && proof.nativeRegistration == owner.token)
         if (records.isEmpty()) return records
         val saved = when (engine.savedFolderMatches(owner)) {
-            true -> "The saved resume and live transfer name the same folder. Recheck files to verify the contents."
-            false -> "The saved resume names a different folder. Keep both copies and reopen before making changes."
-            null -> "Could not confirm the saved folder. Keep both copies."
+            true -> tr("engine.local_folder_history.the_saved_resume_and_live_transfer_name",
+                "The saved resume and live transfer name the same folder. Recheck files to verify the contents.")
+            false -> tr("engine.local_folder_history.the_saved_resume_names_a_different_folder",
+                "The saved resume names a different folder. Keep both copies and reopen before making changes.")
+            null -> tr("engine.local_folder_history.could_not_confirm_the_saved_folder_keep",
+                "Could not confirm the saved folder. Keep both copies.")
         }
-        return listOf("Live folder\n${owner.place}\n$saved\n\n${records.first()}") + records.drop(1)
+        return listOf(tr("engine.local_folder_history.live_folder",
+            "Live folder\n{place}\n{saved}\n\n{recordsFirst}",
+            owner.place, saved, records.first())) + records.drop(1)
     }
 
     fun read(owner: LocalFolderOwner, checkActive: () -> Unit = {}): List<String> {
@@ -179,48 +194,67 @@ internal class LocalFolderHistory(root: () -> File) {
                 require((action == Action.CANDIDATE) == candidate)
                 val target = if (candidate) {
                     val id = requireNotNull(TorrentIdentity.decode(fields[6]))
-                    "\nCandidate " + listOfNotNull(id.v1, id.v2).joinToString(" / ")
+                    tr("engine.local_folder_history.candidate",
+                        "\nCandidate {listOfNotNull}",
+                        listOfNotNull(id.v1, id.v2).joinToString(" / "))
                 } else ""
                 val from = decoded(fields[4])
                 val to = decoded(fields[5])
-                val registration = if (fields[2] == tokenDigest) "" else " Earlier registration."
+                val registration = if (fields[2] == tokenDigest) "" else tr("engine.local_folder_history.earlier_registration",
+                    " Earlier registration.")
                 val place = when (owner.place) {
-                    to -> "Currently at the destination."
-                    from -> "Currently at the original folder."
-                    else -> "Currently at another folder."
+                    to -> tr("engine.local_folder_history.currently_at_the_destination", "Currently at the destination.")
+                    from -> tr("engine.local_folder_history.currently_at_the_original_folder", "Currently at the original folder.")
+                    else -> tr("engine.local_folder_history.currently_at_another_folder", "Currently at another folder.")
                 }
                 val status = describe(action, lines.drop(1).singleOrNull())
-                "${action.label}. $status$registration $place\nFrom $from\nTo $to$target"
+                tr("engine.local_folder_history.from_to",
+                    "{actionLabel}. {status}{registration} {place}\nFrom {from}\nTo {to}{target}",
+                    action.label, status, registration, place, from, to, target)
             } catch (_: Exception) {
                 damaged = true
                 null
             }
         }
-        return if (damaged) records + "Some folder records could not be read. Check both folders." else records
+        return if (damaged) records + tr("engine.local_folder_history.some_folder_records_could_not_be_read",
+            "Some folder records could not be read. Check both folders.") else records
     }
 
     private fun describe(action: Action, result: String?): String {
-        if (result == "REFUSED") return "Refused."
+        if (result == "REFUSED") return tr("engine.local_folder_history.refused", "Refused.")
         val fields = result.orEmpty().split(' ')
         val counts = fields.size == 3 && fields.drop(1).all { (it.toLongOrNull() ?: -1) >= 0 }
         return when (action) {
             Action.CANDIDATE -> CandidateResult.entries.firstOrNull { it.name == result }?.message
-                ?: "Copy unconfirmed. Partial files may remain."
+                ?: tr("engine.local_folder_history.copy_unconfirmed_partial_files_may_remain",
+                    "Copy unconfirmed. Partial files may remain.")
             Action.COPY -> when {
-                result == "CLEANED" -> "Copy stopped and cleaned up."
-                result == "REMAINS" -> "Copy stopped. Review remaining files."
-                counts && fields.first() == "COPIED" -> "Copied ${fields[1]} files (${fields[2]} bytes)."
-                else -> "Copy unconfirmed. Partial files may remain."
+                result == "CLEANED" -> tr("engine.local_folder_history.copy_stopped_and_cleaned_up", "Copy stopped and cleaned up.")
+                result == "REMAINS" -> tr("engine.local_folder_history.copy_stopped_review_remaining_files",
+                    "Copy stopped. Review remaining files.")
+                counts && fields.first() == "COPIED" -> tr("engine.local_folder_history.copied_files_bytes",
+                    "Copied {fields} files ({fields2} bytes).",
+                    fields[1], fields[2])
+                else -> tr("engine.local_folder_history.copy_unconfirmed_partial_files_may_remain",
+                    "Copy unconfirmed. Partial files may remain.")
             }
             Action.SWITCH, Action.FIND -> when (result) {
-                "SAVED" -> "Folder change saved. Check pieces before starting."
-                "VOLATILE" -> "Folder changed but saving was unconfirmed."
-                else -> "Folder change unconfirmed. Check pieces before starting."
+                "SAVED" -> tr("engine.local_folder_history.folder_change_saved_check_pieces_before_starting",
+                    "Folder change saved. Check pieces before starting.")
+                "VOLATILE" -> tr("engine.local_folder_history.folder_changed_but_saving_was_unconfirmed",
+                    "Folder changed but saving was unconfirmed.")
+                else -> tr("engine.local_folder_history.folder_change_unconfirmed_check_pieces_before_starting",
+                    "Folder change unconfirmed. Check pieces before starting.")
             }
             Action.REMOVE -> when {
-                counts && fields.first() == "REMOVED" -> "Removed ${fields[1]} files (${fields[2]} bytes)."
-                counts && fields.first() == "PARTIAL" -> "Removed ${fields[1]} of ${fields[2]} originals."
-                else -> "Removal unconfirmed. Some originals may be missing."
+                counts && fields.first() == "REMOVED" -> tr("engine.local_folder_history.removed_files_bytes",
+                    "Removed {fields} files ({fields2} bytes).",
+                    fields[1], fields[2])
+                counts && fields.first() == "PARTIAL" -> tr("engine.local_folder_history.removed_of_originals",
+                    "Removed {fields} of {fields2} originals.",
+                    fields[1], fields[2])
+                else -> tr("engine.local_folder_history.removal_unconfirmed_some_originals_may_be_missing",
+                    "Removal unconfirmed. Some originals may be missing.")
             }
         }
     }
@@ -228,6 +262,7 @@ internal class LocalFolderHistory(root: () -> File) {
     private companion object {
         val lock = Any()
         const val LIMIT = 1024
-        const val UNAVAILABLE = "Cannot save a folder recovery record. No operation started"
+        val UNAVAILABLE: String get() = tr("engine.local_folder_history.cannot_save_a_folder_recovery_record_no",
+            "Cannot save a folder recovery record. No operation started")
     }
 }

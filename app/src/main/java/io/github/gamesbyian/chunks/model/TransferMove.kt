@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Move Transfer between the local device engine and one rTorrent account, or between
@@ -73,22 +74,24 @@ internal object TransferMove {
         init {
             require(Regex("[0-9a-f]{40}").matches(infoHash) ||
                 (direction == Direction.CLIENT_TO_CLIENT && fullIdentityOf(infoHash)?.storedIdentity() == infoHash)) {
-                "Move needs an exact identity"
+                tr("model.transfer_move.move_needs_an_exact_identity", "Move needs an exact identity")
             }
-            require(Regex("[0-9a-f]{64}").matches(serverScopeDigest)) { "Invalid server scope" }
+            require(Regex("[0-9a-f]{64}").matches(serverScopeDigest)) { tr("model.transfer_move.invalid_server_scope",
+                "Invalid server scope") }
             require(sourceReviewToken == null ||
                 Regex("[A-Za-z0-9:.-]{1,120}").matches(sourceReviewToken)) {
-                "Invalid original local transfer identity"
+                tr("model.transfer_move.invalid_original_local_transfer_identity", "Invalid original local transfer identity")
             }
             require((direction == Direction.CLIENT_TO_CLIENT) == (targetScopeDigest != null)) {
-                "Only a client-to-client Move names its destination client"
+                tr("model.transfer_move.only_a_client_to_client_move_names", "Only a client-to-client Move names its destination client")
             }
             require(targetScopeDigest == null || (targetScopeDigest != serverScopeDigest &&
-                Regex("[0-9a-f]{64}").matches(targetScopeDigest))) { "Invalid destination scope" }
+                Regex("[0-9a-f]{64}").matches(targetScopeDigest))) { tr("model.transfer_move.invalid_destination_scope",
+                    "Invalid destination scope") }
             require(sourceDirectory == null || (sourceDirectory.startsWith("/") &&
                 sourceDirectory.length <= 4096 &&
                 sourceDirectory.none { it.isISOControl() })) {
-                "Invalid original rTorrent save directory"
+                tr("model.transfer_move.invalid_original_rtorrent_save_directory", "Invalid original rTorrent save directory")
             }
         }
 
@@ -180,12 +183,18 @@ internal object TransferMove {
 
     fun onTargetObserved(record: Record, seen: Observation): Next = when {
         record.stage != Stage.AWAITING_TARGET && record.stage != Stage.TARGET_VERIFIED ->
-            Next.Keep("Resolve the earlier removal first.")
+            Next.Keep(tr("model.transfer_move.resolve_the_earlier_removal_first", "Resolve the earlier removal first."))
         seen == Observation.Present -> Next.Save(record.copy(stage = Stage.TARGET_VERIFIED),
-            "The new job is on the ${destination(record)}. You can now remove the original job.")
+            tr("model.transfer_move.the_new_job_is_on_the_you",
+                "The new job is on the {destination}. You can now remove the original job.",
+                destination(record)))
         seen == Observation.Absent -> Next.Save(record.copy(stage = Stage.AWAITING_TARGET),
-            "Not on the ${destination(record)} yet. Finish its Add review first; nothing was removed.")
-        else -> Next.Keep("Chunks could not check the ${destination(record)}. Nothing was removed.")
+            tr("model.transfer_move.not_on_the_yet_finish_its_add",
+                "Not on the {destination} yet. Finish its Add review first; nothing was removed.",
+                destination(record)))
+        else -> Next.Keep(tr("model.transfer_move.chunks_could_not_check_the_nothing_was",
+            "Chunks could not check the {destination}. Nothing was removed.",
+            destination(record)))
     }
 
     /**
@@ -193,22 +202,29 @@ internal object TransferMove {
      * re-observed as present immediately beforehand (fresh preflight).
      */
     fun beginRemoval(record: Record, targetNow: Observation): Next = when {
-        record.stage != Stage.TARGET_VERIFIED -> Next.Keep("Check the ${destination(record)} first.")
+        record.stage != Stage.TARGET_VERIFIED -> Next.Keep(tr("model.transfer_move.check_the_first",
+            "Check the {destination} first.",
+            destination(record)))
         !hasReviewedSourceIdentity(record) ->
-            Next.Keep("The Move predates original-source identity tracking. Cancel and restart it; no Remove was sent.")
+            Next.Keep(tr("model.transfer_move.the_move_predates_original_source_identity_tracking",
+                "The Move predates original-source identity tracking. Cancel and restart it; no Remove was sent."))
         targetNow != Observation.Present -> Next.Save(record.copy(stage = Stage.AWAITING_TARGET),
-            "The new job is no longer confirmed on the ${destination(record)}. The original job was kept.")
-        else -> Next.Save(record.copy(stage = Stage.SOURCE_REMOVAL_REQUESTED), "Removing the original job…")
+            tr("model.transfer_move.the_new_job_is_no_longer_confirmed",
+                "The new job is no longer confirmed on the {destination}. The original job was kept.",
+                destination(record)))
+        else -> Next.Save(record.copy(stage = Stage.SOURCE_REMOVAL_REQUESTED), tr("model.transfer_move.removing_the_original_job",
+            "Removing the original job…"))
     }
 
     /** [sourceAfter] is a fresh observation of the source after the request. */
     fun onRemovalResult(record: Record, sourceAfter: Observation): Next = when (sourceAfter) {
         Observation.Absent -> Next.Done(doneMessage(record))
         Observation.Present -> Next.Save(record.copy(stage = Stage.SOURCE_REMOVAL_UNCERTAIN),
-            "The original job is still listed. It may be removed shortly; check again before deciding.")
+            tr("model.transfer_move.the_original_job_is_still_listed_it",
+                "The original job is still listed. It may be removed shortly; check again before deciding."))
         Observation.Unknown -> Next.Save(record.copy(stage = Stage.SOURCE_REMOVAL_UNCERTAIN),
-            "Chunks could not confirm whether the original job was removed. Check again; " +
-                "nothing will be retried automatically.")
+            tr("model.transfer_move.chunks_could_not_confirm_whether_the_original",
+                "Chunks could not confirm whether the original job was removed. Check again; nothing will be retried automatically."))
     }
 
     /**
@@ -220,22 +236,28 @@ internal object TransferMove {
         record.stage != Stage.SOURCE_REMOVAL_UNCERTAIN -> Next.Keep("")
         seen == Observation.Absent -> Next.Done(doneMessage(record))
         seen == Observation.Present -> Next.Save(record.copy(stage = Stage.TARGET_VERIFIED),
-            "The original job is still there. Recheck the destination before removing it again.")
-        else -> Next.Keep("Still unable to check the original job. Nothing was changed.")
+            tr("model.transfer_move.the_original_job_is_still_there_recheck",
+                "The original job is still there. Recheck the destination before removing it again."))
+        else -> Next.Keep(tr("model.transfer_move.still_unable_to_check_the_original_job",
+            "Still unable to check the original job. Nothing was changed."))
     }
 
     fun destination(record: Record) = when (record.direction) {
-        Direction.LOCAL_TO_SERVER -> "remote client"
+        Direction.LOCAL_TO_SERVER -> tr("common.remote_client_2", "remote client")
         Direction.SERVER_TO_LOCAL -> "local"
-        Direction.CLIENT_TO_CLIENT -> "destination client"
+        Direction.CLIENT_TO_CLIENT -> tr("model.transfer_move.destination_client", "destination client")
     }
 
     private fun doneMessage(record: Record) =
         if (record.direction == Direction.CLIENT_TO_CLIENT)
-            "Moved: the job now lives on the destination client. Downloaded files remain on the original client and still use its storage."
+            tr("model.transfer_move.moved_the_job_now_lives_on_the",
+                "Moved: the job now lives on the destination client. Downloaded files remain on the original client and still use its " +
+                "storage.")
         else if (record.direction == Direction.LOCAL_TO_SERVER)
-            "Moved: the job now lives on the remote client. Downloaded files remain on this device and still use its storage."
-        else "Moved: the job now lives on this device. Downloaded files remain on the remote client and still use its storage."
+            tr("model.transfer_move.moved_the_job_now_lives_on_the_2",
+                "Moved: the job now lives on the remote client. Downloaded files remain on this device and still use its storage.")
+        else tr("model.transfer_move.moved_the_job_now_lives_on_this",
+            "Moved: the job now lives on this device. Downloaded files remain on the remote client and still use its storage.")
 
     fun decode(text: String): Record? = try {
         val parts = text.split('\n')
@@ -265,11 +287,12 @@ internal object TransferMove {
                 // original name/Place before a destructive source-job erase.
                 // Keep its ciphertext/private preference entry untouched;
                 // decode() returns null and the Move must be reconciled.
-                require(i + 1 < value.length) { "Truncated Move journal escape" }
+                require(i + 1 < value.length) { tr("model.transfer_move.truncated_move_journal_escape", "Truncated Move journal escape") }
                 out.append(when (value[i + 1]) {
                     'n' -> '\n'
                     '\\' -> '\\'
-                    else -> throw IllegalArgumentException("Unknown Move journal escape")
+                    else -> throw IllegalArgumentException(tr("model.transfer_move.unknown_move_journal_escape",
+                        "Unknown Move journal escape"))
                 })
                 i += 2
             } else {

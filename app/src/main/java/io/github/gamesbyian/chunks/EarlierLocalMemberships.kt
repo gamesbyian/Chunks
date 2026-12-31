@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun EarlierLocalMemberships(hash: String, token: String, store: TransferCollectionStore,
@@ -43,14 +44,17 @@ internal fun EarlierLocalMemberships(hash: String, token: String, store: Transfe
                 if (current()) {
                     if (name == null) review = result
                     message = when {
-                        result != null && name != null -> "Added to $name."
+                        result != null && name != null -> tr("earlier_local_memberships.added_to", "Added to {name}.", name)
                         result != null -> ""
-                        name == null -> "No earlier Local memberships available to copy."
-                        else -> "Could not confirm the change. Check the current collections."
+                        name == null -> tr("earlier_local_memberships.no_earlier_local_memberships_available_to_copy",
+                            "No earlier Local memberships available to copy.")
+                        else -> tr("earlier_local_memberships.could_not_confirm_the_change_check_the",
+                            "Could not confirm the change. Check the current collections.")
                     }
                 }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { message = "Could not verify these Local collections." }
+            catch (_: Exception) { message = tr("earlier_local_memberships.could_not_verify_these_local_collections",
+                "Could not verify these Local collections.") }
             finally { busy = false }
         }
     }
@@ -58,15 +62,19 @@ internal fun EarlierLocalMemberships(hash: String, token: String, store: Transfe
     val selection = review
     if (selection == null) {
         OutlinedButton(onClick = { check(null) }, enabled = !busy, modifier = target) {
-            Text("Review earlier Local collections")
+            Text(tr("earlier_local_memberships.review_earlier_local_collections", "Review earlier Local collections"))
         }
     } else if (current()) {
-        Text("These collections were saved under the v1 hash and may belong to an earlier transfer. " +
-            "Choose one to add this hybrid transfer to. Existing memberships stay unchanged.")
+        Text(tr("earlier_local_memberships.these_collections_were_saved_under_the_v1",
+            "These collections were saved under the v1 hash and may belong to an earlier transfer. Choose one to add this hybrid " +
+            "transfer to. Existing memberships stay unchanged."))
         for (name in selection.available) {
-            OutlinedButton(onClick = { check(name) }, modifier = target) { Text("Add to $name") }
+            OutlinedButton(onClick = { check(name) }, modifier = target) { Text(tr("earlier_local_memberships.add_to",
+                "Add to {name}",
+                name)) }
         }
-        OutlinedButton(onClick = { review = null }, modifier = target) { Text("Cancel collection copy") }
+        OutlinedButton(onClick = { review = null }, modifier = target) { Text(tr("earlier_local_memberships.cancel_collection_copy",
+            "Cancel collection copy")) }
     }
     if (message.isNotEmpty()) Text(message)
 }

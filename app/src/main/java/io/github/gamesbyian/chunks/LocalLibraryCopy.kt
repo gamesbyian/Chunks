@@ -25,6 +25,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.LibraryCopyFile
 import io.github.gamesbyian.chunks.model.checkedByteTotal
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The torrent engine intentionally bounds file enumeration. A published copy
@@ -66,7 +67,7 @@ internal class LocalLibraryCopySource private constructor(
         sourceRoot: File, files: List<LibraryCopyFile>, proof: LocalLibraryPieceProof? = null,
         allWanted: Boolean = false
     ) : this(sourceRoot, files, proof, allWanted, requireNotNull(files.checkedByteTotal(LibraryCopyFile::sizeBytes)) {
-        "A library copy cannot exceed the supported total file size"
+        tr("local_library_copy.a_library_copy_cannot_exceed_the_supported", "A library copy cannot exceed the supported total file size")
     })
 
     /** Skip only exact reviewed names. The full inventory remains the authority for revalidation. */
@@ -165,12 +166,15 @@ internal fun LocalLibraryCopyPanel(
         fun result(state: LocalSingleLibraryMediaStoreCopy.State, message: String) =
             LocalDownloadsCopyRuns.Outcome(single = LocalSingleLibraryMediaStoreCopy.Result(state, message))
         LocalDownloadsCopyRuns.begin(context, copyKey, doing,
-            stopped = result(LocalSingleLibraryMediaStoreCopy.State.BLOCKED, "Stopped before the copy began. Nothing was copied."),
+            stopped = result(LocalSingleLibraryMediaStoreCopy.State.BLOCKED, tr("local_library_copy.stopped_before_the_copy_began_nothing_was",
+                "Stopped before the copy began. Nothing was copied.")),
             failed = result(LocalSingleLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
-                "Could not confirm the Downloads copy; no automatic deletion or retry occurred.")) { _, cancelled ->
+                tr("local_library_copy.could_not_confirm_the_downloads_copy_no",
+                    "Could not confirm the Downloads copy; no automatic deletion or retry occurred."))) { _, cancelled ->
             val engine = reviewedEngine()
             if (engine == null) result(LocalSingleLibraryMediaStoreCopy.State.BLOCKED,
-                "The local transfer engine is unavailable; no copy was attempted.")
+                tr("local_library_copy.the_local_transfer_engine_is_unavailable_no",
+                    "The local transfer engine is unavailable; no copy was attempted."))
             else LocalDownloadsCopyRuns.Outcome(single = copy(engine, cancelled))
         }
     }
@@ -186,13 +190,15 @@ internal fun LocalLibraryCopyPanel(
             androidx.compose.ui.Modifier.padding(16.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
         ) {
-            Text("Copy finished files", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text("Save finished files as new documents in Downloads/Chunks Exports. Where Downloads would not keep a name or type, you see the plain name first. " +
-                "Files in subfolders go into the same folder. Originals keep seeding. A copy continues when you leave this screen, with a notification while it runs. " +
-                "For a whole large download, Deliver when finished can use a folder on this device and continues after a restart.")
+            Text(tr("local_library_copy.copy_finished_files", "Copy finished files"), style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Text(tr("local_library_copy.save_finished_files_as_new_documents_in",
+                "Save finished files as new documents in Downloads/Chunks Exports. Where Downloads would not keep a name or type, you " +
+                "see the plain name first. Files in subfolders go into the same folder. Originals keep seeding. A copy continues when " +
+                "you leave this screen, with a notification while it runs. For a whole large download, Deliver when finished can use " +
+                "a folder on this device and continues after a restart."))
             Button(
                 onClick = {
-                    copySingle("Checking and saving the file") { engine, cancelled ->
+                    copySingle(tr("local_library_copy.checking_and_saving_the_file", "Checking and saving the file")) { engine, cancelled ->
                         LocalSingleLibraryMediaStoreCopy.copyNew(context, engine, transfer.infoHash,
                             expectedNativeReviewToken = transfer.nativeReviewToken, cancelled = cancelled)
                     }
@@ -200,19 +206,24 @@ internal fun LocalLibraryCopyPanel(
                 enabled = !busy && batchReview == null && plexReview == null && outcome == null &&
                     (batchOutcome == null || batchOutcome?.state == LocalMultiLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text(if (busy) "Checking completed file…" else "Copy single file to Downloads") }
+            ) { Text(if (busy) tr("local_library_copy.checking_completed_file", "Checking completed file…") else tr("local_library_copy.copy_single_file_to_downloads",
+                "Copy single file to Downloads")) }
             batchReview?.let { review ->
                 LocalDownloadsCopyDialog.Dialog(review.source, review.names, dismiss = { batchReview = null }) { skipped, plex ->
                     if (busy || batchReview !== review) return@Dialog
                     batchReview = null
                     fun result(state: LocalMultiLibraryMediaStoreCopy.State, message: String) =
                         LocalDownloadsCopyRuns.Outcome(batch = LocalMultiLibraryMediaStoreCopy.Result(state, message))
-                    LocalDownloadsCopyRuns.begin(context, copyKey, "Checking the selected files",
-                        stopped = result(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "Stopped before the copy began. Nothing was copied."),
+                    LocalDownloadsCopyRuns.begin(context, copyKey, tr("local_library_copy.checking_the_selected_files",
+                        "Checking the selected files"),
+                        stopped = result(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, tr("local_library_copy.stopped_before_the_copy_began_nothing_was",
+                            "Stopped before the copy began. Nothing was copied.")),
                         failed = result(LocalMultiLibraryMediaStoreCopy.State.NEEDS_ATTENTION,
-                            "Check Downloads and the saved batch record to confirm which copies were created.")) { progress, cancelled ->
+                            tr("common.check_downloads_and_the_saved_batch_record",
+                                "Check Downloads and the saved batch record to confirm which copies were created."))) { progress, cancelled ->
                         val engine = reviewedEngine()
-                        if (engine == null) result(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, "The local transfer engine is unavailable.")
+                        if (engine == null) result(LocalMultiLibraryMediaStoreCopy.State.BLOCKED, tr("local_library_copy.the_local_transfer_engine_is_unavailable",
+                            "The local transfer engine is unavailable."))
                         else LocalDownloadsCopyRuns.Outcome(batch = LocalMultiLibraryMediaStoreCopy.copyReviewed(context, engine,
                             review.copy(plex = plex), skipped, progress, cancelled))
                     }
@@ -233,7 +244,8 @@ internal fun LocalLibraryCopyPanel(
                         if (batchReview == null) {
                             LocalDownloadsCopyRuns.outcomes[copyKey] = LocalDownloadsCopyRuns.Outcome(batch = LocalMultiLibraryMediaStoreCopy.Result(
                                 LocalMultiLibraryMediaStoreCopy.State.BLOCKED,
-                                "Could not confirm 2 to 1,000 completed files of this transfer. Nothing was copied."))
+                                tr("local_library_copy.could_not_confirm_2_to_1_000",
+                                    "Could not confirm 2 to 1,000 completed files of this transfer. Nothing was copied.")))
                         }
                         reviewing = false
                     }
@@ -241,33 +253,38 @@ internal fun LocalLibraryCopyPanel(
                 enabled = !busy && batchReview == null && plexReview == null && batchOutcome == null &&
                     (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED),
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text(if (busy) "Checking completed files…" else "Copy multiple files to Downloads") }
+            ) { Text(if (busy) tr("local_library_copy.checking_completed_files", "Checking completed files…") else tr("local_library_copy.copy_multiple_files_to_downloads",
+                "Copy multiple files to Downloads")) }
             run?.let { now ->
-                Text(if (now.stopping) "Stopping…" else "${now.doing}…")
+                Text(if (now.stopping) tr("common.stopping", "Stopping…") else "${now.doing}…")
                 OutlinedButton(onClick = { LocalDownloadsCopyRuns.stop(copyKey) }, enabled = !now.stopping,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop copying") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.stop_copying", "Stop copying")) }
             }
-            Text("Multiple-file copies are independent: if a later file fails, earlier verified copies remain and an uncertain file needs review.")
+            Text(tr("local_library_copy.multiple_file_copies_are_independent_if_a",
+                "Multiple-file copies are independent: if a later file fails, earlier verified copies remain and an uncertain file " +
+                "needs review."))
             val reviewed = plexReview
             if (reviewed != null) {
-                val details = "Source file · ${reviewed.source.outputPath}\n" +
-                    "Suggested copy name · ${reviewed.proposedName}\n" +
-                    "Exact bytes · ${reviewed.source.sizeBytes}"
+                val details = tr("local_library_copy.source_file_suggested_copy_name_exact_bytes",
+                    "Source file · {outputPath}\nSuggested copy name · {proposedName}\nExact bytes · {sizeBytes}",
+                    reviewed.source.outputPath, reviewed.proposedName, reviewed.source.sizeBytes)
                 val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
                     !busy && batchReview == null && plexReview === reviewed
                 }
                 SelectableInformation(clipboard) { Text(details) }
-                Text("Create a new file in Downloads/Chunks Exports with a unique suffix. The original keeps seeding.")
+                Text(tr("local_library_copy.create_a_new_file_in_downloads_chunks",
+                    "Create a new file in Downloads/Chunks Exports with a unique suffix. The original keeps seeding."))
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(onClick = {
                         if (busy || plexReview !== reviewed) return@OutlinedButton
                         plexReview = null
-                        copySingle("Checking and saving the file") { engine, cancelled ->
+                        copySingle(tr("local_library_copy.checking_and_saving_the_file", "Checking and saving the file")) { engine, cancelled ->
                             LocalSingleLibraryMediaStoreCopy.copyReviewedPlex(context, engine, reviewed, cancelled)
                         }
-                    }, enabled = !busy, modifier = place) { Text("Create named Downloads copy") }
+                    }, enabled = !busy, modifier = place) { Text(tr("local_library_copy.create_named_downloads_copy",
+                        "Create named Downloads copy")) }
                     OutlinedButton(onClick = { plexReview = null }, enabled = !busy,
-                        modifier = place) { Text("Cancel name review") }
+                        modifier = place) { Text(tr("local_library_copy.cancel_name_review", "Cancel name review")) }
                 }
             } else {
                 OutlinedButton(onClick = {
@@ -280,36 +297,44 @@ internal fun LocalLibraryCopyPanel(
                             plexReview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 reviewedEngine()?.let { LocalSingleLibraryMediaStoreCopy.reviewPlexCopy(it, transfer) }
                             }
-                            if (plexReview == null) plexNotice = "A suggested Downloads name is unavailable for this transfer. " +
-                                "This review supports one completed wanted MP4 or MKV file."
+                            if (plexReview == null) plexNotice = tr("local_library_copy.a_suggested_downloads_name_is_unavailable_for",
+                                "A suggested Downloads name is unavailable for this transfer. This review supports one completed " +
+                                "wanted MP4 or MKV file.")
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
-                            plexNotice = "The current media file could not be checked."
+                            plexNotice = tr("local_library_copy.the_current_media_file_could_not_be",
+                                "The current media file could not be checked.")
                         } finally {
                             reviewing = false
                         }
                     }
                 }, enabled = !busy && batchReview == null && (outcome == null || outcome?.state == LocalSingleLibraryMediaStoreCopy.State.BLOCKED) &&
                     (batchOutcome == null || batchOutcome?.state == LocalMultiLibraryMediaStoreCopy.State.BLOCKED),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review a copy with a suggested Plex name") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_library_copy.review_a_copy_with_a_suggested_plex",
+                        "Review a copy with a suggested Plex name")) }
             }
             plexNotice?.let { Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodySmall) }
             batchOutcome?.let { result ->
-                Text(result.message + " Verified files: " + result.published.size +
-                    ". Not confirmed: " + result.remaining + ".",
+                Text(tr("common.verified_files_not_confirmed",
+                    "{resultMessage} Verified files: {publishedCount}. Not confirmed: {remaining}.",
+                    result.message, result.published.size, result.remaining),
                     color = if (result.state == LocalMultiLibraryMediaStoreCopy.State.COPIED)
                         androidx.compose.material3.MaterialTheme.colorScheme.primary
                     else androidx.compose.material3.MaterialTheme.colorScheme.error,
                     modifier = androidx.compose.ui.Modifier.padding(top = 4.dp))
                 val shown = LocalDownloadsCopyDialog.RESULTS_SHOWN
-                result.skipped.take(shown).forEach { Text("Skipped · $it") }
-                if (result.skipped.size > shown) Text("${result.skipped.size - shown} more skipped.")
-                result.published.take(shown).forEach { Text("Created: " + it.publishedName) }
-                if (result.published.size > shown) Text("${result.published.size - shown} more created. See the Downloads export receipts in Options.")
+                result.skipped.take(shown).forEach { Text(tr("local_library_copy.skipped", "Skipped · {value}", it)) }
+                if (result.skipped.size > shown) Text(tr("local_library_copy.more_skipped",
+                    "{skippedCount} more skipped.",
+                    result.skipped.size - shown))
+                result.published.take(shown).forEach { Text(tr("common.created", "Created: {publishedName}", it.publishedName)) }
+                if (result.published.size > shown) Text(tr("common.more_created_see_the_downloads_export_receipts",
+                    "{publishedCount} more created. See the Downloads export receipts in Options.",
+                    result.published.size - shown))
             }
             outcome?.let { result ->
-                Text(result.message + (result.publishedName?.let { " Name: " + it } ?: ""),
+                Text(result.message + (result.publishedName?.let { tr("common.name_2", " Name: {value}", it) } ?: ""),
                     color = if (result.state == LocalSingleLibraryMediaStoreCopy.State.COPIED)
                         androidx.compose.material3.MaterialTheme.colorScheme.primary
                     else androidx.compose.material3.MaterialTheme.colorScheme.error)

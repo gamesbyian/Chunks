@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Version-qualified XMWebUI inspection and explicitly reviewed stopped-queue operations. */
 internal class BiglyBtRpc(
@@ -96,26 +97,29 @@ internal class BiglyBtRpc(
     private val queueBinding = Any()
 
     private suspend fun authenticate(): Session {
-        if (credentials.password.isEmpty()) throw IOException("BiglyBT needs an authenticated WebUI account")
+        if (credentials.password.isEmpty()) throw SignInProblem(tr("rpc.bigly_bt_rpc.biglybt_needs_an_authenticated_webui_account",
+            "BiglyBT needs an authenticated WebUI account"))
         val sessionRequest = accessor("session-get", SESSION_FIELDS, tag = SESSION_TAG)
         val anonymous = exchange(sessionRequest)
-        if (anonymous.status != 401) throw IOException("BiglyBT WebUI did not require authentication")
+        if (anonymous.status != 401) throw SignInProblem(tr("rpc.bigly_bt_rpc.biglybt_webui_did_not_require_authentication",
+            "BiglyBT WebUI did not require authentication"))
         val authorization = HttpRpcAuthorization.fromChallenge(
             anonymous.header("WWW-Authenticate"), credentials, "POST", endpoint.rawPath
         )
         val challenge = exchange(sessionRequest, authorization)
         if (challenge.status == 401) throw RpcHttpStatusException(401)
-        if (challenge.status != 409) throw IOException("BiglyBT WebUI did not issue a session challenge")
+        if (challenge.status != 409) throw IOException(tr("rpc.bigly_bt_rpc.biglybt_webui_did_not_issue_a_session",
+            "BiglyBT WebUI did not issue a session challenge"))
         val csrf = challenge.header("X-Transmission-Session-Id").singleOrNull()
             ?.takeIf { token -> token.length in 1..256 && token.all { it.code in 33..126 && it !in ":\\" } }
-            ?: throw IOException("Invalid BiglyBT WebUI session challenge")
+            ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_webui_session_challenge", "Invalid BiglyBT WebUI session challenge"))
 
         val session = arguments(exchange(sessionRequest, authorization, csrf), SESSION_TAG)
         val engineVersion = session.opt("biglybt-version")
         val webUiVersion = session.opt("version")
         if (engineVersion != ENGINE_VERSION || webUiVersion != WEBUI_VERSION ||
             session.exactFileInteger("rpc-version") != 17L || session.exactFileInteger("az-rpc-version") != 8L) {
-            throw IOException("Unqualified BiglyBT or XMWebUI version")
+            throw IOException(tr("rpc.bigly_bt_rpc.unqualified_biglybt_or_xmwebui_version", "Unqualified BiglyBT or XMWebUI version"))
         }
         return Session(authorization, csrf)
     }
@@ -147,11 +151,14 @@ internal class BiglyBtRpc(
         val session = authenticate()
         val rows = arguments(exchange(accessor("torrent-get", listOf("hashString", "metadataPercentComplete", "magnetLink"), IDENTITY_TAG),
             session.authorization, session.csrf), IDENTITY_TAG).opt("torrents") as? JSONArray
-            ?: throw IOException("Incomplete BiglyBT inventory")
-        if (rows.length() > MAX_ROWS) throw IOException("BiglyBT inventory exceeds the inspection limit")
+            ?: throw IOException(tr("rpc.bigly_bt_rpc.incomplete_biglybt_inventory", "Incomplete BiglyBT inventory"))
+        if (rows.length() > MAX_ROWS) throw IOException(tr("rpc.bigly_bt_rpc.biglybt_inventory_exceeds_the_inspection_limit",
+            "BiglyBT inventory exceeds the inspection limit"))
         (0 until rows.length()).mapNotNull { index ->
-            val row = rows.optJSONObject(index) ?: throw IOException("Invalid BiglyBT inventory row")
-            val hash = (row.opt("hashString") as? String)?.takeIf(REPORTED_HASH::matches) ?: throw IOException("Invalid BiglyBT reported hash")
+            val row = rows.optJSONObject(index) ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_inventory_row",
+                "Invalid BiglyBT inventory row"))
+            val hash = (row.opt("hashString") as? String)?.takeIf(REPORTED_HASH::matches) ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_reported_hash",
+                "Invalid BiglyBT reported hash"))
             if (exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0) null
             else try { publicV1(hash, row.opt("magnetLink")).v1 } catch (_: IOException) { null }
         }.toSet().intersect(hashes.toSet())
@@ -168,7 +175,8 @@ internal class BiglyBtRpc(
         fun keys(snapshot: Snapshot) = snapshot.jobs.associateBy { it.nativeId }.mapValues { (_, job) ->
             job.copy(downloadBytesPerSecond = null, uploadBytesPerSecond = null, selectedCompletedBytes = null)
         }
-        if (keys(first) != keys(last)) throw IOException("BiglyBT registrations changed during review")
+        if (keys(first) != keys(last)) throw IOException(tr("rpc.bigly_bt_rpc.biglybt_registrations_changed_during_review",
+            "BiglyBT registrations changed during review"))
         return last.copy(instance = session.instance)
     }
 
@@ -178,32 +186,37 @@ internal class BiglyBtRpc(
             else if (errors) INVENTORY_FIELDS + "error" else INVENTORY_FIELDS
         val inventory = arguments(exchange(accessor("torrent-get", fields, tag = tag),
             session.authorization, session.csrf), tag)
-        val rows = inventory.opt("torrents") as? JSONArray ?: throw IOException("Incomplete BiglyBT inventory")
-        if (rows.length() > MAX_ROWS) throw IOException("BiglyBT inventory exceeds the inspection limit")
+        val rows = inventory.opt("torrents") as? JSONArray ?: throw IOException(tr("rpc.bigly_bt_rpc.incomplete_biglybt_inventory",
+            "Incomplete BiglyBT inventory"))
+        if (rows.length() > MAX_ROWS) throw IOException(tr("rpc.bigly_bt_rpc.biglybt_inventory_exceeds_the_inspection_limit",
+            "BiglyBT inventory exceeds the inspection limit"))
         val hashes = HashSet<String>()
         val ids = HashSet<Long>()
         val jobs = List(rows.length()) { index ->
-            val row = rows.optJSONObject(index) ?: throw IOException("Invalid BiglyBT inventory row")
+            val row = rows.optJSONObject(index) ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_inventory_row",
+                "Invalid BiglyBT inventory row"))
             val hash = (row.opt("hashString") as? String)?.takeIf(REPORTED_HASH::matches)
-                ?: throw IOException("Invalid BiglyBT reported hash")
+                ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_reported_hash", "Invalid BiglyBT reported hash"))
             val id = row.exactFileInteger("id")?.takeIf { it > 0 }
-                ?: throw IOException("Invalid BiglyBT inventory identifier")
+                ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_inventory_identifier", "Invalid BiglyBT inventory identifier"))
             if (!hashes.add(hash.lowercase()) || !ids.add(id))
-                throw IOException("Ambiguous BiglyBT inventory identity")
+                throw IOException(tr("rpc.bigly_bt_rpc.ambiguous_biglybt_inventory_identity", "Ambiguous BiglyBT inventory identity"))
             val metadata = exactWireDecimal(row.opt("metadataPercentComplete"))
-                ?: throw IOException("BiglyBT metadata status was unavailable")
+                ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_metadata_status_was_unavailable",
+                    "BiglyBT metadata status was unavailable"))
             if (metadata.signum() < 0 || metadata > java.math.BigDecimal.ONE)
-                throw IOException("Invalid BiglyBT metadata state")
+                throw IOException(tr("common.invalid_biglybt_metadata_state", "Invalid BiglyBT metadata state"))
             val known = metadata.compareTo(java.math.BigDecimal.ONE) == 0
             val total = row.nonnegative("totalSize").takeIf { known }
             val selected = row.nonnegative("sizeWhenDone").takeIf { known }
             val remaining = row.nonnegative("leftUntilDone").takeIf { known }
             if (known && (total == null || selected == null || remaining == null ||
                     selected > total || remaining > selected))
-                throw IOException("Inconsistent BiglyBT byte counts")
+                throw IOException(tr("rpc.bigly_bt_rpc.inconsistent_biglybt_byte_counts", "Inconsistent BiglyBT byte counts"))
             val identity = if (catalog) {
                 if (!known || row.opt("isPrivate") != false || total == null || total <= 0L)
-                    throw IOException("BiglyBT needs public, complete metadata")
+                    throw IOException(tr("rpc.bigly_bt_rpc.biglybt_needs_public_complete_metadata",
+                        "BiglyBT needs public, complete metadata"))
                 publicV1(hash, row.opt("magnetLink"))
             } else null
             Job(
@@ -217,15 +230,16 @@ internal class BiglyBtRpc(
                 sequential = if (catalog) row.opt("sequential") as? Boolean else null,
                 forced = if (catalog) row.opt("isForced") as? Boolean else null,
                 registeredAt = if (catalog) row.exactFileInteger("addedDate")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
-                    ?: throw IOException("No BiglyBT registration time") else null,
+                    ?: throw IOException(tr("rpc.bigly_bt_rpc.no_biglybt_registration_time", "No BiglyBT registration time")) else null,
                 hasError = if (errors) row.exactFileInteger("error")?.takeIf { it in 0..3 }?.let { it != 0L }
-                    ?: throw IOException("Unknown BiglyBT error status") else null,
+                    ?: throw IOException(tr("rpc.bigly_bt_rpc.unknown_biglybt_error_status", "Unknown BiglyBT error status")) else null,
                 reportedHash = hash,
                 nativeId = id,
-                name = row.text("name", 2048) ?: throw IOException("Missing BiglyBT job name"),
+                name = row.text("name", 2048) ?: throw IOException(tr("rpc.bigly_bt_rpc.missing_biglybt_job_name",
+                    "Missing BiglyBT job name")),
                 reportedDirectory = if (known) row.text("downloadDir", 4096) else null,
                 reportedStatus = row.exactFileInteger("status")?.takeIf { it in 0..6 }?.toInt()
-                    ?: throw IOException("Unrecognized BiglyBT status"),
+                    ?: throw IOException(tr("rpc.bigly_bt_rpc.unrecognized_biglybt_status", "Unrecognized BiglyBT status")),
                 metadataKnown = known,
                 totalBytes = total,
                 selectedBytes = selected,
@@ -276,7 +290,8 @@ internal class BiglyBtRpc(
             return BiglyBtLimits.from(queueBinding, instance, queue, values)
         }
         val first = observe(12L)
-        if (first != observe(14L)) throw IOException("The BiglyBT queue or limits changed")
+        if (first != observe(14L)) throw IOException(tr("rpc.bigly_bt_rpc.the_biglybt_queue_or_limits_changed",
+            "The BiglyBT queue or limits changed"))
         return first
     }
 
@@ -291,9 +306,10 @@ internal class BiglyBtRpc(
             override suspend fun read() = if (current()) limits() else null
 
             override fun representable(reviewed: BiglyBtLimits, field: BiglyLimit, target: Long) = when {
-                !current() || !reviewed.belongsTo(queueBinding) -> "Reconnect to BiglyBT"
+                !current() || !reviewed.belongsTo(queueBinding) -> tr("rpc.bigly_bt_rpc.reconnect_to_biglybt", "Reconnect to BiglyBT")
                 target !in reviewed.available(field) -> if (field.needsStoppedQueue)
-                    "Review stopped jobs and both limits first" else "Choose a value this BiglyBT can store"
+                    tr("rpc.bigly_bt_rpc.review_stopped_jobs_and_both_limits_first", "Review stopped jobs and both limits first") else tr("rpc.bigly_bt_rpc.choose_a_value_this_biglybt_can_store",
+                        "Choose a value this BiglyBT can store")
                 else -> null
             }
 
@@ -315,8 +331,10 @@ internal class BiglyBtRpc(
             override suspend fun read() = if (current()) limits() else null
 
             override fun representable(reviewed: BiglyBtLimits, field: Unit, target: String) = when {
-                !current() || !reviewed.belongsTo(queueBinding) || reviewed.folder == null -> "Reconnect to BiglyBT"
-                !validFolder(target) -> "Enter an absolute folder such as /data/downloads"
+                !current() || !reviewed.belongsTo(queueBinding) || reviewed.folder == null -> tr("rpc.bigly_bt_rpc.reconnect_to_biglybt",
+                    "Reconnect to BiglyBT")
+                !validFolder(target) -> tr("common.enter_an_absolute_folder_such_as_data",
+                    "Enter an absolute folder such as /data/downloads")
                 else -> null
             }
 
@@ -341,7 +359,7 @@ internal class BiglyBtRpc(
 
     suspend fun setPeerFilter(key: String, value: Any, current: () -> Boolean) = withContext(Dispatchers.IO) {
         val session = authenticate()
-        if (!current()) throw ClientRefusedException("Reconnect to BiglyBT")
+        if (!current()) throw ClientRefusedException(tr("rpc.bigly_bt_rpc.reconnect_to_biglybt", "Reconnect to BiglyBT"))
         val request = JSONObject().put("method", "session-set").put("tag", 44L)
             .put("arguments", JSONObject().put(key, value)).toString().toByteArray(Charsets.UTF_8)
         currentCoroutineContext()[RemoteWriteOwnerFence]?.ensureCurrent()
@@ -352,7 +370,8 @@ internal class BiglyBtRpc(
     private suspend fun setOne(reviewed: BiglyBtLimits, key: String, value: Any, current: () -> Boolean) =
         withContext(Dispatchers.IO) {
             val session = authenticate()
-            if (limits(session) != reviewed || !current()) throw ClientRefusedException("Refresh the BiglyBT settings")
+            if (limits(session) != reviewed || !current()) throw ClientRefusedException(tr("rpc.bigly_bt_rpc.refresh_the_biglybt_settings",
+                "Refresh the BiglyBT settings"))
             val request = JSONObject().put("method", "session-set").put("tag", 16L)
                 .put("arguments", JSONObject().put(key, value)).toString().toByteArray(Charsets.UTF_8)
             RemoteWriteOwnerFence.check()
@@ -371,21 +390,26 @@ internal class BiglyBtRpc(
         move: BiglyBtQueueMove): ClientOperationOutcome = withContext(Dispatchers.IO) {
         val hash = row.hash.lowercase(Locale.ROOT)
         if (review.binding !== queueBinding)
-            return@withContext ClientOperationOutcome.Refused(hash, "Review this authenticated BiglyBT queue again")
+            return@withContext ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.review_this_authenticated_biglybt_queue_again",
+                "Review this authenticated BiglyBT queue again"))
         val reviewed = review.roster
         val expected = reviewed.move(row, move)
-            ?: return@withContext ClientOperationOutcome.Refused(hash, "Review a complete BiglyBT queue first")
+            ?: return@withContext ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.review_a_complete_biglybt_queue_first",
+                "Review a complete BiglyBT queue first"))
         val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
-            ?: return@withContext ClientOperationOutcome.Refused(hash, "A queue move needs an authorized receipt")
+            ?: return@withContext ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.a_queue_move_needs_an_authorized_receipt",
+                "A queue move needs an authorized receipt"))
         var dispatched = false
         try {
             val session = authenticate()
             if (session.instance != review.instance || readQueue(session, QUEUE_TAG) != reviewed)
-                return@withContext ClientOperationOutcome.Refused(hash, "The BiglyBT queue changed. Review it again.")
+                return@withContext ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.the_biglybt_queue_changed_review_it_again",
+                    "The BiglyBT queue changed. Review it again."))
             val selected = queueRows(session, QUEUE_SELECTED_TAG, row.id)
             if (selected.length() != 1 || !reviewed.selectedMatches(selected.getJSONObject(0), row) ||
                 readQueue(session, QUEUE_PREWRITE_TAG) != reviewed)
-                return@withContext ClientOperationOutcome.Refused(hash, "The selected BiglyBT registration changed.")
+                return@withContext ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.the_selected_biglybt_registration_changed",
+                    "The selected BiglyBT registration changed."))
             val request = JSONObject().put("method", move.method).put("tag", QUEUE_WRITE_TAG)
                 .put("arguments", JSONObject().put("ids", JSONArray().put(row.id))).toString().toByteArray(Charsets.UTF_8)
             currentCoroutineContext().ensureActive()
@@ -393,12 +417,15 @@ internal class BiglyBtRpc(
             dispatched = true
             arguments(exchange(request, session.authorization, session.csrf), QUEUE_WRITE_TAG)
             if (readQueue(session, QUEUE_READBACK_TAG) == expected) ClientOperationOutcome.Verified(hash, null)
-            else ClientOperationOutcome.Pending(hash, null, "The BiglyBT queue did not match the requested order.")
+            else ClientOperationOutcome.Pending(hash, null, tr("rpc.bigly_bt_rpc.the_biglybt_queue_did_not_match_the",
+                "The BiglyBT queue did not match the requested order."))
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (dispatched) ClientOperationOutcome.Uncertain(hash, "The BiglyBT queue order could not be verified.")
-            else ClientOperationOutcome.Refused(hash, "Could not confirm the reviewed BiglyBT queue.")
+            if (dispatched) ClientOperationOutcome.Uncertain(hash, tr("rpc.bigly_bt_rpc.the_biglybt_queue_order_could_not_be",
+                "The BiglyBT queue order could not be verified."))
+            else ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.could_not_confirm_the_reviewed_biglybt_queue",
+                "Could not confirm the reviewed BiglyBT queue."))
         }
     }
 
@@ -408,7 +435,8 @@ internal class BiglyBtRpc(
     private suspend fun queueRows(session: Session, tag: Long, id: Long? = null): JSONArray {
         return arguments(exchange(accessor("torrent-get", BiglyBtQueueRoster.fields, tag, id),
             session.authorization, session.csrf), tag).optJSONArray("torrents")
-            ?: throw IOException("Could not read the complete BiglyBT queue")
+            ?: throw IOException(tr("rpc.bigly_bt_rpc.could_not_read_the_complete_biglybt_queue",
+                "Could not read the complete BiglyBT queue"))
     }
 
     /** Ephemeral row authority. No path, credentials or mutable command client leave this reader. */
@@ -428,7 +456,8 @@ internal class BiglyBtRpc(
         @Volatile private var instance: String? = reviewed
 
         private suspend fun authorizedSession(): Session {
-            if (!authorized()) throw ClientRefusedException("Reopen this BiglyBT account")
+            if (!authorized()) throw ClientRefusedException(tr("rpc.bigly_bt_rpc.reopen_this_biglybt_account",
+                "Reopen this BiglyBT account"))
             return authenticate()
         }
 
@@ -441,10 +470,11 @@ internal class BiglyBtRpc(
         private suspend fun inventoryForAdd(session: Session): Snapshot {
             val roster = transfers(session)
             if (instance == null) instance = roster.instance
-            if (instance == null || instance != roster.instance) throw IOException("Reopen BiglyBT Add")
+            if (instance == null || instance != roster.instance) throw IOException(tr("rpc.bigly_bt_rpc.reopen_biglybt_add",
+                "Reopen BiglyBT Add"))
             // Each job's folder is needed to see an overlap with the new one. Running jobs keep running.
             if (roster.jobs.any { it.reportedDirectory == null })
-                throw IOException("BiglyBT did not report where every job is")
+                throw IOException(tr("rpc.bigly_bt_rpc.biglybt_did_not_report_where_every_job", "BiglyBT did not report where every job is"))
             return roster
         }
 
@@ -476,7 +506,7 @@ internal class BiglyBtRpc(
             val jobs = inventoryForAdd(session).jobs
             val rows = arguments(exchange(accessor("torrent-get", listOf("id", "wanted"), FOLDERS_TAG),
                 session.authorization, session.csrf), FOLDERS_TAG).optJSONArray("torrents")
-                ?: throw IOException("Incomplete BiglyBT inventory")
+                ?: throw IOException(tr("rpc.bigly_bt_rpc.incomplete_biglybt_inventory", "Incomplete BiglyBT inventory"))
             val files = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { row ->
                 row.exactFileInteger("id")?.let { id -> row.optJSONArray("wanted")?.let { id to it.length() } }
             }.toMap()
@@ -515,7 +545,8 @@ internal class BiglyBtRpc(
             val roster = inventoryForAdd(session)
             val row = roster.jobs.singleOrNull { it.catalogIdentity?.v1 == hash }
             val sent = added
-            if (dispatched.get() && sent == null) throw IOException("No BiglyBT registration receipt")
+            if (dispatched.get() && sent == null) throw IOException(tr("rpc.bigly_bt_rpc.no_biglybt_registration_receipt",
+                "No BiglyBT registration receipt"))
             if (row == null) return@withContext null
             if (sent != null) {
                 val plan = sent.plan
@@ -524,13 +555,13 @@ internal class BiglyBtRpc(
                     row.totalBytes != plan.size || row.selectedBytes != plan.size ||
                     sent.settled && !sent.startRequested && !sent.checkRequested && unchanged(roster.jobs.filterNot { it === row }) != unchanged(sent.prior) ||
                     others(roster.jobs.filterNot { it === row }, false) != others(sent.prior, false))
-                    throw IOException("BiglyBT registration or queue changed")
+                    throw IOException(tr("rpc.bigly_bt_rpc.biglybt_registration_or_queue_changed", "BiglyBT registration or queue changed"))
                 // The files and the stopped state were confirmed before the check or Start; from then on progress moves.
                 if (sent.startRequested || sent.checkRequested) return@withContext row.reported(hash, plan.parent)
                 synchronized(sent) {
                     if (sent.observed == null) sent.observed = row
                     if (placed(requireNotNull(sent.observed), sent.settled) != placed(row, sent.settled))
-                        throw IOException("BiglyBT registration changed")
+                        throw IOException(tr("rpc.bigly_bt_rpc.biglybt_registration_changed", "BiglyBT registration changed"))
                 }
                 val files = fileFacts(session, row, FILES_TAG, priorities = true)
                 if (files.size != plan.files.size || files.indices.any { index ->
@@ -541,7 +572,8 @@ internal class BiglyBtRpc(
                     } || inventoryForAdd(session).jobs.let { now ->
                         others(now, sent.settled) != others(roster.jobs, sent.settled) ||
                             now.singleOrNull { it.nativeId == row.nativeId }?.let { placed(it, sent.settled) } != placed(row, sent.settled) })
-                    throw IOException("BiglyBT did not confirm the reviewed files")
+                    throw IOException(tr("rpc.bigly_bt_rpc.biglybt_did_not_confirm_the_reviewed_files",
+                        "BiglyBT did not confirm the reviewed files"))
             }
             // Multi-file XMWebUI downloadDir includes the exact root name. Return the
             // reviewed parent only after the plugin's full path and file list match.
@@ -559,7 +591,8 @@ internal class BiglyBtRpc(
             val prior = inventoryForAdd(session).jobs
             if (prior.size >= MAX_ROWS || prior.any { it.catalogIdentity?.v1 == file.infoHash ||
                     it.name.equals(plan.name, true) || plan.overlaps(requireNotNull(it.reportedDirectory)) })
-                throw ClientRefusedException("BiglyBT already has this name, destination or transfer, or the queue is full")
+                throw ClientRefusedException(tr("rpc.bigly_bt_rpc.biglybt_already_has_this_name_destination_or",
+                    "BiglyBT already has this name, destination or transfer, or the queue is full"))
             val args = JSONObject().put("paused", true).put("download-dir", plan.parent)
                 .put("metainfo", Base64.getEncoder().encodeToString(file.bytes))
             val body = JSONObject().put("method", "torrent-add").put("tag", 31L)
@@ -568,16 +601,19 @@ internal class BiglyBtRpc(
             RemoteWriteOwnerFence.check()
             if (!authorized() || !dispatched.compareAndSet(false, true)) unsupported()
             val result = arguments(exchange(body, session.authorization, session.csrf), 31L)
-            val receipt = result.optJSONObject("torrent-added") ?: throw IOException("Missing BiglyBT Add receipt")
-            val id = receipt.exactFileInteger("id") ?: throw IOException("Missing BiglyBT registration")
+            val receipt = result.optJSONObject("torrent-added") ?: throw IOException(tr("rpc.bigly_bt_rpc.missing_biglybt_add_receipt",
+                "Missing BiglyBT Add receipt"))
+            val id = receipt.exactFileInteger("id") ?: throw IOException(tr("rpc.bigly_bt_rpc.missing_biglybt_registration",
+                "Missing BiglyBT registration"))
             if (result.has("torrent-duplicate") || id <= 0 || prior.any { it.nativeId == id } ||
                 receipt.opt("name") != plan.name || receipt.text("hashString", 40)?.lowercase() != file.infoHash)
-                throw IOException("Ambiguous BiglyBT registration")
+                throw IOException(tr("rpc.bigly_bt_rpc.ambiguous_biglybt_registration", "Ambiguous BiglyBT registration"))
             val settled = prior.all { it.lifecycleState == ClientRunState.STOPPED && it.forced == false && it.queuePosition != null }
             added = AddedJob(file.infoHash, id, plan, prior, settled)
         }
 
-        private fun unsupported(): Nothing = throw ClientRefusedException("Review a new stopped BiglyBT document and folder")
+        private fun unsupported(): Nothing = throw ClientRefusedException(tr("rpc.bigly_bt_rpc.review_a_new_stopped_biglybt_document_and",
+            "Review a new stopped BiglyBT document and folder"))
         override suspend fun torrents(): List<ClientTorrent> = unsupported()
         override suspend fun files(hash: String): List<ClientFile> = unsupported()
         override fun startsAfterStoppedAdd(source: ClientAddSource) = true
@@ -667,13 +703,13 @@ internal class BiglyBtRpc(
                 if (now == null && allowRemoval && snapshot.permitsRemoval(reviewed)) return null
                 if (now == null || now.forced != reviewed.forced || now.bothRateLimitsOff != reviewed.bothRateLimitsOff ||
                     now.sequential != reviewed.sequential || !selectionMayChange && now.selectedBytes != reviewed.selectedBytes)
-                    throw IOException("Changed BiglyBT registration")
+                    throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_registration", "Changed BiglyBT registration"))
                 return now.copy(queuePosition = reviewed.queuePosition, splitPosition = reviewed.splitPosition)
             }
             val fresh = transfers(session)
             val rows = fresh.jobs.associateBy(Job::nativeId)
             if (fresh.instance == null || fresh.instance != snapshot.instance)
-                throw IOException("Changed BiglyBT session")
+                throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_session", "Changed BiglyBT session"))
             if (allowRemoval && reviewed.nativeId !in rows && snapshot.permitsRemoval(reviewed)) {
                 // Both inventory reads must have agreed. Only the approved absence can compact ranks.
                 val survivors = snapshot.jobs.filterNot { it === reviewed }
@@ -685,11 +721,11 @@ internal class BiglyBtRpc(
                         val rank = if (position > requireNotNull(reviewed.queuePosition)) position - 1 else position
                         rows[old.nativeId] == old.copy(queuePosition = rank)
                     }) return null
-                throw IOException("Changed BiglyBT bystanders")
+                throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_bystanders", "Changed BiglyBT bystanders"))
             }
-            if (rows.size != snapshot.jobs.size) throw IOException("Changed BiglyBT roster")
+            if (rows.size != snapshot.jobs.size) throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_roster", "Changed BiglyBT roster"))
             for (before in snapshot.jobs) {
-                val now = rows[before.nativeId] ?: throw IOException("Changed BiglyBT roster")
+                val now = rows[before.nativeId] ?: throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_roster", "Changed BiglyBT roster"))
                 val expected = if (before === reviewed) before.copy(
                     reportedStatus = now.reportedStatus, nativeState = now.nativeState,
                     hasError = if (snapshot.permitsRestart(before)) now.hasError else before.hasError,
@@ -697,7 +733,7 @@ internal class BiglyBtRpc(
                     selectedBytes = if (selectionMayChange) now.selectedBytes else before.selectedBytes) else before
                 if (now != expected.copy(downloadBytesPerSecond = now.downloadBytesPerSecond,
                         uploadBytesPerSecond = now.uploadBytesPerSecond))
-                    throw IOException("Changed BiglyBT registration")
+                    throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_registration", "Changed BiglyBT registration"))
             }
             return rows.getValue(reviewed.nativeId)
         }
@@ -722,11 +758,12 @@ internal class BiglyBtRpc(
         private suspend fun sameRegistration(session: Session, row: Job): Job? {
             exact(row)
             val fresh = transfers(session)
-            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException("Changed BiglyBT session")
+            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_session",
+                "Changed BiglyBT session"))
             val now = fresh.jobs.singleOrNull { it.nativeId == row.nativeId } ?: return null
             if (now.catalogIdentity != row.catalogIdentity || now.registeredAt != row.registeredAt || now.name != row.name ||
                 now.reportedDirectory != row.reportedDirectory || now.totalBytes != row.totalBytes)
-                throw IOException("Changed BiglyBT registration")
+                throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_registration", "Changed BiglyBT registration"))
             return now
         }
 
@@ -736,9 +773,11 @@ internal class BiglyBtRpc(
         private suspend fun ask(row: Job, method: String, tag: Long, more: JSONObject = JSONObject(), ready: (Job) -> Boolean) =
             withContext(Dispatchers.IO) {
                 val session = try {
-                    authenticate().also { if (sameRegistration(it, row)?.let(ready) != true) throw IOException("Changed BiglyBT job") }
+                    authenticate().also { if (sameRegistration(it, row)?.let(ready) != true) throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_job",
+                        "Changed BiglyBT job")) }
                 } catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { throw ClientRefusedException("Refresh the BiglyBT transfer") }
+                catch (_: Exception) { throw ClientRefusedException(tr("rpc.bigly_bt_rpc.refresh_the_biglybt_transfer",
+                    "Refresh the BiglyBT transfer")) }
                 val request = JSONObject().put("method", method).put("tag", tag)
                     .put("arguments", more.put("ids", JSONArray().put(row.nativeId))).toString().toByteArray(Charsets.UTF_8)
                 currentCoroutineContext().ensureActive()
@@ -824,10 +863,11 @@ internal class BiglyBtRpc(
         suspend fun current(row: Job): Pair<Reports, Job>? = withContext(Dispatchers.IO) {
             exact(row)
             val fresh = transfers(authenticate())
-            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException("Changed BiglyBT session")
+            if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_session",
+                "Changed BiglyBT session"))
             val now = fresh.jobs.singleOrNull { it.nativeId == row.nativeId } ?: return@withContext null
             if (now.catalogIdentity != row.catalogIdentity || now.registeredAt != row.registeredAt || now.totalBytes != row.totalBytes)
-                throw IOException("Changed BiglyBT registration")
+                throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_registration", "Changed BiglyBT registration"))
             Reports(fresh) to now
         }
 
@@ -887,7 +927,8 @@ internal class BiglyBtRpc(
             val hash = requireNotNull(exact(row).catalogIdentity?.v1)
             val context = currentCoroutineContext()
             val boundary = context[ClientOperationWriteBoundary]
-            val refused = ClientOperationOutcome.Refused(hash, "Refresh the stopped BiglyBT queue before editing")
+            val refused = ClientOperationOutcome.Refused(hash, tr("rpc.bigly_bt_rpc.refresh_the_stopped_biglybt_queue_before_editing",
+                "Refresh the stopped BiglyBT queue before editing"))
             if (boundary == null || context[RemoteWriteOwnerFence] == null ||
                 !snapshot.permitsSequential(row) ||
                 row.sequential != !desired) return@withContext refused
@@ -917,9 +958,11 @@ internal class BiglyBtRpc(
                 arguments(exchange(request, session.authorization, session.csrf), 28L)
                 if (matches(transfers(authenticate()), row.copy(sequential = desired)))
                     ClientOperationOutcome.Verified(hash, null)
-                else ClientOperationOutcome.Pending(hash, null, "Sequential setting or stopped queue did not match")
+                else ClientOperationOutcome.Pending(hash, null, tr("rpc.bigly_bt_rpc.sequential_setting_or_stopped_queue_did_not",
+                    "Sequential setting or stopped queue did not match"))
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, "Check the BiglyBT sequential setting") }
+            catch (_: Exception) { ClientOperationOutcome.Uncertain(hash, tr("rpc.bigly_bt_rpc.check_the_biglybt_sequential_setting",
+                "Check the BiglyBT sequential setting")) }
         }
 
         /** Every job as it is now, for comparing files before a deletion. Nothing here can be changed. */
@@ -929,7 +972,8 @@ internal class BiglyBtRpc(
 
             override suspend fun torrents(): List<ClientTorrent> = withContext(Dispatchers.IO) {
                 val fresh = this@BiglyBtRpc.transfers(authenticate())
-                if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException("Changed BiglyBT session")
+                if (fresh.instance == null || fresh.instance != snapshot.instance) throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_session",
+                    "Changed BiglyBT session"))
                 latest = Reports(fresh)
                 fresh.jobs.map { ClientTorrent(requireNotNull(it.catalogIdentity?.v1), it.name, it.lifecycleState, it.totalBytes,
                     null, null, null, it.reportedDirectory) }
@@ -939,14 +983,15 @@ internal class BiglyBtRpc(
             override suspend fun freeSpaceFor(hash: String): Long? = own(hash).let { (reports, job) -> reports.freeSpace(job) }
 
             private fun own(hash: String): Pair<Reports, Job> {
-                val reports = latest ?: throw IOException("Read the BiglyBT jobs first")
+                val reports = latest ?: throw IOException(tr("rpc.bigly_bt_rpc.read_the_biglybt_jobs_first", "Read the BiglyBT jobs first"))
                 return reports to (reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == hash }
-                    ?: throw IOException("Changed BiglyBT roster"))
+                    ?: throw IOException(tr("rpc.bigly_bt_rpc.changed_biglybt_roster", "Changed BiglyBT roster")))
             }
         }
 
         suspend fun removeStopped(row: Job, deleteData: Boolean = false) = withContext(Dispatchers.IO) {
-            fun refuse(): Nothing = throw ClientRefusedException("Refresh the stopped BiglyBT queue before removing")
+            fun refuse(): Nothing = throw ClientRefusedException(tr("rpc.bigly_bt_rpc.refresh_the_stopped_biglybt_queue_before_removing",
+                "Refresh the stopped BiglyBT queue before removing"))
             val context = currentCoroutineContext()
             if (context[ClientOperationWriteBoundary] == null || context[RemoteWriteOwnerFence] == null ||
                 !snapshot.permitsRemoval(row)) refuse()
@@ -966,7 +1011,8 @@ internal class BiglyBtRpc(
         }
 
         suspend fun change(row: Job, start: Boolean) = withContext(Dispatchers.IO) {
-            fun refuse(): Nothing = throw ClientRefusedException("Refresh the BiglyBT transfer and queue")
+            fun refuse(): Nothing = throw ClientRefusedException(tr("rpc.bigly_bt_rpc.refresh_the_biglybt_transfer_and_queue",
+                "Refresh the BiglyBT transfer and queue"))
             if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                 currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
             val restart = snapshot.permitsRestart(row)
@@ -1022,7 +1068,8 @@ internal class BiglyBtRpc(
 
         suspend fun prioritize(row: Job, changes: Map<Int, ClientFilePriority>, validate: (List<ClientFile>) -> Boolean) =
             withContext(Dispatchers.IO) {
-                fun refuse(): Nothing = throw ClientRefusedException("Review the stopped BiglyBT files again")
+                fun refuse(): Nothing = throw ClientRefusedException(tr("rpc.bigly_bt_rpc.review_the_stopped_biglybt_files_again",
+                    "Review the stopped BiglyBT files again"))
                 if (currentCoroutineContext()[ClientOperationWriteBoundary] == null ||
                     currentCoroutineContext()[RemoteWriteOwnerFence] == null) refuse()
                 lateinit var files: List<ClientFile>
@@ -1067,45 +1114,52 @@ internal class BiglyBtRpc(
     /** A selected report can authorize only the exact complete WebUI row in this session. */
     suspend fun inspectFiles(reviewed: Job): List<FileFact> = withContext(Dispatchers.IO) {
         if (!reviewed.metadataKnown || reviewed.totalBytes == null || reviewed.reportedDirectory == null)
-            throw IOException("BiglyBT file metadata is unavailable")
+            throw IOException(tr("rpc.bigly_bt_rpc.biglybt_file_metadata_is_unavailable", "BiglyBT file metadata is unavailable"))
         val session = authenticate()
         val first = fileFacts(session, reviewed, FILES_TAG)
         val latest = fileFacts(session, reviewed, FILES_READBACK_TAG)
         if (!first.sameFileSelection(latest))
-            throw IOException("The BiglyBT file selection changed during inspection")
+            throw IOException(tr("rpc.bigly_bt_rpc.the_biglybt_file_selection_changed_during_inspection",
+                "The BiglyBT file selection changed during inspection"))
         latest
     }
 
     /** XMWebUI supplies the active disk manager's have bits. An empty value means unavailable. */
     suspend fun inspectPieces(reviewed: Job): ReportedPieceLayout = withContext(Dispatchers.IO) {
         if (!reviewed.metadataKnown || reviewed.totalBytes == null || reviewed.reportedDirectory == null)
-            throw IOException("BiglyBT piece metadata is unavailable")
+            throw IOException(tr("rpc.bigly_bt_rpc.biglybt_piece_metadata_is_unavailable", "BiglyBT piece metadata is unavailable"))
         val session = authenticate()
         val first = pieceFacts(session, reviewed, PIECES_TAG)
         val latest = pieceFacts(session, reviewed, PIECES_READBACK_TAG)
         if (first.total != latest.total || first.nominalPieceBytes != latest.nominalPieceBytes)
-            throw IOException("The BiglyBT piece layout changed during inspection")
+            throw IOException(tr("rpc.bigly_bt_rpc.the_biglybt_piece_layout_changed_during_inspection",
+                "The BiglyBT piece layout changed during inspection"))
         latest
     }
 
     private suspend fun pieceFacts(session: Session, reviewed: Job, tag: Long): ReportedPieceLayout {
         val row = selectedRow(session, reviewed, tag, PIECES_FIELDS)
         val count = row.exactFileInteger("pieceCount")?.takeIf { it in 1..MAX_PIECES }?.toInt()
-            ?: throw IOException("BiglyBT piece count is unavailable or exceeds the inspection limit")
+            ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_piece_count_is_unavailable_or_exceeds",
+                "BiglyBT piece count is unavailable or exceeds the inspection limit"))
         val size = row.exactFileInteger("pieceSize")?.takeIf { it > 0 }
-            ?: throw IOException("BiglyBT piece length is unavailable")
-        val totalBytes = reviewed.totalBytes ?: throw IOException("BiglyBT payload length is unavailable")
+            ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_piece_length_is_unavailable", "BiglyBT piece length is unavailable"))
+        val totalBytes = reviewed.totalBytes ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_payload_length_is_unavailable",
+            "BiglyBT payload length is unavailable"))
         if (totalBytes <= 0 || (totalBytes - 1) / size + 1 != count.toLong())
-            throw IOException("The BiglyBT piece layout is inconsistent")
-        val encoded = row.opt("pieces") as? String ?: throw IOException("BiglyBT returned no piece field")
+            throw IOException(tr("rpc.bigly_bt_rpc.the_biglybt_piece_layout_is_inconsistent", "The BiglyBT piece layout is inconsistent"))
+        val encoded = row.opt("pieces") as? String ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_returned_no_piece_field",
+            "BiglyBT returned no piece field"))
         if (encoded.isEmpty()) return ReportedPieceLayout.unavailable(count, size)
         val length = (count + 7) / 8
-        if (encoded.length != ((length + 2) / 3) * 4) throw IOException("Invalid BiglyBT piece field length")
+        if (encoded.length != ((length + 2) / 3) * 4) throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_piece_field_length",
+            "Invalid BiglyBT piece field length"))
         val bits = try { Base64.getDecoder().decode(encoded) }
-        catch (invalid: IllegalArgumentException) { throw IOException("Invalid BiglyBT piece field", invalid) }
+        catch (invalid: IllegalArgumentException) { throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_piece_field",
+            "Invalid BiglyBT piece field"), invalid) }
         if (bits.size != length || Base64.getEncoder().encodeToString(bits) != encoded ||
             (count % 8 != 0 && (bits.last().toInt() and 255) ushr (count % 8) != 0))
-            throw IOException("Invalid BiglyBT piece field padding")
+            throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_piece_field_padding", "Invalid BiglyBT piece field padding"))
         // XMWebUI 1.3.3 packs piece zero in the least significant bit.
         return ReportedPieceLayout.fromLowBits(count, size, bits)
     }
@@ -1113,15 +1167,18 @@ internal class BiglyBtRpc(
     private suspend fun fileFacts(session: Session, reviewed: Job, tag: Long, priorities: Boolean = false): List<FileFact> {
         val fields = if (priorities) FILES_FIELDS + listOf("priorities", "wanted") else FILES_FIELDS
         val row = selectedRow(session, reviewed, tag, fields)
-        val totalBytes = reviewed.totalBytes ?: throw IOException("BiglyBT file length is unavailable")
+        val totalBytes = reviewed.totalBytes ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_file_length_is_unavailable",
+            "BiglyBT file length is unavailable"))
 
-        val files = row.optJSONArray("files") ?: throw IOException("BiglyBT returned no files")
-        val stats = row.optJSONArray("fileStats") ?: throw IOException("BiglyBT returned no file selection")
+        val files = row.optJSONArray("files") ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_returned_no_files",
+            "BiglyBT returned no files"))
+        val stats = row.optJSONArray("fileStats") ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_returned_no_file_selection",
+            "BiglyBT returned no file selection"))
         if (files.length() !in 1..MAX_FILES || files.length() != stats.length())
-            throw IOException("Incomplete BiglyBT file roster")
+            throw IOException(tr("rpc.bigly_bt_rpc.incomplete_biglybt_file_roster", "Incomplete BiglyBT file roster"))
         if (priorities && (row.optJSONArray("priorities")?.length() != files.length() ||
                 row.optJSONArray("wanted")?.length() != files.length()))
-            throw IOException("Need a complete BiglyBT priority list")
+            throw IOException(tr("rpc.bigly_bt_rpc.need_a_complete_biglybt_priority_list", "Need a complete BiglyBT priority list"))
         val filesByIndex = exactIndexedFiles(files).sortedBy { it.first }
         val statsByIndex = exactIndexedFiles(stats).sortedBy { it.first }
         val paths = HashSet<String>()
@@ -1129,29 +1186,30 @@ internal class BiglyBtRpc(
         val facts = filesByIndex.zip(statsByIndex) { (index, file), (_, selection) ->
             val path = file.text("name", 4096)?.takeIf { value ->
                 value.none(Char::isISOControl) && paths.add(value)
-            } ?: throw IOException("Invalid or ambiguous BiglyBT file path")
+            } ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_or_ambiguous_biglybt_file_path", "Invalid or ambiguous BiglyBT file path"))
             val size = file.nonnegative("length")?.takeIf { it <= unaccounted }
-                ?: throw IOException("Invalid BiglyBT file length")
+                ?: throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_file_length", "Invalid BiglyBT file length"))
             val completed = file.nonnegative("bytesCompleted")?.takeIf {
                 it <= size && selection.nonnegative("bytesCompleted") == it
-            } ?: throw IOException("Inconsistent BiglyBT file completion")
+            } ?: throw IOException(tr("rpc.bigly_bt_rpc.inconsistent_biglybt_file_completion", "Inconsistent BiglyBT file completion"))
             val wanted = selection.opt("wanted") as? Boolean
-                ?: throw IOException("BiglyBT file selection was unavailable")
+                ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_file_selection_was_unavailable", "BiglyBT file selection was unavailable"))
             unaccounted -= size
             val level = selection.exactFileInteger("priority")
             if (priorities && (row.getJSONArray("wanted").opt(index) != wanted || level == null ||
                     exactWireInteger(row.getJSONArray("priorities").opt(index)) != level))
-                throw IOException("Inconsistent BiglyBT file priority")
+                throw IOException(tr("rpc.bigly_bt_rpc.inconsistent_biglybt_file_priority", "Inconsistent BiglyBT file priority"))
             val reported = when (level) {
                 -1L -> ClientFilePriority.LOW
                 0L -> ClientFilePriority.NORMAL
                 1L -> ClientFilePriority.HIGH
-                else -> if (priorities) throw IOException("Unknown BiglyBT file priority") else null
+                else -> if (priorities) throw IOException(tr("common.unknown_biglybt_file_priority", "Unknown BiglyBT file priority")) else null
             }
             val band = if (!wanted && priorities) ClientFilePriority.SKIP else reported.takeIf { wanted }
             FileFact(path, size, completed, wanted, band)
         }
-        if (unaccounted != 0L) throw IOException("BiglyBT file sizes did not account for the torrent")
+        if (unaccounted != 0L) throw IOException(tr("rpc.bigly_bt_rpc.biglybt_file_sizes_did_not_account_for",
+            "BiglyBT file sizes did not account for the torrent"))
         return facts
     }
 
@@ -1160,7 +1218,8 @@ internal class BiglyBtRpc(
             fields + listOf("isPrivate", "magnetLink", "addedDate")
         val reply = arguments(exchange(accessor("torrent-get", requested, tag, reviewed.nativeId),
             session.authorization, session.csrf), tag)
-        val jobs = reply.optJSONArray("torrents") ?: throw IOException("BiglyBT returned no selected job")
+        val jobs = reply.optJSONArray("torrents") ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_returned_no_selected_job",
+            "BiglyBT returned no selected job"))
         val row = jobs.optJSONObject(0)
         if (jobs.length() != 1 || row == null ||
             row.exactFileInteger("id") != reviewed.nativeId ||
@@ -1169,11 +1228,13 @@ internal class BiglyBtRpc(
             row.opt("downloadDir") != reviewed.reportedDirectory ||
             exactWireDecimal(row.opt("metadataPercentComplete"))?.compareTo(java.math.BigDecimal.ONE) != 0 ||
             row.exactFileInteger("totalSize") != reviewed.totalBytes)
-            throw IOException("The selected BiglyBT job could not be confirmed")
+            throw IOException(tr("rpc.bigly_bt_rpc.the_selected_biglybt_job_could_not_be",
+                "The selected BiglyBT job could not be confirmed"))
         if (reviewed.catalogIdentity != null &&
             (row.opt("isPrivate") != false || row.exactFileInteger("addedDate") != reviewed.registeredAt ||
                 publicV1(reviewed.reportedHash, row.opt("magnetLink")) != reviewed.catalogIdentity))
-            throw IOException("The BiglyBT registration changed during inspection")
+            throw IOException(tr("rpc.bigly_bt_rpc.the_biglybt_registration_changed_during_inspection",
+                "The BiglyBT registration changed during inspection"))
         return row
     }
 
@@ -1183,11 +1244,13 @@ internal class BiglyBtRpc(
 
     private fun arguments(response: TransmissionReadOnlyRpc.Response, tag: Long): JSONObject {
         if (response.status == 401) throw RpcHttpStatusException(401)
-        if (response.status != 200) throw IOException("BiglyBT accessor did not return a result")
+        if (response.status != 200) throw IOException(tr("rpc.bigly_bt_rpc.biglybt_accessor_did_not_return_a_result",
+            "BiglyBT accessor did not return a result"))
         val envelope = ExactRpcJson.objectBody(response.body, preserveDecimals = true)
         if (envelope.exactFileInteger("tag") != tag || envelope.opt("result") != "success")
-            throw IOException("Invalid BiglyBT accessor receipt")
-        return envelope.optJSONObject("arguments") ?: throw IOException("BiglyBT accessor returned no arguments")
+            throw IOException(tr("rpc.bigly_bt_rpc.invalid_biglybt_accessor_receipt", "Invalid BiglyBT accessor receipt"))
+        return envelope.optJSONObject("arguments") ?: throw IOException(tr("rpc.bigly_bt_rpc.biglybt_accessor_returned_no_arguments",
+            "BiglyBT accessor returned no arguments"))
     }
 
     private fun accessor(method: String, fields: List<String>, tag: Long, id: Long? = null): ByteArray =
@@ -1237,7 +1300,7 @@ internal class BiglyBtRpc(
             val link = raw as? String
             if (!REPORTED_HASH.matches(locator) || hash.all { it == '0' } || link == null ||
                 link.length > 16_384 || !link.startsWith(prefix) || link.any { it.code !in 33..126 || it == '#' })
-                throw IOException("BiglyBT v1 topic unavailable")
+                throw IOException(tr("rpc.bigly_bt_rpc.biglybt_v1_topic_unavailable", "BiglyBT v1 topic unavailable"))
             val fields = link.substring(prefix.length).split('&', limit = 129)
             if (fields.size > 128 || !fields.first().startsWith("dn=") || fields.first().length == 3 ||
                 fields.any { field ->
@@ -1246,7 +1309,8 @@ internal class BiglyBtRpc(
                         value.indices.any { i -> value[i] == '%' && (i + 2 >= value.length ||
                             value[i + 1].digitToIntOrNull(16) == null || value[i + 2].digitToIntOrNull(16) == null) }
                 } || fields.drop(1).any { it.substringBefore('=') !in setOf("tr", "ws", "net") })
-                throw IOException("Additional or unrecognized BiglyBT topic")
+                throw IOException(tr("rpc.bigly_bt_rpc.additional_or_unrecognized_biglybt_topic",
+                    "Additional or unrecognized BiglyBT topic"))
             return TorrentIdentity(hash, null)
         }
 

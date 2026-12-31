@@ -28,6 +28,7 @@ import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O221 transfer statistics in canonical Local Details: the native engine's own byte counters for one
@@ -50,7 +51,8 @@ internal fun LocalDetailsCounters(expected: UnifiedTransferObservation, engine: 
             catch (_: Exception) { null }
         }
     }
-    PartDisclosure("Transfer statistics", expanded, "Transfer statistics…", "Hide transfer statistics", ChunksSemantics.DETAILS_LOCAL_COUNTERS) { expanded = !expanded }
+    PartDisclosure(tr("common.transfer_statistics", "Transfer statistics"), expanded, tr("local_details_counters.transfer_statistics", "Transfer statistics…"), tr("local_details_counters.hide_transfer_statistics",
+        "Hide transfer statistics"), ChunksSemantics.DETAILS_LOCAL_COUNTERS) { expanded = !expanded }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val lines = remember(view) { localCounterLines(view) }
@@ -62,15 +64,15 @@ internal fun LocalDetailsCounters(expected: UnifiedTransferObservation, engine: 
         val observation = view
         if (copyOwner != null && observation != null) {
             val exact = remember(observation) { exactTransferStatistics(observation) }
-            CopyDetailValue(copyOwner, "Copy exact transfer statistics", exact)
+            CopyDetailValue(copyOwner, tr("common.copy_exact_transfer_statistics", "Copy exact transfer statistics"), exact)
         }
         OutlinedButton(onClick = { refresh++ },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_COUNTERS_REFRESH)
-        ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh statistics") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_details_counters.refresh_statistics", "Refresh statistics")) }
     }
 }
 
-private const val PAYLOAD_RATIO = "All-time payload ratio · "
+private val PAYLOAD_RATIO: String get() = tr("local_details_counters.all_time_payload_ratio", "All-time payload ratio · ")
 
 internal data class LocalCounterLine(val text: String, val ratio: RatioHighlight? = null) {
     data class RatioHighlight(val end: Int, val reached: Boolean)
@@ -103,52 +105,67 @@ private fun CounterLine(line: LocalCounterLine) {
 }
 
 internal fun localCounterLines(view: LocalTransferCounters?): List<LocalCounterLine> {
-    if (view == null) return listOf(LocalCounterLine("Statistics could not be read. The local engine may not be running."))
+    if (view == null) return listOf(LocalCounterLine(tr("local_details_counters.statistics_could_not_be_read_the_local",
+        "Statistics could not be read. The local engine may not be running.")))
     return listOf(
-        LocalCounterLine("Since this transfer last started: received ${Units.bytes(view.sinceReceived)} " +
-            "(${Units.bytes(view.sincePayloadReceived)} file data, ${Units.bytes(view.sinceReceivedOverhead)} protocol overhead); " +
-            "sent ${Units.bytes(view.sinceSent)} (${Units.bytes(view.sincePayloadSent)} file data, " +
-            "${Units.bytes(view.sinceSentOverhead)} protocol overhead)."),
-        LocalCounterLine("Discarded after failing a piece check: ${Units.bytes(view.failedBytes)}. " +
-            "Received again after already arriving: ${Units.bytes(view.redundantBytes)}."),
-        LocalCounterLine("All time file data: received ${Units.bytes(view.allTimePayloadReceived)}, sent ${Units.bytes(view.allTimePayloadSent)} " +
-            "(the engine adds to these about once a second)."),
+        LocalCounterLine(tr("local_details_counters.since_this_transfer_last_started_received_file",
+            "Since this transfer last started: received {sinceReceived} ({sincePayloadReceived} file data, {sinceReceivedOverhead} " +
+            "protocol overhead); sent {sinceSent} ({sincePayloadSent} file data, {sinceSentOverhead} protocol overhead).",
+            Units.bytes(view.sinceReceived), Units.bytes(view.sincePayloadReceived), Units.bytes(view.sinceReceivedOverhead), Units.bytes(view.sinceSent), Units.bytes(view.sincePayloadSent), Units.bytes(view.sinceSentOverhead))),
+        LocalCounterLine(tr("local_details_counters.discarded_after_failing_a_piece_check_received",
+            "Discarded after failing a piece check: {failedBytes}. Received again after already arriving: {redundantBytes}.",
+            Units.bytes(view.failedBytes), Units.bytes(view.redundantBytes))),
+        LocalCounterLine(tr("local_details_counters.all_time_file_data_received_sent_the",
+            "All time file data: received {allTimePayloadReceived}, sent {allTimePayloadSent} (the engine adds to these about once a " +
+            "second).",
+            Units.bytes(view.allTimePayloadReceived), Units.bytes(view.allTimePayloadSent))),
         localTrafficRatio(view.allTimePayloadSent, view.allTimePayloadReceived),
-        LocalCounterLine("Active time · ${nativeElapsed(view.activeSeconds)}. " +
-            "Time with selected files complete · ${nativeElapsed(view.finishedSeconds)}. " +
-            "Time seeding all files · ${nativeElapsed(view.seedingSeconds)}. " +
-            "These times overlap and exclude pauses."),
-        LocalCounterLine("These are this device's own counts of traffic with peers. Tracker and DHT traffic and other apps " +
-            "are not included, and the counts since the last start reset when the transfer stops or the engine restarts.")
+        LocalCounterLine(tr("local_details_counters.active_time_time_with_selected_files_complete",
+            "Active time · {nativeElapsed}. Time with selected files complete · {nativeElapsed2}. Time seeding all files · " +
+            "{nativeElapsed3}. These times overlap and exclude pauses.",
+            nativeElapsed(view.activeSeconds), nativeElapsed(view.finishedSeconds), nativeElapsed(view.seedingSeconds))),
+        LocalCounterLine(tr("local_details_counters.these_are_this_devices_own_counts_of",
+            "These are this device's own counts of traffic with peers. Tracker and DHT traffic and other apps are not included, and " +
+            "the counts since the last start reset when the transfer stops or the engine restarts."))
     )
 }
 
 private fun nativeElapsed(seconds: Long?): String = when {
-    seconds == null || seconds < 0 -> "unavailable"
+    seconds == null || seconds < 0 -> tr("local_details_counters.unavailable", "unavailable")
     seconds < 60 -> "$seconds s"
-    seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
-    else -> "${seconds / 3600} h ${seconds / 60 % 60} min ${seconds % 60} s"
+    seconds < 3600 -> tr("local_details_counters.min_s", "{seconds} min {seconds2} s", seconds / 60, seconds % 60)
+    else -> tr("local_details_counters.h_min_s", "{seconds} h {seconds2} min {seconds3} s", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
 internal fun localTrafficRatio(sent: Long, received: Long): LocalCounterLine {
-    if (received == 0L) return LocalCounterLine("All-time payload ratio unavailable because no download traffic was recorded.")
+    if (received == 0L) return LocalCounterLine(tr("local_details_counters.all_time_payload_ratio_unavailable_because_no",
+        "All-time payload ratio unavailable because no download traffic was recorded."))
     val ratio = sent.toBigDecimal().divide(received.toBigDecimal(), 3, java.math.RoundingMode.HALF_UP)
-    val label = if (sent > 0 && ratio.signum() == 0) "less than 0.001" else ratio.toPlainString()
-    return LocalCounterLine("$PAYLOAD_RATIO$label sent per byte received. Local file recovery adds no network traffic.",
+    val label = if (sent > 0 && ratio.signum() == 0) tr("local_details_counters.less_than_0_001", "less than 0.001") else ratio.toPlainString()
+    return LocalCounterLine(tr("local_details_counters.sent_per_byte_received_local_file_recovery",
+        "{payloadRATIO}{label} sent per byte received. Local file recovery adds no network traffic.",
+        PAYLOAD_RATIO, label),
         LocalCounterLine.RatioHighlight(PAYLOAD_RATIO.length + label.length, ratio >= java.math.BigDecimal.ONE))
 }
 
 internal fun exactTransferStatistics(sample: LocalTransferCounters): String = with(sample) {
-    fun seconds(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it seconds" } ?: "unavailable"
+    fun seconds(value: Long?) = value?.takeIf { it >= 0 }?.let { tr("common.seconds", "{value} seconds", it) } ?: tr("local_details_counters.unavailable", "unavailable")
     listOf(
-        "Since last start · received $sinceReceived bytes · payload $sincePayloadReceived bytes · overhead $sinceReceivedOverhead bytes",
-        "Since last start · sent $sinceSent bytes · payload $sincePayloadSent bytes · overhead $sinceSentOverhead bytes",
-        "Failed piece checks · $failedBytes bytes",
-        "Redundant data · $redundantBytes bytes",
-        "All-time payload received · $allTimePayloadReceived bytes",
-        "All-time payload sent · $allTimePayloadSent bytes",
+        tr("local_details_counters.since_last_start_received_bytes_payload_bytes",
+            "Since last start · received {sinceReceived} bytes · payload {sincePayloadReceived} bytes · overhead " +
+            "{sinceReceivedOverhead} bytes",
+            sinceReceived, sincePayloadReceived, sinceReceivedOverhead),
+        tr("local_details_counters.since_last_start_sent_bytes_payload_bytes",
+            "Since last start · sent {sinceSent} bytes · payload {sincePayloadSent} bytes · overhead {sinceSentOverhead} bytes",
+            sinceSent, sincePayloadSent, sinceSentOverhead),
+        tr("local_details_counters.failed_piece_checks_bytes", "Failed piece checks · {failedBytes} bytes", failedBytes),
+        tr("local_details_counters.redundant_data_bytes", "Redundant data · {redundantBytes} bytes", redundantBytes),
+        tr("local_details_counters.all_time_payload_received_bytes",
+            "All-time payload received · {allTimePayloadReceived} bytes",
+            allTimePayloadReceived),
+        tr("local_details_counters.all_time_payload_sent_bytes", "All-time payload sent · {allTimePayloadSent} bytes", allTimePayloadSent),
         "Active · ${seconds(activeSeconds)}",
-        "Selected files complete · ${seconds(finishedSeconds)}",
+        tr("local_details_counters.selected_files_complete", "Selected files complete · {finishedSeconds}", seconds(finishedSeconds)),
         "Seeding · ${seconds(seedingSeconds)}"
     ).joinToString("\n")
 }

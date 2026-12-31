@@ -81,26 +81,6 @@ class PortableSettingsFileTest {
             text.dropLast(3), "", "[]")
         damaged.forEach { assertTrue(it != text); assertNull(PortableSettingsFile.parse(it)) }
         assertEquals(1, PortableSettingsFile.parse(text.replace("\"parts\": {", "\"parts\": {\"later\": 1,"))?.unknownParts)
-        assertNull(PortableSettingsFile.readText(byteArrayOf(0x7b, 0xC3.toByte(), 0x28).inputStream()))
-        assertNull(PortableSettingsFile.readText(ByteArray(PortableSettingsFile.MAX_CHARS * 4 + 1) { 32 }.inputStream()))
-    }
-
-    @Test fun aSettingsDocumentThatStopsMakingProgressIsClosedAndRefused() {
-        var closed = false
-        var reads = 0
-        val stalled = object : java.io.InputStream() {
-            override fun read(): Int = error("Use bounded chunks")
-            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                reads++
-                check(reads <= 17)
-                return 0
-            }
-            override fun close() { closed = true }
-        }
-        assertNull(PortableSettingsFile.readText(stalled))
-        assertEquals(17, reads)
-        assertTrue(closed)
-        assertNull(PortableSettingsFile.readText("a".repeat(PortableSettingsFile.MAX_CHARS + 1).byteInputStream()))
     }
 
     @Test fun importedRoutesRankLastAreNotRepeatedAndNeedAClient() {
@@ -116,16 +96,16 @@ class PortableSettingsFileTest {
 
     @Test fun twoClientsWithOneNameAreNotChosenForThePerson() {
         val target = PortableSettingsFile.Target(RemoteBackendKind.DELUGE, "studio")
-        assertEquals(studio, PortableSettingsFile.suggested(target, PortableClients(clients, targets, null)))
-        assertNull(PortableSettingsFile.suggested(target, PortableClients(clients + clients[0].copy(id = gone), targets, null)))
-        assertNull(PortableSettingsFile.suggested(target.copy(client = RemoteBackendKind.QBITTORRENT), PortableClients(clients, targets, null)))
+        assertEquals(studio, PortableSettingsFile.suggested(target, PortableClients(clients, targets)))
+        assertNull(PortableSettingsFile.suggested(target, PortableClients(clients + clients[0].copy(id = gone), targets)))
+        assertNull(PortableSettingsFile.suggested(target.copy(client = RemoteBackendKind.QBITTORRENT), PortableClients(clients, targets)))
     }
 
     @Test fun theFileIsReviewedPartByPart() {
         val text = file(listOf(route("a", 9, studio), route("b", 5, attic))).text
-        val setup = SetupImportReview()
+        SetupCompletion.forget()
         rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides
-            PortableClients(listOf(clients[0]), targets, setup)) {
+            PortableClients(listOf(clients[0]), targets)) {
             Column(Modifier.verticalScroll(rememberScrollState())) { PortableSettingsFilePanel() }
         } } }
         fun press(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
@@ -135,9 +115,9 @@ class PortableSettingsFileTest {
         press("Read settings")
         wait("Compare with this device")
         assertTrue(SeedingRuleStore(context).load().rules.isEmpty())
-        assertNull("reading the file starts no setup", setup.templates)
+        assertTrue("reading the file starts no setup", SetupCompletion.items.isEmpty())
         press("Set these up in Connections")
-        assertEquals("Studio", setup.templates?.entries?.single()?.label)
+        assertEquals("Studio", SetupCompletion.items.single().entry.label)
         press("Add seeding rules, applying to no client")
         wait("Added 1 rules that apply to no client yet. Edit each one in Smart Seeding to choose clients.")
         assertTrue(SeedingRuleStore(context).load().rules.single().environments.isEmpty())
@@ -160,7 +140,7 @@ class PortableSettingsFileTest {
         assertEquals(listOf("1 download templates limited to one file selection were left out."), export.notes)
         assertEquals(listOf(plain), PortableSettingsFile.parse(export.text)?.templates)
         assertFalse("d".repeat(64) in export.text)
-        rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides PortableClients(emptyList(), targets, null)) {
+        rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides PortableClients(emptyList(), targets)) {
             Column(Modifier.verticalScroll(rememberScrollState())) { PortableSettingsFilePanel() }
         } } }
         fun press(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
@@ -176,7 +156,7 @@ class PortableSettingsFileTest {
     }
 
     @Test fun exportShowsOnlyTheChosenParts() {
-        rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides PortableClients(clients, targets, null)) {
+        rule.setContent { ChunksTheme { CompositionLocalProvider(LocalPortableClients provides PortableClients(clients, targets)) {
             Column(Modifier.verticalScroll(rememberScrollState())) { PortableSettingsFilePanel() }
         } } }
         rule.onNodeWithText("Export a settings file").performClick()

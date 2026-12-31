@@ -131,7 +131,7 @@ internal object LocalActiveMerge {
                 if (outcome != LocalCommandOutcome.VERIFIED) return@staged outcome
                 if (!current() || !confirmed(engine, target, review.file, scope, review.expected, current))
                     return@staged LocalCommandOutcome.UNCERTAIN
-                requireNotNull(log).append("VERIFIED " + id(intent))
+                requireNotNull(log).append("VERIFIED ${id(intent)}")
                 outcome
             } ?: refused
         } catch (_: Exception) {
@@ -186,7 +186,7 @@ internal object LocalActiveMerge {
         val intent = lines.firstOrNull() ?: return Recovery.NeedsRecheck
         val fields = intent.split(" ")
         if (fields.size != 7 || fields.first() != scope) return Recovery.NeedsRecheck
-        val settled = lines == listOf(intent, "VERIFIED " + id(intent))
+        val settled = lines == listOf(intent, "VERIFIED ${id(intent)}")
         val gained = fields[3].toLongOrNull()?.takeIf { it in 1L..entry.sizeBytes }
         val large = entry.sizeBytes > StoppedPieceComparison.LIMIT
         if (large || !confirmed(engine, target, file, scope, fields[5], current)) {

@@ -15,6 +15,7 @@ import java.text.SimpleDateFormat
 import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.TimeZone
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The existing 8-byte digest stored for a feed's item key, without its source text. */
 internal fun feedItemDigest(key: String, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): String =
@@ -91,14 +92,24 @@ data class ListingTerms(
 
     /** Plain words for what differs from an ordinary listing, or was counted. */
     fun describe(): List<String> = listOfNotNull(
-        when (downloadPercent) { null, 100 -> null; 0 -> "Freeleech"; else -> "Download counts $downloadPercent%" },
-        uploadPercent?.takeIf { it != 100 }?.let { "Upload counts $it%" },
-        files?.let { if (it == 1) "1 file" else "$it files" },
-        grabs?.let { if (it == 1) "1 download" else "$it downloads" },
-        minimumRatio?.takeIf { it.signum() > 0 }?.let { "Minimum ratio ${it.stripTrailingZeros().toPlainString()}" },
+        when (downloadPercent) { null, 100 -> null; 0 -> "Freeleech"; else -> tr("discovery.discovery_feed.download_counts",
+            "Download counts {downloadPercent}%",
+            downloadPercent) },
+        uploadPercent?.takeIf { it != 100 }?.let { tr("discovery.discovery_feed.upload_counts", "Upload counts {value}%", it) },
+        files?.let { if (it == 1) "1 file" else tr("common.files_2", "{value} files", it) },
+        grabs?.let { if (it == 1) "1 download" else tr("discovery.discovery_feed.downloads", "{value} downloads", it) },
+        minimumRatio?.takeIf { it.signum() > 0 }?.let { tr("discovery.discovery_feed.minimum_ratio",
+            "Minimum ratio {toPlainString}",
+            it.stripTrailingZeros().toPlainString()) },
         minimumSeedSeconds?.takeIf { it > 0 }?.let { seconds ->
-            "Minimum seeding " + if (seconds >= 172_800 && seconds % 86_400 == 0L) "${seconds / 86_400} days"
-            else if (seconds >= 7_200) "${(seconds + 3_599) / 3_600} hours" else "${(seconds + 59) / 60} min"
+            tr("discovery.discovery_feed.minimum_seeding",
+                "Minimum seeding {detail}",
+                if (seconds >= 172_800 && seconds % 86_400 == 0L) tr("discovery.discovery_feed.days",
+                "{seconds} days",
+                seconds / 86_400)
+            else if (seconds >= 7_200) tr("discovery.discovery_feed.hours", "{seconds} hours", (seconds + 3_599) / 3_600) else tr("discovery.discovery_feed.min",
+                "{seconds} min",
+                (seconds + 59) / 60))
         }
     )
 
@@ -133,12 +144,18 @@ object FeedParser {
     private val sizeGrouping = Regex(",(?=[0-9]{3}(?![0-9]))")
     private val sizeField = Regex("^([0-9]+(?:\\.[0-9]+)?)\\s*([KMGT]?i?B|bytes?)?$", RegexOption.IGNORE_CASE)
 
-    const val NOT_A_FEED = "This address did not return an RSS or Atom feed."
-    const val DOCTYPE = "This feed declares a document type, which Chunks does not process for safety."
-    const val TOO_LARGE = "This feed is larger than 2 MiB. Chunks did not read it."
-    const val MALFORMED = "This feed could not be read: its XML is malformed."
-    const val INDEXER_AUTH = "The indexer refused its API key. Check the key in the indexer's settings, then save it again here."
-    const val INDEXER_ERROR = "The indexer reported an error and returned no results."
+    val NOT_A_FEED: String get() = tr("discovery.discovery_feed.this_address_did_not_return_an_rss",
+        "This address did not return an RSS or Atom feed.")
+    val DOCTYPE: String get() = tr("discovery.discovery_feed.this_feed_declares_a_document_type_which",
+        "This feed declares a document type, which Chunks does not process for safety.")
+    val TOO_LARGE: String get() = tr("discovery.discovery_feed.this_feed_is_larger_than_2_mib",
+        "This feed is larger than 2 MiB. Chunks did not read it.")
+    val MALFORMED: String get() = tr("discovery.discovery_feed.this_feed_could_not_be_read_its",
+        "This feed could not be read: its XML is malformed.")
+    val INDEXER_AUTH: String get() = tr("discovery.discovery_feed.the_indexer_refused_its_api_key_check",
+        "The indexer refused its API key. Check the key in the indexer's settings, then save it again here.")
+    val INDEXER_ERROR: String get() = tr("discovery.discovery_feed.the_indexer_reported_an_error_and_returned",
+        "The indexer reported an error and returned no results.")
 
     private const val NS_TORRENT = "http://xmlns.ezrss.it/0.1/"
     private val NS_INDEXER = setOf("http://torznab.com/schemas/2015/feed", "http://www.newznab.com/DTD/2010/feeds/attributes/")

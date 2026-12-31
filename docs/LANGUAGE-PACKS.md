@@ -59,6 +59,20 @@ These belong to the existing single [release acceptance](RELEASE-ACCEPTANCE.md) 
 
 Use focused schema/format/store and fingerprint tests (including independent representative fixtures, common loanwords, closely related languages, unknown/mislabeled/partial packs and deterministic confidence/abstention), representative Compose and Android installed behavior, and existing physical accessibility/visual acceptance when authorized. Include the exact catalog/schema and tested source/build identity in the ordinary evidence records; documentation, template or partial extraction alone is not implementation/acceptance.
 
+## Implementation and evidence (2026-12-31)
+
+Implemented in source. The acceptance rows stay open until the outstanding part below is done.
+
+| ID | In source, with automated evidence | Outstanding |
+| --- | --- | --- |
+| LP1 | One lookup (`l10n/Localization.kt`), about 18,100 catalog messages, one Language group in Appearance & accessibility, and search that finds the translated and the English name. `LanguageStoreTest` covers choice, restart, update and names that follow a switch. | A walk through the installed app in another language. |
+| LP2 | The template and the AYA kits are made from the same catalog. The catalog is larger than one handoff, so it is offered in named parts and numbered pieces; the complete template export has everything. `LanguagePackTest` fills a template, imports it, exports it and imports it again; all parts together hold each message exactly once. `AgentHelpTest` checks each kit against the installed version. | Sharing to a real assistant, and what it returns. |
+| LP3 | Schema, parameter, plural and size checks; older, partial and newer packs; recognition with abstention; Klingon, Esperanto in both spellings, and Pig Latin. | The recognition vocabulary and its fixtures have one author. Packs from independent writers have not been tried. |
+| LP4 | `LanguageLayoutRenderTest` draws the Language, Connections and settings file screens with long text, large text and right to left. | Other major screens, TalkBack, and a person who reads a right-to-left language. |
+| LP5 | A damaged or missing pack shows English and says so; removal and failed replacement are covered. | An upgrade between two installed builds. |
+| LP6 | A run of the protocol, storage, engine, snapshot and record tests with every message changed found text that machines read: the XML-RPC and FTPS commands, a sign-in header, certificate frames and the words of recovery records. All are plain literals again. The catalog tool now refuses such text and `LanguageStoreTest` checks samples. The English confirmation is in review dialogs. | A dangerous action on a phone in another language. |
+| LP7 | The catalog tool reads every call, and refuses one id with two texts. Excluded: text from Android, sites, clients and people; protocol, storage and log text; AYA's own dialogs, which are English. | Some sentences are still put together from parts, for example `{noun}s`. They can be translated, but not well in every language. |
+
 ## Implementation sequencing
 
 The active consolidation may establish the shared catalog and extract text as it decomposes screens, avoiding a second pass through the same code. Reuse the existing AYA Translation Kit when implementing the approved pack authoring/handoff; keep the host importer, fingerprinting and ordinary language settings independently functional. Complete the actual import/export/selection and remaining coverage as a separately tracked owner-approved functional addition in the existing queue; it is not implicitly part of Batch 10, and should not displace the ongoing structural engineering assignment. No public distribution, new CI regime or translation-service dependency is authorized.

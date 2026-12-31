@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One exact definition whose tracker and web seed addresses the person may choose to share. */
 internal interface AddressedShare {
@@ -18,11 +19,13 @@ internal interface AddressedShare {
 internal fun addressDisclosure(addresses: TorrentMetainfoReader.ShareAddresses): String? {
     fun describe(items: List<String>, label: String): String {
         val hosts = items.map { java.net.URI(it).host }.distinct()
-        return "${items.size} $label" + (if (items.size == 1) "" else "es") + " on " + hosts.joinToString()
+        return tr("model.metainfo_review.on",
+            "{itemsCount} {label}{itemsCount, plural, one {} other {es}} on {hosts}",
+            items.size, label, hosts.joinToString())
     }
     return buildList {
-        if (addresses.trackers.isNotEmpty()) add(describe(addresses.trackers, "tracker address"))
-        if (addresses.seeds.isNotEmpty()) add(describe(addresses.seeds, "web seed address"))
+        if (addresses.trackers.isNotEmpty()) add(describe(addresses.trackers, tr("model.metainfo_review.tracker_address", "tracker address")))
+        if (addresses.seeds.isNotEmpty()) add(describe(addresses.seeds, tr("model.metainfo_review.web_seed_address", "web seed address")))
     }.joinToString(" and ").ifEmpty { null }
 }
 
@@ -80,32 +83,39 @@ sealed interface MetainfoReview {
 }
 
 fun metainfoReviewLines(review: MetainfoReview): List<String> = when (review) {
-    MetainfoReview.NotAvailable -> listOf("No complete .torrent definition is held for this transfer yet. " +
-        "A magnet shows one once its metadata arrives.")
-    MetainfoReview.Unsupported -> listOf("This transfer's .torrent definition could not be reviewed here " +
-        "(for example BitTorrent v2 or hybrid metadata). Nothing was shared or changed.")
-    MetainfoReview.IdentityMismatch -> listOf("The definition read back did not match this transfer's info hash, " +
-        "so it is not shown. Nothing was shared or changed.")
+    MetainfoReview.NotAvailable -> listOf(tr("model.metainfo_review.no_complete_torrent_definition_is_held_for",
+        "No complete .torrent definition is held for this transfer yet. A magnet shows one once its metadata arrives."))
+    MetainfoReview.Unsupported -> listOf(tr("model.metainfo_review.this_transfers_torrent_definition_could_not_be",
+        "This transfer's .torrent definition could not be reviewed here (for example BitTorrent v2 or hybrid metadata). Nothing was " +
+        "shared or changed."))
+    MetainfoReview.IdentityMismatch -> listOf(tr("model.metainfo_review.the_definition_read_back_did_not_match",
+        "The definition read back did not match this transfer's info hash, so it is not shown. Nothing was shared or changed."))
     is MetainfoReview.Reviewed -> buildList {
         val p = review.preview
-        add("Name in the definition: ${p.name}")
-        add("Info hash (v1): ${p.infoHashV1}")
-        add("${p.fileCount} ${if (p.fileCount == 1) "file" else "files"}, ${Units.bytes(p.sizeBytes)} in total.")
+        add(tr("model.metainfo_review.name_in_the_definition", "Name in the definition: {pName}", p.name))
+        add(tr("model.metainfo_review.info_hash_v1", "Info hash (v1): {infoHashV1}", p.infoHashV1))
+        add(tr("model.metainfo_review.file_in_total",
+            "{fileCount} {fileCount, plural, one {file} other {files}}, {sizeBytes} in total.",
+            p.fileCount, Units.bytes(p.sizeBytes)))
         val pieces = p.sizeBytes / p.pieceLength + if (p.sizeBytes % p.pieceLength == 0L) 0 else 1
-        add("Piece size ${Units.bytes(p.pieceLength)}, $pieces pieces.")
-        add(if (p.isPrivate) "Private: yes. Clients find peers only through its trackers; DHT and peer exchange stay off for it."
-            else "Private: no. Clients may also find peers through DHT and peer exchange.")
-        if (p.trackerCount == 0) add("Trackers: none in the definition.")
+        add(tr("model.metainfo_review.piece_size_pieces", "Piece size {pieceLength}, {pieces} pieces.", Units.bytes(p.pieceLength), pieces))
+        add(if (p.isPrivate) tr("model.metainfo_review.private_yes_clients_find_peers_only_through",
+            "Private: yes. Clients find peers only through its trackers; DHT and peer exchange stay off for it.")
+            else tr("model.metainfo_review.private_no_clients_may_also_find_peers",
+                "Private: no. Clients may also find peers through DHT and peer exchange."))
+        if (p.trackerCount == 0) add(tr("model.metainfo_review.trackers_none_in_the_definition", "Trackers: none in the definition."))
         else {
             val shown = p.trackerHosts.take(MetainfoReview.MAX_HOSTS_SHOWN)
             val more = p.trackerHosts.size - shown.size
-            add("Trackers: ${p.trackerCount} ${if (p.trackerCount == 1) "address" else "addresses"} on " +
-                "${p.trackerHosts.size} ${if (p.trackerHosts.size == 1) "host" else "hosts"}: " +
-                shown.joinToString(", ") + (if (more > 0) ", and $more more" else "") + ".")
+            add(tr("model.metainfo_review.trackers_address_on_host",
+                "Trackers: {trackerCount} {trackerCount, plural, one {address} other {addresses}} on {trackerHostsCount} " +
+                "{trackerHostsCount, plural, one {host} other {hosts}}: {shown}{detail}.",
+                p.trackerCount, p.trackerHosts.size, shown.joinToString(", "), (if (more > 0) tr("model.metainfo_review.and_more", ", and {more} more", more) else "")))
         }
-        add("Only host names are shown. A shared .torrent file holds the full tracker addresses, which for a " +
-            "private tracker can include your personal passkey.")
-        add("This review shared, saved and changed nothing.")
+        add(tr("model.metainfo_review.only_host_names_are_shown_a_shared",
+            "Only host names are shown. A shared .torrent file holds the full tracker addresses, which for a private tracker can " +
+            "include your personal passkey."))
+        add(tr("model.metainfo_review.this_review_shared_saved_and_changed_nothing", "This review shared, saved and changed nothing."))
     }
 }
 
@@ -144,13 +154,19 @@ sealed interface MetainfoShareCopy {
 
 /** What the share copy holds and leaves out, said before and after it is prepared. */
 fun metainfoShareCopyLines(copy: MetainfoShareCopy.Ready): List<String> = buildList {
-    add("Prepared a read-only copy of this transfer's .torrent definition with the same info hash " +
-        "(${copy.preview.infoHashV1}). The receiving app controls where it goes.")
-    add("Left out: every tracker address, so no passkey" +
-        (if (copy.droppedKeys.isEmpty()) "." else " (removed: ${copy.droppedKeys.joinToString(", ")})."))
-    if (copy.preview.isPrivate) add("This is a private transfer. Someone who opens the copy finds peers only " +
-        "through a tracker they add with their own access.")
-    if (copy.namesSource) add("The definition's info section names a source, which may identify the tracker. " +
-        "It cannot be removed without changing the info hash.")
-    add("Nothing was added, started or changed.")
+    add(tr("model.metainfo_review.prepared_a_read_only_copy_of_this",
+        "Prepared a read-only copy of this transfer's .torrent definition with the same info hash ({infoHashV1}). The receiving app " +
+        "controls where it goes.",
+        copy.preview.infoHashV1))
+    add(tr("model.metainfo_review.left_out_every_tracker_address_so_no",
+        "Left out: every tracker address, so no passkey{detail}",
+        (if (copy.droppedKeys.isEmpty()) "." else tr("model.metainfo_review.removed",
+            " (removed: {droppedKeys}).",
+            copy.droppedKeys.joinToString(", ")))))
+    if (copy.preview.isPrivate) add(tr("model.metainfo_review.this_is_a_private_transfer_someone_who",
+        "This is a private transfer. Someone who opens the copy finds peers only through a tracker they add with their own access."))
+    if (copy.namesSource) add(tr("model.metainfo_review.the_definitions_info_section_names_a_source",
+        "The definition's info section names a source, which may identify the tracker. It cannot be removed without changing the info " +
+        "hash."))
+    add(tr("model.metainfo_review.nothing_was_added_started_or_changed", "Nothing was added, started or changed."))
 }

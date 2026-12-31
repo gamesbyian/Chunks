@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.AliasReviewPlanner
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Explicit, bounded queue-wide name review. Only local preferences are changed.
@@ -68,31 +69,38 @@ internal fun AliasBatchReviewScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Clean up queue names", style = MaterialTheme.typography.headlineSmall,
+            Text(tr("alias_batch_review_screen.clean_up_queue_names", "Clean up queue names"), style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold)
-            Text("Review identified titles and filename suggestions in this client view. Chunks saves display names locally. No torrent metadata, remote filename or seeding data changes.")
+            Text(tr("alias_batch_review_screen.review_identified_titles_and_filename_suggestions_in",
+                "Review identified titles and filename suggestions in this client view. Chunks saves display names locally. No " +
+                "torrent metadata, remote filename or seeding data changes."))
             OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Back to transfers")
+                Text(tr("common.back_to_transfers", "Back to transfers"))
             }
         }
         if (undoAvailable.isNotEmpty()) {
             item {
                 Card {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Saved " + undoAvailable.size + " local display names.",
+                        Text(tr("alias_batch_review_screen.saved_local_display_names",
+                            "Saved {undoAvailableCount} local display names.",
+                            undoAvailable.size),
                             fontWeight = FontWeight.Bold)
-                        Text("Undo is available while none of those names has since been edited.")
+                        Text(tr("alias_batch_review_screen.undo_is_available_while_none_of_those",
+                            "Undo is available while none of those names has since been edited."))
                         OutlinedButton(
                             onClick = {
                                 state.undo(coroutines, aliasStore, aliasScope, current) { undone ->
                                     if (undone) onAliasesChanged()
-                                    state.feedback = if (undone) "Restored original queue labels for that batch."
-                                        else "Some names have changed; nothing was undone. Review them individually."
+                                    state.feedback = if (undone) tr("alias_batch_review_screen.restored_original_queue_labels_for_that_batch",
+                                        "Restored original queue labels for that batch.")
+                                        else tr("alias_batch_review_screen.some_names_have_changed_nothing_was_undone",
+                                            "Some names have changed; nothing was undone. Review them individually.")
                                 }
                             },
                             enabled = !state.working && current(),
                             modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("Undo last batch") }
+                        ) { Text(tr("alias_batch_review_screen.undo_last_batch", "Undo last batch")) }
                     }
                 }
             }
@@ -104,23 +112,29 @@ internal fun AliasBatchReviewScreen(
             item {
                 Card {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Confirm " + awaitingApproval.size + " display names",
+                        Text(tr("alias_batch_review_screen.confirm_display_names",
+                            "Confirm {awaitingApprovalCount} display names",
+                            awaitingApproval.size),
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleLarge)
-                        Text("Only local Chunks labels will change. No RPC requests or filesystem changes.")
+                        Text(tr("alias_batch_review_screen.only_local_chunks_labels_will_change_no",
+                            "Only local Chunks labels will change. No RPC requests or filesystem changes."))
                         ResponsiveActionGroup(maxColumns = 2) { place ->
                             OutlinedButton(onClick = { state.awaiting = emptyList() },
                                 enabled = !state.working, modifier = place) {
-                                Text("Back to editing")
+                                Text(tr("common.back_to_editing", "Back to editing"))
                             }
                             Button(onClick = {
                                 state.apply(coroutines, aliasStore, aliasScope, current, AliasReviewPlanner::isV1Hash) { saved, _ ->
                                     if (saved) onAliasesChanged()
-                                    state.feedback = if (saved) "Names saved on this device."
-                                        else "No names were changed. One or more already have aliases or local saving failed. Refresh the review."
+                                    state.feedback = if (saved) tr("alias_batch_review_screen.names_saved_on_this_device",
+                                        "Names saved on this device.")
+                                        else tr("alias_batch_review_screen.no_names_were_changed_one_or_more",
+                                            "No names were changed. One or more already have aliases or local saving failed. Refresh " +
+                                            "the review.")
                                 }
                             }, enabled = !state.working && current(), modifier = place) {
-                                Text("Apply these local display names")
+                                Text(tr("alias_batch_review_screen.apply_these_local_display_names", "Apply these local display names"))
                             }
                         }
                     }
@@ -129,17 +143,21 @@ internal fun AliasBatchReviewScreen(
             items(awaitingApproval, key = { "confirm-" + it.hash }) { write ->
                 Card {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("Original: " + write.originalName,
+                        Text(tr("common.original", "Original: {originalName}", write.originalName),
                             style = MaterialTheme.typography.bodyMedium)
-                        Text("Display as: " + write.alias, fontWeight = FontWeight.Bold)
+                        Text(tr("alias_batch_review_screen.display_as", "Display as: {alias}", write.alias), fontWeight = FontWeight.Bold)
                     }
                 }
             }
         } else {
             item {
                 pages.Controls(total, !state.working, state::clearDraft)
-                Text(if (proposals == null) "Preparing suggestions…" else "${proposals.size} suggestions ready for review")
-                Text("Existing custom names and filenames without a safe suggestion are skipped. Nothing is selected or saved automatically.",
+                Text(if (proposals == null) tr("common.preparing_suggestions", "Preparing suggestions…") else tr("alias_batch_review_screen.suggestions_ready_for_review",
+                    "{proposalsCount} suggestions ready for review",
+                    proposals.size))
+                Text(tr("alias_batch_review_screen.existing_custom_names_and_filenames_without_a",
+                    "Existing custom names and filenames without a safe suggestion are skipped. Nothing is selected or saved " +
+                    "automatically."),
                     style = MaterialTheme.typography.bodySmall)
                 if (!proposals.isNullOrEmpty()) {
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -149,13 +167,13 @@ internal fun AliasBatchReviewScreen(
                                 proposals.forEach { selected[it.hash] = true }
                                 state.feedback = null
                             }, modifier = place) {
-                                Text("Select shown")
+                                Text(tr("common.select_shown", "Select shown"))
                             }
                             OutlinedButton(onClick = {
                                 selected.clear()
                                 state.feedback = null
                             }, modifier = place) {
-                                Text("Clear")
+                                Text(tr("common.clear", "Clear"))
                             }
                         }
                     }
@@ -165,11 +183,12 @@ internal fun AliasBatchReviewScreen(
                             state.prepare(proposals, AliasReviewPlanner::isV1Hash)
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                    ) { Text("Review " + selectedCount + " selected names") }
+                    ) { Text(tr("alias_batch_review_screen.review_selected_names", "Review {selectedCount} selected names", selectedCount)) }
                 }
             }
             if (proposals?.isEmpty() == true) item {
-                Text("No eligible names on this page. Existing custom labels will never be overwritten.")
+                Text(tr("alias_batch_review_screen.no_eligible_names_on_this_page_existing",
+                    "No eligible names on this page. Existing custom labels will never be overwritten."))
             }
             items(proposals.orEmpty(), key = { it.hash }) { item ->
                 Card {
@@ -179,13 +198,15 @@ internal fun AliasBatchReviewScreen(
                                 checked = selected[item.hash] == true,
                                 onCheckedChange = { selected[item.hash] = it; state.feedback = null },
                                 modifier = Modifier.semantics {
-                                    contentDescription = "Select proposed display name for " + item.originalName
+                                    contentDescription = tr("alias_batch_review_screen.select_proposed_display_name_for",
+                                        "Select proposed display name for {originalName}",
+                                        item.originalName)
                                 }
                             )
                             Column(Modifier.weight(1f)) {
                                 Text(item.originalName, fontWeight = FontWeight.Bold,
                                     maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                Text("Proposed: " + (edits[item.hash] ?: item.suggestedName),
+                                Text(tr("alias_batch_review_screen.proposed", "Proposed: {edits}", (edits[item.hash] ?: item.suggestedName)),
                                     style = MaterialTheme.typography.bodyMedium)
                                 Text(item.explanation,
                                     style = MaterialTheme.typography.bodySmall)
@@ -207,7 +228,9 @@ internal fun AliasBatchReviewScreen(
                             OutlinedTextField(
                                 value = edits[item.hash] ?: item.suggestedName,
                                 onValueChange = { edits[item.hash] = it },
-                                label = { Text("Display name for " + item.originalName) },
+                                label = { Text(tr("alias_batch_review_screen.display_name_for",
+                                    "Display name for {originalName}",
+                                    item.originalName)) },
                                 maxLines = 3,
                                 modifier = Modifier.fillMaxWidth()
                             )

@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks.rpc
 
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal interface Aria2LimitOwner {
     val waiting: Boolean
@@ -11,30 +14,31 @@ internal interface Aria2LimitOwner {
 
 /** Native per-GID settings, separate from daemon-wide defaults and aggregate rate caps. */
 internal enum class Aria2TransferLimit(
-    val label: String, private val option: Aria2Limit?, val requiresPaused: Boolean = true
+    private val labelMessage: Message, private val option: Aria2Limit?, val requiresPaused: Boolean = true
 ) {
-    DOWNLOAD("Download limit", Aria2Limit.JOB_DOWNLOAD, requiresPaused = false),
-    UPLOAD("Upload limit", Aria2Limit.JOB_UPLOAD, requiresPaused = false),
-    PEERS("Peer limit", Aria2Limit.PEERS, requiresPaused = false),
-    PEER_SPEED("Peer search threshold", Aria2Limit.PEER_SPEED, requiresPaused = false),
-    SEED_RATIO("Seed ratio", Aria2Limit.SEED_RATIO),
-    SEED_TIME("Seed time", Aria2Limit.SEED_TIME),
-    STOP_TIMEOUT("Download inactivity timeout", Aria2Limit.STOP_TIMEOUT),
-    TRACKER_CONNECT("Tracker connection timeout", Aria2Limit.TRACKER_CONNECT),
-    TRACKER_TIMEOUT("Tracker timeout", Aria2Limit.TRACKER_TIMEOUT),
-    WEB_TRIES("Web seed attempts", Aria2Limit.TRIES),
-    WEB_RETRY("Web seed retry delay", Aria2Limit.RETRY),
-    WEB_CONNECT("Web seed connection timeout", Aria2Limit.CONNECT),
-    WEB_TIMEOUT("Web seed response timeout", Aria2Limit.TIMEOUT),
-    WEB_SPLIT("Web seed connections per file", Aria2Limit.SPLIT),
-    WEB_HOST("Web seed connections per server", Aria2Limit.HOST),
-    WEB_SELECTOR("Web seed range strategy", Aria2Limit.SELECTOR),
-    WEB_MIN_SPLIT("Web seed minimum split size", Aria2Limit.MIN_SPLIT),
-    WEB_KEEP_ALIVE("Web seed HTTP keep-alive", Aria2Limit.KEEP_ALIVE),
-    WEB_LOW_SPEED("Web seed minimum speed", Aria2Limit.LOW_SPEED),
-    WEB_NOT_FOUND("Web seed missing file limit", Aria2Limit.NOT_FOUND),
+    DOWNLOAD(message("common.download_limit_2", "Download limit"), Aria2Limit.JOB_DOWNLOAD, requiresPaused = false),
+    UPLOAD(message("common.upload_limit_2", "Upload limit"), Aria2Limit.JOB_UPLOAD, requiresPaused = false),
+    PEERS(message("rpc.aria2_transfer_limits.peer_limit", "Peer limit"), Aria2Limit.PEERS, requiresPaused = false),
+    PEER_SPEED(message("rpc.aria2_transfer_limits.peer_search_threshold", "Peer search threshold"), Aria2Limit.PEER_SPEED, requiresPaused = false),
+    SEED_RATIO(message("rpc.aria2_transfer_limits.seed_ratio", "Seed ratio"), Aria2Limit.SEED_RATIO),
+    SEED_TIME(message("rpc.aria2_transfer_limits.seed_time", "Seed time"), Aria2Limit.SEED_TIME),
+    STOP_TIMEOUT(message("rpc.aria2_transfer_limits.download_inactivity_timeout", "Download inactivity timeout"), Aria2Limit.STOP_TIMEOUT),
+    TRACKER_CONNECT(message("rpc.aria2_transfer_limits.tracker_connection_timeout", "Tracker connection timeout"), Aria2Limit.TRACKER_CONNECT),
+    TRACKER_TIMEOUT(message("rpc.aria2_transfer_limits.tracker_timeout", "Tracker timeout"), Aria2Limit.TRACKER_TIMEOUT),
+    WEB_TRIES(message("rpc.aria2_transfer_limits.web_seed_attempts", "Web seed attempts"), Aria2Limit.TRIES),
+    WEB_RETRY(message("rpc.aria2_transfer_limits.web_seed_retry_delay", "Web seed retry delay"), Aria2Limit.RETRY),
+    WEB_CONNECT(message("rpc.aria2_transfer_limits.web_seed_connection_timeout", "Web seed connection timeout"), Aria2Limit.CONNECT),
+    WEB_TIMEOUT(message("rpc.aria2_transfer_limits.web_seed_response_timeout", "Web seed response timeout"), Aria2Limit.TIMEOUT),
+    WEB_SPLIT(message("rpc.aria2_transfer_limits.web_seed_connections_per_file", "Web seed connections per file"), Aria2Limit.SPLIT),
+    WEB_HOST(message("rpc.aria2_transfer_limits.web_seed_connections_per_server", "Web seed connections per server"), Aria2Limit.HOST),
+    WEB_SELECTOR(message("rpc.aria2_transfer_limits.web_seed_range_strategy", "Web seed range strategy"), Aria2Limit.SELECTOR),
+    WEB_MIN_SPLIT(message("rpc.aria2_transfer_limits.web_seed_minimum_split_size", "Web seed minimum split size"), Aria2Limit.MIN_SPLIT),
+    WEB_KEEP_ALIVE(message("rpc.aria2_transfer_limits.web_seed_http_keep_alive", "Web seed HTTP keep-alive"), Aria2Limit.KEEP_ALIVE),
+    WEB_LOW_SPEED(message("rpc.aria2_transfer_limits.web_seed_minimum_speed", "Web seed minimum speed"), Aria2Limit.LOW_SPEED),
+    WEB_NOT_FOUND(message("rpc.aria2_transfer_limits.web_seed_missing_file_limit", "Web seed missing file limit"), Aria2Limit.NOT_FOUND),
     // One-way, per-job only. An enabled reading (1) can never be a target.
-    REMOVE_SKIPPED("Removal of skipped files", null);
+    REMOVE_SKIPPED(message("rpc.aria2_transfer_limits.removal_of_skipped_files", "Removal of skipped files"), null);
+    val label: String get() = labelMessage.text
 
     val webConnections get() = this == WEB_SPLIT || this == WEB_HOST || this == WEB_MIN_SPLIT
     val webRetryPolicy get() = this == WEB_TRIES || this == WEB_RETRY || this == WEB_CONNECT || this == WEB_TIMEOUT
@@ -55,7 +59,7 @@ internal enum class Aria2TransferLimit(
         if (option != null) option.parse(text) else text.toBooleanStrictOrNull()?.let { if (it) 1L else 0L }
 
     fun display(value: Long): String = when {
-        this == WEB_TRIES && value == 0L -> "Unlimited attempts"
+        this == WEB_TRIES && value == 0L -> tr("rpc.aria2_transfer_limits.unlimited_attempts", "Unlimited attempts")
         option != null -> option.display(value)
         value == 0L -> "Off"
         else -> "On"

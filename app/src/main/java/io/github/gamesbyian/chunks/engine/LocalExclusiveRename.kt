@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Non-replacing rename of one regular, single-link payload file within its own folder
@@ -50,11 +51,13 @@ internal object LocalExclusiveRename {
     /** Device and inode of a real (not symbolic-link) directory. */
     data class Folder(val device: Long, val inode: Long)
 
-    const val UNAVAILABLE =
-        "This storage cannot rename a file without risk of replacing another one; nothing was renamed"
-    const val EXISTS = "A file with the new name already exists; nothing was renamed"
+    val UNAVAILABLE: String get() =
+        tr("engine.local_exclusive_rename.this_storage_cannot_rename_a_file_without",
+            "This storage cannot rename a file without risk of replacing another one; nothing was renamed")
+    val EXISTS: String get() = tr("common.a_file_with_the_new_name_already", "A file with the new name already exists; nothing was renamed")
 
-    const val FOLDER_EXISTS = "A file or folder with the new name already exists; nothing was renamed"
+    val FOLDER_EXISTS: String get() = tr("engine.local_exclusive_rename.a_file_or_folder_with_the_new",
+        "A file or folder with the new name already exists; nothing was renamed")
 
     /** Type, backing, timestamp and link count must describe the same filesystem observation. */
     fun observe(path: Path): Observed? = try {
@@ -137,35 +140,43 @@ internal object LocalExclusiveRename {
     ): Result {
         require(parent.isAbsolute && from != to && listOf(from, to).all(::plainName))
         if (folder(parent) != parentIdentity)
-            return Result.Refused("The file's folder changed since review; nothing was renamed")
+            return Result.Refused(tr("common.the_files_folder_changed_since_review_nothing",
+                "The file's folder changed since review; nothing was renamed"))
         val source = parent.resolve(from)
         val target = parent.resolve(to)
         if (observe(source) != Observed(expected, 1))
-            return Result.Refused("The file changed since review; nothing was renamed")
+            return Result.Refused(tr("common.the_file_changed_since_review_nothing_was",
+                "The file changed since review; nothing was renamed"))
         val reservation = try { reserve(target) } catch (_: FileAlreadyExistsException) {
             return Result.Refused(EXISTS)
         } catch (_: Exception) {
             // A failed exclusive create makes nothing; prove that before saying so.
             return if (absent(target)) Result.Refused(UNAVAILABLE, unavailable = true)
-                else Result.Uncertain("The new name could not be confirmed")
+                else Result.Uncertain(tr("engine.local_exclusive_rename.the_new_name_could_not_be_confirmed",
+                    "The new name could not be confirmed"))
         }
         try {
             beforeMove()
             if (!reservation.intact(target))
-                return Result.Refused("The new name changed while it was reserved; nothing was renamed")
+                return Result.Refused(tr("engine.local_exclusive_rename.the_new_name_changed_while_it_was",
+                    "The new name changed while it was reserved; nothing was renamed"))
             if (folder(parent) != parentIdentity || observe(source) != Observed(expected, 1) ||
                 expectedChange != null && LocalRenameSource.changeTime(source) != expectedChange) {
-                return if (reservation.release(target)) Result.Refused("The file changed since review; nothing was renamed")
-                    else Result.Uncertain("The new name could not be confirmed")
+                return if (reservation.release(target)) Result.Refused(tr("common.the_file_changed_since_review_nothing_was",
+                    "The file changed since review; nothing was renamed"))
+                    else Result.Uncertain(tr("engine.local_exclusive_rename.the_new_name_could_not_be_confirmed",
+                        "The new name could not be confirmed"))
             }
             try { move(source, target) } catch (_: Exception) {
                 // A failed rename() moves nothing; prove that before saying so.
                 return if (observe(source) == Observed(expected, 1) && reservation.release(target))
                     Result.Refused(UNAVAILABLE, unavailable = true)
-                    else Result.Uncertain("The renamed file could not be confirmed")
+                    else Result.Uncertain(tr("engine.local_exclusive_rename.the_renamed_file_could_not_be_confirmed",
+                        "The renamed file could not be confirmed"))
             }
             return if (observe(target) == Observed(expected, 1) && absent(source) && reservation.replacedUntouched())
-                Result.Renamed else Result.Uncertain("The renamed file could not be confirmed")
+                Result.Renamed else Result.Uncertain(tr("engine.local_exclusive_rename.the_renamed_file_could_not_be_confirmed",
+                    "The renamed file could not be confirmed"))
         } finally { reservation.close() }
     }
 
@@ -194,23 +205,27 @@ internal object LocalExclusiveRename {
         val source = parent.resolve(from)
         val target = parent.resolve(to)
         if (folder(parent) != parentIdentity || folder(source) != expected)
-            return Result.Refused("The folder changed since review; nothing was renamed")
+            return Result.Refused(tr("common.the_folder_changed_since_review_nothing_was",
+                "The folder changed since review; nothing was renamed"))
         try { makeFolder(target) } catch (_: FileAlreadyExistsException) {
             return Result.Refused(FOLDER_EXISTS)
         } catch (_: Exception) {
             return if (absent(target)) Result.Refused(UNAVAILABLE, unavailable = true)
-                else Result.Uncertain("The new name could not be confirmed")
+                else Result.Uncertain(tr("engine.local_exclusive_rename.the_new_name_could_not_be_confirmed",
+                    "The new name could not be confirmed"))
         }
         val reserved = folder(target)
         val moved = reserved != null && folder(parent) == parentIdentity && folder(source) == expected &&
             try { move(source, target); true } catch (_: Exception) { false }
         if (moved) return if (folder(target) == expected && absent(source)) Result.Renamed
-            else Result.Uncertain("The renamed folder could not be confirmed")
+            else Result.Uncertain(tr("engine.local_exclusive_rename.the_renamed_folder_could_not_be_confirmed",
+                "The renamed folder could not be confirmed"))
         // Nothing moved. Removing a folder succeeds only while it is empty.
         val released = reserved != null && folder(source) == expected && folder(target) == reserved &&
             try { delete(target); absent(target) } catch (_: Exception) { false }
         return if (released) Result.Refused(UNAVAILABLE, unavailable = true)
-            else Result.Uncertain("The renamed folder could not be confirmed")
+            else Result.Uncertain(tr("engine.local_exclusive_rename.the_renamed_folder_could_not_be_confirmed",
+                "The renamed folder could not be confirmed"))
     }
 
     /** [settle] for the folder with [identity]: left at [desired], or renamed there from [other]. */
@@ -260,14 +275,16 @@ internal object LocalExclusiveRename {
             val identity = LocalBackingIdentity.of(descriptor)
             if (identity == null || identity.size != 0L) {
                 try { Os.close(descriptor) } catch (_: Throwable) { }
-                throw IOException("The reservation could not be identified")
+                throw IOException(tr("engine.local_exclusive_rename.the_reservation_could_not_be_identified",
+                    "The reservation could not be identified"))
             }
             return Reservation(identity, descriptor)
         }
         // JVM tests: the JDK's CREATE_NEW is the same exclusive open; identity is read by name.
         Files.newByteChannel(name, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).close()
         val identity = LocalBackingIdentity.of(name)?.takeIf { it.size == 0L }
-            ?: throw IOException("The reservation could not be identified")
+            ?: throw IOException(tr("engine.local_exclusive_rename.the_reservation_could_not_be_identified",
+                "The reservation could not be identified"))
         return Reservation(identity, null)
     }
 

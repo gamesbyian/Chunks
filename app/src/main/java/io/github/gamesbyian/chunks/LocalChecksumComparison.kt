@@ -1,14 +1,18 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+
 /**
  * Interpret explicitly supplied checksum text as data only. No filesystem
  * lookup, path rewriting, basename guessing, command execution or network
  * access. A manifest row must name the exact reviewed relative torrent path.
  */
 internal object LocalChecksumComparison {
-    enum class Algorithm(val label: String, val digits: Int) {
-        SHA256("SHA-256", 64), SHA1("SHA-1 (weak)", 40),
-        MD5("MD5 (weak)", 32), CRC32("CRC-32 (non-cryptographic)", 8)
+    enum class Algorithm(private val labelMessage: Message, val digits: Int) {
+        SHA256(Message { "SHA-256" }, 64), SHA1(message("local_checksum_comparison.sha_1_weak", "SHA-1 (weak)"), 40),
+        MD5(message("local_checksum_comparison.md5_weak", "MD5 (weak)"), 32), CRC32(message("local_checksum_comparison.crc_32_non_cryptographic", "CRC-32 (non-cryptographic)"), 8);
+        val label: String get() = labelMessage.text
     }
     enum class State { NONE, INVALID, WRONG_FILE, MATCHES, DIFFERS }
     const val MAX_INPUT = 4096

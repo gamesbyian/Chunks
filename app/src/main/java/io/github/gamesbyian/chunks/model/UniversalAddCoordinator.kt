@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Process-only source selected for a reviewed Add. A URL/document has already
@@ -38,7 +39,8 @@ internal class UniversalAddSource private constructor(
                     else null
                 }
             require(btih.size == 1 && btih.single() == identity) {
-                "The reviewed magnet and its expected hash disagree"
+                tr("model.universal_add_coordinator.the_reviewed_magnet_and_its_expected_hash",
+                    "The reviewed magnet and its expected hash disagree")
             }
             return UniversalAddSource(Kind.MAGNET, identity, validatedMagnet, null, null)
         }
@@ -78,7 +80,8 @@ internal class UniversalAddSource private constructor(
         private fun normalHash(hash: String): String {
             val canonical = hash.lowercase(Locale.ROOT)
             require(canonical.matches(Regex("(?:[0-9a-f]{40}|[0-9a-f]{64})"))) {
-                "Expected infohash must be a valid v1/v2 hexadecimal identity"
+                tr("model.universal_add_coordinator.expected_infohash_must_be_a_valid_v1",
+                    "Expected infohash must be a valid v1/v2 hexadecimal identity")
             }
             return canonical
         }
@@ -106,7 +109,8 @@ internal sealed class UniversalAddTarget {
     class AuthenticatedRemoteClient(val accountScope: String) : UniversalAddTarget() {
         override val environment: EnvironmentId =
             requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(accountScope)) {
-                "Remote Add requires the exact authenticated endpoint and principal"
+                tr("model.universal_add_coordinator.remote_add_requires_the_exact_authenticated_endpoint",
+                    "Remote Add requires the exact authenticated endpoint and principal")
             }
 
         override fun toString(): String = "AuthenticatedRemoteClient(private)"
@@ -114,7 +118,8 @@ internal sealed class UniversalAddTarget {
 
     /** One exact Transmission/qBittorrent/Deluge client profile (stable identity, never a label). */
     class ProtocolClient(override val environment: EnvironmentId) : UniversalAddTarget() {
-        init { require(environment != EnvironmentSnapshots.LOCAL) { "A protocol client is never the local device" } }
+        init { require(environment != EnvironmentSnapshots.LOCAL) { tr("model.universal_add_coordinator.a_protocol_client_is_never_the_local",
+            "A protocol client is never the local device") } }
         override fun toString(): String = "ProtocolClient(private)"
     }
 }
@@ -257,11 +262,14 @@ internal class UniversalAddCoordinator {
         availability: EnvironmentAvailability
     ): ReviewDecision {
         if (phase.retainsAttempt)
-            return ReviewDecision(false, "Resolve or finish the previous exact Add first")
+            return ReviewDecision(false, tr("model.universal_add_coordinator.resolve_or_finish_the_previous_exact_add",
+                "Resolve or finish the previous exact Add first"))
         if (capabilities.environment != intent.target.environment)
-            return ReviewDecision(false, "Capabilities belong to another client")
+            return ReviewDecision(false, tr("model.universal_add_coordinator.capabilities_belong_to_another_client",
+                "Capabilities belong to another client"))
         if ((intent.target is UniversalAddTarget.Local) != (intent.place is UniversalAddPlace.Local))
-            return ReviewDecision(false, "Place belongs to a different engine")
+            return ReviewDecision(false, tr("model.universal_add_coordinator.place_belongs_to_a_different_engine",
+                "Place belongs to a different engine"))
         val operation = if (intent.source.kind == UniversalAddSource.Kind.MAGNET)
             EnvironmentOperation.ADD_MAGNET else EnvironmentOperation.ADD_TORRENT_FILE
         val add = capabilities.decide(operation, availability)

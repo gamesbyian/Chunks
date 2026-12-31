@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Bounded, read-only search in a freshly authorized filesystem root. No guessed provider paths. */
 internal class RemoteMovedFileRecovery(
@@ -48,20 +49,25 @@ internal class RemoteMovedFileRecovery(
 
     suspend fun search(progress: (String) -> Unit = {}): Search = withContext(Dispatchers.IO) {
         if (!authorized() || !tree.listed)
-            return@withContext Search(emptyList(), "This file connection cannot search for moved files.")
+            return@withContext Search(emptyList(), tr("remote_moved_file_recovery.this_file_connection_cannot_search_for_moved",
+                "This file connection cannot search for moved files."))
         val definition = binding.definition()
-            ?: return@withContext Search(emptyList(), "The original torrent definition is unavailable.")
+            ?: return@withContext Search(emptyList(), tr("remote_moved_file_recovery.the_original_torrent_definition_is_unavailable",
+                "The original torrent definition is unavailable."))
         val reviewed = reviewDefinition(definition)
-            ?: return@withContext Search(emptyList(), "This torrent’s layout is outside the supported recovery limits.")
+            ?: return@withContext Search(emptyList(), tr("remote_moved_file_recovery.this_torrents_layout_is_outside_the_supported",
+                "This torrent’s layout is outside the supported recovery limits."))
         val layout = reviewed.layout
         val stopped = binding.stopped(reviewed.multiFile, name)?.takeIf {
             it.multiFile == reviewed.multiFile && RemotePaths.contains(root, it.directory) &&
                 binding.layoutMatches(it, name, layout)
-        } ?: return@withContext Search(emptyList(), "The client could not confirm the exact stopped transfer and its file layout in this authorized folder.")
+        } ?: return@withContext Search(emptyList(), tr("remote_moved_file_recovery.the_client_could_not_confirm_the_exact",
+            "The client could not confirm the exact stopped transfer and its file layout in this authorized folder."))
         val scan = RecoveryDirectoryScan(tree, root, authorized)
         val missing = scan.missingOriginalCount(stopped.directory, layout)
         if (missing == 0)
-            return@withContext Search(emptyList(), "Files still exist at the reported location. Use Recheck to diagnose them.")
+            return@withContext Search(emptyList(), tr("remote_moved_file_recovery.files_still_exist_at_the_reported_location",
+                "Files still exist at the reported location. Use Recheck to diagnose them."))
         val sampleCost = minOf(sizeBytes, reviewed.pieceLength * RemotePathMapper.MAX_PIECES,
             RemotePathMapper.MAX_SAMPLE_BYTES)
         val candidates = if (missing == layout.size) scan.candidates(stopped, name, layout) else emptyList()
@@ -73,7 +79,9 @@ internal class RemoteMovedFileRecovery(
                 exhausted = true
                 break
             }
-            progress("Screening folder ${at + 1} of ${candidates.size}")
+            progress(tr("remote_moved_file_recovery.screening_folder_of",
+                "Screening folder {at} of {candidatesCount}",
+                at + 1, candidates.size))
             proofBudget -= sampleCost
             val sample = verify(stopped, reviewed.pieces, folder, full = false)
             if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) continue
@@ -82,11 +90,14 @@ internal class RemoteMovedFileRecovery(
                 continue
             }
             proofBudget -= sizeBytes
-            progress("Verifying folder ${at + 1} of ${candidates.size} over SFTP")
+            progress(tr("remote_moved_file_recovery.verifying_folder_of_over_sftp",
+                "Verifying folder {at} of {candidatesCount} over SFTP",
+                at + 1, candidates.size))
             val check = verify(stopped, reviewed.pieces, folder, full = true) as? MappingCheck.Verified ?: continue
             plans += Plan(stopped, folder, check.pieces, check.files.size, definition)
         }
-        val limitNotice = "The search reached its limits. Some possible matches remain unchecked."
+        val limitNotice = tr("remote_moved_file_recovery.the_search_reached_its_limits_some_possible",
+            "The search reached its limits. Some possible matches remain unchecked.")
         if (plans.isNotEmpty() || exhausted)
             return@withContext Search(plans, limitNotice.takeIf { exhausted || scan.limitReached })
 
@@ -96,9 +107,13 @@ internal class RemoteMovedFileRecovery(
         val choices = RecoveryMemberChoices(layout, members)
         val sftp = tree as? SftpReadTree
         if (sftp?.supportsRecoveryCopy() != true) {
-            val missingNotice = if (choices.missing.isEmpty()) "" else " No size match for ${choices.missing.size} files."
+            val missingNotice = if (choices.missing.isEmpty()) "" else tr("remote_moved_file_recovery.no_size_match_for_files",
+                " No size match for {missingCount} files.",
+                choices.missing.size)
             return@withContext Search(emptyList(),
-                "Renamed or scattered files require a pinned OpenSSH connection with server-side copy support.$missingNotice")
+                tr("remote_moved_file_recovery.renamed_or_scattered_files_require_a_pinned",
+                    "Renamed or scattered files require a pinned OpenSSH connection with server-side copy support.{missingNotice}",
+                    missingNotice))
         }
         if (choices.missing.isNotEmpty()) {
             val candidatesForPartial = choices.unambiguousMembers()
@@ -117,7 +132,9 @@ internal class RemoteMovedFileRecovery(
             }
             if (good.isEmpty()) return@withContext Search(emptyList(),
                 if (exhausted) limitNotice else
-                    "No independently verified file can be restored. Missing size matches: ${choices.missing.take(5).joinToString()}.")
+                    tr("remote_moved_file_recovery.no_independently_verified_file_can_be_restored",
+                        "No independently verified file can be restored. Missing size matches: {missing}.",
+                        choices.missing.take(5).joinToString()))
             val restored = good.mapTo(hashSetOf()) { it.relative }
             val missingFiles = layout.filter { it.first !in restored }.map { it.first.joinToString("/") }
             return@withContext copyPlan(stopped, definition, good, pieces, missingFiles)
@@ -127,22 +144,26 @@ internal class RemoteMovedFileRecovery(
         var verifiedPieces = 0
         val checked = choices.search searchCandidates@{ members ->
             if (sampleCost > proofBudget) return@searchCandidates null
-            progress("Screening file combination ${++attempt}")
+            progress(tr("remote_moved_file_recovery.screening_file_combination", "Screening file combination {attempt}", ++attempt))
             proofBudget -= sampleCost
             val sample = verifyMembers(stopped, reviewed.pieces, members, full = false)
             if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) return@searchCandidates false
             if (proofBudget < sizeBytes) return@searchCandidates null
             proofBudget -= sizeBytes
-            progress("Verifying file combination $attempt over SFTP")
+            progress(tr("remote_moved_file_recovery.verifying_file_combination_over_sftp",
+                "Verifying file combination {attempt} over SFTP",
+                attempt))
             val proof = verifyMembers(stopped, reviewed.pieces, members) as? MappingCheck.Verified
             if (proof != null) verifiedPieces = proof.pieces
             proof != null
         }
         if (checked.matches.size > 1) return@withContext Search(emptyList(),
-            "More than one complete layout passed verification. Narrow the search folder before restoring.")
+            tr("remote_moved_file_recovery.more_than_one_complete_layout_passed_verification",
+                "More than one complete layout passed verification. Narrow the search folder before restoring."))
         if (checked.exhausted) return@withContext Search(emptyList(), limitNotice)
         val matched = checked.matches.singleOrNull() ?: return@withContext Search(emptyList(),
-            "No complete file combination matched the torrent. The size matches could not prove a restore.")
+            tr("remote_moved_file_recovery.no_complete_file_combination_matched_the_torrent",
+                "No complete file combination matched the torrent. The size matches could not prove a restore."))
         copyPlan(stopped, definition, matched, verifiedPieces)
     }
 
@@ -222,7 +243,9 @@ internal class RemoteMovedFileRecovery(
         }
         val staged = mutableListOf<RecoveryMember>()
         for ((index, member) in copy.members.withIndex()) {
-            progress("Copying verified file ${index + 1} of ${copy.members.size} on the server")
+            progress(tr("remote_moved_file_recovery.copying_verified_file_of_on_the_server",
+                "Copying verified file {index} of {membersCount} on the server",
+                index + 1, copy.members.size))
             var parent = plan.folder
             for (segment in member.relative.dropLast(1)) {
                 parent += "/$segment"
@@ -233,7 +256,8 @@ internal class RemoteMovedFileRecovery(
             staged += member.copy(source = member.source.copy(id = target))
         }
         if (plan.missingFiles.isEmpty()) return verify(plan.old, definition, plan.folder, full = true) is MappingCheck.Verified
-        progress("Verifying copied files before updating the transfer")
+        progress(tr("remote_moved_file_recovery.verifying_copied_files_before_updating_the_transfer",
+            "Verifying copied files before updating the transfer"))
         return staged.all { verifyIndependentMember(plan.old, definition, it) != null }
     }
 
@@ -245,7 +269,8 @@ internal class RemoteMovedFileRecovery(
     private suspend fun restoreReviewed(plan: Plan, start: Boolean, beginWrite: () -> Boolean,
                                        progress: (String) -> Unit): RestoreResult {
         val blocked = withTimeoutOrNull(budget.timeMillis) { prepareRestore(plan, start, beginWrite, progress) }
-            ?: return RestoreResult("Recovery preparation timed out. Check the transfer and any staging files before retrying.")
+            ?: return RestoreResult(tr("remote_moved_file_recovery.recovery_preparation_timed_out_check_the_transfer",
+                "Recovery preparation timed out. Check the transfer and any staging files before retrying."))
         if (blocked.isNotEmpty()) return RestoreResult(blocked)
         return binding.restore(plan.old, plan.folder, plan.pieces, plan.missingFiles, start, authorized, progress)
     }
@@ -253,23 +278,31 @@ internal class RemoteMovedFileRecovery(
     private suspend fun prepareRestore(plan: Plan, start: Boolean, beginWrite: () -> Boolean,
                                        progress: (String) -> Unit): String {
         val reviewed = reviewDefinition(plan.definition)?.takeIf { it.multiFile == plan.old.multiFile }
-            ?: return "The reviewed definition changed."
+            ?: return tr("remote_moved_file_recovery.the_reviewed_definition_changed", "The reviewed definition changed.")
         val layout = reviewed.layout
-        if (start && plan.missingFiles.isNotEmpty()) return "A partial restore must stay stopped."
+        if (start && plan.missingFiles.isNotEmpty()) return tr("remote_moved_file_recovery.a_partial_restore_must_stay_stopped",
+            "A partial restore must stay stopped.")
         val copy = plan.copy
         val missing = if (authorized()) RecoveryDirectoryScan(tree, root, authorized).missingOriginalCount(plan.old.directory, layout) else 0
         if (!authorized() || binding.stopped(plan.old.multiFile, name) != plan.old || missing == 0 ||
             copy == null && (missing != layout.size || verify(plan.old, reviewed.pieces, plan.folder, full = false) !is MappingCheck.Verified))
-            return "The original location or candidate changed. Search again."
-        if (!authorized() || !beginWrite()) return "Permission to restore ended. Search again."
+            return tr("remote_moved_file_recovery.the_original_location_or_candidate_changed_search",
+                "The original location or candidate changed. Search again.")
+        if (!authorized() || !beginWrite()) return tr("remote_moved_file_recovery.permission_to_restore_ended_search_again",
+            "Permission to restore ended. Search again.")
         if (copy != null) {
             try {
                 if (!copyMembers(plan, copy, reviewed.pieces, progress))
-                    return "Could not verify a complete copied layout. The transfer stayed in its original location. Check ${copy.stagingRoot} for any copies."
+                    return tr("remote_moved_file_recovery.could_not_verify_a_complete_copied_layout",
+                        "Could not verify a complete copied layout. The transfer stayed in its original location. Check {stagingRoot} " +
+                        "for any copies.",
+                        copy.stagingRoot)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: IOException) {
-                return "The copy did not finish. Original files were kept. Check ${copy.stagingRoot} for any copies before trying again."
+                return tr("remote_moved_file_recovery.the_copy_did_not_finish_original_files",
+                    "The copy did not finish. Original files were kept. Check {stagingRoot} for any copies before trying again.",
+                    copy.stagingRoot)
             }
         }
         return ""
@@ -279,7 +312,8 @@ internal class RemoteMovedFileRecovery(
 
 internal class RecoveryDirectoryScan(private val tree: MappedTree, private val root: String, private val allowed: () -> Boolean) {
     private val rootNode by lazy(LazyThreadSafetyMode.NONE) {
-        tree.root()?.takeIf { it.folder && it.id == root } ?: throw IOException("Authorized root unavailable")
+        tree.root()?.takeIf { it.folder && it.id == root } ?: throw IOException(tr("remote_moved_file_recovery.authorized_root_unavailable",
+            "Authorized root unavailable"))
     }
     private val cache = HashMap<String, Map<String, MappedTree.Node>>()
     private var rows = 20_000
@@ -331,7 +365,7 @@ internal class RecoveryDirectoryScan(private val tree: MappedTree, private val r
 
     private suspend fun start(): MappedTree.Node {
         currentCoroutineContext().ensureActive()
-        if (!allowed()) throw IOException("Recovery permission ended")
+        if (!allowed()) throw IOException(tr("remote_moved_file_recovery.recovery_permission_ended", "Recovery permission ended"))
         return rootNode
     }
 
@@ -341,7 +375,8 @@ internal class RecoveryDirectoryScan(private val tree: MappedTree, private val r
             if (!node.folder) return null
             node = listed(node)[segment] ?: return null
             if (node.mime == io.github.gamesbyian.chunks.storage.RECOVERY_SFTP_LINK)
-                throw IOException("A symlink obstructs the expected file path")
+                throw IOException(tr("remote_moved_file_recovery.a_symlink_obstructs_the_expected_file_path",
+                    "A symlink obstructs the expected file path"))
         }
         return node
     }
@@ -350,16 +385,19 @@ internal class RecoveryDirectoryScan(private val tree: MappedTree, private val r
         val job = currentCoroutineContext()
         fun checkpoint() {
             job.ensureActive()
-            if (!allowed()) throw IOException("Recovery permission ended")
+            if (!allowed()) throw IOException(tr("remote_moved_file_recovery.recovery_permission_ended", "Recovery permission ended"))
         }
         checkpoint()
         return cache.getOrPut(folder.id) {
-            if (rows <= 0 || cache.size >= 500) throw IOException("Recovery folder limit reached")
+            if (rows <= 0 || cache.size >= 500) throw IOException(tr("remote_moved_file_recovery.recovery_folder_limit_reached",
+                "Recovery folder limit reached"))
             val page = tree.children(folder, rows, ::checkpoint)
-            if (page.truncated || page.rows !in 0..rows) throw IOException("Recovery listing exceeded its bounds")
+            if (page.truncated || page.rows !in 0..rows) throw IOException(tr("remote_moved_file_recovery.recovery_listing_exceeded_its_bounds",
+                "Recovery listing exceeded its bounds"))
             rows -= page.rows
             val safe = page.nodes.filter { RemotePaths.safeSegment(it.name) && '/' !in it.name && it.id == folder.id + "/" + it.name }
-            if (safe.map { it.name }.toSet().size != safe.size) throw IOException("Ambiguous folder listing")
+            if (safe.map { it.name }.toSet().size != safe.size) throw IOException(tr("remote_moved_file_recovery.ambiguous_folder_listing",
+                "Ambiguous folder listing"))
             safe.associateBy { it.name }
         }
     }

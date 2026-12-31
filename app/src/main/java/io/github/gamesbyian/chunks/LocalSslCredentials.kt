@@ -14,6 +14,7 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.X509Certificate
 import java.util.Base64
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O223: the person's own certificate for one SSL torrent, read from a PKCS#12 file they choose.
@@ -40,32 +41,41 @@ internal object LocalSslCredentialImport {
 
     fun read(pkcs12: ByteArray, password: CharArray, rootPem: String, torrentName: String,
              now: java.util.Date = java.util.Date()): Result {
-        if (pkcs12.size !in 1..MAX_BYTES) return Result.Refused("Choose a certificate file of at most 64 KB.")
+        if (pkcs12.size !in 1..MAX_BYTES) return Result.Refused(tr("common.choose_a_certificate_file_of_at_most",
+            "Choose a certificate file of at most 64 KB."))
         val store = try {
             KeyStore.getInstance("PKCS12").apply { load(ByteArrayInputStream(pkcs12), password) }
         } catch (_: Exception) {
-            return Result.Refused("The file could not be opened. Check that it is a PKCS #12 file and the password.")
+            return Result.Refused(tr("local_ssl_credentials.the_file_could_not_be_opened_check",
+                "The file could not be opened. Check that it is a PKCS #12 file and the password."))
         }
         val aliases = store.aliases().toList().filter { store.isKeyEntry(it) }
-        if (aliases.size != 1) return Result.Refused("The file must hold exactly one certificate with its private key.")
+        if (aliases.size != 1) return Result.Refused(tr("local_ssl_credentials.the_file_must_hold_exactly_one_certificate",
+            "The file must hold exactly one certificate with its private key."))
         val key = try { store.getKey(aliases.single(), password) as? PrivateKey } catch (_: Exception) { null }
-            ?: return Result.Refused("The private key could not be read.")
+            ?: return Result.Refused(tr("local_ssl_credentials.the_private_key_could_not_be_read", "The private key could not be read."))
         val leaf = store.getCertificateChain(aliases.single())?.firstOrNull() as? X509Certificate
-            ?: return Result.Refused("The file has no certificate for its key.")
+            ?: return Result.Refused(tr("local_ssl_credentials.the_file_has_no_certificate_for_its",
+                "The file has no certificate for its key."))
         val root = try { certificate(rootPem) } catch (_: Exception) {
-            return Result.Refused("This torrent's root certificate could not be read.")
+            return Result.Refused(tr("local_ssl_credentials.this_torrents_root_certificate_could_not_be",
+                "This torrent's root certificate could not be read."))
         }
         try { leaf.verify(root.publicKey) } catch (_: Exception) {
-            return Result.Refused("This certificate was not issued by this torrent's root certificate.")
+            return Result.Refused(tr("local_ssl_credentials.this_certificate_was_not_issued_by_this",
+                "This certificate was not issued by this torrent's root certificate."))
         }
         try { leaf.checkValidity(now) } catch (_: Exception) {
-            return Result.Refused("This certificate is expired or not yet valid.")
+            return Result.Refused(tr("common.this_certificate_is_expired_or_not_yet", "This certificate is expired or not yet valid."))
         }
         if (!names(leaf).any { it == "*" || it == torrentName })
-            return Result.Refused("This certificate is for a different torrent name.")
-        if (!matches(key, leaf)) return Result.Refused("The private key does not belong to this certificate.")
+            return Result.Refused(tr("local_ssl_credentials.this_certificate_is_for_a_different_torrent",
+                "This certificate is for a different torrent name."))
+        if (!matches(key, leaf)) return Result.Refused(tr("local_ssl_credentials.the_private_key_does_not_belong_to",
+            "The private key does not belong to this certificate."))
         val certificatePem = pem("CERTIFICATE", leaf.encoded)
-        val keyPem = pem("PRIVATE KEY", key.encoded ?: return Result.Refused("The private key cannot be used."))
+        val keyPem = pem("PRIVATE KEY", key.encoded ?: return Result.Refused(tr("local_ssl_credentials.the_private_key_cannot_be_used",
+            "The private key cannot be used.")))
         return Result.Accepted(LocalSslCredential(certificatePem, keyPem), leaf.subjectX500Principal.name, leaf.notAfter)
     }
 

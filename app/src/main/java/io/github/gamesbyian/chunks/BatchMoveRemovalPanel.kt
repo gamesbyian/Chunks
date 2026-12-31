@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.BatchMoveRemoval
 import io.github.gamesbyian.chunks.model.TransferMove
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Batch step 2 of Move Transfer to server: the local device jobs whose new server
@@ -39,7 +40,7 @@ internal fun BatchMoveRemovalPanel(
     forget: (TransferMove.Record) -> Boolean,
     onFinished: (String) -> Unit,
     /** Where the original jobs live, for the confirmation text. */
-    sourceLabel: String = "local device",
+    sourceLabel: String = tr("common.local_device", "local device"),
     /** Remote mutation gate for server-side removals; false means try later. */
     onStarted: () -> Boolean = { true },
     onSettled: () -> Unit = {}
@@ -53,24 +54,33 @@ internal fun BatchMoveRemovalPanel(
     var working by remember { mutableStateOf(false) }
     val exactScope = BatchMoveRemoval.matchesRemoteScope(pending, serverScopeDigest)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${pending.size} transfers are now on $serverLabel. Their original $sourceLabel jobs are still here.",
+        Text(tr("batch_move_removal_panel.transfers_are_now_on_their_original_jobs",
+            "{pendingCount} transfers are now on {serverLabel}. Their original {sourceLabel} jobs are still here.",
+            pending.size, serverLabel, sourceLabel),
             style = MaterialTheme.typography.bodyMedium)
         if (!confirming) {
             Button(onClick = { confirming = true }, enabled = !busy && !working && exactScope,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Remove ${pending.size} original $sourceLabel jobs…")
+                Text(tr("batch_move_removal_panel.remove_original_jobs",
+                    "Remove {pendingCount} original {sourceLabel} jobs…",
+                    pending.size, sourceLabel))
             }
         } else {
-            Text("Remove these ${pending.size} original torrent jobs from the $sourceLabel? Downloaded files stay " +
-                "on the $sourceLabel and still use its storage; it stops sharing them. Each new job on " +
-                "$serverLabel is checked again first, and Chunks stops at the first removal it cannot confirm.",
+            Text(tr("batch_move_removal_panel.remove_these_original_torrent_jobs_from_the",
+                "Remove these {pendingCount} original torrent jobs from the {sourceLabel}? Downloaded files stay on the {sourceLabel} " +
+                "and still use its storage; it stops sharing them. Each new job on {serverLabel} is checked again first, and Chunks " +
+                "stops at the first removal it cannot confirm.",
+                pending.size, sourceLabel, serverLabel),
                 style = MaterialTheme.typography.bodySmall)
             pending.take(10).forEach { Text("• " + it.name.take(80), style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { confirmSensitive("Remove ${pending.size} original transfers") confirmed@{
+                Button(onClick = { confirmSensitive(tr("batch_move_removal_panel.remove_original_transfers",
+                    "Remove {pendingCount} original transfers",
+                    pending.size)) confirmed@{
                     confirming = false
                     if (!BatchMoveRemoval.matchesRemoteScope(pending, serverScopeDigest)) {
-                        onFinished("The destination remote account changed. No original jobs were removed.")
+                        onFinished(tr("batch_move_removal_panel.the_destination_remote_account_changed_no_original",
+                            "The destination remote account changed. No original jobs were removed."))
                         return@confirmed
                     }
                     working = true
@@ -84,7 +94,8 @@ internal fun BatchMoveRemovalPanel(
                         var acquired = false
                         val report = try {
                             if (!onStarted()) {
-                                onFinished("Another change is still settling. Nothing was removed; try again shortly.")
+                                onFinished(tr("batch_move_removal_panel.another_change_is_still_settling_nothing_was",
+                                    "Another change is still settling. Nothing was removed; try again shortly."))
                                 return@launch
                             }
                             acquired = true
@@ -100,18 +111,20 @@ internal fun BatchMoveRemovalPanel(
                             working = false
                             if (acquired) onSettled()
                         }
-                        onFinished(if (report == null) "The batch removal stopped unexpectedly. Check each " +
-                            "transfer's Move status; nothing is retried automatically."
-                        else "${report.count(BatchMoveRemoval.Result.REMOVED) + report.count(BatchMoveRemoval.Result.REMOVED_JOURNAL_PENDING)} original $sourceLabel jobs verified absent " +
-                            "(files kept)." + report.results.filter { it.second != BatchMoveRemoval.Result.REMOVED }
-                                .take(10).joinToString("") { "\n• " + it.first.name.take(80) + ": " + it.second.label })
+                        onFinished(if (report == null) tr("batch_move_removal_panel.the_batch_removal_stopped_unexpectedly_check_each",
+                            "The batch removal stopped unexpectedly. Check each transfer's Move status; nothing is retried " +
+                            "automatically.")
+                        else tr("batch_move_removal_panel.original_jobs_verified_absent_files_kept",
+                            "{reportCount} original {sourceLabel} jobs verified absent (files kept).{filter}",
+                            report.count(BatchMoveRemoval.Result.REMOVED) + report.count(BatchMoveRemoval.Result.REMOVED_JOURNAL_PENDING), sourceLabel, report.results.filter { it.second != BatchMoveRemoval.Result.REMOVED }
+                                .take(10).joinToString("") { "\n• " + it.first.name.take(80) + ": " + it.second.label }))
                     }
                 } }, enabled = !busy && !working && exactScope,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Remove original jobs")
+                    Text(tr("batch_move_removal_panel.remove_original_jobs_2", "Remove original jobs"))
                 }
                 OutlinedButton(onClick = { confirming = false },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Keep them") }
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.keep_them", "Keep them")) }
             }
         }
     }

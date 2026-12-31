@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.media.TransferMediaUiState
 import io.github.gamesbyian.chunks.media.rememberTransferMedia
 import io.github.gamesbyian.chunks.media.ui.TransferMediaArtwork
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Same footprint as the earlier format badge, so rows keep their compact density. */
 internal val TransferRowArtworkSize: Dp = 40.dp
@@ -90,13 +91,15 @@ internal fun transferRowArtworkDescription(state: TransferMediaUiState, format: 
     // Describe what is actually drawn: until an image is loaded (or when artwork is off) that is category art.
     val showingImage = state.mayShowRealArt && state.artwork != null
     val art = when {
-        state.displayKind == MediaKind.ADULT -> "Generic artwork"
-        !showingImage && state.displayKind == MediaKind.UNKNOWN -> "Generic artwork"
-        !showingImage -> state.displayKind.label + " category artwork"
-        state.userArtwork != null -> "Your artwork"
-        state.match != null -> "Artwork: " + state.match!!.title + " (" + state.state.label.lowercase() + ")"
-        state.displayKind == MediaKind.UNKNOWN -> "Generic artwork"
-        else -> state.displayKind.label + " category artwork"
+        state.displayKind == MediaKind.ADULT -> tr("transfer_row_artwork.generic_artwork", "Generic artwork")
+        !showingImage && state.displayKind == MediaKind.UNKNOWN -> tr("transfer_row_artwork.generic_artwork", "Generic artwork")
+        !showingImage -> tr("transfer_row_artwork.category_artwork", "{displayKindLabel} category artwork", state.displayKind.label)
+        state.userArtwork != null -> tr("transfer_row_artwork.your_artwork", "Your artwork")
+        state.match != null -> tr("transfer_row_artwork.artwork",
+            "Artwork: {matchTitle} ({stateLabel})",
+            state.match!!.title, state.state.label.lowercase())
+        state.displayKind == MediaKind.UNKNOWN -> tr("transfer_row_artwork.generic_artwork", "Generic artwork")
+        else -> tr("transfer_row_artwork.category_artwork", "{displayKindLabel} category artwork", state.displayKind.label)
     }
     return "$art. ${format.explanation}"
 }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O109: takes down one delivered Atom snapshot. Its name carries the digest of its own bytes, so a snapshot from any earlier
@@ -67,30 +68,39 @@ internal fun AtomWithdrawalPanel(place: WebDavDelivery.ReviewedPlace, enabled: B
             finally { busy = false }
         }
     }
-    OutlinedButton(onClick = { chosen = null; work("The folder could not be listed.") { active ->
-        AtomWithdrawal.list(place, active).also { found = it }.let { if (it.isEmpty()) "No Chunks Atom snapshot is in this folder." else null }
-    } }, enabled = enabled && !busy, modifier = button) { Text("Take down a delivered snapshot…") }
+    OutlinedButton(onClick = { chosen = null; work(tr("create.atom_withdrawal.the_folder_could_not_be_listed",
+        "The folder could not be listed.")) { active ->
+        AtomWithdrawal.list(place, active).also { found = it }.let { if (it.isEmpty()) tr("create.atom_withdrawal.no_chunks_atom_snapshot_is_in_this",
+            "No Chunks Atom snapshot is in this folder.") else null }
+    } }, enabled = enabled && !busy, modifier = button) { Text(tr("create.atom_withdrawal.take_down_a_delivered_snapshot",
+        "Take down a delivered snapshot…")) }
     val target = chosen
     if (target == null) found?.forEach { snapshot ->
         OutlinedButton(onClick = { message = null; chosen = snapshot }, enabled = enabled && !busy, modifier = button) {
             Text("${snapshot.name.take(19)}… · ${Units.bytes(snapshot.size)}")
         }
     } else {
-        Text("Deletes ${target.name} from this folder, only if its content is still exactly what Chunks delivered. Its address then stops " +
-            "working for everyone who follows it. Copies that people or caches already have, and the torrents, stay available.")
+        Text(tr("create.atom_withdrawal.deletes_from_this_folder_only_if_its",
+            "Deletes {targetName} from this folder, only if its content is still exactly what Chunks delivered. Its address then " +
+            "stops working for everyone who follows it. Copies that people or caches already have, and the torrents, stay available.",
+            target.name))
         OutlinedButton(onClick = {
             chosen = null
             // After one request the list is read again before another file can be chosen.
             found = null
-            work("The removal is not confirmed. List the folder again before another try.") { active ->
+            work(tr("create.atom_withdrawal.the_removal_is_not_confirmed_list_the",
+                "The removal is not confirmed. List the folder again before another try.")) { active ->
                 when (AtomWithdrawal.remove(place, target, active)) {
-                    WebDavDelivery.Removal.REMOVED -> "Snapshot taken down. The server says it is gone."
-                    WebDavDelivery.Removal.CHANGED -> "Nothing was deleted: the file is not the delivered snapshot any more, or could not be read."
-                    WebDavDelivery.Removal.UNCONFIRMED -> "The server still shows the file. Check your account's permissions there."
+                    WebDavDelivery.Removal.REMOVED -> tr("create.atom_withdrawal.snapshot_taken_down_the_server_says_it",
+                        "Snapshot taken down. The server says it is gone.")
+                    WebDavDelivery.Removal.CHANGED -> tr("create.atom_withdrawal.nothing_was_deleted_the_file_is_not",
+                        "Nothing was deleted: the file is not the delivered snapshot any more, or could not be read.")
+                    WebDavDelivery.Removal.UNCONFIRMED -> tr("create.atom_withdrawal.the_server_still_shows_the_file_check",
+                        "The server still shows the file. Check your account's permissions there.")
                 }
             }
-        }, enabled = enabled && !busy, modifier = button) { Text("Delete this snapshot") }
-        OutlinedButton(onClick = { chosen = null }, enabled = !busy, modifier = button) { Text("Keep it") }
+        }, enabled = enabled && !busy, modifier = button) { Text(tr("create.atom_withdrawal.delete_this_snapshot", "Delete this snapshot")) }
+        OutlinedButton(onClick = { chosen = null }, enabled = !busy, modifier = button) { Text(tr("common.keep_it", "Keep it")) }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

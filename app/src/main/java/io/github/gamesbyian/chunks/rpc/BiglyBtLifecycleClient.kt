@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import kotlinx.coroutines.currentCoroutineContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Details only. A torrent-start reply alone cannot establish that the plugin restarted anything. */
 internal class BiglyBtLifecycleClient(
@@ -106,9 +107,11 @@ internal class BiglyBtLifecycleClient(
 
     suspend fun changeSequential(hash: String, desired: Boolean): ClientOperationOutcome =
         if (sequential(hash) == !desired) reports.changeSequential(target, desired)
-        else ClientOperationOutcome.Refused(hash, "Unavailable for this BiglyBT registration")
+        else ClientOperationOutcome.Refused(hash, tr("common.unavailable_for_this_biglybt_registration",
+            "Unavailable for this BiglyBT registration"))
 
-    private fun unsupported(): Nothing = throw ClientRefusedException("Unavailable for this BiglyBT registration")
+    private fun unsupported(): Nothing = throw ClientRefusedException(tr("common.unavailable_for_this_biglybt_registration",
+        "Unavailable for this BiglyBT registration"))
     override suspend fun torrents(): List<ClientTorrent> = unsupported()
     override suspend fun files(hash: String): List<ClientFile> =
         if (this.hash == hash) reports.priorities(target) else unsupported()

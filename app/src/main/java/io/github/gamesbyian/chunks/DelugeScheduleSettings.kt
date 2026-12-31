@@ -22,8 +22,10 @@ import io.github.gamesbyian.chunks.rpc.DelugeScheduleField
 import io.github.gamesbyian.chunks.rpc.DelugeScheduleTarget
 import io.github.gamesbyian.chunks.rpc.DelugeWeekSchedule
 import io.github.gamesbyian.chunks.rpc.DelugeWeekSchedule.Mode
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
-private val dayNames = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+private val dayNames by localized { listOf(tr("common.monday", "Monday"), tr("common.tuesday", "Tuesday"), tr("common.wednesday", "Wednesday"), tr("common.thursday", "Thursday"), tr("common.friday", "Friday"), tr("common.saturday", "Saturday"), tr("common.sunday", "Sunday")) }
 private val touch = Modifier.heightIn(min = 48.dp)
 
 private fun hour(value: Int) = if (value == 24) "24:00" else ClockMinute.format(value * 60)
@@ -38,10 +40,10 @@ internal fun delugeScheduleLines(hours: List<List<Mode>>): List<String> {
             var end = start
             while (end < hours.size && hours[end][index] == mode) end++
             if (mode != Mode.NORMAL)
-                runs += mode.label + if (end - start == hours.size) " all day" else " ${hour(start)}–${hour(end)}"
+                runs += mode.label + if (end - start == hours.size) tr("deluge_schedule_settings.all_day", " all day") else " ${hour(start)}–${hour(end)}"
             start = end
         }
-        return if (runs.isEmpty()) "Normal all day" else runs.joinToString(" · ")
+        return if (runs.isEmpty()) tr("deluge_schedule_settings.normal_all_day", "Normal all day") else runs.joinToString(" · ")
     }
     val descriptions = dayNames.indices.map(::day)
     val lines = mutableListOf<String>()
@@ -50,7 +52,7 @@ internal fun delugeScheduleLines(hours: List<List<Mode>>): List<String> {
         val text = descriptions[from]
         var to = from
         while (to + 1 < dayNames.size && descriptions[to + 1] == text) to++
-        lines += (if (from == 0 && to == dayNames.lastIndex) "Every day" else dayNames[from] + when (to - from) {
+        lines += (if (from == 0 && to == dayNames.lastIndex) tr("deluge_schedule_settings.every_day", "Every day") else dayNames[from] + when (to - from) {
             0 -> ""
             1 -> ", ${dayNames[to]}"
             else -> "–${dayNames[to]}"
@@ -61,11 +63,15 @@ internal fun delugeScheduleLines(hours: List<List<Mode>>): List<String> {
 }
 
 internal fun delugeSlowLines(slow: DelugeWeekSchedule.Slow): List<String> {
-    fun rate(value: Double?) = if (value == null) "unlimited" else
+    fun rate(value: Double?) = if (value == null) tr("common.unlimited_2", "unlimited") else
         java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() + " KiB/s"
-    fun count(value: Long?) = when { value == null -> "not reported"; value < 0 -> "unlimited"; else -> "$value" }
-    return listOf("Slow hours · Download ${rate(slow.down)} · Upload ${rate(slow.up)}",
-        "Slow hours · Active transfers ${count(slow.active)} · Downloading ${count(slow.downloading)} · Seeding ${count(slow.seeding)}")
+    fun count(value: Long?) = when { value == null -> tr("common.not_reported", "not reported"); value < 0 -> tr("common.unlimited_2", "unlimited"); else -> "$value" }
+    return listOf(tr("deluge_schedule_settings.slow_hours_download_upload",
+        "Slow hours · Download {down} · Upload {up}",
+        rate(slow.down), rate(slow.up)),
+        tr("deluge_schedule_settings.slow_hours_active_transfers_downloading_seeding",
+            "Slow hours · Active transfers {active} · Downloading {downloading} · Seeding {seeding}",
+            count(slow.active), count(slow.downloading), count(slow.seeding)))
 }
 
 private data class DelugeScheduleReading(val schedule: DelugeWeekSchedule, val currentMode: Mode?)
@@ -75,12 +81,14 @@ private data class DelugeScheduleReading(val schedule: DelugeWeekSchedule, val c
 internal fun DelugeScheduleSettings(label: String, editor: DelugeScheduleEditor, ownerCurrent: () -> Boolean) {
     val setting = remember(editor, label) {
         ReviewedClientSetting<DelugeScheduleReading, DelugeScheduleField, DelugeScheduleTarget>(
-            title = "Deluge · Weekly schedule", noun = "weekly schedule",
+            title = tr("deluge_schedule_settings.deluge_weekly_schedule", "Deluge · Weekly schedule"), noun = tr("deluge_schedule_settings.weekly_schedule", "weekly schedule"),
             read = { editor.read()?.let { schedule ->
                 DelugeScheduleReading(schedule, if (schedule.on) editor.now() else null)
             } },
             apply = { observation, field, target -> editor.apply(observation.schedule, field, target) },
-            status = { if (it.schedule.on) "Schedule confirmed by this client." else "The schedule is off. Deluge has it as the Scheduler plugin." },
+            status = { if (it.schedule.on) tr("deluge_schedule_settings.schedule_confirmed_by_this_client",
+                "Schedule confirmed by this client.") else tr("deluge_schedule_settings.the_schedule_is_off_deluge_has_it",
+                "The schedule is off. Deluge has it as the Scheduler plugin.") },
             values = { observation, current ->
                 DelugeScheduleValues(editor, observation.schedule, observation.currentMode, current)
             },
@@ -95,21 +103,25 @@ internal fun DelugeScheduleSettings(label: String, editor: DelugeScheduleEditor,
 @Composable
 private fun DelugeScheduleValues(owner: Any, schedule: DelugeWeekSchedule, now: Mode?, current: () -> Boolean) {
     val hours = schedule.hours ?: return
-    Text("Deluge applies this itself, on its own device's clock. Normal hours use the limits above. Slow hours use the slow " +
-        "limits here. Stopped hours pause every transfer.", style = MaterialTheme.typography.bodySmall)
-    CopyableClientSettingValues(owner, listOfNotNull(now?.let { "This hour · ${it.label}" }) + delugeScheduleLines(hours) +
-        schedule.slow?.let(::delugeSlowLines).orEmpty(), "Copy schedule settings", current = current)
+    Text(tr("deluge_schedule_settings.deluge_applies_this_itself_on_its_own",
+        "Deluge applies this itself, on its own device's clock. Normal hours use the limits above. Slow hours use the slow limits " +
+        "here. Stopped hours pause every transfer."), style = MaterialTheme.typography.bodySmall)
+    CopyableClientSettingValues(owner, listOfNotNull(now?.let { tr("deluge_schedule_settings.this_hour", "This hour · {label}", it.label) }) + delugeScheduleLines(hours) +
+        schedule.slow?.let(::delugeSlowLines).orEmpty(), tr("common.copy_schedule_settings", "Copy schedule settings"), current = current)
 }
 
 @Composable
 private fun DelugeScheduleActions(on: Boolean, edit: (DelugeScheduleField) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     if (on) {
-        OutlinedButton(onClick = { edit(DelugeScheduleField.HOURS) }, modifier = touch) { Text("Change scheduled hours") }
-        OutlinedButton(onClick = { edit(DelugeScheduleField.SLOW_DOWN) }, modifier = touch) { Text("Change slow download limit") }
-        OutlinedButton(onClick = { edit(DelugeScheduleField.SLOW_UP) }, modifier = touch) { Text("Change slow upload limit") }
+        OutlinedButton(onClick = { edit(DelugeScheduleField.HOURS) }, modifier = touch) { Text(tr("deluge_schedule_settings.change_scheduled_hours",
+            "Change scheduled hours")) }
+        OutlinedButton(onClick = { edit(DelugeScheduleField.SLOW_DOWN) }, modifier = touch) { Text(tr("deluge_schedule_settings.change_slow_download_limit",
+            "Change slow download limit")) }
+        OutlinedButton(onClick = { edit(DelugeScheduleField.SLOW_UP) }, modifier = touch) { Text(tr("deluge_schedule_settings.change_slow_upload_limit",
+            "Change slow upload limit")) }
     }
     OutlinedButton(onClick = { edit(DelugeScheduleField.PLUGIN) }, modifier = touch) {
-        Text(if (on) "Turn weekly schedule off" else "Turn weekly schedule on")
+        Text(if (on) tr("deluge_schedule_settings.turn_weekly_schedule_off", "Turn weekly schedule off") else tr("deluge_schedule_settings.turn_weekly_schedule_on", "Turn weekly schedule on"))
     }
 }
 
@@ -124,17 +136,27 @@ private fun DelugeScheduleEdit(label: String, reviewed: DelugeWeekSchedule, fiel
             else DelugeLimitChoice(if (field == DelugeScheduleField.SLOW_DOWN) "download" else "upload", cancel) { target = DelugeScheduleTarget.Limit(it) }
         else -> {
             Text(when (chosen) {
-                is DelugeScheduleTarget.Plugin -> if (chosen.on) "Turn on the Scheduler plugin on $label? Deluge applies a timetable it " +
-                    "saved earlier at once, which may slow or stop transfers. Without one, every hour is normal."
-                    else "Turn off the Scheduler plugin on $label? Deluge returns to its normal limits and resumes paused activity. It keeps the timetable."
-                is DelugeScheduleTarget.Hours -> "Set this timetable on $label?\n" + delugeScheduleLines(chosen.hours).joinToString("\n") +
-                    if (chosen.hours.any { Mode.STOPPED in it }) "\nStopped hours pause every transfer on this Deluge, including seeding." else ""
-                is DelugeScheduleTarget.Limit -> "Set the slow-hours ${if (field == DelugeScheduleField.SLOW_DOWN) "download" else "upload"} limit on " +
-                    "$label to ${chosen.kib?.let { "$it KiB/s" } ?: "unlimited"}? It covers every transfer together."
+                is DelugeScheduleTarget.Plugin -> if (chosen.on) tr("deluge_schedule_settings.turn_on_the_scheduler_plugin_on_deluge",
+                    "Turn on the Scheduler plugin on {label}? Deluge applies a timetable it saved earlier at once, which may slow or " +
+                    "stop transfers. Without one, every hour is normal.",
+                    label)
+                    else tr("deluge_schedule_settings.turn_off_the_scheduler_plugin_on_deluge",
+                        "Turn off the Scheduler plugin on {label}? Deluge returns to its normal limits and resumes paused activity. " +
+                        "It keeps the timetable.",
+                        label)
+                is DelugeScheduleTarget.Hours -> tr("deluge_schedule_settings.set_this_timetable_on_stopped_hours_pause",
+                    "Set this timetable on {label}?\n{delugeScheduleLines}{any, select, yes {\nStopped hours pause every transfer on " +
+                    "this Deluge, including seeding.} other {}}",
+                    label, delugeScheduleLines(chosen.hours).joinToString("\n"), chosen.hours.any { Mode.STOPPED in it })
+                is DelugeScheduleTarget.Limit -> tr("deluge_schedule_settings.set_the_slow_hours_download_limit_on",
+                    "Set the slow-hours {field, select, yes {download} other {upload}} limit on {label} to {kib}? It covers every " +
+                    "transfer together.",
+                    field == DelugeScheduleField.SLOW_DOWN, label, chosen.kib?.let { "$it KiB/s" } ?: tr("common.unlimited_2", "unlimited"))
             })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { apply(chosen) }, modifier = touch) { Text("Apply schedule change") }
-                OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+                Button(onClick = { apply(chosen) }, modifier = touch) { Text(tr("deluge_schedule_settings.apply_schedule_change",
+                    "Apply schedule change")) }
+                OutlinedButton(onClick = cancel, modifier = touch) { Text(tr("common.cancel", "Cancel")) }
             }
         }
     }
@@ -147,7 +169,7 @@ private fun DelugeHoursChoice(reviewed: DelugeWeekSchedule, cancel: () -> Unit, 
     var from by remember { mutableStateOf("") }
     var to by remember { mutableStateOf("") }
     val next = from.toIntOrNull()?.let { start -> to.toIntOrNull()?.let { end -> reviewed.with(days, start, end, mode) } }
-    Text("Days")
+    Text(tr("deluge_schedule_settings.days", "Days"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         dayNames.forEachIndexed { index, name ->
             val day = index + 1
@@ -155,17 +177,19 @@ private fun DelugeHoursChoice(reviewed: DelugeWeekSchedule, cancel: () -> Unit, 
                 label = { Text(name) }, modifier = touch)
         }
     }
-    Text("During these hours")
+    Text(tr("deluge_schedule_settings.during_these_hours", "During these hours"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Mode.entries.forEach { option -> FilterChip(selected = mode == option, onClick = { mode = option }, label = { Text(option.label) }, modifier = touch) }
     }
-    HourField("From hour (0–23, client time)", from) { from = it }
-    HourField("To hour (1–24)", to) { to = it }
-    Text("Deluge schedules whole hours. An end at or before the start runs into the next day. Other hours keep their setting.",
+    HourField(tr("deluge_schedule_settings.from_hour_0_23_client_time", "From hour (0–23, client time)"), from) { from = it }
+    HourField(tr("deluge_schedule_settings.to_hour_1_24", "To hour (1–24)"), to) { to = it }
+    Text(tr("deluge_schedule_settings.deluge_schedules_whole_hours_an_end_at",
+        "Deluge schedules whole hours. An end at or before the start runs into the next day. Other hours keep their setting."),
         style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { next?.let(review) }, enabled = next != null, modifier = touch) { Text("Review timetable") }
-        OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+        Button(onClick = { next?.let(review) }, enabled = next != null, modifier = touch) { Text(tr("deluge_schedule_settings.review_timetable",
+            "Review timetable")) }
+        OutlinedButton(onClick = cancel, modifier = touch) { Text(tr("common.cancel", "Cancel")) }
     }
 }
 
@@ -179,11 +203,11 @@ private fun DelugeLimitChoice(direction: String, cancel: () -> Unit, review: (Lo
     var draft by remember { mutableStateOf("") }
     val kib = draft.toLongOrNull()?.takeIf { it in 1..DelugeWeekSchedule.MAX_KIB }
     OutlinedTextField(draft, { text -> draft = text.filter { it in '0'..'9' }.take(7) }, singleLine = true,
-        label = { Text("Slow $direction limit in KiB/s") },
+        label = { Text(tr("deluge_schedule_settings.slow_limit_in_kib_s", "Slow {direction} limit in KiB/s", direction)) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { kib?.let(review) }, enabled = kib != null, modifier = touch) { Text("Review limit") }
-        OutlinedButton(onClick = { review(null) }, modifier = touch) { Text("Unlimited") }
-        OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+        Button(onClick = { kib?.let(review) }, enabled = kib != null, modifier = touch) { Text(tr("common.review_limit", "Review limit")) }
+        OutlinedButton(onClick = { review(null) }, modifier = touch) { Text(tr("common.unlimited", "Unlimited")) }
+        OutlinedButton(onClick = cancel, modifier = touch) { Text(tr("common.cancel", "Cancel")) }
     }
 }

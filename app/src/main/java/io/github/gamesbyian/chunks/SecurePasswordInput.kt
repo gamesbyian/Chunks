@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Only the owning login screen holds the credential; this composable owns
@@ -33,7 +34,7 @@ internal fun SecurePasswordInput(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    label: String = "Password",
+    label: String = tr("common.password", "Password"),
     /**
      * Optional keyboard Go action (for example Connect, a read-only check).
      * Null keeps the keyboard's ordinary Done key.
@@ -45,7 +46,7 @@ internal fun SecurePasswordInput(
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
         visible = false
     }
-    val description = if (label == "Password") "password" else label
+    val description = if (label == tr("common.password", "Password")) tr("secure_password_input.password", "password") else label
     val inputFocus = remember { FocusRequester() }
     OutlinedTextField(
         value = value,
@@ -70,8 +71,11 @@ internal fun SecurePasswordInput(
                 enabled = enabled,
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics {
-                        contentDescription = if (visible) "Hide $description" else "Show $description"
-                        stateDescription = if (visible) "Password visible" else "Password hidden"
+                        contentDescription = if (visible) tr("secure_password_input.hide", "Hide {description}", description) else tr("secure_password_input.show",
+                            "Show {description}",
+                            description)
+                        stateDescription = if (visible) tr("secure_password_input.password_visible", "Password visible") else tr("secure_password_input.password_hidden",
+                            "Password hidden")
                     }
             ) {
                 Icon(

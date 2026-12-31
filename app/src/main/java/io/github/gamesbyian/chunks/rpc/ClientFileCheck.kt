@@ -5,6 +5,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O102: follows a client's own piece check to its end with exact reads. The client hashes the files in the folder it
@@ -71,16 +72,28 @@ internal object ClientFileCheck {
             val folder = result.row.downloadDirectory?.let { " in $it" }.orEmpty()
             val total = result.row.totalBytes; val found = result.row.completedBytes
             when {
-                result.row.runState == ClientRunState.ERROR -> "$clientLabel finished the check with an error. Its files$folder may be missing."
-                total == null || found == null -> "$clientLabel finished the check$folder but did not say how much it found."
-                found >= total -> "$clientLabel checked every piece$folder: all files are complete there."
-                else -> "$clientLabel checked every piece$folder: ${found * 100 / maxOf(total, 1)}% is there and correct. " +
-                    "The rest is missing, damaged or not downloaded."
+                result.row.runState == ClientRunState.ERROR -> tr("rpc.client_file_check.finished_the_check_with_an_error_its",
+                    "{clientLabel} finished the check with an error. Its files{folder} may be missing.",
+                    clientLabel, folder)
+                total == null || found == null -> tr("rpc.client_file_check.finished_the_check_but_did_not_say",
+                    "{clientLabel} finished the check{folder} but did not say how much it found.",
+                    clientLabel, folder)
+                found >= total -> tr("rpc.client_file_check.checked_every_piece_all_files_are_complete",
+                    "{clientLabel} checked every piece{folder}: all files are complete there.",
+                    clientLabel, folder)
+                else -> tr("rpc.client_file_check.checked_every_piece_is_there_and_correct",
+                    "{clientLabel} checked every piece{folder}: {found}% is there and correct. The rest is missing, damaged or not " +
+                    "downloaded.",
+                    clientLabel, folder, found * 100 / maxOf(total, 1))
             }
         }
-        is Result.NotSeen -> "$clientLabel accepted the request but did not show a check running, so the files are not confirmed. A small transfer can finish too quickly to see."
-        Result.Gone -> "The transfer is no longer on $clientLabel."
-        Result.Unfinished -> "The check has not finished yet. Refresh to see its result."
+        is Result.NotSeen -> tr("rpc.client_file_check.accepted_the_request_but_did_not_show",
+            "{clientLabel} accepted the request but did not show a check running, so the files are not confirmed. A small transfer " +
+            "can finish too quickly to see.",
+            clientLabel)
+        Result.Gone -> tr("rpc.client_file_check.the_transfer_is_no_longer_on", "The transfer is no longer on {clientLabel}.", clientLabel)
+        Result.Unfinished -> tr("rpc.client_file_check.the_check_has_not_finished_yet_refresh",
+            "The check has not finished yet. Refresh to see its result.")
     }
 
     private const val LOST = 5

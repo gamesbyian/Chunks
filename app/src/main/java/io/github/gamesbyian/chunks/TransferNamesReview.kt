@@ -51,6 +51,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Exact Local Device stored identity: v1, v2-only or a verified hybrid pair. */
 
@@ -71,8 +72,9 @@ internal fun LocalNamesReviewPanel(
 ) {
     val state = remember { TransferNamesReviewState() }
     OutlinedButton(onClick = { state.open = !state.open }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .semantics { stateDescription = if (state.open) "Expanded" else "Collapsed" }) {
-        Text(if (state.open) "Hide transfer name review" else "Review transfer names on this device")
+        .semantics { stateDescription = if (state.open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+        Text(if (state.open) tr("transfer_names_review.hide_transfer_name_review", "Hide transfer name review") else tr("transfer_names_review.review_transfer_names_on_this_device",
+            "Review transfer names on this device"))
     }
     val coroutines = rememberCoroutineScope()
     if (!state.open) return
@@ -118,7 +120,8 @@ internal class TransferNamesReviewState {
             awaiting = AliasReviewPlanner.prepare(proposals, names, validIdentity)
             feedback = null
         } catch (failure: IllegalArgumentException) {
-            feedback = failure.message ?: "Fix invalid names before continuing."
+            feedback = failure.message ?: tr("transfer_names_review.fix_invalid_names_before_continuing",
+                "Fix invalid names before continuing.")
         }
     }
 
@@ -207,8 +210,10 @@ internal fun ClientNamesReviewPanel(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = { state.open = !state.open }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { stateDescription = if (state.open) "Expanded" else "Collapsed" }) {
-            Text(if (state.open) "Hide name review for $clientLabel" else "Review transfer names on $clientLabel")
+            .semantics { stateDescription = if (state.open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+            Text(if (state.open) tr("transfer_names_review.hide_name_review_for", "Hide name review for {clientLabel}", clientLabel) else tr("transfer_names_review.review_transfer_names_on",
+                "Review transfer names on {clientLabel}",
+                clientLabel))
         }
         if (state.open) TransferNamesReview(environment, aliasScope, rows(), stale, aliasStore, TransferAliasStore.revision,
             state, coroutines, generation, { state.open && current() }) {}
@@ -240,46 +245,60 @@ private fun TransferNamesReview(
     val edits = state.edits
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Clean up transfer names", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Proposals use identified media first, then the filename. Chunks saves names locally; no torrent, file or seeding data changes.",
+        Text(tr("transfer_names_review.clean_up_transfer_names", "Clean up transfer names"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(tr("transfer_names_review.proposals_use_identified_media_first_then_the",
+            "Proposals use identified media first, then the filename. Chunks saves names locally; no torrent, file or seeding data " +
+            "changes."),
             style = MaterialTheme.typography.bodySmall)
         state.feedback?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (state.undoable.isNotEmpty()) OutlinedButton(enabled = !state.working, onClick = {
             state.undo(coroutines, aliasStore, scope, current) { undone ->
-                state.feedback = if (undone) "Restored the original names for that batch."
-                    else "Some names have changed since; nothing was undone."
+                state.feedback = if (undone) tr("transfer_names_review.restored_the_original_names_for_that_batch",
+                    "Restored the original names for that batch.")
+                    else tr("transfer_names_review.some_names_have_changed_since_nothing_was",
+                        "Some names have changed since; nothing was undone.")
                 if (undone) onAliasesChanged()
             }
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo last batch (${state.undoable.size})") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("transfer_names_review.undo_last_batch",
+            "Undo last batch ({undoableCount})",
+            state.undoable.size)) }
 
         if (state.awaiting.isEmpty()) pages.Controls(total, !state.working, state::clearDraft)
         val list = proposals
         when {
-            list == null -> Text("Preparing suggestions…", style = MaterialTheme.typography.bodySmall)
+            list == null -> Text(tr("common.preparing_suggestions", "Preparing suggestions…"), style = MaterialTheme.typography.bodySmall)
             state.awaiting.isNotEmpty() -> ConfirmNames(state.awaiting, stale || state.working,
                 onBack = { state.awaiting = emptyList() },
                 onApply = {
                     state.apply(coroutines, aliasStore, scope, current, validIdentity) { saved, count ->
                         if (saved) onAliasesChanged()
-                        state.feedback = if (saved) "Saved $count names on this device."
-                            else "No names were changed. One or more already have a name, or saving failed. Review again."
+                        state.feedback = if (saved) tr("transfer_names_review.saved_names_on_this_device",
+                            "Saved {count} names on this device.",
+                            count)
+                            else tr("transfer_names_review.no_names_were_changed_one_or_more",
+                                "No names were changed. One or more already have a name, or saving failed. Review again.")
                     }
                 })
-            list.isEmpty() -> Text("No suggestions on this page. Existing names are never overwritten.",
+            list.isEmpty() -> Text(tr("transfer_names_review.no_suggestions_on_this_page_existing_names",
+                "No suggestions on this page. Existing names are never overwritten."),
                 style = MaterialTheme.typography.bodySmall)
             else -> {
                 val count = list.count { selected[it.hash] == true }
-                Text("${list.size} suggestions on this page",
+                Text(tr("transfer_names_review.suggestions_on_this_page", "{listCount} suggestions on this page", list.size),
                     style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { list.forEach { selected[it.hash] = true }; state.feedback = null },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Select shown") }
-                    TextButton(onClick = { selected.clear(); state.feedback = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.select_shown", "Select shown")) }
+                    TextButton(onClick = { selected.clear(); state.feedback = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.clear",
+                        "Clear")) }
                     Button(enabled = count > 0 && !stale, onClick = {
                         state.prepare(list, validIdentity)
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review $count selected") }
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("transfer_names_review.review_selected",
+                        "Review {count} selected",
+                        count)) }
                 }
-                if (stale) Text("Waiting for a current list before names can be saved.",
+                if (stale) Text(tr("transfer_names_review.waiting_for_a_current_list_before_names",
+                    "Waiting for a current list before names can be saved."),
                     style = MaterialTheme.typography.bodySmall)
                 val names = remember(shown) { shown.associate { it.identity to it.name } }
                 list.forEach { item ->
@@ -304,10 +323,12 @@ private fun NameProposalRow(item: AliasReviewProposal, checked: Boolean, edit: S
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox("TransferNamesReview.1", checked = checked, onCheckedChange = onSelect,
-                    modifier = Modifier.semantics { contentDescription = "Select proposed name for " + item.originalName })
+                    modifier = Modifier.semantics { contentDescription = tr("transfer_names_review.select_proposed_name_for",
+                        "Select proposed name for {originalName}",
+                        item.originalName) })
                 Column(Modifier.weight(1f)) {
                     Text(item.originalName, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Text("Proposed: " + (edit ?: item.suggestedName), style = MaterialTheme.typography.bodyMedium)
+                    Text(tr("transfer_names_review.proposed", "Proposed: {edit}", (edit ?: item.suggestedName)), style = MaterialTheme.typography.bodyMedium)
                     Text(item.explanation, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -316,11 +337,13 @@ private fun NameProposalRow(item: AliasReviewProposal, checked: Boolean, edit: S
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     item.alternatives.forEach { s ->
                         OutlinedButton(onClick = { onEdit(s.name) }, modifier = Modifier.heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Use ${s.name} · ${s.explanation}" }) { Text(s.name, maxLines = 2) }
+                            .semantics { contentDescription = tr("transfer_names_review.use",
+                                "Use {sName} · {explanation}",
+                                s.name, s.explanation) }) { Text(s.name, maxLines = 2) }
                     }
                 }
                 OutlinedTextField(value = edit ?: item.suggestedName, onValueChange = onEdit,
-                    label = { Text("Name for " + item.originalName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(tr("transfer_names_review.name_for", "Name for {originalName}", item.originalName), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     maxLines = 3, modifier = Modifier.fillMaxWidth())
             }
         }
@@ -331,14 +354,16 @@ private fun NameProposalRow(item: AliasReviewProposal, checked: Boolean, edit: S
 private fun ConfirmNames(writes: List<AliasReviewWrite>, busy: Boolean, onBack: () -> Unit, onApply: () -> Unit) {
     Card {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Confirm ${writes.size} names", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text(tr("transfer_names_review.confirm_names", "Confirm {writesCount} names", writes.size), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             writes.forEach { w ->
                 Text(w.originalName, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("→ " + w.alias, fontWeight = FontWeight.Bold)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to editing") }
-                Button(onClick = onApply, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save names") }
+                OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.back_to_editing",
+                    "Back to editing")) }
+                Button(onClick = onApply, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("transfer_names_review.save_names",
+                    "Save names")) }
             }
         }
     }
@@ -355,7 +380,7 @@ internal fun LazyListScope.combinedNameReviews(
         val scope = scopes[source.environment] ?: return@forEach
         item(key = "name-review-" + source.environment.value) {
             val store = LocalContext.current.let { remember(it) { TransferAliasStore(it) } }
-            ClientNamesReviewPanel(labels[source.environment] ?: "this client", source.environment, scope,
+            ClientNamesReviewPanel(labels[source.environment] ?: tr("common.this_client", "this client"), source.environment, scope,
                 rows = {
                     remember(source.transfers) {
                         source.transfers.mapNotNull { row -> row.aliasOwner?.let { TransferNameRow(it, row.originalName) } }

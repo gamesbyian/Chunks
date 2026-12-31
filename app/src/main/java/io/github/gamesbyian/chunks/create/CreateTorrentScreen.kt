@@ -70,6 +70,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 private class CreateWork {
     val bytes = MutableStateFlow(0L)
@@ -84,7 +87,7 @@ private fun CreateWorkProgress(
     Text(label(Units.bytes(done), Units.bytes(total)), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     ChunkedProgressBar(done.toFloat() / total.coerceAtLeast(1), Modifier.fillMaxWidth(), tone = tone)
     OutlinedButton(onClick = { work.cancelled.set(true) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("Cancel")
+        Text(tr("common.cancel", "Cancel"))
     }
 }
 
@@ -167,11 +170,12 @@ internal fun CreateTorrentScreen(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: TorrentMetainfoBuilder.Cancelled) {
-                if (scanRevision == currentRevision) message = "Cancelled."
+                if (scanRevision == currentRevision) message = tr("common.cancelled", "Cancelled.")
                 settled = true
             } catch (e: Exception) {
                 if (scanRevision == currentRevision)
-                    message = e.message ?: "These files could not be read."
+                    message = e.message ?: tr("create.create_torrent_screen.these_files_could_not_be_read",
+                        "These files could not be read.")
                 settled = true
             } finally {
                 if (scanRevision == currentRevision) scanJob = null
@@ -210,22 +214,23 @@ internal fun CreateTorrentScreen(
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Make it shareable.", style = MaterialTheme.typography.headlineSmall)
-        Text("Choose a file or folder on this device. Chunks builds a .torrent and a magnet link here, " +
-            "on the local device. Nothing is uploaded or published.", style = MaterialTheme.typography.bodyMedium)
+        Text(tr("create.create_torrent_screen.make_it_shareable", "Make it shareable."), style = MaterialTheme.typography.headlineSmall)
+        Text(tr("create.create_torrent_screen.choose_a_file_or_folder_on_this",
+            "Choose a file or folder on this device. Chunks builds a .torrent and a magnet link here, on the local device. Nothing is " +
+            "uploaded or published."), style = MaterialTheme.typography.bodyMedium)
         val stack = LocalDensity.current.fontScale >= 1.5f
         if (stack) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionTile("Choose a file", ChunksColors.Cyan, { filePicker.launch(arrayOf("*/*")) },
+            ActionTile(tr("create.create_torrent_screen.choose_a_file", "Choose a file"), ChunksColors.Cyan, { filePicker.launch(arrayOf("*/*")) },
                 Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_glyph_file, stacked = false)
-            ActionTile("Choose a folder", ChunksColors.Yellow, { folderPicker.launch(null) },
+            ActionTile(tr("common.choose_a_folder", "Choose a folder"), ChunksColors.Yellow, { folderPicker.launch(null) },
                 Modifier.fillMaxWidth(), enabled = !busy, icon = R.drawable.chunks_glyph_folder, stacked = false)
         } else Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionTile("Choose a file", ChunksColors.Cyan, { filePicker.launch(arrayOf("*/*")) },
+            ActionTile(tr("create.create_torrent_screen.choose_a_file", "Choose a file"), ChunksColors.Cyan, { filePicker.launch(arrayOf("*/*")) },
                 Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_glyph_file)
-            ActionTile("Choose a folder", ChunksColors.Yellow, { folderPicker.launch(null) },
+            ActionTile(tr("common.choose_a_folder", "Choose a folder"), ChunksColors.Yellow, { folderPicker.launch(null) },
                 Modifier.weight(1f).fillMaxHeight(), enabled = !busy, icon = R.drawable.chunks_glyph_folder)
         }
-        if (scanJob != null) Text("Reading the file list…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (scanJob != null) Text(tr("create.create_torrent_screen.reading_the_file_list", "Reading the file list…"), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
         source?.let { picked ->
             val sourceClipboard = rememberInformationClipboard(picked, sensitive = true) {
@@ -244,15 +249,17 @@ internal fun CreateTorrentScreen(
                 }
             }
             OutlinedTextField(value = trackers, onValueChange = { trackers = it; created = null },
-                label = { Text("Trackers (optional, one per line)") }, enabled = !busy,
+                label = { Text(tr("create.create_torrent_screen.trackers_optional_one_per_line", "Trackers (optional, one per line)")) }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), minLines = 2)
-            Text("Without trackers, other BitTorrent apps can still find peers through DHT, but some " +
-                "apps and seedboxes need at least one tracker.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("create.create_torrent_screen.without_trackers_other_bittorrent_apps_can_still",
+                "Without trackers, other BitTorrent apps can still find peers through DHT, but some apps and seedboxes need at least " +
+                "one tracker."), style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(value = private, enabled = !busy, role = Role.Checkbox, onValueChange = { private = it; created = null }),
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox("CreateTorrentScreen.1", checked = private, enabled = !busy, onCheckedChange = null)
-                Text("Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)",
+                Text(tr("create.create_torrent_screen.private_torrent_for_a_private_tracker_no",
+                    "Private torrent, for a private tracker (no DHT or peer exchange; no magnet link)"),
                     modifier = Modifier.padding(start = 8.dp))
             }
             PeerCertificateRootSection(peerRoot, !busy) { chosen ->
@@ -266,26 +273,31 @@ internal fun CreateTorrentScreen(
             }
             OutlinedButton(onClick = { editNodes = !editNodes }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (editNodes) "Hide DHT bootstrap nodes" else "DHT bootstrap nodes (BEP 5)…")
+                Text(if (editNodes) tr("common.hide_dht_bootstrap_nodes", "Hide DHT bootstrap nodes") else tr("create.create_torrent_screen.dht_bootstrap_nodes_bep_5",
+                    "DHT bootstrap nodes (BEP 5)…"))
             }
             if (editNodes || nodes.isNotBlank()) {
-                Text("For a public torrent without trackers, you can include up to eight public IPv4 addresses " +
-                    "and UDP ports (1024–65535). Everyone with the .torrent can see and contact them. " +
-                    "Use only nodes you may publish. Creating this file does not enable DHT or contact them.",
+                Text(tr("create.create_torrent_screen.for_a_public_torrent_without_trackers_you",
+                    "For a public torrent without trackers, you can include up to eight public IPv4 addresses and UDP ports " +
+                    "(1024–65535). Everyone with the .torrent can see and contact them. Use only nodes you may publish. Creating this " +
+                    "file does not enable DHT or contact them."),
                     style = MaterialTheme.typography.bodySmall)
                 if (nodes.isNotBlank() && (private || trackers.isNotBlank())) {
-                    Text("Clear the nodes or use a public torrent without trackers.",
+                    Text(tr("create.create_torrent_screen.clear_the_nodes_or_use_a_public",
+                        "Clear the nodes or use a public torrent without trackers."),
                         color = MaterialTheme.colorScheme.error)
                 }
                 if (editNodes) {
                     OutlinedTextField(nodes, {
                         if (it.length <= 512) { nodes = it; created = null; seedReview = null; message = null }
-                    }, label = { Text("IPv4:port, one per line") }, enabled = !busy,
+                    }, label = { Text(tr("common.ipv4_port_one_per_line", "IPv4:port, one per line")) }, enabled = !busy,
                         modifier = Modifier.fillMaxWidth(), minLines = 2,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false))
                 } else {
-                    Text("DHT nodes to include · " + nodes.lines().count { it.isNotBlank() })
+                    Text(tr("create.create_torrent_screen.dht_nodes_to_include",
+                        "DHT nodes to include · {linesCount}",
+                        nodes.lines().count { it.isNotBlank() }))
                 }
             }
             OutlinedTextField(value = mirrors, onValueChange = {
@@ -295,30 +307,36 @@ internal fun CreateTorrentScreen(
                     seedReview = null
                     message = null
                 }
-            }, label = { Text("HTTPS web seeds (optional, one per line)") }, enabled = !busy,
+            }, label = { Text(tr("create.create_torrent_screen.https_web_seeds_optional_one_per_line",
+                "HTTPS web seeds (optional, one per line)")) }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false))
-            Text("Everyone with the .torrent can see these addresses and contact the servers. Use only public links without secrets. " +
-                "For a folder, enter the parent address ending in /. Web seeds are unavailable for private torrents.",
+            Text(tr("create.create_torrent_screen.everyone_with_the_torrent_can_see_these",
+                "Everyone with the .torrent can see these addresses and contact the servers. Use only public links without secrets. " +
+                "For a folder, enter the parent address ending in /. Web seeds are unavailable for private torrents."),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { showLinks = !showLinks }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (showLinks) "Hide public torrent links" else "Public torrent links (BEP 38)…")
+                Text(if (showLinks) tr("create.create_torrent_screen.hide_public_torrent_links", "Hide public torrent links") else tr("create.create_torrent_screen.public_torrent_links_bep_38",
+                    "Public torrent links (BEP 38)…"))
             }
             if (showLinks || similar.isNotBlank() || collectionNames.isNotBlank()) {
-                Text("These public links change the info hash. Everyone who receives the metadata can see them. " +
-                    "Only enter links you may disclose. Your Chunks collections stay separate.",
+                Text(tr("create.create_torrent_screen.these_public_links_change_the_info_hash",
+                    "These public links change the info hash. Everyone who receives the metadata can see them. Only enter links you " +
+                    "may disclose. Your Chunks collections stay separate."),
                     style = MaterialTheme.typography.bodySmall)
             }
             if (showLinks) {
                 OutlinedTextField(similar, {
                     if (it.length <= 2048) { similar = it; created = null; seedReview = null; message = null }
-                }, label = { Text("Similar torrent v1 hashes, one per line") },
+                }, label = { Text(tr("create.create_torrent_screen.similar_torrent_v1_hashes_one_per_line",
+                    "Similar torrent v1 hashes, one per line")) },
                     enabled = !busy, maxLines = 5, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(collectionNames, {
                     if (it.length <= 4096) { collectionNames = it; created = null; seedReview = null; message = null }
-                }, label = { Text("Public collection names, one per line") },
+                }, label = { Text(tr("create.create_torrent_screen.public_collection_names_one_per_line",
+                    "Public collection names, one per line")) },
                     enabled = !busy, maxLines = 5, modifier = Modifier.fillMaxWidth())
             }
             Text("Torrent format", style = MaterialTheme.typography.titleMedium)
@@ -339,10 +357,13 @@ internal fun CreateTorrentScreen(
                 }
             }
             Text(when (format) {
-                CreationFormat.V1 -> "BitTorrent v1 only: the widest compatibility."
-                CreationFormat.HYBRID -> "Apps that support v2 use its stronger SHA-256 hashes. Older apps still use v1. " +
-                    "Files are aligned to piece boundaries, and the torrent has two info hashes."
-                CreationFormat.V2 -> "Only v2 clients can join this swarm. Seeding a copy verifies the full SHA-256 info hash."
+                CreationFormat.V1 -> tr("create.create_torrent_screen.bittorrent_v1_only_the_widest_compatibility",
+                    "BitTorrent v1 only: the widest compatibility.")
+                CreationFormat.HYBRID -> tr("create.create_torrent_screen.apps_that_support_v2_use_its_stronger",
+                    "Apps that support v2 use its stronger SHA-256 hashes. Older apps still use v1. Files are aligned to piece " +
+                    "boundaries, and the torrent has two info hashes.")
+                CreationFormat.V2 -> tr("create.create_torrent_screen.only_v2_clients_can_join_this_swarm",
+                    "Only v2 clients can join this swarm. Seeding a copy verifies the full SHA-256 info hash.")
             }, style = MaterialTheme.typography.bodySmall)
             val compactLength = if (picked.selectedCount == 1 && format == CreationFormat.V1 &&
                 !private && peerRoot == null && similar.isBlank() && collectionNames.isBlank())
@@ -357,10 +378,11 @@ internal fun CreateTorrentScreen(
                         message = null
                     }), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox("CreateTorrentScreen.3", checked = compact, enabled = !busy, onCheckedChange = null)
-                    Text("Fit the browser peer code in a QR image", modifier = Modifier.padding(start = 8.dp))
+                    Text(tr("create.create_torrent_screen.fit_the_browser_peer_code_in_a", "Fit the browser peer code in a QR image"), modifier = Modifier.padding(start = 8.dp))
                 }
-                Text("Uses larger pieces (${Units.bytes(compactLength.toLong())}) and changes the torrent hash. " +
-                    "Choose before sharing. No connection starts.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("create.create_torrent_screen.uses_larger_pieces_and_changes_the_torrent",
+                    "Uses larger pieces ({compactLength}) and changes the torrent hash. Choose before sharing. No connection starts.",
+                    Units.bytes(compactLength.toLong())), style = MaterialTheme.typography.bodySmall)
             }
             if (picked.selectedCount > 1 && format == CreationFormat.V1) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -370,17 +392,18 @@ internal fun CreateTorrentScreen(
                         seedReview = null
                     }), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox("CreateTorrentScreen.4", checked = alignFiles, enabled = !busy, onCheckedChange = null)
-                    Text("Align each file to a piece boundary", modifier = Modifier.padding(start = 8.dp))
+                    Text(tr("create.create_torrent_screen.align_each_file_to_a_piece_boundary", "Align each file to a piece boundary"), modifier = Modifier.padding(start = 8.dp))
                 }
-                Text("Uses virtual padding in the v1 torrent for clients that support BEP 47.",
+                Text(tr("create.create_torrent_screen.uses_virtual_padding_in_the_v1_torrent",
+                    "Uses virtual padding in the v1 torrent for clients that support BEP 47."),
                     style = MaterialTheme.typography.bodySmall)
             }
             val build = building
             if (build != null) {
                 CreateWorkProgress(build, picked.totalBytes) { hashed, total ->
-                    "Building: $hashed of $total checked"
+                    tr("create.create_torrent_screen.building_of_checked", "Building: {hashed} of {total} checked", hashed, total)
                 }
-            } else if (created?.source !== picked) ActionTile("Create torrent", ChunksColors.Green, build@{
+            } else if (created?.source !== picked) ActionTile(tr("create.create_torrent_screen.create_torrent", "Create torrent"), ChunksColors.Green, build@{
                 if (sourceHolder.value !== picked || !isSourceCurrent() ||
                     building != null || copying != null || scanJob != null) return@build
                 val tiers = trackers.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { listOf(it) }
@@ -416,9 +439,11 @@ internal fun CreateTorrentScreen(
                     } catch (failure: kotlinx.coroutines.CancellationException) {
                         throw failure
                     } catch (_: TorrentMetainfoBuilder.Cancelled) {
-                        if (currentBuild()) message = "Cancelled. Nothing was created."
+                        if (currentBuild()) message = tr("create.create_torrent_screen.cancelled_nothing_was_created",
+                            "Cancelled. Nothing was created.")
                     } catch (e: Exception) {
-                        if (currentBuild()) message = e.message ?: "The torrent could not be created."
+                        if (currentBuild()) message = e.message ?: tr("create.create_torrent_screen.the_torrent_could_not_be_created",
+                            "The torrent could not be created.")
                     } finally {
                         if (building === work) building = null
                     }
@@ -435,76 +460,105 @@ internal fun CreateTorrentScreen(
             Text("Torrent created", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             SelectableInformation(resultClipboard) {
                 Column {
-                    Text("${done.pieceCount} pieces of ${Units.bytes(done.pieceLength.toLong())} " +
-                        "(${done.pieceLength} bytes per piece)", style = MaterialTheme.typography.bodySmall)
-                    if (done is TorrentMetainfoBuilder.Result) Text(if (done.infoHashV2 == null) "Info hash ${done.infoHashV1}" else "v1 info hash ${done.infoHashV1}",
+                    Text(tr("create.create_torrent_screen.pieces_of_bytes_per_piece",
+                        "{pieceCount} pieces of {pieceLength} ({pieceLength2} bytes per piece)",
+                        done.pieceCount, Units.bytes(done.pieceLength.toLong()), done.pieceLength), style = MaterialTheme.typography.bodySmall)
+                    if (done is TorrentMetainfoBuilder.Result) Text(if (done.infoHashV2 == null) tr("create.create_torrent_screen.info_hash",
+                        "Info hash {infoHashV1}",
+                        done.infoHashV1) else tr("create.create_torrent_screen.v1_info_hash",
+                        "v1 info hash {infoHashV1}",
+                        done.infoHashV1),
                         style = MaterialTheme.typography.bodySmall)
-                    done.infoHashV2?.let { Text("v2 info hash $it", style = MaterialTheme.typography.bodySmall) }
-                    finished.request.peerRoot?.let { Text("Peers need a certificate from ${it.subject}") }
-                    finished.request.similarV1.forEach { Text("Similar torrent · $it") }
-                    finished.request.collectionNames.forEach { Text("Public collection · $it") }
+                    done.infoHashV2?.let { Text(tr("create.create_torrent_screen.v2_info_hash", "v2 info hash {value}", it), style = MaterialTheme.typography.bodySmall) }
+                    finished.request.peerRoot?.let { Text(tr("create.create_torrent_screen.peers_need_a_certificate_from",
+                        "Peers need a certificate from {subject}",
+                        it.subject)) }
+                    finished.request.similarV1.forEach { Text(tr("create.create_torrent_screen.similar_torrent",
+                        "Similar torrent · {value}",
+                        it)) }
+                    finished.request.collectionNames.forEach { Text(tr("create.create_torrent_screen.public_collection",
+                        "Public collection · {value}",
+                        it)) }
                     if (finished.request.bootstrapNodes.isNotEmpty()) {
-                        Text("Public DHT bootstrap nodes in this .torrent only")
+                        Text(tr("create.create_torrent_screen.public_dht_bootstrap_nodes_in_this_torrent",
+                            "Public DHT bootstrap nodes in this .torrent only"))
                         finished.request.bootstrapNodes.forEach { Text(it) }
-                        Text("The magnet omits these nodes. Other apps may discard them when exporting a new copy.")
+                        Text(tr("create.create_torrent_screen.the_magnet_omits_these_nodes_other_apps",
+                            "The magnet omits these nodes. Other apps may discard them when exporting a new copy."))
                     }
                     if (finished.request.webSeeds.isNotEmpty()) {
-                        Text("Web seeds included in the .torrent only · ${finished.request.webSeeds.size}")
+                        Text(tr("create.create_torrent_screen.web_seeds_included_in_the_torrent_only",
+                            "Web seeds included in the .torrent only · {webSeedsCount}",
+                            finished.request.webSeeds.size))
                         finished.request.webSeeds.forEach { Text(it) }
-                        Text("Server availability and file contents have not been checked.")
+                        Text(tr("create.create_torrent_screen.server_availability_and_file_contents_have_not",
+                            "Server availability and file contents have not been checked."))
                     }
-                    if (done.paddingBytes > 0) Text("${done.paddingBytes} virtual padding bytes",
+                    if (done.paddingBytes > 0) Text(tr("create.create_torrent_screen.virtual_padding_bytes",
+                        "{paddingBytes} virtual padding bytes",
+                        done.paddingBytes),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (done is TorrentMetainfoBuilder.Result) OutlinedButton(onClick = { resultClipboard.copy(done.infoHashV1) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (done.infoHashV2 == null) "Copy created info hash" else "Copy v1 info hash")
+                Text(if (done.infoHashV2 == null) tr("create.create_torrent_screen.copy_created_info_hash", "Copy created info hash") else tr("create.create_torrent_screen.copy_v1_info_hash",
+                    "Copy v1 info hash"))
             }
             done.infoHashV2?.let { v2 ->
                 OutlinedButton(onClick = { resultClipboard.copy(v2) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Copy v2 info hash") }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("create.create_torrent_screen.copy_v2_info_hash",
+                        "Copy v2 info hash")) }
             }
             val seeded = seeding
             val pendingCheck = unconfirmed
             if (pendingCheck != null) {
-                ChunksBanner("Seeding status unknown",
-                    "The transfer may already be running. Check On this device before trying again. " +
-                        "Review the copy at ${pendingCheck.copy.path}.", ChunksTone.ERROR)
+                ChunksBanner(tr("create.create_torrent_screen.seeding_status_unknown", "Seeding status unknown"),
+                    tr("create.create_torrent_screen.the_transfer_may_already_be_running_check",
+                        "The transfer may already be running. Check On this device before trying again. Review the copy at {path}.",
+                        pendingCheck.copy.path), ChunksTone.ERROR)
             } else if (seeded != null) {
-                ChunksBanner("Verified a copy on this device",
-                    "At creation, Chunks verified every piece at ${seeded.copy.path} and started seeding. " +
-                        "Manage this copy from On this device." +
-                        (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: ""), ChunksTone.COMPLETE)
-                if (finished.request.peerRoot != null) ChunksBanner("This device needs its certificate",
-                    "No peer can connect until this copy has one. Open it from On this device and choose SSL torrent certificate.",
+                ChunksBanner(tr("create.create_torrent_screen.verified_a_copy_on_this_device", "Verified a copy on this device"),
+                    tr("create.create_torrent_screen.at_creation_chunks_verified_every_piece_at",
+                        "At creation, Chunks verified every piece at {path} and started seeding. Manage this copy from On this " +
+                        "device.{superSeeding}",
+                        seeded.copy.path, (seeded.superSeeding?.let { " " + createdSuperSeedingNote(it) } ?: "")), ChunksTone.COMPLETE)
+                if (finished.request.peerRoot != null) ChunksBanner(tr("create.create_torrent_screen.this_device_needs_its_certificate",
+                    "This device needs its certificate"),
+                    tr("create.create_torrent_screen.no_peer_can_connect_until_this_copy",
+                        "No peer can connect until this copy has one. Open it from On this device and choose SSL torrent certificate."),
                     ChunksTone.PAUSED)
                 CreatedSeedStatus(seeded, currentResult)
             } else {
-                ChunksBanner("Not seeding yet",
-                    "Nobody can download these files until a BitTorrent app that has them is running and reachable.",
+                ChunksBanner(tr("create.create_torrent_screen.not_seeding_yet", "Not seeding yet"),
+                    tr("create.create_torrent_screen.nobody_can_download_these_files_until_a",
+                        "Nobody can download these files until a BitTorrent app that has them is running and reachable."),
                     ChunksTone.PAUSED)
                 val copied = copying
                 val review = seedReview
                 when {
                     copied != null -> {
                         CreateWorkProgress(copied, done.totalBytes, ChunksTone.COMPLETE) { copiedBytes, total ->
-                            "Copying and checking: $copiedBytes of $total"
+                            tr("create.create_torrent_screen.copying_and_checking_of",
+                                "Copying and checking: {copiedBytes} of {total}",
+                                copiedBytes, total)
                         }
                     }
                     review != null -> {
                         Text(review.summary, style = MaterialTheme.typography.bodyMedium)
-                        review.warning?.let { ChunksBanner("Peers may not find this device", it, ChunksTone.ERROR) }
+                        review.warning?.let { ChunksBanner(tr("create.create_torrent_screen.peers_may_not_find_this_device",
+                            "Peers may not find this device"), it, ChunksTone.ERROR) }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .toggleable(value = superSeed, role = Role.Checkbox, onValueChange = { superSeed = it }),
                             verticalAlignment = Alignment.CenterVertically) {
                             Checkbox("CreateTorrentScreen.5", checked = superSeed, onCheckedChange = null)
-                            Text("Start as a super-seed: offer each peer one piece at a time to spread a new torrent " +
-                                "with less upload. Slower with few peers; some private trackers do not allow it.",
+                            Text(tr("create.create_torrent_screen.start_as_a_super_seed_offer_each",
+                                "Start as a super-seed: offer each peer one piece at a time to spread a new torrent with less upload. " +
+                                "Slower with few peers; some private trackers do not allow it."),
                                 modifier = Modifier.padding(start = 8.dp))
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionTile("Copy and seed", ChunksColors.Green, {
+                            ActionTile(tr("create.create_torrent_screen.copy_and_seed", "Copy and seed"), ChunksColors.Green, {
                                 if (!currentResult() || copying != null || seedReview !== review) return@ActionTile
                                 val request = finished.request
                                 val asSuperSeed = superSeed
@@ -531,10 +585,10 @@ internal fun CreateTorrentScreen(
                                 }
                             }, Modifier.weight(1f), enabled = review.place != null, stacked = false)
                             OutlinedButton(onClick = { seedReview = null },
-                                modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text("Not now") }
+                                modifier = Modifier.weight(1f).heightIn(min = 56.dp)) { Text(tr("common.not_now", "Not now")) }
                         }
                     }
-                    else -> ActionTile("Seed a copy on this device", ChunksColors.Green, {
+                    else -> ActionTile(tr("create.create_torrent_screen.seed_a_copy_on_this_device", "Seed a copy on this device"), ChunksColors.Green, {
                         if (!currentResult() || copying != null) return@ActionTile
                         scope.launch {
                             val checked = withContext(Dispatchers.IO) { seedCopyReview(context, done, finished.request) }
@@ -553,14 +607,15 @@ internal fun CreateTorrentScreen(
                         val hash = if (done is TorrentMetainfoBuilder.Result) done.infoHashV1
                             else requireNotNull(done.infoHashV2)
                         OwnedDiagnosticShare.shareReviewed(context, "chunks-created-$hash.torrent", done.torrent,
-                            "application/x-bittorrent", ".torrent file", active)
-                        message = "A new read-only .torrent is ready to share or save. " +
-                            "The receiving app controls where it goes. No torrent was added or started."
+                            "application/x-bittorrent", tr("common.torrent_file", ".torrent file"), active)
+                        message = tr("create.create_torrent_screen.a_new_read_only_torrent_is_ready",
+                            "A new read-only .torrent is ready to share or save. The receiving app controls where it goes. No torrent " +
+                            "was added or started.")
                     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                     catch (failure: Exception) {
-                        if (active()) message = "Could not prepare .torrent sharing: " +
-                            (failure.message ?: "Private export unavailable") +
-                            ". Existing documents were left unchanged."
+                        if (active()) message = tr("create.create_torrent_screen.could_not_prepare_torrent_sharing_existing_documents",
+                            "Could not prepare .torrent sharing: {failureMessage}. Existing documents were left unchanged.",
+                            (failure.message ?: tr("common.private_export_unavailable", "Private export unavailable")))
                     }
                 }
             }
@@ -583,14 +638,15 @@ internal fun CreateTorrentScreen(
         TrackerHistory(null, isSourceCurrent)
         SavedPublicSharesPanel(isSourceCurrent)
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Back") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.back", "Back")) }
     }
 }
 
-private enum class CreationFormat(val label: String, val tag: String) {
-    V1("BitTorrent v1", ChunksSemantics.CREATE_V1),
-    HYBRID("BitTorrent v1 + v2 (hybrid)", ChunksSemantics.CREATE_HYBRID),
-    V2("BitTorrent v2 only", ChunksSemantics.CREATE_V2_ONLY)
+private enum class CreationFormat(private val labelMessage: Message, val tag: String) {
+    V1(message("create.create_torrent_screen.bittorrent_v1", "BitTorrent v1"), ChunksSemantics.CREATE_V1),
+    HYBRID(message("create.create_torrent_screen.bittorrent_v1_v2_hybrid", "BitTorrent v1 + v2 (hybrid)"), ChunksSemantics.CREATE_HYBRID),
+    V2(message("create.create_torrent_screen.bittorrent_v2_only", "BitTorrent v2 only"), ChunksSemantics.CREATE_V2_ONLY);
+    val label: String get() = labelMessage.text
 }
 
 private class CreatedTorrentReview(
@@ -606,20 +662,24 @@ private fun CreateReview(source: CreateTorrentSource, clipboard: InformationClip
     SelectableInformation(clipboard) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(source.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("${source.selectedCount} file${if (source.selectedCount == 1) "" else "s"} · " +
-                "${Units.bytes(source.totalBytes)} (${source.totalBytes} bytes)")
+            Text(tr("create.create_torrent_screen.file_bytes",
+                "{selectedCount} file{selectedCount, plural, one {} other {s}} · {totalBytes} ({totalBytes2} bytes)",
+                source.selectedCount, Units.bytes(source.totalBytes), source.totalBytes))
             preview.forEach {
                 Text(it.path.joinToString("/") + " · " + Units.bytes(it.sizeBytes),
-                    modifier = Modifier.exactValues { bytes("Size", it.sizeBytes) },
+                    modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), it.sizeBytes) },
                     style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
-            if (source.selectedCount > 5) Text("and ${source.selectedCount - 5} more", style = MaterialTheme.typography.bodySmall,
+            if (source.selectedCount > 5) Text(tr("create.create_torrent_screen.and_more",
+                "and {selectedCount} more",
+                source.selectedCount - 5), style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.TextSecondary)
         }
     }
-    ChunksBanner("What recipients will see",
-        "Anyone with this torrent sees the name, every file and folder name, and their sizes. Once shared, " +
-            "a torrent cannot be taken back. Seeding later will show your IP address to peers.", ChunksTone.PAUSED)
+    ChunksBanner(tr("create.create_torrent_screen.what_recipients_will_see", "What recipients will see"),
+        tr("create.create_torrent_screen.anyone_with_this_torrent_sees_the_name",
+            "Anyone with this torrent sees the name, every file and folder name, and their sizes. Once shared, a torrent cannot be " +
+            "taken back. Seeding later will show your IP address to peers."), ChunksTone.PAUSED)
 }
 
 /** What "Seed a copy on this device" will do, shown before anything is copied. */
@@ -645,15 +705,20 @@ internal fun makeSeedCopyReview(
     destinationTitle: String?, free: Long, dhtOff: Boolean
 ): SeedReview {
     if (destinationTitle == null) return SeedReview(
-        "No verified download folder is available on this device, so Chunks cannot seed a copy.", null)
+        tr("create.create_torrent_screen.no_verified_download_folder_is_available_on",
+            "No verified download folder is available on this device, so Chunks cannot seed a copy."), null)
     val trackerless = request?.trackerTiers.isNullOrEmpty()
     return SeedReview(
-        "Chunks copies ${Units.bytes(result.totalBytes)} into a new folder in $destinationTitle and seeds that copy. " +
-            "Your original files are not moved or changed. ${Units.bytes(free)} is free there.",
+        tr("create.create_torrent_screen.chunks_copies_into_a_new_folder_in",
+            "Chunks copies {totalBytes} into a new folder in {destinationTitle} and seeds that copy. Your original files are not " +
+            "moved or changed. {free} is free there.",
+            Units.bytes(result.totalBytes), destinationTitle, Units.bytes(free)),
         when {
-            request?.private == true && trackerless -> "This private torrent has no tracker, so no peer can find it."
-            trackerless && dhtOff -> "This torrent has no tracker and DHT is off in local settings, so other apps " +
-                "cannot find this device. Add a tracker, or turn on DHT under On this device."
+            request?.private == true && trackerless -> tr("create.create_torrent_screen.this_private_torrent_has_no_tracker_so",
+                "This private torrent has no tracker, so no peer can find it.")
+            trackerless && dhtOff -> tr("create.create_torrent_screen.this_torrent_has_no_tracker_and_dht",
+                "This torrent has no tracker and DHT is off in local settings, so other apps cannot find this device. Add a tracker, " +
+                "or turn on DHT under On this device.")
             else -> null
         })
 }
@@ -664,13 +729,18 @@ internal fun seedCopyOnLocal(
     review: SeedReview, superSeed: Boolean, onProgress: (Long) -> Unit, isCancelled: () -> Boolean
 ): CreateSeedCopy.Outcome {
     val place = io.github.gamesbyian.chunks.LocalDownloadPlaces.resolveSelected(context)
-        ?: return CreateSeedCopy.Outcome.Refused("No verified download folder is available on this device.")
+        ?: return CreateSeedCopy.Outcome.Refused(tr("create.create_torrent_screen.no_verified_download_folder_is_available_on_2",
+            "No verified download folder is available on this device."))
     if (!review.confirms(place))
-        return CreateSeedCopy.Outcome.Refused("The destination changed. Review the folder again. Nothing was copied.")
+        return CreateSeedCopy.Outcome.Refused(tr("create.create_torrent_screen.the_destination_changed_review_the_folder_again",
+            "The destination changed. Review the folder again. Nothing was copied."))
     val root = io.github.gamesbyian.chunks.LocalDownloadPlaces.materialize(place)
-        ?: return CreateSeedCopy.Outcome.Refused("${place.title} could not be prepared for writing. Nothing was copied.")
+        ?: return CreateSeedCopy.Outcome.Refused(tr("create.create_torrent_screen.could_not_be_prepared_for_writing_nothing",
+            "{placeTitle} could not be prepared for writing. Nothing was copied.",
+            place.title))
     val engine = try { io.github.gamesbyian.chunks.LocalEngineHolder.get(context, requireSpeedReadback = true) }
-        catch (_: Exception) { return CreateSeedCopy.Outcome.Refused("The local engine could not start. Nothing was copied.") }
+        catch (_: Exception) { return CreateSeedCopy.Outcome.Refused(tr("create.create_torrent_screen.the_local_engine_could_not_start_nothing",
+            "The local engine could not start. Nothing was copied.")) }
     val outcome = CreateSeedCopy.copyVerifyAndSeed(request, result, root, engine, onProgress, isCancelled,
         superSeed = superSeed)
     if (outcome is CreateSeedCopy.Outcome.Seeding) {
@@ -682,14 +752,17 @@ internal fun seedCopyOnLocal(
 /** The O215 initial-seeding result after a verified seed copy; ordinary seeding continues either way. */
 internal fun createdSuperSeedingNote(outcome: io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome): String =
     when (outcome) {
-        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED -> "Super-seeding is on and saved."
+        io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED -> tr("common.super_seeding_is_on_and_saved",
+            "Super-seeding is on and saved.")
         io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome.APPLIED_NOT_SAVED ->
-            "Super-seeding is on, but saving it could not be confirmed; it may not be kept after a restart."
-        else -> "Super-seeding was not confirmed. Check its status in Details before trying again."
+            tr("create.create_torrent_screen.super_seeding_is_on_but_saving_it",
+                "Super-seeding is on, but saving it could not be confirmed; it may not be kept after a restart.")
+        else -> tr("create.create_torrent_screen.super_seeding_was_not_confirmed_check_its",
+            "Super-seeding was not confirmed. Check its status in Details before trying again.")
     }
 
 internal fun fileName(name: String?): String =
-    (name ?: "shared").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120) + ".torrent"
+    (name ?: tr("create.create_torrent_screen.shared", "shared")).replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(120) + ".torrent"
 
 
 @Composable
@@ -697,16 +770,20 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
     var expanded by remember(result) { mutableStateOf(false) }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     OutlinedButton(onClick = { expanded = !expanded }, modifier = button) {
-        Text(if (expanded) "Discard file selection" else "Choose files for a magnet link…")
+        Text(if (expanded) tr("create.create_torrent_screen.discard_file_selection", "Discard file selection") else tr("create.create_torrent_screen.choose_files_for_a_magnet_link",
+            "Choose files for a magnet link…"))
     }
     if (!expanded) return
     var selected by remember(result) { mutableStateOf(emptySet<Int>()) }
     var start by remember(result) { mutableStateOf(0) }
     val files = result.choices
     val end = minOf(start + 12, files.size)
-    Text("Select some files for a BEP 53 link. Anyone with it can discover the whole torrent. " +
-        "Some apps ignore the selection and download everything. The link omits trackers and may need DHT to find peers.")
-    Text("Files ${start + 1}–$end of ${files.size} · ${selected.size} selected",
+    Text(tr("create.create_torrent_screen.select_some_files_for_a_bep_53",
+        "Select some files for a BEP 53 link. Anyone with it can discover the whole torrent. Some apps ignore the selection and " +
+        "download everything. The link omits trackers and may need DHT to find peers."))
+    Text(tr("create.create_torrent_screen.files_of_selected",
+        "Files {start}–{end} of {filesCount} · {selectedCount} selected",
+        start + 1, end, files.size, selected.size),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     files.subList(start, end).forEach { file ->
         val checked = file.index in selected
@@ -714,18 +791,23 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
             selected = if (it) selected + file.index else selected - file.index
         }), verticalAlignment = Alignment.CenterVertically) {
             Checkbox("CreateTorrentScreen.6", checked = checked, onCheckedChange = null)
-            Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp).exactValues { bytes("Size", file.bytes) })
+            Text("#${file.index} · ${file.path} · ${Units.bytes(file.bytes)}", Modifier.padding(start = 8.dp).exactValues { bytes(tr("common.size",
+                "Size"), file.bytes) })
         }
     }
     ResponsiveActionGroup(maxColumns = 2) { place ->
-        if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = place) { Text("Previous files") }
-        if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = place) { Text("Next files") }
+        if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = place) { Text(tr("common.previous_files", "Previous files")) }
+        if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = place) { Text(tr("common.next_files", "Next files")) }
     }
     val link = remember(result, selected) { result.selectiveMagnet(selected) }
-    if (link != null) Text("Selected file numbers · " + link.substringAfter("&so="))
-    if (selected.size == files.size) Text("For all files, use Copy magnet link above.")
+    if (link != null) Text(tr("create.create_torrent_screen.selected_file_numbers",
+        "Selected file numbers · {substringAfter}",
+        link.substringAfter("&so=")))
+    if (selected.size == files.size) Text(tr("create.create_torrent_screen.for_all_files_use_copy_magnet_link",
+        "For all files, use Copy magnet link above."))
     OutlinedButton(onClick = { link?.let(copy) },
-        enabled = link != null, modifier = button) { Text("Copy selective magnet link") }
+        enabled = link != null, modifier = button) { Text(tr("create.create_torrent_screen.copy_selective_magnet_link",
+            "Copy selective magnet link")) }
 }
 
 private enum class CreatedExport { FILE, SHARE, COPY }
@@ -757,7 +839,7 @@ private fun CreatedShareActions(finished: CreatedTorrentReview, current: () -> B
         val value = if (omit) link.substringBefore("&tr=") else link
         if (action == CreatedExport.COPY) clipboard.copy(value)
         else context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
-            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, value), "Share magnet link"))
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, value), tr("common.share_magnet_link", "Share magnet link")))
     }
     fun review(action: CreatedExport) {
         if (lease == null || !current()) return
@@ -766,38 +848,48 @@ private fun CreatedShareActions(finished: CreatedTorrentReview, current: () -> B
         else send(action)
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    ActionTile("Share or save .torrent file", ChunksColors.Blue, { review(CreatedExport.FILE) },
+    ActionTile(tr("create.create_torrent_screen.share_or_save_torrent_file", "Share or save .torrent file"), ChunksColors.Blue, { review(CreatedExport.FILE) },
         Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_file, stacked = false)
     if (magnet != null) {
-        ActionTile("Share magnet link", ChunksColors.Purple, { review(CreatedExport.SHARE) },
+        ActionTile(tr("common.share_magnet_link", "Share magnet link"), ChunksColors.Purple, { review(CreatedExport.SHARE) },
             Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_magnet, stacked = false)
-        OutlinedButton({ review(CreatedExport.COPY) }, button) { Text("Copy magnet link") }
+        OutlinedButton({ review(CreatedExport.COPY) }, button) { Text(tr("common.copy_magnet_link", "Copy magnet link")) }
     }
     val action = pending ?: return
-    val verb = if (action == CreatedExport.COPY) "Copy" else "Share"
+    val verb = if (action == CreatedExport.COPY) tr("common.copy", "Copy") else tr("common.share", "Share")
     ReviewableAlertDialog(onDismissRequest = { pending = null },
-        title = { Text(if (action == CreatedExport.FILE) "Review .torrent disclosure" else "Review magnet disclosure") },
+        title = { Text(if (action == CreatedExport.FILE) tr("create.create_torrent_screen.review_torrent_disclosure",
+            "Review .torrent disclosure") else tr("create.create_torrent_screen.review_magnet_disclosure",
+            "Review magnet disclosure")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (request.private) Text("This private torrent may be restricted to your account. Check the tracker’s sharing rules.")
+                if (request.private) Text(tr("create.create_torrent_screen.this_private_torrent_may_be_restricted_to",
+                    "This private torrent may be restricted to your account. Check the tracker’s sharing rules."))
                 if (trackers.isNotEmpty()) {
-                    Text("Full tracker addresses can include a personal passkey. Anyone who receives it may use your account.")
+                    Text(tr("create.create_torrent_screen.full_tracker_addresses_can_include_a_personal",
+                        "Full tracker addresses can include a personal passkey. Anyone who receives it may use your account."))
                     trackers.forEach { Text(java.net.URI(it).host) }
                 }
                 if (action == CreatedExport.FILE && request.webSeeds.isNotEmpty())
-                    Text("The file includes ${request.webSeeds.size} full web seed addresses. Recipients can contact those servers.")
+                    Text(tr("create.create_torrent_screen.the_file_includes_full_web_seed_addresses",
+                        "The file includes {webSeedsCount} full web seed addresses. Recipients can contact those servers.",
+                        request.webSeeds.size))
                 if (action != CreatedExport.FILE) {
-                    Text("Without trackers the link keeps the name, size and exact topic. Peer discovery may be limited.")
+                    Text(tr("create.create_torrent_screen.without_trackers_the_link_keeps_the_name",
+                        "Without trackers the link keeps the name, size and exact topic. Peer discovery may be limited."))
                     OutlinedButton({ if (pending == action) send(action, omit = true) }, button) {
-                        Text("$verb without trackers")
+                        Text(tr("create.create_torrent_screen.without_trackers", "{verb} without trackers", verb))
                     }
                 }
             }
         }, confirmButton = {
             OutlinedButton({ if (pending == action) send(action) }, button) {
-                Text(if (action == CreatedExport.FILE) "Share or save reviewed file" else "$verb with trackers")
+                Text(if (action == CreatedExport.FILE) tr("create.create_torrent_screen.share_or_save_reviewed_file",
+                    "Share or save reviewed file") else tr("create.create_torrent_screen.with_trackers",
+                    "{verb} with trackers",
+                    verb))
             }
         }, dismissButton = {
-            OutlinedButton({ pending = null }) { Text("Cancel") }
+            OutlinedButton({ pending = null }) { Text(tr("common.cancel", "Cancel")) }
         })
 }

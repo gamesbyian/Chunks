@@ -7,6 +7,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** One explicit replacement per original publication. Never reopen a path for a write or replay an intent. */
 internal object OwnedReplacement {
@@ -43,13 +45,20 @@ internal object OwnedReplacement {
         val sourceDevice: Long?, val sourceInode: Long?
     )
 
-    enum class Result(val label: String) {
-        BLOCKED("Replacement refused. Nothing was written by this attempt."),
-        UNKNOWN("Replacement unconfirmed. The target may be incomplete. Check it again. Chunks will not retry."),
-        VERIFIED("The replacement was independently verified. The source copy was kept."),
-        ORIGINAL("The original bytes still match. No replacement was repeated."),
-        PREFIX("The target matches only the beginning of the verified source. It is incomplete. No write was repeated."),
-        MATCH("The current file matches the requested replacement. No write was repeated.")
+    enum class Result(private val labelMessage: Message) {
+        BLOCKED(message("storage.owned_replacement.replacement_refused_nothing_was_written_by_this",
+            "Replacement refused. Nothing was written by this attempt.")),
+        UNKNOWN(message("storage.owned_replacement.replacement_unconfirmed_the_target_may_be_incomplete",
+            "Replacement unconfirmed. The target may be incomplete. Check it again. Chunks will not retry.")),
+        VERIFIED(message("storage.owned_replacement.the_replacement_was_independently_verified_the_source",
+            "The replacement was independently verified. The source copy was kept.")),
+        ORIGINAL(message("storage.owned_replacement.the_original_bytes_still_match_no_replacement",
+            "The original bytes still match. No replacement was repeated.")),
+        PREFIX(message("storage.owned_replacement.the_target_matches_only_the_beginning_of",
+            "The target matches only the beginning of the verified source. It is incomplete. No write was repeated.")),
+        MATCH(message("storage.owned_replacement.the_current_file_matches_the_requested_replacement",
+            "The current file matches the requested replacement. No write was repeated."));
+        val label: String get() = labelMessage.text
     }
 
     /** Adapter owns the exact non-truncating descriptor for its entire lifetime. */

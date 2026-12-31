@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun LocalDetailsPort.verifiedDiscovery(owner: LocalFolderOwner): LocalTransferDiscovery? {
     if (owner.token.isBlank() || owner.place.isBlank()) return null
@@ -81,7 +82,7 @@ internal fun LocalDetailsDiscovery(
             catch (_: Exception) { null }
         }
     }
-    PartDisclosure("Peer discovery", expanded, "Peer discovery…", "Hide peer discovery", ChunksSemantics.DETAILS_LOCAL_DISCOVERY) { expanded = !expanded }
+    PartDisclosure(tr("common.peer_discovery", "Peer discovery"), expanded, tr("local_details_discovery.peer_discovery", "Peer discovery…"), tr("local_details_discovery.hide_peer_discovery", "Hide peer discovery"), ChunksSemantics.DETAILS_LOCAL_DISCOVERY) { expanded = !expanded }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (line in localDiscoveryLines(view)) Text(line, style = MaterialTheme.typography.bodySmall)
@@ -90,7 +91,8 @@ internal fun LocalDetailsDiscovery(
         fun apply(dht: Boolean = current.dhtAllowed, pex: Boolean = current.pexAllowed, lsd: Boolean = current.lsdAllowed) {
             change { port ->
                 if (owner != null && port.verifiedDiscovery(owner) != current)
-                    "The registration or discovery settings changed. Refresh before making a change."
+                    tr("local_details_discovery.the_registration_or_discovery_settings_changed_refresh",
+                        "The registration or discovery settings changed. Refresh before making a change.")
                 else localDiscoveryFeedback(port.setDiscovery(owner?.identity?.legacyLocator() ?: infoHash,
                     dht, pex, lsd, current))
             }
@@ -101,69 +103,92 @@ internal fun LocalDetailsDiscovery(
                 enabled = !locked && (open || current.dhtAllowed),
                 modifier = cell
                     .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_DHT)
-                    .semantics { stateDescription = if (current.dhtAllowed) "Allowed" else "Stopped" }
-            ) { Text(if (current.dhtAllowed) "Stop DHT for this transfer" else "Allow DHT for this transfer") }
+                    .semantics { stateDescription = if (current.dhtAllowed) tr("local_details_discovery.allowed", "Allowed") else tr("common.stopped_2", "Stopped") }
+            ) { Text(if (current.dhtAllowed) tr("local_details_discovery.stop_dht_for_this_transfer", "Stop DHT for this transfer") else tr("local_details_discovery.allow_dht_for_this_transfer",
+                "Allow DHT for this transfer")) }
             OutlinedButton(
                 onClick = { apply(pex = !current.pexAllowed) },
                 enabled = !locked && ((open && !current.engineBlocksPex) || current.pexAllowed),
                 modifier = cell
                     .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_PEX)
-                    .semantics { stateDescription = if (current.pexAllowed) "Allowed" else "Stopped" }
-            ) { Text(if (current.pexAllowed) "Stop peer exchange for this transfer" else "Allow peer exchange for this transfer") }
+                    .semantics { stateDescription = if (current.pexAllowed) tr("local_details_discovery.allowed", "Allowed") else tr("common.stopped_2", "Stopped") }
+            ) { Text(if (current.pexAllowed) tr("local_details_discovery.stop_peer_exchange_for_this_transfer",
+                "Stop peer exchange for this transfer") else tr("local_details_discovery.allow_peer_exchange_for_this_transfer",
+                "Allow peer exchange for this transfer")) }
             OutlinedButton(
                 onClick = { apply(lsd = !current.lsdAllowed) },
                 enabled = !locked && (open || current.lsdAllowed),
                 modifier = cell
                     .testTag(ChunksSemantics.DETAILS_LOCAL_DISCOVERY_LSD)
-                    .semantics { stateDescription = if (current.lsdAllowed) "Inherit device setting" else "Blocked" }
-            ) { Text(if (current.lsdAllowed) "Block local network announcements" else "Use device setting for local announcements") }
+                    .semantics { stateDescription = if (current.lsdAllowed) tr("local_details_discovery.inherit_device_setting",
+                        "Inherit device setting") else tr("common.blocked", "Blocked") }
+            ) { Text(if (current.lsdAllowed) tr("local_details_discovery.block_local_network_announcements",
+                "Block local network announcements") else tr("local_details_discovery.use_device_setting_for_local_announcements",
+                "Use device setting for local announcements")) }
         }
     }
 }
 
 internal fun localDiscoveryLines(view: LocalTransferDiscovery?): List<String> {
-    val explain = "DHT finds peers without a tracker. Peer exchange learns peers from connected peers. " +
-        "Local announcements share a torrent identifier with the nearby network. Changes apply to future " +
-        "announcements and connections. They do not hide your address or turn on device discovery."
-    if (view == null) return listOf(explain, "Peer discovery could not be read. The local engine may not be running.")
+    val explain = tr("local_details_discovery.dht_finds_peers_without_a_tracker_peer",
+        "DHT finds peers without a tracker. Peer exchange learns peers from connected peers. Local announcements share a torrent " +
+        "identifier with the nearby network. Changes apply to future announcements and connections. They do not hide your address or " +
+        "turn on device discovery.")
+    if (view == null) return listOf(explain, tr("local_details_discovery.peer_discovery_could_not_be_read_the",
+        "Peer discovery could not be read. The local engine may not be running."))
     return buildList {
         add(explain)
         add(when (view.engineLsd) {
-            false -> "Local peer discovery is off for this device."
-            true -> "Local peer discovery is on for this device."
-            null -> "The device setting for local peer discovery could not be confirmed."
+            false -> tr("local_details_discovery.local_peer_discovery_is_off_for_this", "Local peer discovery is off for this device.")
+            true -> tr("local_details_discovery.local_peer_discovery_is_on_for_this", "Local peer discovery is on for this device.")
+            null -> tr("local_details_discovery.the_device_setting_for_local_peer_discovery",
+                "The device setting for local peer discovery could not be confirmed.")
         })
-        add(if (!view.lsdAllowed) "Local network announcements are blocked for this transfer."
-            else "Local announcements follow the device setting and torrent privacy rules.")
+        add(if (!view.lsdAllowed) tr("local_details_discovery.local_network_announcements_are_blocked_for_this",
+            "Local network announcements are blocked for this transfer.")
+            else tr("local_details_discovery.local_announcements_follow_the_device_setting_and",
+                "Local announcements follow the device setting and torrent privacy rules."))
         if (view.privateTorrent != false) {
-            add(if (view.privateTorrent == true) "This is a private torrent: it uses only its trackers. DHT and peer " +
-                "exchange are never used for it." else "This transfer's file information has not arrived yet, so DHT " +
-                "and peer exchange cannot be allowed here.")
+            add(if (view.privateTorrent == true) tr("local_details_discovery.this_is_a_private_torrent_it_uses",
+                "This is a private torrent: it uses only its trackers. DHT and peer exchange are never used for it.") else tr("local_details_discovery.this_transfers_file_information_has_not_arrived",
+                    "This transfer's file information has not arrived yet, so DHT and peer exchange cannot be allowed here."))
             return@buildList
         }
         add(when {
-            !view.dhtAllowed -> "DHT: stopped for this transfer."
+            !view.dhtAllowed -> tr("local_details_discovery.dht_stopped_for_this_transfer", "DHT: stopped for this transfer.")
             view.dhtInForce && view.fallbackOnly == true ->
-                "DHT is allowed as fallback. A verified tracker suppresses DHT announces."
-            view.dhtInForce && view.fallbackOnly == null -> "DHT is allowed. Tracker fallback policy is unavailable."
-            view.dhtInForce -> "DHT is allowed by this transfer and the running engine."
-            else -> "DHT: allowed for this transfer, but DHT is off for this device, so it is not in use."
+                tr("local_details_discovery.dht_is_allowed_as_fallback_a_verified",
+                    "DHT is allowed as fallback. A verified tracker suppresses DHT announces.")
+            view.dhtInForce && view.fallbackOnly == null -> tr("local_details_discovery.dht_is_allowed_tracker_fallback_policy_is",
+                "DHT is allowed. Tracker fallback policy is unavailable.")
+            view.dhtInForce -> tr("local_details_discovery.dht_is_allowed_by_this_transfer_and",
+                "DHT is allowed by this transfer and the running engine.")
+            else -> tr("local_details_discovery.dht_allowed_for_this_transfer_but_dht",
+                "DHT: allowed for this transfer, but DHT is off for this device, so it is not in use.")
         })
         add(when {
-            view.engineBlocksPex -> "Peer exchange is blocked by the running engine. The extension can still appear in handshakes."
-            view.pexAllowed -> "Peer exchange is allowed for this transfer."
-            else -> "Peer exchange: stopped for this transfer."
+            view.engineBlocksPex -> tr("local_details_discovery.peer_exchange_is_blocked_by_the_running",
+                "Peer exchange is blocked by the running engine. The extension can still appear in handshakes.")
+            view.pexAllowed -> tr("local_details_discovery.peer_exchange_is_allowed_for_this_transfer",
+                "Peer exchange is allowed for this transfer.")
+            else -> tr("local_details_discovery.peer_exchange_stopped_for_this_transfer", "Peer exchange: stopped for this transfer.")
         })
     }
 }
 
 internal fun localDiscoveryFeedback(outcome: LocalDiscoveryOutcome): String = when (outcome) {
-    LocalDiscoveryOutcome.ENGINE_BLOCK -> "The running engine blocks peer exchange. Nothing was changed."
-    LocalDiscoveryOutcome.APPLIED -> "Peer discovery for this transfer is changed and saved."
+    LocalDiscoveryOutcome.ENGINE_BLOCK -> tr("local_details_discovery.the_running_engine_blocks_peer_exchange_nothing",
+        "The running engine blocks peer exchange. Nothing was changed.")
+    LocalDiscoveryOutcome.APPLIED -> tr("local_details_discovery.peer_discovery_for_this_transfer_is_changed",
+        "Peer discovery for this transfer is changed and saved.")
     LocalDiscoveryOutcome.APPLIED_NOT_SAVED ->
-        "Peer discovery for this transfer is changed, but saving it could not be confirmed. It may not be kept after a restart."
-    LocalDiscoveryOutcome.PRIVATE -> "A private torrent uses only its trackers, so DHT and peer exchange stay off. Nothing was changed."
+        tr("local_details_discovery.peer_discovery_for_this_transfer_is_changed_2",
+            "Peer discovery for this transfer is changed, but saving it could not be confirmed. It may not be kept after a restart.")
+    LocalDiscoveryOutcome.PRIVATE -> tr("local_details_discovery.a_private_torrent_uses_only_its_trackers",
+        "A private torrent uses only its trackers, so DHT and peer exchange stay off. Nothing was changed.")
     LocalDiscoveryOutcome.UNCONFIRMED ->
-        "The engine did not confirm the peer discovery change. Refresh before another change; nothing was retried."
-    LocalDiscoveryOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
+        tr("local_details_discovery.the_engine_did_not_confirm_the_peer",
+            "The engine did not confirm the peer discovery change. Refresh before another change; nothing was retried.")
+    LocalDiscoveryOutcome.NOT_FOUND -> tr("common.this_transfer_is_no_longer_on_this_2",
+        "This transfer is no longer on this device. Nothing was changed.")
 }

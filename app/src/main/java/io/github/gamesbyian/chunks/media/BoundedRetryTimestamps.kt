@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * An in-memory throttle for transient media retries, bounded independently of
  * how many exact transfer keys a long-lived remote client ever observes.
@@ -9,7 +11,7 @@ package io.github.gamesbyian.chunks.media
  * remain the authority for any eventual network request.
  */
 internal class BoundedRetryTimestamps<K>(private val maxEntries: Int = 10_000) {
-    init { require(maxEntries > 0) { "Retry bound must be positive" } }
+    init { require(maxEntries > 0) { tr("media.bounded_retry_timestamps.retry_bound_must_be_positive", "Retry bound must be positive") } }
 
     private val entries = object : java.util.LinkedHashMap<K, Long>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, Long>): Boolean =

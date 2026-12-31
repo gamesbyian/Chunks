@@ -14,6 +14,8 @@ import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.MediaProviderOutcome
 import io.github.gamesbyian.chunks.media.ProviderHttp
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * AniList public GraphQL (POST https://graphql.anilist.co). Free for non-commercial use; no bulk
@@ -25,7 +27,8 @@ class AniListProvider : MediaMetadataProvider {
     override val info = MediaProviderInfo(
         id = ID, displayName = "AniList",
         kinds = setOf(MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE),
-        license = "AniList API terms (non-commercial)", attribution = "Anime data and covers from AniList (unofficial use)",
+        license = tr("providers.ani_list_provider.anilist_api_terms_non_commercial", "AniList API terms (non-commercial)"), attribution = tr("providers.ani_list_provider.anime_data_and_covers_from_anilist_unofficial",
+            "Anime data and covers from AniList (unofficial use)"),
         termsUrl = "https://docs.anilist.co/guide/terms-of-use", minIntervalMs = 2_500,
         apiHosts = setOf("graphql.anilist.co"), artworkHosts = setOf("s4.anilist.co"),
         enabledByDefault = false)
@@ -35,8 +38,10 @@ class AniListProvider : MediaMetadataProvider {
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         val body = Json.obj("query" to Json.Str(QUERY), "variables" to Json.obj("s" to Json.Str(query.title))).encode()
         return ProviderHttp.searchJson(http, info, "https://graphql.anilist.co", postBody = body) { json ->
-            if (json.get("errors")?.array?.isNotEmpty() == true) return@searchJson MediaProviderOutcome.BadSchema("Provider reported an error")
-            val media = json.get("data")?.get("Page")?.get("media") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing media")
+            if (json.get("errors")?.array?.isNotEmpty() == true) return@searchJson MediaProviderOutcome.BadSchema(tr("providers.ani_list_provider.provider_reported_an_error",
+                "Provider reported an error"))
+            val media = json.get("data")?.get("Page")?.get("media") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema(tr("providers.ani_list_provider.missing_media",
+                "Missing media"))
             val candidates = media.items.mapNotNull { m ->
                 if (m["isAdult"]?.bool != false) return@mapNotNull null
                 val id = m["id"]?.long ?: return@mapNotNull null
@@ -80,7 +85,7 @@ class AniListProvider : MediaMetadataProvider {
 
     companion object {
         const val ID = "anilist"
-        private val WRITING_ROLES = listOf("Original Creator", "Original Story", "Series Composition", "Script", "Story")
+        private val WRITING_ROLES by localized { listOf("Original Creator", "Original Story", "Series Composition", "Script", "Story") }
         private const val QUERY = "query(\$s:String){Page(perPage:6){media(search:\$s,type:ANIME,isAdult:false,sort:SEARCH_MATCH)" +
             "{id idMal title{romaji english native} synonyms startDate{year} format isAdult siteUrl coverImage{extraLarge large} " +
             "bannerImage genres description(asHtml:false) studios(isMain:true){nodes{id name}} " +

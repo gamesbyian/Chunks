@@ -50,6 +50,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * P6 existing-service connection: one Prowlarr instance the person already runs. Chunks reads its status and indexer
@@ -62,10 +63,13 @@ data class ProwlarrIndexer(val id: Int, val name: String, val protocol: String, 
                            val categoriesIncomplete: Boolean = false) {
     /** Why Chunks cannot use this indexer, or null when it can. */
     val unsupported: String? get() = when {
-        protocol != "torrent" && protocol != "usenet" -> "Unknown protocol. Check this source in Prowlarr."
-        protocol != "torrent" -> "Usenet indexer: Chunks searches torrent indexers only."
-        !enabled -> "Turned off in Prowlarr."
-        textSearch == false -> "No general text search reported by Prowlarr."
+        protocol != "torrent" && protocol != "usenet" -> tr("discovery.prowlarr_connect.unknown_protocol_check_this_source_in_prowlarr",
+            "Unknown protocol. Check this source in Prowlarr.")
+        protocol != "torrent" -> tr("discovery.prowlarr_connect.usenet_indexer_chunks_searches_torrent_indexers_only",
+            "Usenet indexer: Chunks searches torrent indexers only.")
+        !enabled -> tr("discovery.prowlarr_connect.turned_off_in_prowlarr", "Turned off in Prowlarr.")
+        textSearch == false -> tr("discovery.prowlarr_connect.no_general_text_search_reported_by_prowlarr",
+            "No general text search reported by Prowlarr.")
         else -> null
     }
     override fun toString() = "ProwlarrIndexer($id, ${name.take(40)}, $protocol)"
@@ -96,10 +100,12 @@ sealed class ProwlarrCheck {
             val saved = roster.associateBy { it.url }
             val labels = endpoints.mapNotNull { (url, ix) ->
                 val status = when {
-                    url in managedByUrl -> "Saved with this sign-in"
-                    saved[url]?.prowlarrBase == base -> "Saved separately here. Sign-in unchanged."
-                    url in saved -> "Independent source. Sign-in unchanged."
-                    ix.unsupported == null -> "Available to add"
+                    url in managedByUrl -> tr("discovery.prowlarr_connect.saved_with_this_sign_in", "Saved with this sign-in")
+                    saved[url]?.prowlarrBase == base -> tr("discovery.prowlarr_connect.saved_separately_here_sign_in_unchanged",
+                        "Saved separately here. Sign-in unchanged.")
+                    url in saved -> tr("discovery.prowlarr_connect.independent_source_sign_in_unchanged",
+                        "Independent source. Sign-in unchanged.")
+                    ix.unsupported == null -> tr("discovery.prowlarr_connect.available_to_add", "Available to add")
                     else -> return@mapNotNull null
                 }
                 ix.id to status
@@ -214,16 +220,27 @@ class ProwlarrClient internal constructor(
 
     companion object {
         const val MAX_INDEXERS = 200
-        const val NOT_HTTPS = "Enter the https:// address of your Prowlarr, as you open it in a browser."
-        const val NO_HOST = "That Prowlarr address could not be found."
-        const val LOCAL_NETWORK = "That Prowlarr is on a private network or this device. Allow a private address where you connect Prowlarr, or use a public HTTPS address."
-        const val TOO_LARGE = "Prowlarr's answer was larger than Chunks reads."
-        const val OFFLINE = "Prowlarr could not be reached. Check the address and your connection."
-        const val KEY_REFUSED = "Prowlarr refused this API key. Copy it again from Prowlarr → Settings → General."
-        const val REDIRECTED = "That address redirected elsewhere. Enter Prowlarr's own address, including any base path."
-        const val NOT_PROWLARR = "That address did not answer as Prowlarr."
-        const val UNEXPECTED = "Prowlarr gave an unexpected answer. Nothing was added."
-        const val SOURCE_CHANGED = "The saved Prowlarr sign-in changed. Choose a current sign-in and review the indexers again."
+        val NOT_HTTPS: String get() = tr("discovery.prowlarr_connect.enter_the_https_address_of_your_prowlarr",
+            "Enter the https:// address of your Prowlarr, as you open it in a browser.")
+        val NO_HOST: String get() = tr("discovery.prowlarr_connect.that_prowlarr_address_could_not_be_found",
+            "That Prowlarr address could not be found.")
+        val LOCAL_NETWORK: String get() = tr("discovery.prowlarr_connect.that_prowlarr_is_on_a_private_network",
+            "That Prowlarr is on a private network or this device. Allow a private address where you connect Prowlarr, or use a " +
+            "public HTTPS address.")
+        val TOO_LARGE: String get() = tr("discovery.prowlarr_connect.prowlarrs_answer_was_larger_than_chunks_reads",
+            "Prowlarr's answer was larger than Chunks reads.")
+        val OFFLINE: String get() = tr("discovery.prowlarr_connect.prowlarr_could_not_be_reached_check_the",
+            "Prowlarr could not be reached. Check the address and your connection.")
+        val KEY_REFUSED: String get() = tr("discovery.prowlarr_connect.prowlarr_refused_this_api_key_copy_it",
+            "Prowlarr refused this API key. Copy it again from Prowlarr → Settings → General.")
+        val REDIRECTED: String get() = tr("discovery.prowlarr_connect.that_address_redirected_elsewhere_enter_prowlarrs_own",
+            "That address redirected elsewhere. Enter Prowlarr's own address, including any base path.")
+        val NOT_PROWLARR: String get() = tr("discovery.prowlarr_connect.that_address_did_not_answer_as_prowlarr",
+            "That address did not answer as Prowlarr.")
+        val UNEXPECTED: String get() = tr("discovery.prowlarr_connect.prowlarr_gave_an_unexpected_answer_nothing_was",
+            "Prowlarr gave an unexpected answer. Nothing was added.")
+        val SOURCE_CHANGED: String get() = tr("discovery.prowlarr_connect.the_saved_prowlarr_sign_in_changed_choose",
+            "The saved Prowlarr sign-in changed. Choose a current sign-in and review the indexers again.")
 
         /** Prowlarr's own Torznab endpoint for one indexer. */
         fun torznabUrl(base: String, indexer: ProwlarrIndexer) = "$base/${indexer.id}/api"
@@ -263,12 +280,19 @@ internal object ProwlarrImport {
     }
 
     fun describe(o: Outcome): String = buildList {
-        if (o.added.isNotEmpty()) add("Added ${o.added.size}: ${o.added.joinToString()}.")
-        if (o.alreadyThere.isNotEmpty()) add("Already added: ${o.alreadyThere.joinToString()}.")
-        if (o.independent.isNotEmpty()) add("Managed separately in Sources: ${o.independent.joinToString()}.")
-        if (o.failed.isNotEmpty()) add("Could not add: ${o.failed.joinToString()}.")
-        if (o.memoryOnly) add("They could not be saved securely, so they are kept only until Chunks closes.")
-        if (isEmpty()) add("Nothing was chosen.")
+        if (o.added.isNotEmpty()) add(tr("discovery.prowlarr_connect.added",
+            "Added {addedCount}: {added}.",
+            o.added.size, o.added.joinToString()))
+        if (o.alreadyThere.isNotEmpty()) add(tr("discovery.prowlarr_connect.already_added",
+            "Already added: {alreadyThere}.",
+            o.alreadyThere.joinToString()))
+        if (o.independent.isNotEmpty()) add(tr("discovery.prowlarr_connect.managed_separately_in_sources",
+            "Managed separately in Sources: {independent}.",
+            o.independent.joinToString()))
+        if (o.failed.isNotEmpty()) add(tr("discovery.prowlarr_connect.could_not_add", "Could not add: {failed}.", o.failed.joinToString()))
+        if (o.memoryOnly) add(tr("discovery.prowlarr_connect.they_could_not_be_saved_securely_so",
+            "They could not be saved securely, so they are kept only until Chunks closes."))
+        if (isEmpty()) add(tr("discovery.prowlarr_connect.nothing_was_chosen", "Nothing was chosen."))
     }.joinToString(" ")
 }
 
@@ -341,15 +365,19 @@ internal fun ProwlarrConnectSection(
             result = read
             message = when (read) {
                 is ProwlarrCheck.Refused -> read.message
-                ProwlarrCheck.Stopped -> "Discovery is off, so Chunks did not contact Prowlarr."
-                is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) "Prowlarr ${read.version} returned no readable indexers." else null
+                ProwlarrCheck.Stopped -> tr("discovery.prowlarr_connect.discovery_is_off_so_chunks_did_not",
+                    "Discovery is off, so Chunks did not contact Prowlarr.")
+                is ProwlarrCheck.Connected -> if (read.indexers.isEmpty()) tr("discovery.prowlarr_connect.prowlarr_returned_no_readable_indexers",
+                    "Prowlarr {version} returned no readable indexers.",
+                    read.version) else null
             }
         }
     }
     Column(Modifier.fillMaxWidth().testTag(PROWLARR_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Connect Prowlarr", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-        Text("Optional, if you already run Prowlarr. Chunks reads its indexer list with your API key, sent only to that " +
-            "address, and never changes anything in Prowlarr. You choose which torrent indexers to add.",
+        Text(tr("discovery.prowlarr_connect.connect_prowlarr", "Connect Prowlarr"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text(tr("discovery.prowlarr_connect.optional_if_you_already_run_prowlarr_chunks",
+            "Optional, if you already run Prowlarr. Chunks reads its indexer list with your API key, sent only to that address, and " +
+            "never changes anything in Prowlarr. You choose which torrent indexers to add."),
             style = MaterialTheme.typography.bodySmall)
         val reusable = savedSources.filter { source ->
             source.prowlarrBase != null && source.apiKey?.let { FeedSubscription.validApiKey(it) } == true
@@ -358,38 +386,42 @@ internal fun ProwlarrConnectSection(
             OutlinedButton(onClick = { showSaved = !showSaved }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(when {
-                    showSaved -> "Hide saved Prowlarr sign-ins"
-                    enabled -> "Use a saved Prowlarr sign-in"
-                    else -> "Manage saved Prowlarr sign-ins"
+                    showSaved -> tr("discovery.prowlarr_connect.hide_saved_prowlarr_sign_ins", "Hide saved Prowlarr sign-ins")
+                    enabled -> tr("discovery.prowlarr_connect.use_a_saved_prowlarr_sign_in", "Use a saved Prowlarr sign-in")
+                    else -> tr("discovery.prowlarr_connect.manage_saved_prowlarr_sign_ins", "Manage saved Prowlarr sign-ins")
                 })
             }
             if (showSaved) reusable.forEach { source ->
                 if (enabled && checkSaved != null) {
                     OutlinedButton(onClick = { beginCheck({ true }) { checkSaved(source) } }, enabled = !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.saved.${source.id}")) {
-                        Text("Review using ${source.label} on ${source.host}")
+                        Text(tr("discovery.prowlarr_connect.review_using_on",
+                            "Review using {sourceLabel} on {host}",
+                            source.label, source.host))
                     }
                 }
                 if (disconnect != null) OutlinedButton(onClick = {
                     stopRefresh()
                     if (!busy) reviewDisconnect = ProwlarrDisconnectReview.from(source, savedSources)
                 }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Review disconnect for ${source.label}")
+                    Text(tr("discovery.prowlarr_connect.review_disconnect_for", "Review disconnect for {sourceLabel}", source.label))
                 }
             }
         }
         val revoke = reviewDisconnect
         if (revoke != null && disconnect != null) ReviewableAlertDialog(onDismissRequest = { reviewDisconnect = null },
-            title = { Text("Disconnect Prowlarr sign-in?") },
+            title = { Text(tr("discovery.prowlarr_connect.disconnect_prowlarr_sign_in", "Disconnect Prowlarr sign-in?")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Remove the saved key for ${revoke.selected.host} from these sources. Each source will need a new key before search.")
+                    Text(tr("discovery.prowlarr_connect.remove_the_saved_key_for_from_these",
+                        "Remove the saved key for {host} from these sources. Each source will need a new key before search.",
+                        revoke.selected.host))
                     revoke.sources.forEach { Text(it.label) }
                 }
             },
             confirmButton = { OutlinedButton(onClick = {
                 if (busy || reviewDisconnect !== revoke) return@OutlinedButton
-                confirmSensitive("Remove a saved key") confirmed@{
+                confirmSensitive(tr("common.remove_a_saved_key", "Remove a saved key")) confirmed@{
                 if (busy || reviewDisconnect !== revoke) return@confirmed
                 reviewDisconnect = null
                 discardReview()
@@ -397,29 +429,34 @@ internal fun ProwlarrConnectSection(
                 scope.launch {
                     try {
                         message = when (disconnect(revoke)) {
-                            FeedSubscriptionStore.DisconnectResult.CONFIRMED -> "Prowlarr sign-in removed."
-                            FeedSubscriptionStore.DisconnectResult.CHANGED -> "The saved sources changed. Review the sign-in again."
-                            FeedSubscriptionStore.DisconnectResult.UNCONFIRMED -> "The sign-in removal could not be confirmed. Review the saved sources."
+                            FeedSubscriptionStore.DisconnectResult.CONFIRMED -> tr("discovery.prowlarr_connect.prowlarr_sign_in_removed",
+                                "Prowlarr sign-in removed.")
+                            FeedSubscriptionStore.DisconnectResult.CHANGED -> tr("discovery.prowlarr_connect.the_saved_sources_changed_review_the_sign",
+                                "The saved sources changed. Review the sign-in again.")
+                            FeedSubscriptionStore.DisconnectResult.UNCONFIRMED -> tr("discovery.prowlarr_connect.the_sign_in_removal_could_not_be",
+                                "The sign-in removal could not be confirmed. Review the saved sources.")
                         }
                     } finally { busy = false }
                 }
                 }
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Disconnect sign-in") } },
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("discovery.prowlarr_connect.disconnect_sign_in", "Disconnect sign-in")) } },
             dismissButton = { OutlinedButton(onClick = { reviewDisconnect = null },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
-        OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text("Prowlarr address (https://…)") }, singleLine = true,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) } })
+        OutlinedTextField(base, { base = it.take(300); discardReview() }, label = { Text(tr("discovery.prowlarr_connect.prowlarr_address_https",
+            "Prowlarr address (https://…)")) }, singleLine = true,
             enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.base"))
         HomeServiceAccess(base, HomeServices.Use.SOURCES, enabled = !busy)
-        SecurePasswordInput(key, { key = it.take(200); discardReview() }, label = "Prowlarr API key", enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
+        SecurePasswordInput(key, { key = it.take(200); discardReview() }, label = tr("discovery.prowlarr_connect.prowlarr_api_key",
+            "Prowlarr API key"), enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("$PROWLARR_TAG.key"))
         Button(onClick = {
             val submittedBase = base
             val submittedKey = key
             beginCheck({ base == submittedBase && key == submittedKey }) { check(submittedBase, submittedKey) }
         }, enabled = enabled && !busy && base.isNotBlank() && key.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.check")) {
-            Text(if (busy) "Checking…" else "Show Prowlarr's indexers")
+            Text(if (busy) tr("common.checking", "Checking…") else tr("discovery.prowlarr_connect.show_prowlarrs_indexers", "Show Prowlarr's indexers"))
         }
-        if (!enabled) Text("Turn on Discovery to connect.", style = MaterialTheme.typography.bodySmall)
+        if (!enabled) Text(tr("discovery.prowlarr_connect.turn_on_discovery_to_connect", "Turn on Discovery to connect."), style = MaterialTheme.typography.bodySmall)
         (result as? ProwlarrCheck.Connected)?.takeIf { enabled && it.current() }?.let { connected ->
             val comparison = connected.compareSaved(savedSources)
             if (comparison != null) {
@@ -441,37 +478,50 @@ internal fun ProwlarrConnectSection(
                                 refresh = if (session.once) null else ProwlarrRefresh(response, false)
                                 differences = compareIndexers(connected.indexers, response.indexers)
                                 result = response
-                                message = "Refreshed at ${java.text.DateFormat.getTimeInstance().format(java.util.Date())}. " +
-                                    "$changed new or changed · ${(old.keys - fresh.keys).size} no longer listed."
+                                message = tr("discovery.prowlarr_connect.refreshed_at_new_or_changed_no_longer",
+                                    "Refreshed at {getTimeInstanceFormat}. {changed} new or changed · {keysCount} no longer listed.",
+                                    java.text.DateFormat.getTimeInstance().format(java.util.Date()), changed, (old.keys - fresh.keys).size)
                             } else {
                                 stopRefresh()
-                                message = "Refresh stopped. Showing the earlier response. " +
-                                    ((response as? ProwlarrCheck.Refused)?.message ?: "Review the sign-in again.")
+                                message = tr("discovery.prowlarr_connect.refresh_stopped_showing_the_earlier_response",
+                                    "Refresh stopped. Showing the earlier response. {message}",
+                                    ((response as? ProwlarrCheck.Refused)?.message ?: tr("discovery.prowlarr_connect.review_the_sign_in_again",
+                                        "Review the sign-in again.")))
                             }
                         }
                     })
                 IndexerChanges(differences)
-                Text("Compared saved endpoints with this response. Links, names and sign-ins stay unchanged.")
+                Text(tr("discovery.prowlarr_connect.compared_saved_endpoints_with_this_response_links",
+                    "Compared saved endpoints with this response. Links, names and sign-ins stay unchanged."))
                 if (comparison.absent.isNotEmpty()) {
-                    Text("Not listed in this response for the selected sign-in. The list may be incomplete.")
+                    Text(tr("discovery.prowlarr_connect.not_listed_in_this_response_for_the",
+                        "Not listed in this response for the selected sign-in. The list may be incomplete."))
                     comparison.absent.forEach { label -> Text(label) }
                 }
             }
-            if (connected.skipped > 0) Text("Incomplete response review · ${connected.skipped} entries exceeded the limit or lacked a usable ID. Absence does not establish removal.")
+            if (connected.skipped > 0) Text(tr("discovery.prowlarr_connect.incomplete_response_review_entries_exceeded_the_limit",
+                "Incomplete response review · {skipped} entries exceeded the limit or lacked a usable ID. Absence does not establish " +
+                "removal.",
+                connected.skipped))
             if (connected.indexers.isEmpty()) return@let
-            Text("Prowlarr ${connected.version}: ${connected.indexers.size} indexer(s). Nothing is added until you choose.",
+            Text(tr("discovery.prowlarr_connect.prowlarr_indexer_s_nothing_is_added_until",
+                "Prowlarr {version}: {indexersCount} indexer(s). Nothing is added until you choose.",
+                connected.version, connected.indexers.size),
                 style = MaterialTheme.typography.bodyMedium)
             var category by remember(connected) { mutableStateOf("") }
             val number = category.toIntOrNull()
             if (connected.indexers.any { it.categories.isNotEmpty() }) {
                 OutlinedTextField(category, { if (it.length <= 5 && it.all { c -> c in '0'..'9' }) category = it },
-                    label = { Text("Find indexers by category number") }, enabled = !busy, singleLine = true)
-                Text("Only reported categories are searchable here. Selected sources stay visible. This filter does not change saved searches.")
+                    label = { Text(tr("discovery.prowlarr_connect.find_indexers_by_category_number", "Find indexers by category number")) }, enabled = !busy, singleLine = true)
+                Text(tr("discovery.prowlarr_connect.only_reported_categories_are_searchable_here_selected",
+                    "Only reported categories are searchable here. Selected sources stay visible. This filter does not change saved " +
+                    "searches."))
             }
             val shown = connected.indexers.filter { ix ->
                 category.isEmpty() || ix.id in chosen || number != null && number in ix.categories
             }
-            if (shown.isEmpty()) Text("No indexer in this response reported that category.")
+            if (shown.isEmpty()) Text(tr("discovery.prowlarr_connect.no_indexer_in_this_response_reported_that",
+                "No indexer in this response reported that category."))
             shown.forEach { ix ->
                 val reason = ix.unsupported
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = ix.id in chosen, enabled = reason == null && !busy,
@@ -486,7 +536,10 @@ internal fun ProwlarrConnectSection(
                     Column(Modifier.weight(1f)) {
                         Text(ix.name, style = MaterialTheme.typography.bodyMedium)
                         comparison?.labels?.get(ix.id)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        Text(reason ?: (ix.privacy.replaceFirstChar { it.titlecase(Locale.ROOT) }.ifEmpty { "Torrent" } + " torrent indexer"),
+                        Text(reason ?: (tr("discovery.prowlarr_connect.torrent_indexer",
+                            "{privacy} torrent indexer",
+                            ix.privacy.replaceFirstChar { it.titlecase(Locale.ROOT) }.ifEmpty { tr("discovery.prowlarr_connect.torrent",
+                            "Torrent") })),
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -499,12 +552,14 @@ internal fun ProwlarrConnectSection(
                 scope.launch {
                     message = withContext(Dispatchers.IO) {
                         try { import(connected, picked) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (_: Exception) { "The indexers could not be added." } }
+                        catch (_: Exception) { tr("common.the_indexers_could_not_be_added", "The indexers could not be added.") } }
                     if (picked.isNotEmpty()) { result = null; chosen = emptySet(); key = "" }
                     busy = false
                 }
             }, enabled = chosen.isNotEmpty() && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$PROWLARR_TAG.add")) {
-                Text("Add ${chosen.size} indexer" + if (chosen.size == 1) "" else "s")
+                Text(tr("discovery.prowlarr_connect.add_indexer",
+                    "Add {chosenCount} indexer{chosenCount, plural, one {} other {s}}",
+                    chosen.size))
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
@@ -549,14 +604,17 @@ private fun ProwlarrRefreshControl(review: ProwlarrCheck.Connected, session: Pro
     ResponsiveActionGroup(maxColumns = 2) { place ->
         if (!running) OutlinedButton({
             if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(true)
-        }, enabled = available, modifier = place) { Text("Refresh and compare now") }
+        }, enabled = available, modifier = place) { Text(tr("discovery.prowlarr_connect.refresh_and_compare_now", "Refresh and compare now")) }
         OutlinedButton(onClick = {
             if (running) stop()
             else if (available && review.current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) start(false)
         }, enabled = running || available, modifier = place) {
-            Text(if (running) "Stop refreshing indexers" else "Refresh this sign-in every 15 minutes")
+            Text(if (running) tr("discovery.prowlarr_connect.stop_refreshing_indexers", "Stop refreshing indexers") else tr("discovery.prowlarr_connect.refresh_this_sign_in_every_15_minutes",
+                "Refresh this sign-in every 15 minutes"))
         }
     }
-    Text("Reads status and indexers only while this review stays open. Selecting an indexer or leaving stops checks. New sources stay off.",
+    Text(tr("discovery.prowlarr_connect.reads_status_and_indexers_only_while_this",
+        "Reads status and indexers only while this review stays open. Selecting an indexer or leaving stops checks. New sources stay " +
+        "off."),
         style = MaterialTheme.typography.bodySmall)
 }

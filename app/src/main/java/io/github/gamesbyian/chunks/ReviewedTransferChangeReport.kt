@@ -27,17 +27,22 @@ import io.github.gamesbyian.chunks.model.TransferChangeRecord
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only fixed state labels and timestamps can enter either the copied text or the document. */
 internal fun reviewedChangeReport(changes: List<ObservedChange>, saved: Boolean, dropped: Int): String? {
     if (changes.size !in 1..TransferChangeRecord.MAX_CHANGES || dropped < 0 ||
         changes.any { it.atEpochMillis < 0 || it.text !in TransferChangeRecord.changeLabels }) return null
     return buildList {
-        add("Changes seen by Chunks")
-        add(if (saved) "Saved observations on this device." else "Observations from this app session.")
-        add("Times are in UTC. Changes between reads may be missed, and their cause is unknown.")
+        add(tr("reviewed_transfer_change_report.changes_seen_by_chunks", "Changes seen by Chunks"))
+        add(if (saved) tr("reviewed_transfer_change_report.saved_observations_on_this_device", "Saved observations on this device.") else tr("reviewed_transfer_change_report.observations_from_this_app_session",
+            "Observations from this app session."))
+        add(tr("reviewed_transfer_change_report.times_are_in_utc_changes_between_reads",
+            "Times are in UTC. Changes between reads may be missed, and their cause is unknown."))
         changes.asReversed().forEach { add("${Instant.ofEpochMilli(it.atEpochMillis)} · ${it.text}") }
-        if (dropped > 0) add("$dropped older observations are no longer kept.")
+        if (dropped > 0) add(tr("reviewed_transfer_change_report.older_observations_are_no_longer_kept",
+            "{dropped} older observations are no longer kept.",
+            dropped))
     }.joinToString("\n")
 }
 
@@ -67,7 +72,7 @@ internal fun ReviewedTransferChangeReport(
 
     if (!reviewing) {
         OutlinedButton(onClick = { if (allowed()) reviewing = true }, modifier = target) {
-            Text("Review change report…")
+            Text(tr("reviewed_transfer_change_report.review_change_report", "Review change report…"))
         }
     } else {
         PartBackHandler(onBack = ::close)
@@ -75,12 +80,13 @@ internal fun ReviewedTransferChangeReport(
         val clipboard = rememberInformationClipboard(report to reviewedVersion, sensitive = true) {
             reviewing && reviewVersion == reviewedVersion && allowed()
         }
-        Text("This report contains observed states and times. Names, identifiers, paths and client details are omitted.",
+        Text(tr("reviewed_transfer_change_report.this_report_contains_observed_states_and_times",
+            "This report contains observed states and times. Names, identifiers, paths and client details are omitted."),
             style = MaterialTheme.typography.bodySmall)
         SelectableInformation(clipboard) { Text(report, style = MaterialTheme.typography.bodyMedium) }
         ResponsiveActionGroup(maxColumns = 2) { cell ->
             OutlinedButton(onClick = { clipboard.copy(report) }, modifier = cell.heightIn(min = 48.dp)) {
-                Text("Copy change report")
+                Text(tr("reviewed_transfer_change_report.copy_change_report", "Copy change report"))
             }
             OutlinedButton(onClick = {
                 if (!allowed() || pending) return@OutlinedButton
@@ -92,19 +98,23 @@ internal fun ReviewedTransferChangeReport(
                             context, "transfer-changes.txt", { report.toByteArray(Charsets.UTF_8) },
                             reviewStillCurrent = { true },
                             mayHandoff = { reviewing && reviewVersion == reviewedVersion && allowed() }
-                        ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "observed changes") }
+                        ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", tr("reviewed_transfer_change_report.observed_changes",
+                            "observed changes")) }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
                         if (reviewing && reviewVersion == reviewedVersion)
-                            notice = "The change report could not be shared."
+                            notice = tr("reviewed_transfer_change_report.the_change_report_could_not_be_shared",
+                                "The change report could not be shared.")
                     } finally {
                         pending = false
                     }
                 }
-            }, enabled = !pending, modifier = cell.heightIn(min = 48.dp)) { Text("Share change report") }
+            }, enabled = !pending, modifier = cell.heightIn(min = 48.dp)) { Text(tr("reviewed_transfer_change_report.share_change_report",
+                "Share change report")) }
         }
-        OutlinedButton(onClick = ::close, modifier = target) { Text("Close change report") }
+        OutlinedButton(onClick = ::close, modifier = target) { Text(tr("reviewed_transfer_change_report.close_change_report",
+            "Close change report")) }
         notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }

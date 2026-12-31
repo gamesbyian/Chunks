@@ -21,16 +21,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.model.EnvironmentHue
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-/** The one text form of a value. [read] accepts exactly what [write] produces for a value in range. */
-internal class PreferenceCodec<V : Any>(val write: (V) -> String, private val parse: (String) -> V?) {
+/**
+ * The one text form of a value. [read] accepts exactly what [write] produces for a value in range.
+ * [form] says that in words, for the settings kit an assistant reads. It is reference text, never shown in the app.
+ */
+internal class PreferenceCodec<V : Any>(val form: String, val write: (V) -> String, private val parse: (String) -> V?) {
     fun read(text: String): V? = try { parse(text)?.takeIf { write(it) == text } } catch (_: IllegalArgumentException) { null }
 
     companion object {
-        val switch = PreferenceCodec<Boolean>({ if (it) "on" else "off" }, { text -> when (text) { "on" -> true; "off" -> false; else -> null } })
-        fun number(range: IntRange) = PreferenceCodec<Int>({ it.toString() }, { text -> text.toIntOrNull()?.takeIf { it in range } })
+        val switch = PreferenceCodec<Boolean>("`on` or `off`", { if (it) "on" else "off" }, { text -> when (text) { "on" -> true; "off" -> false; else -> null } })
+        fun number(range: IntRange) = PreferenceCodec<Int>("whole number ${range.first} to ${range.last}", { it.toString() }, { text -> text.toIntOrNull()?.takeIf { it in range } })
         fun <E : Any> choice(values: List<E>, name: (E) -> String) =
-            PreferenceCodec<E>(name, { text -> values.singleOrNull { name(it) == text } })
+            PreferenceCodec<E>("one of " + values.joinToString { "`${name(it)}`" }, name, { text -> values.singleOrNull { name(it) == text } })
     }
 }
 
@@ -66,10 +74,12 @@ internal class DevicePreference<P : Any, V : Any>(
     val label: String = setting.label,
     /** Another registered setting that only makes sense together with this one. */
     val includes: SettingDescriptor? = null,
-    private val show: (V) -> String = { value -> when (value) { true -> "On"; false -> "Off"; else -> value.toString() } }
+    private val show: (V) -> String = { value -> when (value) { true -> tr("common.on", "On"); false -> tr("common.off", "Off"); else -> value.toString() } }
 ) {
     val id get() = setting.id
     val default: String = codec.write(default)
+    /** What a settings file may hold for this setting. */
+    val form: String get() = codec.form
 
     fun current(state: P): String? = codec.write(get(state)).takeIf { codec.read(it) != null }
     fun accepts(text: String) = codec.read(text) != null
@@ -82,9 +92,11 @@ internal class DevicePreference<P : Any, V : Any>(
 }
 
 internal object DevicePreferences {
-    private const val NEXT_START = "Applies when the engine on this device next starts."
-    private const val NOW = "Applies now."
-    private const val NOW_AND_LATER = "Applies now if the engine on this device is running, and at each later start."
+    private val NEXT_START: String get() = tr("device_preferences.applies_when_the_engine_on_this_device",
+        "Applies when the engine on this device next starts.")
+    private val NOW: String get() = tr("device_preferences.applies_now", "Applies now.")
+    private val NOW_AND_LATER: String get() = tr("device_preferences.applies_now_if_the_engine_on_this",
+        "Applies now if the engine on this device is running, and at each later start.")
 
     private val theme = PreferenceOwner(NOW, { AppThemePreference.current }) { context, reviewed, target ->
         withContext(Dispatchers.Main.immediate) { AppThemePreference.choose(context, target, reviewed) }
@@ -140,32 +152,40 @@ internal object DevicePreferences {
     private val listenPort = PreferenceOwner(NEXT_START, { LocalPeerListenPortStore(it).read() }) { context, reviewed, target ->
         LocalPeerListenPortStore(context).save(reviewed, target)
     }
-    private val dht = PreferenceOwner("$NOW_AND_LATER It cannot be turned on while a peer proxy is saved.",
+    private val dht by localized { PreferenceOwner(tr("device_preferences.it_cannot_be_turned_on_while_a",
+        "{nowANDLATER} It cannot be turned on while a peer proxy is saved.",
+        NOW_AND_LATER),
         { LocalEngineHolder.dhtPreferred(it) }, live = true, refuses = { context, on -> on && LocalEngineHolder.peerProxySaved(context) }) { context, reviewed, target ->
         LocalEngineHolder.dhtPreferred(context) == reviewed && LocalEngineHolder.setDhtPreferred(context, target)
-    }
+    } }
     private val anonymous = PreferenceOwner(NOW_AND_LATER, { LocalEngineHolder.anonymousModePreferred(it) }, live = true) { context, reviewed, target ->
         LocalEngineHolder.anonymousModePreferred(context) == reviewed && LocalEngineHolder.setAnonymousModePreferred(context, target)
     }
     /** An import or reset can only turn this on: turning protection off stays with its own control. */
-    private val vpn = PreferenceOwner("$NOW_AND_LATER It can only be turned on here, and not while a peer proxy is saved.",
+    private val vpn by localized { PreferenceOwner(tr("device_preferences.it_can_only_be_turned_on_here",
+        "{nowANDLATER} It can only be turned on here, and not while a peer proxy is saved.",
+        NOW_AND_LATER),
         { LocalEngineHolder.vpnRequiredSaved(it) }, live = true,
         refuses = { context, on -> !on && LocalEngineHolder.vpnRequiredSaved(context) }) { context, reviewed, target ->
         target && LocalEngineHolder.vpnRequiredSaved(context) == reviewed &&
             LocalEngineHolder.requireVpn(context) is LocalVpnRequiredSettings.Result.Applied
-    }
-    private val rates = PreferenceOwner("$NOW_AND_LATER A speed calendar or network limit can still set a lower speed.",
+    } }
+    private val rates by localized { PreferenceOwner(tr("device_preferences.a_speed_calendar_or_network_limit_can",
+        "{nowANDLATER} A speed calendar or network limit can still set a lower speed.",
+        NOW_AND_LATER),
         { LocalEngineHolder.rateLimitsPreferred(it) }, live = true) { context, reviewed, target ->
         LocalEngineHolder.rateLimitsPreferred(context) == reviewed && LocalEngineHolder.setRateLimitsPreferred(context, target)
-    }
+    } }
 
-    private val networkRates = PreferenceOwner("$NOW_AND_LATER These only lower the normal or calendar limits.",
+    private val networkRates by localized { PreferenceOwner(tr("device_preferences.these_only_lower_the_normal_or_calendar",
+        "{nowANDLATER} These only lower the normal or calendar limits.",
+        NOW_AND_LATER),
         { LocalNetworkSpeedLimitStore(it).read() }, live = true) { context, reviewed, target ->
         LocalEngineHolder.saveNetworkSpeed(context, reviewed, target)
-    }
+    } }
 
     private fun networkRate(setting: SettingDescriptor, kind: LocalNetworkKind, upload: Boolean) =
-        DevicePreference(networkRates, setting, 0, PreferenceCodec<Int>({ it.toString() }, { text ->
+        DevicePreference(networkRates, setting, 0, PreferenceCodec<Int>(BYTE_RATE, { it.toString() }, { text ->
             text.toIntOrNull()?.takeIf { it >= 0 && it % 1024 == 0 }
         }), { all -> (all.caps[kind] ?: LocalRateLimits()).let {
             if (upload) it.uploadBytesPerSecond else it.downloadBytesPerSecond
@@ -173,14 +193,19 @@ internal object DevicePreferences {
             val old = all.caps[kind] ?: LocalRateLimits()
             val next = if (upload) old.copy(uploadBytesPerSecond = value) else old.copy(downloadBytesPerSecond = value)
             LocalNetworkSpeedLimits(if (next == LocalRateLimits()) all.caps - kind else all.caps + (kind to next))
-        }, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
+        }, show = { if (it == 0) tr("common.no_limit", "No limit") else "${it / 1024} KiB/s" })
 
-    private val calendar = PreferenceOwner("$NOW_AND_LATER A temporary override is cleared.",
+    private val calendar by localized { PreferenceOwner(tr("device_preferences.a_temporary_override_is_cleared",
+        "{nowANDLATER} A temporary override is cleared.",
+        NOW_AND_LATER),
         { LocalSpeedCalendarStore.shared(it).read() }, live = true) { context, reviewed, target ->
         LocalEngineHolder.saveSpeedCalendar(context, reviewed, target)
-    }
+    } }
 
     private const val NO_CALENDAR = "off"
+    private const val BYTE_RATE = "bytes per second as a multiple of 1024, or 0 for no limit"
+    private const val WEEK = "days adds 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday; " +
+        "start and end `HH:MM` and different, an end before the start is the next morning; zone an IANA name such as `Europe/London`"
 
     /** Enabled, day bits, start, end, zone, limits, then the person's name for it. */
     private fun calendarText(value: LocalSpeedCalendar?): String = if (value == null) NO_CALENDAR else
@@ -219,19 +244,21 @@ internal object DevicePreferences {
     private val colours = PreferenceOwner(NOW, { EnvironmentColourStore(it).showEnvironmentColours() }) { context, reviewed, target ->
         EnvironmentColourStore(context).let { it.showEnvironmentColours() == reviewed && it.setShowEnvironmentColours(target) }
     }
-    private val rolling = PreferenceOwner("$NOW Turning it off, or changing which networks it counts, clears its history.",
+    private val rolling by localized { PreferenceOwner(tr("device_preferences.turning_it_off_or_changing_which_networks",
+        "{now} Turning it off, or changing which networks it counts, clears its history.",
+        NOW),
         { LocalRollingBudget.readSettings(it) }) { context, reviewed, target ->
         LocalRollingBudget.saveReviewed(context, reviewed, target)
-    }
+    } }
     private val slotCounts = PreferenceOwner(NEXT_START, { LocalEngineHolder.savedQueueSlots(it) }) { context, reviewed, target ->
         LocalEngineHolder.saveQueueSlots(context, reviewed, target)
     }
 
     private fun slot(setting: SettingDescriptor, slot: LocalSlot) = DevicePreference(slotCounts, setting, UNSET,
-        PreferenceCodec<Int>({ if (it == UNSET) "default" else it.toString() },
+        PreferenceCodec<Int>("`default`, `-1` for unlimited, or a whole number ${if (slot.accepts(0)) 0 else 1} to 10000", { if (it == UNSET) "default" else it.toString() },
             { text -> if (text == "default") UNSET else text.toIntOrNull()?.takeIf(slot::accepts) }),
         { it[slot] ?: UNSET }, { all, count -> if (count == UNSET) all - slot else all + (slot to count) },
-        show = { when (it) { UNSET -> "Engine default"; -1 -> "Unlimited"; else -> it.toString() } })
+        show = { when (it) { UNSET -> tr("device_preferences.engine_default", "Engine default"); -1 -> tr("common.unlimited", "Unlimited"); else -> it.toString() } })
 
     private val orderCategories = PreferenceOwner(NOW, { FinishInOrderStore(it).categoryDefaults() }) { context, reviewed, target ->
         FinishInOrderStore(context).saveCategoryDefaults(reviewed, target)
@@ -241,7 +268,8 @@ internal object DevicePreferences {
         orderCategories, setting, "general", PreferenceCodec.choice(listOf("general", "on", "off")) { it },
         { saved -> when (saved[kind]) { true -> "on"; false -> "off"; null -> "general" } },
         { saved, text -> if (text == "general") saved - kind else saved + (kind to (text == "on")) },
-        show = { when (it) { "on" -> "On"; "off" -> "Off"; else -> "Use the general default" } })
+        show = { when (it) { "on" -> tr("common.on", "On"); "off" -> tr("common.off", "Off"); else -> tr("device_preferences.use_the_general_default",
+            "Use the general default") } })
 
     private const val UNSET = Int.MIN_VALUE
     private const val NO_WINDOW = "off"
@@ -261,13 +289,13 @@ internal object DevicePreferences {
     } catch (_: RuntimeException) { null }
 
     /** A byte count within what its store keeps unchanged. */
-    private val meteredCodec = PreferenceCodec<Boolean>({ if (it) "metered" else "all" },
+    private val meteredCodec = PreferenceCodec<Boolean>("`metered` or `all`", { if (it) "metered" else "all" },
         { text -> when (text) { "metered" -> true; "all" -> false; else -> null } })
-    private fun meteredText(only: Boolean) = if (only) "Mobile and other metered data" else "All networks"
-    private fun bytes(range: LongRange) = PreferenceCodec<Long>({ it.toString() },
+    private fun meteredText(only: Boolean) = if (only) tr("common.mobile_and_other_metered_data", "Mobile and other metered data") else tr("common.all_networks", "All networks")
+    private fun bytes(range: LongRange) = PreferenceCodec<Long>("whole number of bytes ${range.first} to ${range.last}", { it.toString() },
         { text -> text.toLongOrNull()?.takeIf { it in range } })
     private fun gibibytes(value: Long) = if (value % LocalSpaceGuardPolicy.GIB == 0L)
-        "${value / LocalSpaceGuardPolicy.GIB} GiB" else "$value bytes"
+        "${value / LocalSpaceGuardPolicy.GIB} GiB" else tr("common.bytes", "{value} bytes", value)
 
     private fun artwork(id: String, get: (MediaPrivacySettings) -> Boolean, set: (MediaPrivacySettings, Boolean) -> MediaPrivacySettings) =
         DevicePreference(media, requireNotNull(SettingsRegistry.definition(id)), get(MediaPrivacySettings()),
@@ -276,7 +304,7 @@ internal object DevicePreferences {
     private val peers = LocalPeerTuning()
     private fun peer(setting: SettingDescriptor, range: IntRange, get: (LocalPeerTuning) -> Int, set: (LocalPeerTuning, Int) -> LocalPeerTuning) =
         DevicePreference(tuning, setting, get(peers), PreferenceCodec.number(range), get, set)
-    private fun peerSwitch(setting: SettingDescriptor, on: String = "On", off: String = "Off",
+    private fun peerSwitch(setting: SettingDescriptor, on: String = tr("common.on", "On"), off: String = tr("common.off", "Off"),
         get: (LocalPeerTuning) -> Boolean, set: (LocalPeerTuning, Boolean) -> LocalPeerTuning) =
         DevicePreference(tuning, setting, get(peers), PreferenceCodec.switch, get, set, show = { if (it) on else off })
 
@@ -285,29 +313,31 @@ internal object DevicePreferences {
         DevicePreference(queue, setting, get(slots), PreferenceCodec.number(range), get, set)
 
     private fun rate(setting: SettingDescriptor, get: (LocalRateLimits) -> Int, set: (LocalRateLimits, Int) -> LocalRateLimits) =
-        DevicePreference(rates, setting, 0, PreferenceCodec<Int>({ it.toString() }, { text ->
+        DevicePreference(rates, setting, 0, PreferenceCodec<Int>(BYTE_RATE, { it.toString() }, { text ->
             // The speed editor works in whole KiB; anything else would change there unnoticed.
             text.toIntOrNull()?.takeIf { it >= 0 && it % 1024 == 0 }
-        }), get, set, show = { if (it == 0) "No limit" else "${it / 1024} KiB/s" })
+        }), get, set, show = { if (it == 0) tr("common.no_limit", "No limit") else "${it / 1024} KiB/s" })
 
-    private val portPair = PreferenceCodec<Pair<Int, Int>>({ "${it.first}-${it.second}" }, { text ->
+    private val portPair = PreferenceCodec<Pair<Int, Int>>("`first-last` TCP ports, for example `49152-49200`: first 1024 to 65520, last at least 15 higher; `0-0` is automatic", { "${it.first}-${it.second}" }, { text ->
         text.split('-').takeIf { it.size == 2 }?.let { (first, last) -> first.toInt() to last.toInt() }
             ?.takeIf { LocalPeerTuning.validPorts(it.first, it.second) }
     })
-    private val transportCodec = PreferenceCodec<LocalPeerTransports>({ "${it.bits}/${it.handshake.name}" }, { text ->
+    private val transportCodec = PreferenceCodec<LocalPeerTransports>("`bits/encryption`: bits 4 to 15, adding 1 accept TCP, 2 accept uTP, 4 connect by TCP, 8 connect by uTP; encryption one of " +
+        LocalHandshake.entries.joinToString { "`${it.name}`" }, { "${it.bits}/${it.handshake.name}" }, { text ->
         text.split('/').takeIf { it.size == 2 }?.let { (bits, mode) ->
             LocalPeerTransports.saved(bits.toInt()).copy(handshake = LocalHandshake.valueOf(mode))
         }
     })
 
     /** Every registered device setting, in registry order within each owner. */
-    val all: List<DevicePreference<*, *>> = listOf(
+    val all: List<DevicePreference<*, *>> by localized { listOf(
         DevicePreference(theme, SettingsRegistry.appTheme, AppTheme.DARK,
             PreferenceCodec.choice(AppTheme.entries) { it.name.lowercase() }, { it }, { _, value -> value }, show = { it.label }),
         DevicePreference(interfaceColours, SettingsRegistry.interfaceColours, emptyMap(),
-            PreferenceCodec({ ColourChoices.write(it) }, { ColourChoices.read(it, strict = true) }),
+            PreferenceCodec("empty for the theme's colours, or `ROLE=HUE` pairs separated by commas in the order listed here, each role once. Roles: " +
+                ColourRole.entries.joinToString { it.name } + ". Hues: " + EnvironmentHue.entries.joinToString { it.name }, { ColourChoices.write(it) }, { ColourChoices.read(it, strict = true) }),
             { it.hues }, { all, hues -> all.copy(hues = hues) },
-            show = { hues -> if (hues.isEmpty()) "Theme colours" else hues.entries.joinToString(", ") {
+            show = { hues -> if (hues.isEmpty()) tr("device_preferences.theme_colours", "Theme colours") else hues.entries.joinToString(", ") {
                 "${it.key.group.title} · ${it.key.label}: ${it.value.label}" } }),
         DevicePreference(interfaceColours, SettingsRegistry.ratioColours, true, PreferenceCodec.switch, { it.ratio },
             { all, on -> all.copy(ratio = on) }),
@@ -319,9 +349,10 @@ internal object DevicePreferences {
         rate(SettingsRegistry.localDownloadLimit, { it.downloadBytesPerSecond }) { all, value -> all.copy(downloadBytesPerSecond = value) },
         rate(SettingsRegistry.localUploadLimit, { it.uploadBytesPerSecond }) { all, value -> all.copy(uploadBytesPerSecond = value) },
         DevicePreference(slow, SettingsRegistry.localCountSlow, false, PreferenceCodec.switch, { it }, { _, value -> value },
-            show = { if (it) "Count toward active limits" else "Do not count toward active limits" }),
+            show = { if (it) tr("device_preferences.count_toward_active_limits", "Count toward active limits") else tr("device_preferences.do_not_count_toward_active_limits",
+                "Do not count toward active limits") }),
         DevicePreference(queue, SettingsRegistry.preferSeeds, slots.preferSeeds, PreferenceCodec.switch, { it.preferSeeds },
-            { all, on -> all.copy(preferSeeds = on) }, show = { if (it) "Seeds first" else "Downloads first" }),
+            { all, on -> all.copy(preferSeeds = on) }, show = { if (it) tr("common.seeds_first", "Seeds first") else tr("common.downloads_first", "Downloads first") }),
         slot(SettingsRegistry.downloadThreshold, LocalQueuePolicy.rates, { it.downloadBytes }) { all, v -> all.copy(downloadBytes = v) },
         slot(SettingsRegistry.uploadThreshold, LocalQueuePolicy.rates, { it.uploadBytes }) { all, v -> all.copy(uploadBytes = v) },
         slot(SettingsRegistry.startupDelay, LocalQueuePolicy.delays, { it.delaySeconds }) { all, v -> all.copy(delaySeconds = v) },
@@ -330,9 +361,9 @@ internal object DevicePreferences {
         peer(SettingsRegistry.outgoingAttempts, 1..100, { it.attempts }) { all, v -> all.copy(attempts = v) },
         peer(SettingsRegistry.connectTimeout, 5..60, { it.connectSeconds }) { all, v -> all.copy(connectSeconds = v) },
         peer(SettingsRegistry.idleTimeout, 60..600, { it.idleSeconds }) { all, v -> all.copy(idleSeconds = v) },
-        peerSwitch(SettingsRegistry.trafficBalance, "Balanced", "Prefer TCP", { it.balance }) { all, on -> all.copy(balance = on) },
+        peerSwitch(SettingsRegistry.trafficBalance, tr("common.balanced", "Balanced"), tr("common.prefer_tcp", "Prefer TCP"), { it.balance }) { all, on -> all.copy(balance = on) },
         peerSwitch(SettingsRegistry.partialPieces, get = { it.partialFirst }) { all, on -> all.copy(partialFirst = on) },
-        peerSwitch(SettingsRegistry.uploadSlots, "Rate-based", "Fixed", { it.rateBased }) { all, on -> all.copy(rateBased = on) },
+        peerSwitch(SettingsRegistry.uploadSlots, tr("common.rate_based", "Rate-based"), tr("common.fixed", "Fixed"), { it.rateBased }) { all, on -> all.copy(rateBased = on) },
         DevicePreference(tuning, SettingsRegistry.seedRotation, peers.rotation,
             PreferenceCodec.choice(LocalSeedRotation.entries) { it.name.lowercase() }, { it.rotation },
             { all, value -> all.copy(rotation = value) }, show = { it.label }),
@@ -357,8 +388,8 @@ internal object DevicePreferences {
         peer(SettingsRegistry.failureLimit, LocalPeerTuning.failureRange, { it.failureLimit }) { all, v -> all.copy(failureLimit = v) },
         DevicePreference(tuning, SettingsRegistry.portFirst, peers.portFirst to peers.portLast, portPair,
             { it.portFirst to it.portLast }, { all, (first, last) -> all.copy(portFirst = first, portLast = last) },
-            label = "Outgoing TCP ports", includes = SettingsRegistry.portLast,
-            show = { if (it.first == 0) "Automatic" else "${it.first} to ${it.second}" }),
+            label = tr("device_preferences.outgoing_tcp_ports", "Outgoing TCP ports"), includes = SettingsRegistry.portLast,
+            show = { if (it.first == 0) tr("common.automatic", "Automatic") else "${it.first} to ${it.second}" }),
         peer(SettingsRegistry.dscp, LocalPeerTuning.dscpRange, { it.dscp }) { all, v -> all.copy(dscp = v) },
         peer(SettingsRegistry.dhtBytes, LocalPeerTuning.dhtRange, { it.dhtBytes }) { all, v -> all.copy(dhtBytes = v) },
         peerSwitch(SettingsRegistry.countOverhead, get = { it.countOverhead }) { all, on -> all.copy(countOverhead = on) },
@@ -366,29 +397,32 @@ internal object DevicePreferences {
         DevicePreference(refresh, SettingsRegistry.remoteRefresh, RemoteInventoryRefresh.ADAPTIVE,
             PreferenceCodec.choice(RemoteInventoryRefresh.entries) { it.persisted }, { it }, { _, value -> value }, show = { it.label }),
         DevicePreference(calendar, SettingsRegistry.speedCalendar, NO_CALENDAR,
-            PreferenceCodec<String>({ it }, { text -> text.takeIf { it == NO_CALENDAR || speedCalendar(it) != null } }),
+            PreferenceCodec<String>("`off`, or `on|days|start|end|zone|down|up|name` (first word `off` keeps it switched off): $WEEK; " +
+                "down and up in bytes per second, multiples of 1024, 0 for no limit, not both 0; name up to 50 characters", { it }, { text -> text.takeIf { it == NO_CALENDAR || speedCalendar(it) != null } }),
             { calendarText(it.calendar) },
             { all, text -> LocalSpeedCalendarState(
                 if (text == NO_CALENDAR) null else requireNotNull(speedCalendar(text)), null) },
-            show = { if (it == NO_CALENDAR) "None" else requireNotNull(speedCalendar(it)).let { saved ->
+            show = { if (it == NO_CALENDAR) tr("common.none", "None") else requireNotNull(speedCalendar(it)).let { saved ->
                 "${saved.name} · ${if (saved.enabled) "on" else "off"} · ${saved.start}–${saved.end} ${saved.zone.id}"
             } }),
         DevicePreference(vpn, SettingsRegistry.vpnRequired, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         DevicePreference(dht, SettingsRegistry.localDht, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         DevicePreference(anonymous, SettingsRegistry.localAnonymousMode, false, PreferenceCodec.switch, { it }, { _, value -> value }),
         // Custom bootstrap addresses stay on this device, and a change here keeps them.
-        DevicePreference(trackers, SettingsRegistry.localTrackerPolicy, LocalAnnouncePolicy().bits, PreferenceCodec.number(0..63),
+        DevicePreference(trackers, SettingsRegistry.localTrackerPolicy, LocalAnnouncePolicy().bits, PreferenceCodec<Int>("whole number 0 to 63, adding 1 announce to all tiers, 2 announce to all trackers, 4 prefer UDP trackers, " +
+                "8 use DHT only as a fallback, 16 DHT read-only, 32 DHT privacy lookups", { it.toString() }, { text -> text.toIntOrNull()?.takeIf { it in 0..63 } }),
             { it.bits }, { all, bits -> LocalAnnouncePolicy.decode(bits).copy(bootstrap = all.bootstrap) },
             show = { LocalAnnouncePolicy.decode(it).summary() }),
         DevicePreference(exchange, SettingsRegistry.localPeerExchange, false,
-            PreferenceCodec<Boolean>({ if (it) "blocked" else "allowed" }, { text -> when (text) { "blocked" -> true; "allowed" -> false; else -> null } }),
-            { it }, { _, value -> value }, show = { if (it) "Blocked" else "Use transfer settings" }),
+            PreferenceCodec<Boolean>("`blocked` or `allowed`", { if (it) "blocked" else "allowed" }, { text -> when (text) { "blocked" -> true; "allowed" -> false; else -> null } }),
+            { it }, { _, value -> value }, show = { if (it) tr("common.blocked", "Blocked") else tr("device_preferences.use_transfer_settings",
+                "Use transfer settings") }),
         DevicePreference(transports, SettingsRegistry.localPeerTransports, LocalPeerTransports(), transportCodec,
             { it }, { _, value -> value }, show = { it.description() }),
         DevicePreference(webSeeds, SettingsRegistry.localWebSeedLimit, LocalWebSeedLimit.DEFAULT,
             PreferenceCodec.number(LocalWebSeedLimit.range), { it }, { _, value -> value }),
         DevicePreference(listenPort, SettingsRegistry.localListenPort, 0, PreferenceCodec.number(0..65535),
-            { it }, { _, value -> value }, show = { if (it == 0) "Automatic" else it.toString() }),
+            { it }, { _, value -> value }, show = { if (it == 0) tr("common.automatic", "Automatic") else it.toString() }),
         DevicePreference(originalHandling, SettingsRegistry.originalTorrent, OriginalTorrentHandling.ARCHIVE,
             PreferenceCodec.choice(OriginalTorrentHandling.entries) { it.name.lowercase() }, { it }, { _, value -> value },
             show = { it.label }),
@@ -406,7 +440,7 @@ internal object DevicePreferences {
             bytes(256L * 1024 * 1024..10_000 * LocalDataBudgetPolicy.GIB), { it.limitBytes },
             { all, value -> all.copy(limitBytes = value) }, show = ::gibibytes),
         DevicePreference(dataBudget, SettingsRegistry.dataBudgetResetDay, 1, PreferenceCodec.number(1..28), { it.resetDay },
-            { all, value -> all.copy(resetDay = value) }, show = { "Day $it" }),
+            { all, value -> all.copy(resetDay = value) }, show = { tr("device_preferences.day", "Day {value}", it) }),
         DevicePreference(dataBudget, SettingsRegistry.dataBudgetMeteredOnly, true,
             meteredCodec, { it.meteredOnly }, { all, value -> all.copy(meteredOnly = value) }, show = ::meteredText),
         DevicePreference(conditions, SettingsRegistry.requireWifi, false, PreferenceCodec.switch, { it.requireWifi },
@@ -417,12 +451,12 @@ internal object DevicePreferences {
             { all, on -> all.copy(requireCharging = on) }),
         DevicePreference(conditions, SettingsRegistry.minimumBattery, 0, PreferenceCodec.number(0..100),
             { it.minimumBatteryPercent ?: 0 }, { all, value -> all.copy(minimumBatteryPercent = value.takeIf { it > 0 }) },
-            show = { if (it == 0) "Any battery level" else "$it%" }),
+            show = { if (it == 0) tr("device_preferences.any_battery_level", "Any battery level") else "$it%" }),
         DevicePreference(conditions, SettingsRegistry.activityWindow, NO_WINDOW,
-            PreferenceCodec<String>({ it }, { text -> text.takeIf { it == NO_WINDOW || activityWindow(it) != null } }),
+            PreferenceCodec<String>("`off`, or `days|start|end|zone`: $WEEK", { it }, { text -> text.takeIf { it == NO_WINDOW || activityWindow(it) != null } }),
             { windowText(it.activityWindow) },
             { all, text -> all.copy(activityWindow = if (text == NO_WINDOW) null else requireNotNull(activityWindow(text))) },
-            show = { if (it == NO_WINDOW) "Any time" else requireNotNull(activityWindow(it)).let { window ->
+            show = { if (it == NO_WINDOW) tr("device_preferences.any_time", "Any time") else requireNotNull(activityWindow(it)).let { window ->
                 "${window.start}–${window.end} ${window.zone.id} · " + window.days.sorted().joinToString(", ") {
                     day -> day.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
                 }
@@ -445,8 +479,8 @@ internal object DevicePreferences {
         listOf(false, true).map { upload ->
             networkRate(SettingsRegistry.networkSpeed[index * 2 + if (upload) 1 else 0], kind, upload)
         }
-    }
-    private val byId = all.associateBy { it.id }
+    } }
+    private val byId by localized { all.associateBy { it.id } }
     fun of(id: String): DevicePreference<*, *>? = byId[id]
 
     /** Counts changes made here, so editors that already read these stores read them again. */
@@ -473,12 +507,16 @@ internal object DevicePreferences {
             field.current(state)?.let { values[field.id] = it }
     }
 
-    enum class Result(val text: String) {
-        SAVED("Saved."),
-        CHANGED("Not changed: its saved value changed after your review."),
-        CONFLICT("Not changed: it does not fit this device's other settings."),
-        NOT_SAVED("Not changed: this device refused it."),
-        UNCONFIRMED("Not confirmed. Check its current value before trying again.")
+    enum class Result(private val textMessage: Message) {
+        SAVED(message("common.saved", "Saved.")),
+        CHANGED(message("device_preferences.not_changed_its_saved_value_changed_after",
+            "Not changed: its saved value changed after your review.")),
+        CONFLICT(message("device_preferences.not_changed_it_does_not_fit_this",
+            "Not changed: it does not fit this device's other settings.")),
+        NOT_SAVED(message("device_preferences.not_changed_this_device_refused_it", "Not changed: this device refused it.")),
+        UNCONFIRMED(message("device_preferences.not_confirmed_check_its_current_value_before",
+            "Not confirmed. Check its current value before trying again."));
+        val text: String get() = textMessage.text
     }
 
     /**
@@ -559,18 +597,22 @@ internal object PortableDevicePreferences {
     }
 
     fun parse(input: String): Parsed {
-        if (input.length > MAX_CHARS) return Parsed.Refused("This file is too large to be device preferences.")
+        if (input.length > MAX_CHARS) return Parsed.Refused(tr("device_preferences.this_file_is_too_large_to_be",
+            "This file is too large to be device preferences."))
         val lines = SettingsReportInput.lines(input)
         val header = lines.next()
-        if (!header.startsWith(FAMILY)) return Parsed.Refused("This is not a Chunks device preferences file.")
-        if (header != HEADER) return Parsed.Refused("These preferences are from a different version of Chunks.")
+        if (!header.startsWith(FAMILY)) return Parsed.Refused(tr("device_preferences.this_is_not_a_chunks_device_preferences",
+            "This is not a Chunks device preferences file."))
+        if (header != HEADER) return Parsed.Refused(tr("device_preferences.these_preferences_are_from_a_different_version",
+            "These preferences are from a different version of Chunks."))
         val values = linkedMapOf<String, String>()
         val seen = mutableSetOf<String>()
         val unusable = mutableListOf<String>()
         var unknown = 0
         for (line in lines) {
             val id = line.substringBefore('=')
-            if ('=' !in line || id.isEmpty() || !seen.add(id)) return Parsed.Refused("This file is damaged, so none of it was used.")
+            if ('=' !in line || id.isEmpty() || !seen.add(id)) return Parsed.Refused(tr("device_preferences.this_file_is_damaged_so_none_of",
+                "This file is damaged, so none of it was used."))
             val field = DevicePreferences.of(id)
             val value = line.substringAfter('=')
             when {

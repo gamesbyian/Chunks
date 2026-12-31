@@ -12,6 +12,8 @@ class ChunksApplication : Application() {
         // The RAR and 7z decoders run isolated: Android refuses them saved preferences, so reading any
         // here would end the process before it decodes. They use no network, history or screen.
         if (android.os.Process.isIsolated()) return
+        // Before any text of this process, for a screen or for a notice from background work.
+        io.github.gamesbyian.chunks.l10n.LanguageStore.load(this)
         WebTraffic.initialize(this)
         HomeServices.initialize(this)
         DownloadSignInSource.shared(this)

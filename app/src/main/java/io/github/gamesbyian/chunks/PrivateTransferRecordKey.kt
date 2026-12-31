@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.security.MessageDigest
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A provisional native locator can navigate to a row, but cannot own private records. */
 internal fun localTransferKey(transfer: LocalTransferStatus): UnifiedTransferKey? =
@@ -53,11 +54,13 @@ private val singleDigest = Regex("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 internal fun privateTransferRecordKey(
     scope: String, storedIdentity: String, digest: MessageDigest = MessageDigest.getInstance("SHA-256")
 ): String {
-    require(scope.isNotBlank() && scope.length <= 8192) { "Invalid exact client scope" }
+    require(scope.isNotBlank() && scope.length <= 8192) { tr("common.invalid_exact_client_scope", "Invalid exact client scope") }
     val owner = if (singleDigest.matches(storedIdentity)) storedIdentity.uppercase(Locale.ROOT)
     else {
-        val pair = requireNotNull(TorrentIdentity.decode(storedIdentity)) { "Invalid exact transfer identity" }
-        require(pair.v1 != null && pair.v2 != null) { "Expected both hybrid digests" }
+        val pair = requireNotNull(TorrentIdentity.decode(storedIdentity)) { tr("private_transfer_record_key.invalid_exact_transfer_identity",
+            "Invalid exact transfer identity") }
+        require(pair.v1 != null && pair.v2 != null) { tr("private_transfer_record_key.expected_both_hybrid_digests",
+            "Expected both hybrid digests") }
         pair.encode()
     }
     return digest.digest((scope + "\u0000" + owner).toByteArray(Charsets.UTF_8)).toHexString()

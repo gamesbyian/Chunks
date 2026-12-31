@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * TRANSFER-FILE-RECOVERY: a reattachment stays pending until a stopped check confirms the
@@ -61,24 +62,30 @@ internal fun LocalPendingReattachmentRecovery(owner: io.github.gamesbyian.chunks
     fun restore() {
         confirm = false
         busy = true
-        message = "Restoring the previous file layout…"
+        message = tr("local_pending_reattachment_recovery.restoring_the_previous_file_layout", "Restoring the previous file layout…")
         val sampledAt = fence.snapshot()
         scope.launch {
             try {
                 message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
-                    "Another change to this device's transfers is in progress. Nothing was changed."
+                    tr("common.another_change_to_this_devices_transfers_is_2",
+                        "Another change to this device's transfers is in progress. Nothing was changed.")
                 else try {
                     when (val result = withContext(Dispatchers.IO) {
                         val port = currentEngine()
                         val row = port?.status(infoHash)
                         if (port == null || row == null || row.nativeReviewToken != owner.token ||
                             row.savePath != owner.place || !LocalFileRenamePlan.matches(port, infoHash, owner))
-                            LocalFileRelink.Refused("The transfer changed since review")
+                            LocalFileRelink.Refused(tr("common.the_transfer_changed_since_review", "The transfer changed since review"))
                         else port.restorePriorLayout(infoHash, owner.token)
                     }) {
-                        is LocalFileRelink.Relinked -> "Restored the previous file layout. No file was moved or changed."
-                        is LocalFileRelink.Refused -> "Not restored: ${result.reason.trimEnd('.')}."
-                        is LocalFileRelink.Uncertain -> "Restoring could not be confirmed: ${result.reason.trimEnd('.')}."
+                        is LocalFileRelink.Relinked -> tr("local_pending_reattachment_recovery.restored_the_previous_file_layout_no_file",
+                            "Restored the previous file layout. No file was moved or changed.")
+                        is LocalFileRelink.Refused -> tr("local_pending_reattachment_recovery.not_restored",
+                            "Not restored: {trimEnd}.",
+                            result.reason.trimEnd('.'))
+                        is LocalFileRelink.Uncertain -> tr("local_pending_reattachment_recovery.restoring_could_not_be_confirmed",
+                            "Restoring could not be confirmed: {trimEnd}.",
+                            result.reason.trimEnd('.'))
                     }
                 } finally { fence.settledMutation() }
             } finally {
@@ -90,32 +97,40 @@ internal fun LocalPendingReattachmentRecovery(owner: io.github.gamesbyian.chunks
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag(PENDING_REATTACHMENT_TAG)) {
         pending?.let { state ->
             if (!state.canRestore) {
-                Text("The previous layout is no longer retained. Put the original checked file back at its reviewed path, then use Recheck files. A replacement with the same contents cannot take its place. Start stays blocked until the check succeeds.",
+                Text(tr("local_pending_reattachment_recovery.the_previous_layout_is_no_longer_retained",
+                    "The previous layout is no longer retained. Put the original checked file back at its reviewed path, then use " +
+                    "Recheck files. A replacement with the same contents cannot take its place. Start stays blocked until the check " +
+                    "succeeds."),
                     style = MaterialTheme.typography.bodySmall)
                 return@let
             }
-            Text(if (state.unresolved) "A reattached file is no longer the file that was checked. Nothing is read or " +
-                    "started. Restore the previous file layout, or remove the transfer and keep its files."
-                else "A reattachment is waiting for Recheck files to confirm it. Start stays refused until then, " +
-                    "and both file layouts stay reserved.",
+            Text(if (state.unresolved) tr("local_pending_reattachment_recovery.a_reattached_file_is_no_longer_the",
+                "A reattached file is no longer the file that was checked. Nothing is read or started. Restore the previous file " +
+                "layout, or remove the transfer and keep its files.")
+                else tr("local_pending_reattachment_recovery.a_reattachment_is_waiting_for_recheck_files",
+                    "A reattachment is waiting for Recheck files to confirm it. Start stays refused until then, and both file layouts " +
+                    "stay reserved."),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { confirm = true }, enabled = !busy,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$PENDING_REATTACHMENT_TAG.restore")) {
-                GlyphLabel(R.drawable.chunks_glyph_restore, "Restore previous file layout…")
+                GlyphLabel(R.drawable.chunks_glyph_restore, tr("local_pending_reattachment_recovery.restore_previous_file_layout",
+                    "Restore previous file layout…"))
             }
             if (confirm) ReviewableAlertDialog(
                 onDismissRequest = { confirm = false },
-                title = { Text("Restore the previous file layout?") },
+                title = { Text(tr("local_pending_reattachment_recovery.restore_the_previous_file_layout",
+                    "Restore the previous file layout?")) },
                 text = {
-                    Text("The transfer goes back to the files it used before the reattachment. No file is moved, " +
-                        "renamed or deleted. Run Recheck files before starting if any of those files changed.")
+                    Text(tr("local_pending_reattachment_recovery.the_transfer_goes_back_to_the_files",
+                        "The transfer goes back to the files it used before the reattachment. No file is moved, renamed or deleted. " +
+                        "Run Recheck files before starting if any of those files changed."))
                 },
                 confirmButton = {
                     TextButton(onClick = ::restore, modifier = Modifier.testTag("$PENDING_REATTACHMENT_TAG.confirm")) {
-                        Text("Restore layout")
+                        Text(tr("local_pending_reattachment_recovery.restore_layout", "Restore layout"))
                     }
                 },
-                dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+                dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("common.cancel", "Cancel")) } }
             )
         }
         message?.let {

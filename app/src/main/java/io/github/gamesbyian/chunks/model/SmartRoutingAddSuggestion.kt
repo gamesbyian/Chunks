@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.routing.RoutingEvidenceField
 import io.github.gamesbyian.chunks.routing.RoutingFallback
 import io.github.gamesbyian.chunks.routing.RoutingRuleStatus
 import io.github.gamesbyian.chunks.routing.canonicalHost
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Smart Routing's first integration with Universal Add: a *suggestion* for
@@ -25,9 +26,11 @@ internal object SmartRoutingAddSuggestion {
         val conditionCount: Int = 0
     ) {
         val basis: String get() = when {
-            ruleId == null -> "saved fallback"
-            kind == null -> "matching conditions"
-            conditionCount > 0 -> kindLabel(kind).lowercase() + " and additional conditions"
+            ruleId == null -> tr("model.smart_routing_add_suggestion.saved_fallback", "saved fallback")
+            kind == null -> tr("model.smart_routing_add_suggestion.matching_conditions", "matching conditions")
+            conditionCount > 0 -> tr("model.smart_routing_add_suggestion.and_additional_conditions",
+                "{kindLabel} and additional conditions",
+                kindLabel(kind).lowercase())
             else -> kindLabel(kind).lowercase() + " rule"
         }
     }
@@ -173,16 +176,20 @@ internal object SmartRoutingAddSuggestion {
     fun explain(policy: SmartRoutingPolicyStore.Policy?, text: String, targets: List<Pair<String, String>>,
         trackerHosts: List<String>? = null, sizeBytes: Long? = null, displayName: String? = null,
         privateTorrent: Boolean? = null): String? {
-        if (text.length > 20_000) return "Sample too long. Use at most 20,000 characters."
+        if (text.length > 20_000) return tr("model.smart_routing_add_suggestion.sample_too_long_use_at_most_20",
+            "Sample too long. Use at most 20,000 characters.")
         val (title, files) = sample(text) ?: return null
         val evidence = evidence(title, files, trackerHosts, sizeBytes, displayName, privateTorrent)
         val observation = SmartRoutingPreview.Observation(evidence)
         val found = observation.classification
         val recognised = when {
-            !evidence.completeFileList -> "Incomplete file list. Content type and file conditions are unavailable"
-            found.ambiguous -> "Mixed or unclear content"
-            found.kind == null -> "Unrecognised content"
-            else -> "Recognised as " + kindLabel(found.kind).lowercase() + " (" + found.confidence + "% sure)"
+            !evidence.completeFileList -> tr("model.smart_routing_add_suggestion.incomplete_file_list_content_type_and_file",
+                "Incomplete file list. Content type and file conditions are unavailable")
+            found.ambiguous -> tr("model.smart_routing_add_suggestion.mixed_or_unclear_content", "Mixed or unclear content")
+            found.kind == null -> tr("model.smart_routing_add_suggestion.unrecognised_content", "Unrecognised content")
+            else -> tr("model.smart_routing_add_suggestion.recognised_as_sure",
+                "Recognised as {kindLabel} ({confidence}% sure)",
+                kindLabel(found.kind).lowercase(), found.confidence)
         }
         fun ruleNumber(id: String?) = (policy?.rules?.indexOfFirst { it.id == id } ?: -1) + 1
         val result = when {
@@ -194,15 +201,26 @@ internal object SmartRoutingAddSuggestion {
             }
         }
         return recognised + ". " + when (result) {
-            Result.Disabled -> if (policy?.enabled == true) "There are no rules yet, so Add asks."
-                else "Smart Routing is off, so Add asks."
-            Result.NoSource -> "Add asks."
-            is Result.Ask -> if (result.missingEvidence.isEmpty()) "No rule is sure enough, so Add asks."
-                else "Add asks. Missing evidence: " + result.missingEvidence.joinToString(", ") { it.name.lowercase() } + "."
-            is Result.Unavailable -> if (result.ruleId.isEmpty()) "The saved fallback client is unavailable, so Add asks."
-                else "Rule ${ruleNumber(result.ruleId)} matches, but its client is no longer set up, so Add asks."
-            is Result.Suggested -> if (result.suggestion.ruleId == null) "The saved fallback is ${result.suggestion.label}."
-                else "Rule ${ruleNumber(result.suggestion.ruleId)} suggests ${result.suggestion.label}."
+            Result.Disabled -> if (policy?.enabled == true) tr("model.smart_routing_add_suggestion.there_are_no_rules_yet_so_add",
+                "There are no rules yet, so Add asks.")
+                else tr("model.smart_routing_add_suggestion.smart_routing_is_off_so_add_asks", "Smart Routing is off, so Add asks.")
+            Result.NoSource -> tr("model.smart_routing_add_suggestion.add_asks", "Add asks.")
+            is Result.Ask -> if (result.missingEvidence.isEmpty()) tr("model.smart_routing_add_suggestion.no_rule_is_sure_enough_so_add",
+                "No rule is sure enough, so Add asks.")
+                else tr("model.smart_routing_add_suggestion.add_asks_missing_evidence",
+                    "Add asks. Missing evidence: {missingEvidence}.",
+                    result.missingEvidence.joinToString(", ") { it.name.lowercase() })
+            is Result.Unavailable -> if (result.ruleId.isEmpty()) tr("model.smart_routing_add_suggestion.the_saved_fallback_client_is_unavailable_so",
+                "The saved fallback client is unavailable, so Add asks.")
+                else tr("model.smart_routing_add_suggestion.rule_matches_but_its_client_is_no",
+                    "Rule {ruleNumber} matches, but its client is no longer set up, so Add asks.",
+                    ruleNumber(result.ruleId))
+            is Result.Suggested -> if (result.suggestion.ruleId == null) tr("model.smart_routing_add_suggestion.the_saved_fallback_is",
+                "The saved fallback is {suggestionLabel}.",
+                result.suggestion.label)
+                else tr("model.smart_routing_add_suggestion.rule_suggests",
+                    "Rule {ruleNumber} suggests {suggestionLabel}.",
+                    ruleNumber(result.suggestion.ruleId), result.suggestion.label)
         }
     }
 
@@ -230,32 +248,39 @@ internal object SmartRoutingAddSuggestion {
         val category = observation.classification
         val entries = policy.ruleOrder.entries
         return entries.subList(start, minOf(start + 8, entries.size)).map { (i, rule) ->
-            val result = if (i == winner) "First match" else {
+            val result = if (i == winner) tr("model.smart_routing_add_suggestion.first_match", "First match") else {
                 val trial = observation.assess(rule)
                 when {
-                    trial.status == RoutingRuleStatus.MATCHED -> "Also matches, lower in the order"
-                    trial.missing.isNotEmpty() -> "Missing " + trial.missing.joinToString { it.name.lowercase() }
-                    rule.kind != null && category.kind != rule.kind -> "Needs ${kindLabel(rule.kind).lowercase()}"
+                    trial.status == RoutingRuleStatus.MATCHED -> tr("model.smart_routing_add_suggestion.also_matches_lower_in_the_order",
+                        "Also matches, lower in the order")
+                    trial.missing.isNotEmpty() -> tr("common.missing",
+                        "Missing {missing}",
+                        trial.missing.joinToString { it.name.lowercase() })
+                    rule.kind != null && category.kind != rule.kind -> tr("model.smart_routing_add_suggestion.needs",
+                        "Needs {kindLabel}",
+                        kindLabel(rule.kind).lowercase())
                     rule.kind != null && category.confidence < rule.minimumConfidence ->
-                        "Confidence ${category.confidence}% is below ${rule.minimumConfidence}%"
-                    else -> "Conditions do not match"
+                        tr("model.smart_routing_add_suggestion.confidence_is_below",
+                            "Confidence {confidence}% is below {minimumConfidence}%",
+                            category.confidence, rule.minimumConfidence)
+                    else -> tr("model.smart_routing_add_suggestion.conditions_do_not_match", "Conditions do not match")
                 }
             }
-            "Rule ${i + 1} · ${labels[rule.targetEnvironmentId] ?: "Client unavailable"} · $result"
+            "Rule ${i + 1} · ${labels[rule.targetEnvironmentId] ?: tr("common.client_unavailable", "Client unavailable")} · $result"
         }
     }
 
     fun kindLabel(kind: SmartRoutingPreview.Kind): String = when (kind) {
-        SmartRoutingPreview.Kind.MOVIE -> "Movie"
-        SmartRoutingPreview.Kind.TV -> "TV episode"
-        SmartRoutingPreview.Kind.BOOK -> "Book"
-        SmartRoutingPreview.Kind.COMIC -> "Comic"
-        SmartRoutingPreview.Kind.MUSIC -> "Music"
-        SmartRoutingPreview.Kind.AUDIOBOOK -> "Audiobook"
-        SmartRoutingPreview.Kind.GAME -> "Game"
-        SmartRoutingPreview.Kind.SOFTWARE -> "Software"
-        SmartRoutingPreview.Kind.DOCUMENT -> "Document"
-        SmartRoutingPreview.Kind.PICTURE -> "Pictures"
-        SmartRoutingPreview.Kind.ARCHIVE -> "Archive"
+        SmartRoutingPreview.Kind.MOVIE -> tr("common.movie", "Movie")
+        SmartRoutingPreview.Kind.TV -> tr("common.tv_episode", "TV episode")
+        SmartRoutingPreview.Kind.BOOK -> tr("common.book", "Book")
+        SmartRoutingPreview.Kind.COMIC -> tr("common.comic", "Comic")
+        SmartRoutingPreview.Kind.MUSIC -> tr("common.music", "Music")
+        SmartRoutingPreview.Kind.AUDIOBOOK -> tr("common.audiobook", "Audiobook")
+        SmartRoutingPreview.Kind.GAME -> tr("common.game", "Game")
+        SmartRoutingPreview.Kind.SOFTWARE -> tr("common.software", "Software")
+        SmartRoutingPreview.Kind.DOCUMENT -> tr("common.document", "Document")
+        SmartRoutingPreview.Kind.PICTURE -> tr("model.smart_routing_add_suggestion.pictures", "Pictures")
+        SmartRoutingPreview.Kind.ARCHIVE -> tr("common.archive", "Archive")
     }
 }

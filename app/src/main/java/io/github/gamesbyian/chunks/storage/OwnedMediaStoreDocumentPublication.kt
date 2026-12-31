@@ -13,6 +13,7 @@ import android.system.OsConstants
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Capability-scoped platform-owned document publication, newly connected
@@ -170,14 +171,17 @@ internal object OwnedMediaStoreDocumentPublication {
             MediaStore.MediaColumns.SIZE
         )
         return (resolver.query(uri, columns, null, null, null)
-            ?: throw IOException("MediaStore refused the exact-row identity read")).use { cursor ->
+            ?: throw IOException(tr("storage.owned_media_store_document_publication.mediastore_refused_the_exact_row_identity_read",
+                "MediaStore refused the exact-row identity read"))).use { cursor ->
             if (!cursor.moveToFirst())
-                throw IOException("New MediaStore row was not visible to its owner")
+                throw IOException(tr("storage.owned_media_store_document_publication.new_mediastore_row_was_not_visible_to",
+                    "New MediaStore row was not visible to its owner"))
             fun str(index: Int) = cursor.getString(index)
             val result = Row(cursor.getLong(0), str(1) ?: "",
                 str(2), str(3) ?: "", str(4) ?: "",
                 cursor.getInt(5), cursor.getLong(6))
-            if (cursor.moveToNext()) throw IOException("MediaStore returned multiple rows for one URI")
+            if (cursor.moveToNext()) throw IOException(tr("storage.owned_media_store_document_publication.mediastore_returned_multiple_rows_for_one_uri",
+                "MediaStore returned multiple rows for one URI"))
             result
         }
     }
@@ -227,8 +231,9 @@ internal object OwnedMediaStoreDocumentPublication {
 
     /** An exact-row refusal naming only allowlisted field tokens, never row values. */
     class RowMismatch(val fields: List<String>, val sizeCategory: String?) : IOException(
-        "MediaStore rejected " + fields.joinToString(",") +
-            "; no unknown document was modified or deleted") {
+        tr("storage.owned_media_store_document_publication.mediastore_rejected_no_unknown_document_was_modified",
+            "MediaStore rejected {fields}; no unknown document was modified or deleted",
+            fields.joinToString(","))) {
         val category: String = fields.joinToString(",") + (sizeCategory?.let { ":$it" } ?: "")
     }
 
@@ -247,9 +252,11 @@ internal object OwnedMediaStoreDocumentPublication {
         expectedSha256: String,
         cancelled: () -> Boolean = { false }
     ) {
-        if (cancelled()) throw IOException("MediaStore readback was cancelled")
+        if (cancelled()) throw IOException(tr("storage.owned_media_store_document_publication.mediastore_readback_was_cancelled",
+            "MediaStore readback was cancelled"))
         val parcel = resolver.openFileDescriptor(uri, "r")
-            ?: throw IOException("Published row cannot be independently reopened")
+            ?: throw IOException(tr("storage.owned_media_store_document_publication.published_row_cannot_be_independently_reopened",
+                "Published row cannot be independently reopened"))
         parcel.use { descriptor ->
             val stat = Os.fstat(descriptor.fileDescriptor)
             // MediaColumns.SIZE is provider-indexed metadata that can lag
@@ -258,9 +265,11 @@ internal object OwnedMediaStoreDocumentPublication {
             // receipt. Do NOT weaken owner/row-id/scope/name/pending checks.
             if (!OsConstants.S_ISREG(stat.st_mode) ||
                 stat.st_size != expectedSize)
-                throw IOException("MediaStore reopened object type or physical length disagrees")
+                throw IOException(tr("storage.owned_media_store_document_publication.mediastore_reopened_object_type_or_physical_length",
+                    "MediaStore reopened object type or physical length disagrees"))
             if (PinnedRegularFile.digest(descriptor.fileDescriptor, expectedSize, cancelled) != expectedSha256)
-                throw IOException("Independent MediaStore readback did not match original bytes")
+                throw IOException(tr("storage.owned_media_store_document_publication.independent_mediastore_readback_did_not_match_original",
+                    "Independent MediaStore readback did not match original bytes"))
         }
     }
 
@@ -271,7 +280,8 @@ internal object OwnedMediaStoreDocumentPublication {
         bytes: ByteArray,
         cancelled: () -> Boolean = { false }
     ): Receipt {
-        require(bytes.size <= MAX_BYTES) { "Oversized standalone export" }
+        require(bytes.size <= MAX_BYTES) { tr("storage.owned_media_store_document_publication.oversized_standalone_export",
+            "Oversized standalone export") }
         return publishVerified(context, requestedName, mime, bytes.inputStream(), bytes.size.toLong(),
             sha256(bytes), cancelled = cancelled)
     }
@@ -291,12 +301,15 @@ internal object OwnedMediaStoreDocumentPublication {
         maxBytes: Long = MAX_BYTES.toLong(),
         libraryGroup: UUID? = null, subtitleTag: String = ""
     ): Receipt {
-        require(Build.VERSION.SDK_INT >= 29) { "Scoped MediaStore requires Android 10 or later" }
+        require(Build.VERSION.SDK_INT >= 29) { tr("storage.owned_media_store_document_publication.scoped_mediastore_requires_android_10_or_later",
+            "Scoped MediaStore requires Android 10 or later") }
         require(validPublication(requestedName, mime, publishedName = false) &&
             maxBytes in 0L..MAX_VERIFIED_BYTES && expectedSize in 0L..maxBytes) {
-            "Unsafe or oversized standalone export"
+            tr("storage.owned_media_store_document_publication.unsafe_or_oversized_standalone_export",
+                "Unsafe or oversized standalone export")
         }
-        if (cancelled()) throw IOException("Export was cancelled before creation")
+        if (cancelled()) throw IOException(tr("storage.owned_media_store_document_publication.export_was_cancelled_before_creation",
+            "Export was cancelled before creation"))
         val root = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val extension = requestedName.substringAfterLast('.')
         val requestedStem = requestedName.substringBeforeLast('.')
@@ -324,40 +337,50 @@ internal object OwnedMediaStoreDocumentPublication {
             // The journal is forensic evidence only, not provider write authority.
             // Do not ever delete an uncertain row on an exception.
             // Do not treat an arbitrary returned content URI as an exclusive row.
-            if (cancelled()) throw IOException("Export cancelled before sending the create request")
+            if (cancelled()) throw IOException(tr("storage.owned_media_store_document_publication.export_cancelled_before_sending_the_create_request",
+                "Export cancelled before sending the create request"))
             stage(Stage.CREATE_REQUESTED)
             val returned = resolver.insert(root, values)
-                ?: throw IOException("MediaStore refused fresh Downloads creation")
+                ?: throw IOException(tr("storage.owned_media_store_document_publication.mediastore_refused_fresh_downloads_creation",
+                    "MediaStore refused fresh Downloads creation"))
             val id = try { ContentUris.parseId(returned) }
-                catch (error: Exception) { throw IOException("MediaStore did not return a stable numeric row", error) }
+                catch (error: Exception) { throw IOException(tr("storage.owned_media_store_document_publication.mediastore_did_not_return_a_stable_numeric",
+                    "MediaStore did not return a stable numeric row"), error) }
             if (id <= 0 || returned != ContentUris.withAppendedId(root, id))
-                throw IOException("MediaStore returned an unexpected document target")
+                throw IOException(tr("storage.owned_media_store_document_publication.mediastore_returned_an_unexpected_document_target",
+                    "MediaStore returned an unexpected document target"))
             journal.rowReceived(returned)
             stage(Stage.PENDING_IDENTITY)
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 1, 0)
             stage(Stage.PENDING_WRITE)
             val descriptor = resolver.openFileDescriptor(returned, "rw")
-                ?: throw IOException("New pending row has no writable descriptor")
+                ?: throw IOException(tr("storage.owned_media_store_document_publication.new_pending_row_has_no_writable_descriptor",
+                    "New pending row has no writable descriptor"))
             descriptor.use { out ->
                 val stat = Os.fstat(out.fileDescriptor)
                 if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size != 0L)
-                    throw IOException("New MediaStore row is not an empty regular file")
+                    throw IOException(tr("storage.owned_media_store_document_publication.new_mediastore_row_is_not_an_empty",
+                        "New MediaStore row is not an empty regular file"))
                 val chunk = ByteArray(expectedSize.coerceIn(1L, CHUNK.toLong()).toInt())
                 var offset = 0L
                 while (offset < expectedSize) {
-                    if (cancelled()) throw IOException("Export was cancelled; pending row preserved")
+                    if (cancelled()) throw IOException(tr("storage.owned_media_store_document_publication.export_was_cancelled_pending_row_preserved",
+                        "Export was cancelled; pending row preserved"))
                     val remaining = minOf(chunk.size.toLong(), expectedSize - offset).toInt()
                     val read = input.read(chunk, 0, remaining)
-                    if (read !in 1..remaining) throw IOException("Verified source ended or stopped making progress")
+                    if (read !in 1..remaining) throw IOException(tr("storage.owned_media_store_document_publication.verified_source_ended_or_stopped_making_progress",
+                        "Verified source ended or stopped making progress"))
                     var written = 0
                     while (written < read) {
                         val count = Os.pwrite(out.fileDescriptor, chunk, written, read - written, offset)
-                        if (count <= 0) throw IOException("MediaStore write stopped making progress")
+                        if (count <= 0) throw IOException(tr("storage.owned_media_store_document_publication.mediastore_write_stopped_making_progress",
+                            "MediaStore write stopped making progress"))
                         written += count
                         offset += count
                     }
                 }
-                if (input.read() != -1) throw IOException("Verified source exceeds its declared size")
+                if (input.read() != -1) throw IOException(tr("storage.owned_media_store_document_publication.verified_source_exceeds_its_declared_size",
+                    "Verified source exceeds its declared size"))
                 Os.fsync(out.fileDescriptor)
             }
             // Pre-publish MediaStore's indexed SIZE can remain zero until the
@@ -369,15 +392,18 @@ internal object OwnedMediaStoreDocumentPublication {
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 1)
             readIndependent(resolver, returned, expectedSize, expectedSha256, cancelled)
             journal.bytesSynced()
-            if (cancelled()) throw IOException("Export cancelled; verified row left pending")
+            if (cancelled()) throw IOException(tr("storage.owned_media_store_document_publication.export_cancelled_verified_row_left_pending",
+                "Export cancelled; verified row left pending"))
             journal.publicationRequested()
             stage(Stage.PUBLICATION_REQUESTED)
             val published = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
-            if (cancelled()) throw IOException("Export cancelled before sending the publication request")
+            if (cancelled()) throw IOException(tr("storage.owned_media_store_document_publication.export_cancelled_before_sending_the_publication_request",
+                "Export cancelled before sending the publication request"))
             if (resolver.update(returned, published, null, null) != 1)
-                throw IOException("MediaStore publication was not acknowledged exactly once")
+                throw IOException(tr("storage.owned_media_store_document_publication.mediastore_publication_was_not_acknowledged_exactly_once",
+                    "MediaStore publication was not acknowledged exactly once"))
             stage(Stage.FINAL_IDENTITY)
             requireRow(resolver, returned, id, unique, context.packageName, relative, mime, 0,
                 expectedSize)

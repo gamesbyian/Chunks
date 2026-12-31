@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.net.URI
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Convert a user-entered ruTorrent web URL into a candidate HTTP-RPC URL. */
 object RemoteEndpointHints {
@@ -10,19 +11,22 @@ object RemoteEndpointHints {
         // URI parsing errors embed the original input, which may contain a
         // pasted token or password. Refuse with a fixed, nonsecret message.
         val uri = try { URI(input.trim()) }
-            catch (_: Exception) { throw IllegalArgumentException("Invalid ruTorrent address") }
+            catch (_: Exception) { throw IllegalArgumentException(tr("rpc.remote_endpoint_hints.invalid_rutorrent_address",
+                "Invalid ruTorrent address")) }
         require(uri.scheme.equals("https", true) ||
             (uri.scheme.equals("http", true) &&
               uri.host in listOf("localhost", "127.0.0.1", "[::1]"))) {
-            "Use HTTPS for remote ruTorrent"
+            tr("rpc.remote_endpoint_hints.use_https_for_remote_rutorrent", "Use HTTPS for remote ruTorrent")
         }
         require(!uri.host.isNullOrBlank() && uri.userInfo == null &&
-            uri.rawQuery == null && uri.rawFragment == null) { "Invalid ruTorrent address" }
+            uri.rawQuery == null && uri.rawFragment == null) { tr("rpc.remote_endpoint_hints.invalid_rutorrent_address",
+                "Invalid ruTorrent address") }
         // Saved/direct endpoints also bypass Smart Connect discovery.
         // Two adjacent separators can be normalized differently by nginx,
         // application routers or upstream proxies, selecting another tenant.
         val suppliedPath = uri.rawPath.orEmpty()
-        require("//" !in suppliedPath) { "Ambiguous ruTorrent path; use single separators" }
+        require("//" !in suppliedPath) { tr("rpc.remote_endpoint_hints.ambiguous_rutorrent_path_use_single_separators",
+            "Ambiguous ruTorrent path; use single separators") }
         val path = suppliedPath.trimEnd('/')
         // Hosts serve additional instances as /rutorrent2/, /rutorrent3/, ...
         val mapped = if (rutorrentRoot.containsMatchIn(path))

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.rpc.AdvancedSetting
 import io.github.gamesbyian.chunks.rpc.AdvancedSettingsEditor
 import io.github.gamesbyian.chunks.rpc.ClientAdvancedSettings
+import io.github.gamesbyian.chunks.l10n.tr
 
 private val touch = Modifier.heightIn(min = 48.dp)
 
@@ -36,9 +37,11 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
     var group by rememberSaveable(editor) { mutableStateOf<AdvancedSetting.Group?>(null) }
     val setting = remember(editor, label, kind, restartNote) {
         ReviewedClientSetting<ClientAdvancedSettings, AdvancedDraft, Any>(
-            title = "$kind · Advanced settings", noun = "advanced settings", read = editor::read,
+            title = tr("client_advanced_panel.advanced_settings", "{kind} · Advanced settings", kind), noun = tr("client_advanced_panel.advanced_settings_2", "advanced settings"), read = editor::read,
             apply = { reviewed, draft, target -> editor.apply(reviewed, draft.setting, target) },
-            status = { reading -> "${reading.values.size} advanced settings confirmed by this client." },
+            status = { reading -> tr("client_advanced_panel.advanced_settings_confirmed_by_this_client",
+                "{valuesCount} advanced settings confirmed by this client.",
+                reading.values.size) },
             values = { reading, current ->
                 val present = editor.settings.filter { it.key in reading.values }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -47,7 +50,8 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
                     }
                 }
                 group?.let { shown ->
-                    CopyableClientSettingValues(editor, listOf(shown.title), "Copy these settings",
+                    CopyableClientSettingValues(editor, listOf(shown.title), tr("client_advanced_panel.copy_these_settings",
+                        "Copy these settings"),
                         present.filter { it.group == shown }.map { line(it, reading) }, current = current)
                 }
             },
@@ -60,7 +64,7 @@ internal fun ClientAdvancedPanel(label: String, kind: String, editor: AdvancedSe
                         val byKey = editor.settings.associateBy { it.key }
                         PortableNativeSettingsControls(section, editor,
                             reading.values.mapNotNull { (key, value) -> byKey[key]?.number(value)?.let { key to it } }.toMap(),
-                            transferLabel = "Transfer advanced settings",
+                            transferLabel = tr("client_advanced_panel.transfer_advanced_settings", "Transfer advanced settings"),
                             reviewable = { key, number -> key in reading.values && byKey[key]?.value(number).let { it != null && it != reading.values[key] } },
                             onReview = { saved -> byKey[saved.key]?.let { edit(AdvancedDraft(it, it.value(saved.value))) } },
                             current = ownerCurrent)
@@ -86,7 +90,9 @@ private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, 
         is AdvancedSetting.Number -> {
             var text by remember(reading, field) { mutableStateOf((saved as? Long)?.takeIf { it != shape.none }?.toString().orEmpty()) }
             OutlinedTextField(text, { text = it.filter(Char::isDigit).take(9); target = text.toLongOrNull() }, singleLine = true,
-                label = { Text("${shape.range.first} to ${shape.range.last}" + if (shape.unit.isEmpty()) "" else " ${shape.unit}") },
+                label = { Text(tr("client_advanced_panel.to",
+                    "{rangeFirst} to {rangeLast}{detail}",
+                    shape.range.first, shape.range.last, if (shape.unit.isEmpty()) "" else " ${shape.unit}")) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
             shape.none?.let { none -> FilterChip(target == none, { text = ""; target = none }, { Text(shape.noneName) }, enabled = none != now, modifier = touch) }
         }
@@ -94,15 +100,16 @@ private fun AdvancedSettingEdit(label: String, reading: ClientAdvancedSettings, 
     val problem = target?.let { AdvancedSettingsEditor.representable(reading, field, it) }
     if (problem != null) Text("$problem.")
     Text(buildString {
-        append("Change this on $label from ${field.show(now)}")
+        append(tr("client_advanced_panel.change_this_on_from", "Change this on {label} from {show}", label, field.show(now)))
         target?.takeIf { problem == null }?.let { append(" to ${field.show(it)}") }
-        append("? It applies to the whole client.")
+        append(tr("client_advanced_panel.it_applies_to_the_whole_client", "? It applies to the whole client."))
         if (field.note.isNotEmpty()) append(" ").append(field.note)
     })
     restartNote?.let { Text(it) }
-    Text("The client calls it ${field.key}.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("client_advanced_panel.the_client_calls_it", "The client calls it {key}.", field.key), style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { target?.let(apply) }, enabled = target != null && problem == null, modifier = touch) { Text("Apply advanced change") }
-        OutlinedButton(onClick = cancel, modifier = touch) { Text("Cancel") }
+        Button(onClick = { target?.let(apply) }, enabled = target != null && problem == null, modifier = touch) { Text(tr("client_advanced_panel.apply_advanced_change",
+            "Apply advanced change")) }
+        OutlinedButton(onClick = cancel, modifier = touch) { Text(tr("common.cancel", "Cancel")) }
     }
 }

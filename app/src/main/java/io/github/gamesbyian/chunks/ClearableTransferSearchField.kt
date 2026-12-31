@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Controlled search input: caller retains query, environment subset, sort,
@@ -63,7 +64,7 @@ internal fun ClearableTransferSearchField(
                     IconButton(
                         onClick = clear,
                         modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = "Clear search" }
+                            .semantics { contentDescription = tr("common.clear_search", "Clear search") }
                     ) {
                         Text("×", style = MaterialTheme.typography.headlineSmall)
                     }

@@ -4,6 +4,9 @@ import io.github.gamesbyian.chunks.model.TransferMove.Next
 import io.github.gamesbyian.chunks.model.TransferMove.Observation
 import io.github.gamesbyian.chunks.model.TransferMove.Stage
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Batch step 2 of Move Transfer: after one explicit confirmation, remove the
@@ -14,14 +17,19 @@ import kotlinx.coroutines.CancellationException
  * removal cannot be confirmed; nothing is retried. Downloaded files stay.
  */
 internal object BatchMoveRemoval {
-    enum class Result(val label: String) {
-        REMOVED("original job removed; files kept"),
-        REMOVED_JOURNAL_PENDING("original job independently absent; journal cleanup failed; check again"),
-        TARGET_NOT_CONFIRMED("kept: the new job is no longer confirmed on the destination"),
-        UNCONFIRMED("removal not confirmed; check the original job (not retried)"),
-        JOURNAL_FAILED("kept: the Move journal could not be saved"),
-        SOURCE_REVIEW_REQUIRED("kept: original source identity requires a new Move review"),
-        NOT_RUN("not attempted (the batch stopped earlier)")
+    enum class Result(private val labelMessage: Message) {
+        REMOVED(message("model.batch_move_removal.original_job_removed_files_kept", "original job removed; files kept")),
+        REMOVED_JOURNAL_PENDING(message("model.batch_move_removal.original_job_independently_absent_journal_cleanup_failed",
+            "original job independently absent; journal cleanup failed; check again")),
+        TARGET_NOT_CONFIRMED(message("model.batch_move_removal.kept_the_new_job_is_no_longer",
+            "kept: the new job is no longer confirmed on the destination")),
+        UNCONFIRMED(message("model.batch_move_removal.removal_not_confirmed_check_the_original_job",
+            "removal not confirmed; check the original job (not retried)")),
+        JOURNAL_FAILED(message("model.batch_move_removal.kept_the_move_journal_could_not_be", "kept: the Move journal could not be saved")),
+        SOURCE_REVIEW_REQUIRED(message("model.batch_move_removal.kept_original_source_identity_requires_a_new",
+            "kept: original source identity requires a new Move review")),
+        NOT_RUN(message("common.not_attempted_the_batch_stopped_earlier", "not attempted (the batch stopped earlier)"));
+        val label: String get() = labelMessage.text
     }
 
     data class Report(val results: List<Pair<TransferMove.Record, Result>>) {
@@ -42,8 +50,10 @@ internal object BatchMoveRemoval {
         save: (TransferMove.Record) -> Boolean,
         forget: (TransferMove.Record) -> Boolean
     ): Report {
-        require(moves.all { it.stage == Stage.TARGET_VERIFIED }) { "Only verified moves can be completed" }
-        require(moves.map { it.direction to it.infoHash }.toSet().size == moves.size) { "Duplicate move" }
+        require(moves.all { it.stage == Stage.TARGET_VERIFIED }) { tr("model.batch_move_removal.only_verified_moves_can_be_completed",
+            "Only verified moves can be completed") }
+        require(moves.map { it.direction to it.infoHash }.toSet().size == moves.size) { tr("model.batch_move_removal.duplicate_move",
+            "Duplicate move") }
         val results = ArrayList<Pair<TransferMove.Record, Result>>()
         var stopped = false
         for (move in moves) {

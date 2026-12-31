@@ -50,6 +50,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Offline definition comparison and explicit point-in-time byte evidence for one exact Local registration. */
 internal object LocalCrossSeedComparison {
@@ -75,19 +78,33 @@ internal object LocalCrossSeedComparison {
         }
     }
 
-    enum class Result(val message: String) {
-        SAME_TORRENT("Already the same torrent. This definition identifies the selected transfer."),
-        MATCHING_LAYOUT("Needs verification. The definitions agree on v1 piece hashes and file paths."),
-        MAPPING_NEEDED("Needs verification. The v1 piece hashes agree, and the file mapping differs."),
-        DIFFERENT_PIECE_LENGTH("Needs verification. The definitions use different v1 piece lengths."),
-        REARRANGED_LAYOUT("Needs verification. Review the rearranged files. Matching paths, sizes or complete v1 piece sequences suggest a mapping."),
-        RECUT_LAYOUT("Needs verification. The total size agrees, but the files are split or joined differently. Review which bytes each file would use."),
-        DIFFERENT_PAYLOAD("The definitions disagree on payload size or v1 piece hashes."),
-        NO_MAPPING("No safe one-to-one mapping within the verification limits. No files checked."),
-        REVIEW_MAPPING("Review the file mapping. Only a full check against the candidate can confirm the bytes."),
-        SOURCE_UNAVAILABLE("The selected transfer's definition could not be read. Review its metadata and try again."),
-        DOCUMENT_UNAVAILABLE("The selected document could not be read as a supported v1, v2 or hybrid torrent."),
-        SOURCE_CHANGED("The selected transfer changed. Choose the definition again to compare the current transfer.")
+    enum class Result(private val messageMessage: Message) {
+        SAME_TORRENT(message("local_cross_seed_comparison.already_the_same_torrent_this_definition_identifies",
+            "Already the same torrent. This definition identifies the selected transfer.")),
+        MATCHING_LAYOUT(message("local_cross_seed_comparison.needs_verification_the_definitions_agree_on_v1",
+            "Needs verification. The definitions agree on v1 piece hashes and file paths.")),
+        MAPPING_NEEDED(message("local_cross_seed_comparison.needs_verification_the_v1_piece_hashes_agree",
+            "Needs verification. The v1 piece hashes agree, and the file mapping differs.")),
+        DIFFERENT_PIECE_LENGTH(message("local_cross_seed_comparison.needs_verification_the_definitions_use_different_v1",
+            "Needs verification. The definitions use different v1 piece lengths.")),
+        REARRANGED_LAYOUT(message("local_cross_seed_comparison.needs_verification_review_the_rearranged_files_matching",
+            "Needs verification. Review the rearranged files. Matching paths, sizes or complete v1 piece sequences suggest a mapping.")),
+        RECUT_LAYOUT(message("local_cross_seed_comparison.needs_verification_the_total_size_agrees_but",
+            "Needs verification. The total size agrees, but the files are split or joined differently. Review which bytes each file " +
+            "would use.")),
+        DIFFERENT_PAYLOAD(message("local_cross_seed_comparison.the_definitions_disagree_on_payload_size_or",
+            "The definitions disagree on payload size or v1 piece hashes.")),
+        NO_MAPPING(message("local_cross_seed_comparison.no_safe_one_to_one_mapping_within",
+            "No safe one-to-one mapping within the verification limits. No files checked.")),
+        REVIEW_MAPPING(message("local_cross_seed_comparison.review_the_file_mapping_only_a_full",
+            "Review the file mapping. Only a full check against the candidate can confirm the bytes.")),
+        SOURCE_UNAVAILABLE(message("local_cross_seed_comparison.the_selected_transfers_definition_could_not_be",
+            "The selected transfer's definition could not be read. Review its metadata and try again.")),
+        DOCUMENT_UNAVAILABLE(message("local_cross_seed_comparison.the_selected_document_could_not_be_read",
+            "The selected document could not be read as a supported v1, v2 or hybrid torrent.")),
+        SOURCE_CHANGED(message("local_cross_seed_comparison.the_selected_transfer_changed_choose_the_definition",
+            "The selected transfer changed. Choose the definition again to compare the current transfer."));
+        val message: String get() = messageMessage.text
     }
 
     fun capture(port: LocalDetailsPort?, hash: String): Source? = try {
@@ -217,12 +234,18 @@ internal object LocalCrossSeedComparison {
         }
     }
 
-    enum class Verification(val message: String) {
-        MATCH("All candidate piece hashes matched the independently read file at the time of checking. No new transfer was added."),
-        MISMATCH("The file's bytes do not match the candidate piece hashes. Nothing was changed."),
-        CHANGED("The stopped transfer or its file mapping changed. Compare the definitions again."),
-        UNAVAILABLE("The file could not be read safely and consistently. No verification result was accepted."),
-        CANCELLED("File verification was cancelled. Nothing was changed.")
+    enum class Verification(private val messageMessage: Message) {
+        MATCH(message("local_cross_seed_comparison.all_candidate_piece_hashes_matched_the_independently",
+            "All candidate piece hashes matched the independently read file at the time of checking. No new transfer was added.")),
+        MISMATCH(message("local_cross_seed_comparison.the_files_bytes_do_not_match_the",
+            "The file's bytes do not match the candidate piece hashes. Nothing was changed.")),
+        CHANGED(message("local_cross_seed_comparison.the_stopped_transfer_or_its_file_mapping",
+            "The stopped transfer or its file mapping changed. Compare the definitions again.")),
+        UNAVAILABLE(message("local_cross_seed_comparison.the_file_could_not_be_read_safely",
+            "The file could not be read safely and consistently. No verification result was accepted.")),
+        CANCELLED(message("local_cross_seed_comparison.file_verification_was_cancelled_nothing_was_changed",
+            "File verification was cancelled. Nothing was changed."));
+        val message: String get() = messageMessage.text
     }
 
     const val MAX_BATCH_CANDIDATES = 8
@@ -697,7 +720,8 @@ internal object LocalCrossSeedComparison {
                     if (n !in 1..(count - filled)) throw java.io.EOFException()
                     filled += n
                 }
-                if (!pieces.pure && !pieces.accept(block, count)) throw java.io.IOException("Invalid candidate extent")
+                if (!pieces.pure && !pieces.accept(block, count)) throw java.io.IOException(tr("local_cross_seed_comparison.invalid_candidate_extent",
+                    "Invalid candidate extent"))
                 sha256.update(block, 0, count)
             }
             if (pieces.pure) pieces.acceptV2Piece(piece.length, matches) else if (!matches) pieces.rejectPiece()
@@ -1073,7 +1097,8 @@ internal fun LocalCrossSeedDefinitionPicker(
                         }
                     }
                 }
-            }, enabled = !working, modifier = cell) { Text("Compare a .torrent for cross-seeding") }
+            }, enabled = !working, modifier = cell) { Text(tr("local_cross_seed_comparison.compare_a_torrent_for_cross_seeding",
+                "Compare a .torrent for cross-seeding")) }
             OutlinedButton(onClick = {
                 working = true
                 clearComparison()
@@ -1093,29 +1118,37 @@ internal fun LocalCrossSeedDefinitionPicker(
                     }
                 }
             }, enabled = !working, modifier = cell) {
-                Text("Compare several .torrent files")
+                Text(tr("local_cross_seed_comparison.compare_several_torrent_files", "Compare several .torrent files"))
             }
         }
         batchJob?.let { job ->
-            Text("Comparing selected definitions…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(tr("local_cross_seed_comparison.comparing_selected_definitions", "Comparing selected definitions…"), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             OutlinedButton(onClick = {
                 batch = LocalCrossSeedComparison.Batch.Cancelled
                 job.cancel()
             }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Cancel comparison")
+                Text(tr("common.cancel_comparison", "Cancel comparison"))
             }
         }
         when (val compared = batch) {
             LocalCrossSeedComparison.Batch.TooMany ->
-                Text("Select between 1 and ${LocalCrossSeedComparison.MAX_BATCH_CANDIDATES} torrent documents. No documents were read.")
+                Text(tr("local_cross_seed_comparison.select_between_1_and_torrent_documents_no",
+                    "Select between 1 and {maxBATCHCANDIDATES} torrent documents. No documents were read.",
+                    LocalCrossSeedComparison.MAX_BATCH_CANDIDATES))
             LocalCrossSeedComparison.Batch.SourceChanged ->
-                Text("The selected transfer changed or is unavailable. Compare the current transfer again.")
-            LocalCrossSeedComparison.Batch.Cancelled -> Text("Comparison cancelled.")
+                Text(tr("local_cross_seed_comparison.the_selected_transfer_changed_or_is_unavailable",
+                    "The selected transfer changed or is unavailable. Compare the current transfer again."))
+            LocalCrossSeedComparison.Batch.Cancelled -> Text(tr("local_cross_seed_comparison.comparison_cancelled", "Comparison cancelled."))
             is LocalCrossSeedComparison.Batch.Compared -> {
-                Text("${compared.candidates.size} selected definitions compared. No payload was verified or added by this scan.",
+                Text(tr("local_cross_seed_comparison.selected_definitions_compared_no_payload_was_verified",
+                    "{candidatesCount} selected definitions compared. No payload was verified or added by this scan.",
+                    compared.candidates.size),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 for (candidate in compared.candidates) {
-                    Text("Candidate ${candidate.ordinal}: ${candidate.name ?: "Unreadable document"}")
+                    Text(tr("local_cross_seed_comparison.candidate",
+                        "Candidate {ordinal}: {candidateName}",
+                        candidate.ordinal, candidate.name ?: tr("local_cross_seed_comparison.unreadable_document",
+                        "Unreadable document")))
                     Text(candidate.report.result.message, style = MaterialTheme.typography.bodySmall)
                     if (candidate.report.selected != null && candidate.report.imported != null) {
                         OutlinedButton(onClick = {
@@ -1126,8 +1159,10 @@ internal fun LocalCrossSeedDefinitionPicker(
                             verification = null
                         }, enabled = !working && selectedCandidate != candidate.ordinal,
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text(if (selectedCandidate == candidate.ordinal) "Reviewing candidate ${candidate.ordinal}"
-                                else "Review candidate ${candidate.ordinal}")
+                            Text(if (selectedCandidate == candidate.ordinal) tr("local_cross_seed_comparison.reviewing_candidate",
+                                "Reviewing candidate {ordinal}",
+                                candidate.ordinal)
+                                else tr("local_cross_seed_comparison.review_candidate", "Review candidate {ordinal}", candidate.ordinal))
                         }
                     }
                 }
@@ -1137,32 +1172,44 @@ internal fun LocalCrossSeedDefinitionPicker(
         result?.let { observed ->
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(observed.result.message)
-                Text("This comparison uses torrent definitions. Files on disk still need verification.",
+                Text(tr("local_cross_seed_comparison.this_comparison_uses_torrent_definitions_files_on",
+                    "This comparison uses torrent definitions. Files on disk still need verification."),
                     style = MaterialTheme.typography.bodySmall)
             }
             val ticket = observed.verification
             if (ticket != null) {
                 if (ticket.candidateV2 != null && ticket.candidateV2.identity.v1 == null) Text(
-                    "Every candidate piece must match its v2 file root.", style = MaterialTheme.typography.bodySmall)
+                    tr("local_cross_seed_comparison.every_candidate_piece_must_match_its_v2",
+                        "Every candidate piece must match its v2 file root."), style = MaterialTheme.typography.bodySmall)
                 else if (ticket.candidateV2 != null) Text(
-                    "This hybrid candidate must match both the v1 piece hashes and the v2 file roots.",
+                    tr("local_cross_seed_comparison.this_hybrid_candidate_must_match_both_the",
+                        "This hybrid candidate must match both the v1 piece hashes and the v2 file roots."),
                     style = MaterialTheme.typography.bodySmall)
                 val physicalCount = ticket.members.count { !it.padding }
                 val single = physicalCount == 1
                 val physicalBytes = ticket.members.filterNot { it.padding }.sumOf { it.sizeBytes }
                 val paddingBytes = ticket.length - physicalBytes
-                Text("Compare the actual " + (if (single) "file" else "$physicalCount files") +
-                    " with every candidate piece hash while the transfer is stopped. Three file reads ($physicalBytes bytes per pass); nothing is uploaded.",
+                Text(tr("local_cross_seed_comparison.compare_the_actual_with_every_candidate_piece",
+                    "Compare the actual {detail} with every candidate piece hash while the transfer is stopped. Three file reads " +
+                    "({physicalBytes} bytes per pass); nothing is uploaded.",
+                    (if (single) tr("local_cross_seed_comparison.file", "file") else tr("local_cross_seed_comparison.files",
+                    "{physicalCount} files",
+                    physicalCount)), physicalBytes),
                     style = MaterialTheme.typography.bodySmall)
                 if (paddingBytes > 0L) Text(
-                    "$paddingBytes declared padding bytes are checked as zeros, without reading or creating padding files.",
+                    tr("local_cross_seed_comparison.declared_padding_bytes_are_checked_as_zeros",
+                        "{paddingBytes} declared padding bytes are checked as zeros, without reading or creating padding files.",
+                        paddingBytes),
                     style = MaterialTheme.typography.bodySmall)
                 if (ticket.mappingRequired) {
-                    Text("The candidate expects a different layout. Review every proposed pair in candidate order before checking bytes. Only existing source paths will be read; no candidate path will be created or linked.",
+                    Text(tr("local_cross_seed_comparison.the_candidate_expects_a_different_layout_review",
+                        "The candidate expects a different layout. Review every proposed pair in candidate order before checking " +
+                        "bytes. Only existing source paths will be read; no candidate path will be created or linked."),
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { showMapping = !showMapping }, enabled = !working,
                         modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (showMapping) "Hide proposed file mapping" else "Review proposed file mapping")
+                        Text(if (showMapping) tr("local_cross_seed_comparison.hide_proposed_file_mapping", "Hide proposed file mapping") else tr("local_cross_seed_comparison.review_proposed_file_mapping",
+                            "Review proposed file mapping"))
                     }
                     if (showMapping) {
                         val pairs = remember(ticket) {
@@ -1170,12 +1217,15 @@ internal fun LocalCrossSeedDefinitionPicker(
                             val parts = if (ticket.recut != null) ticket.parts() else null
                             ticket.candidateMembers.mapIndexed { index, candidate ->
                                 val source = if (parts != null && !candidate.padding) parts[index].joinToString(" + ") {
-                                    if (it.whole) it.path else "${it.path} (bytes ${it.offset}–${it.offset + it.length - 1})"
-                                }.ifEmpty { "empty file" }
+                                    if (it.whole) it.path else tr("local_cross_seed_comparison.bytes",
+                                        "{path} (bytes {offset}–{offset2})",
+                                        it.path, it.offset, it.offset + it.length - 1)
+                                }.ifEmpty { tr("local_cross_seed_comparison.empty_file", "empty file") }
                                 else ticket.candidateSourceOrdinals.getOrNull(index)?.let { physical[it].path }
-                                    ?: "virtual zeros"
-                                "Source: $source" to ("Candidate: ${candidate.path} · ${candidate.sizeBytes} bytes" +
-                                    if (candidate.padding) " · zero padding" else "")
+                                    ?: tr("local_cross_seed_comparison.virtual_zeros", "virtual zeros")
+                                tr("local_cross_seed_comparison.source", "Source: {source}", source) to (tr("local_cross_seed_comparison.candidate_bytes_zero_padding",
+                                    "Candidate: {path} · {sizeBytes} bytes{padding, select, yes { · zero padding} other {}}",
+                                    candidate.path, candidate.sizeBytes, candidate.padding))
                             }
                         }
                         pairs.forEach { (source, candidate) ->
@@ -1207,25 +1257,31 @@ internal fun LocalCrossSeedDefinitionPicker(
                     }
                 }, enabled = !working && (!ticket.mappingRequired || showMapping),
                     modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (ticket.mappingRequired) "Check proposed mapping against candidate piece hashes"
-                        else if (single) "Check file against candidate piece hashes" else "Check files against candidate piece hashes")
+                    Text(if (ticket.mappingRequired) tr("local_cross_seed_comparison.check_proposed_mapping_against_candidate_piece_hashes",
+                        "Check proposed mapping against candidate piece hashes")
+                        else if (single) tr("local_cross_seed_comparison.check_file_against_candidate_piece_hashes",
+                            "Check file against candidate piece hashes") else tr("local_cross_seed_comparison.check_files_against_candidate_piece_hashes",
+                            "Check files against candidate piece hashes"))
                 }
                 verificationJob?.let { job ->
-                    Text("Checking file bytes…", style = MaterialTheme.typography.bodySmall,
+                    Text(tr("local_cross_seed_comparison.checking_file_bytes", "Checking file bytes…"), style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     OutlinedButton(onClick = {
                         verification = LocalCrossSeedComparison.Verification.CANCELLED
                         job.cancel()
                     }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Cancel verification")
+                        Text(tr("local_cross_seed_comparison.cancel_verification", "Cancel verification"))
                     }
                 }
                 verification?.let {
                     val message = if (single) it.message else when (it) {
                         LocalCrossSeedComparison.Verification.MATCH ->
-                            "All candidate piece hashes matched the independently read files at the time of checking. No new transfer was added."
+                            tr("local_cross_seed_comparison.all_candidate_piece_hashes_matched_the_independently_2",
+                                "All candidate piece hashes matched the independently read files at the time of checking. No new " +
+                                "transfer was added.")
                         LocalCrossSeedComparison.Verification.MISMATCH ->
-                            "The files' bytes do not match the candidate piece hashes. Nothing was changed."
+                            tr("local_cross_seed_comparison.the_files_bytes_do_not_match_the_2",
+                                "The files' bytes do not match the candidate piece hashes. Nothing was changed.")
                         else -> it.message
                     }
                     Text(message, style = MaterialTheme.typography.bodySmall,
@@ -1240,32 +1296,41 @@ internal fun LocalCrossSeedDefinitionPicker(
                         LocalCandidateCopyReview(ticket, copyOwner)
                     }
                     if (ticket.mappingRequired && it == LocalCrossSeedComparison.Verification.MATCH) {
-                        Text("The proposed mapping matches the candidate bytes. No mapping was applied; a separate reuse operation is still required.",
+                        Text(tr("local_cross_seed_comparison.the_proposed_mapping_matches_the_candidate_bytes",
+                            "The proposed mapping matches the candidate bytes. No mapping was applied; a separate reuse operation is " +
+                            "still required."),
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
             } else if (observed.result == LocalCrossSeedComparison.Result.MATCHING_LAYOUT ||
                 observed.result == LocalCrossSeedComparison.Result.DIFFERENT_PIECE_LENGTH ||
                 observed.result == LocalCrossSeedComparison.Result.MAPPING_NEEDED) {
-                Text("Independent byte verification supports identical ordered layouts, one explicit file pair, unique v2 roots, renamed paths with matching piece signatures, or a complete exact relative-path mapping of multi-file layouts, files paired by size, or the same bytes split or joined into other files in either order, up to 256 declared entries and 64 GiB total.",
+                Text(tr("local_cross_seed_comparison.independent_byte_verification_supports_identical_ordered",
+                    "Independent byte verification supports identical ordered layouts, one explicit file pair, unique v2 roots, " +
+                    "renamed paths with matching piece signatures, or a complete exact relative-path mapping of multi-file layouts, " +
+                    "files paired by size, or the same bytes split or joined into other files in either order, up to 256 declared " +
+                    "entries and 64 GiB total."),
                     style = MaterialTheme.typography.bodySmall)
             }
             val selected = observed.selected
             val imported = observed.imported
             if (selected != null && imported != null) {
                 if (selected.privateTorrent != imported.privateTorrent) {
-                    Text("The definitions differ in tracker privacy. No tracker was contacted.",
+                    Text(tr("local_cross_seed_comparison.the_definitions_differ_in_tracker_privacy_no",
+                        "The definitions differ in tracker privacy. No tracker was contacted."),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(onClick = { showLayouts = !showLayouts },
                     modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (showLayouts) "Hide definition layouts" else "Review definition layouts")
+                    Text(if (showLayouts) tr("local_cross_seed_comparison.hide_definition_layouts", "Hide definition layouts") else tr("local_cross_seed_comparison.review_definition_layouts",
+                        "Review definition layouts"))
                 }
                 if (showLayouts) {
-                    Text("Declared file order and byte offsets only. These are not verified backing paths or an approved file mapping.",
+                    Text(tr("local_cross_seed_comparison.declared_file_order_and_byte_offsets_only",
+                        "Declared file order and byte offsets only. These are not verified backing paths or an approved file mapping."),
                         style = MaterialTheme.typography.bodySmall)
-                    CrossSeedLayoutSummary("Selected definition", selected)
-                    CrossSeedLayoutSummary("Imported definition", imported)
+                    CrossSeedLayoutSummary(tr("local_cross_seed_comparison.selected_definition", "Selected definition"), selected)
+                    CrossSeedLayoutSummary(tr("local_cross_seed_comparison.imported_definition", "Imported definition"), imported)
                 }
             }
         }
@@ -1277,8 +1342,9 @@ internal fun LocalCrossSeedDefinitionPicker(
 private fun NextArrangement(ticket: LocalCrossSeedComparison.VerificationTicket,
                             review: (LocalCrossSeedComparison.VerificationTicket) -> Unit) {
     val next = ticket.next ?: return
-    Text("The files may be split or joined in another order.", style = MaterialTheme.typography.bodySmall)
-    OutlinedButton({ review(next) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review another file order") }
+    Text(tr("local_cross_seed_comparison.the_files_may_be_split_or_joined", "The files may be split or joined in another order."), style = MaterialTheme.typography.bodySmall)
+    OutlinedButton({ review(next) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_cross_seed_comparison.review_another_file_order",
+        "Review another file order")) }
 }
 
 @Composable
@@ -1295,7 +1361,8 @@ private fun ReviewedCrossSeedMappingCopy(
             page = 0
             open = true
         }
-    }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) { Text("Review mapping text for copying") }
+    }, enabled = !working, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_cross_seed_comparison.review_mapping_text_for_copying",
+        "Review mapping text for copying")) }
 
     if (open) {
         val pageSize = 4
@@ -1307,21 +1374,26 @@ private fun ReviewedCrossSeedMappingCopy(
         }
         ReviewableAlertDialog(
             onDismissRequest = { open = false },
-            title = { Text("Proposed file mapping") },
+            title = { Text(tr("local_cross_seed_comparison.proposed_file_mapping", "Proposed file mapping")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Pairs ${start + 1}–${start + displayed.size} of ${pairs.size}")
+                    Text(tr("local_cross_seed_comparison.pairs_of",
+                        "Pairs {start}–{start2} of {pairsCount}",
+                        start + 1, start + displayed.size, pairs.size))
                     SelectableInformation(clipboard) { Text(report) }
                     if (pairs.size > pageSize) {
                         ResponsiveActionGroup(maxColumns = 2) { place ->
-                            TextButton(onClick = { page-- }, enabled = page > 0, modifier = place) { Text("Previous pairs") }
-                            TextButton(onClick = { page++ }, enabled = start + pageSize < pairs.size, modifier = place) { Text("Next pairs") }
+                            TextButton(onClick = { page-- }, enabled = page > 0, modifier = place) { Text(tr("local_cross_seed_comparison.previous_pairs",
+                                "Previous pairs")) }
+                            TextButton(onClick = { page++ }, enabled = start + pageSize < pairs.size, modifier = place) { Text(tr("local_cross_seed_comparison.next_pairs",
+                                "Next pairs")) }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { clipboard.copy(report) }) { Text("Copy displayed mapping") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } }
+            confirmButton = { TextButton(onClick = { clipboard.copy(report) }) { Text(tr("local_cross_seed_comparison.copy_displayed_mapping",
+                "Copy displayed mapping")) } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text(tr("common.done", "Done")) } }
         )
     }
 }
@@ -1330,17 +1402,23 @@ private fun ReviewedCrossSeedMappingCopy(
 private fun CrossSeedLayoutSummary(label: String, summary: LocalCrossSeedComparison.LayoutSummary) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.titleSmall)
-        Text("${summary.fileCount} declared entries · ${summary.totalBytes} bytes · piece length ${summary.pieceLength} bytes",
+        Text(tr("local_cross_seed_comparison.declared_entries_bytes_piece_length_bytes",
+            "{fileCount} declared entries · {totalBytes} bytes · piece length {pieceLength} bytes",
+            summary.fileCount, summary.totalBytes, summary.pieceLength),
             style = MaterialTheme.typography.bodySmall)
-        Text(if (summary.privateTorrent) "Private torrent" else "Public torrent",
+        Text(if (summary.privateTorrent) tr("common.private_torrent", "Private torrent") else tr("local_cross_seed_comparison.public_torrent", "Public torrent"),
             style = MaterialTheme.typography.bodySmall)
         for (row in summary.rows) {
             Text(row.path, style = MaterialTheme.typography.bodyMedium)
-            Text("Offset ${row.offset} bytes · length ${row.length} bytes" + if (row.padding) " · padding" else "",
+            Text(tr("local_cross_seed_comparison.offset_bytes_length_bytes_padding",
+                "Offset {offset} bytes · length {rowLength} bytes{padding, select, yes { · padding} other {}}",
+                row.offset, row.length, row.padding),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (summary.rows.size < summary.fileCount) {
-            Text("First ${summary.rows.size} of ${summary.fileCount} declared entries; remaining entries are not shown.",
+            Text(tr("local_cross_seed_comparison.first_of_declared_entries_remaining_entries_are",
+                "First {rowsCount} of {fileCount} declared entries; remaining entries are not shown.",
+                summary.rows.size, summary.fileCount),
                 style = MaterialTheme.typography.bodySmall)
         }
     }

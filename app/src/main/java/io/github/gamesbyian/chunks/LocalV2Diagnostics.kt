@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal class LocalV2Diagnostics(val row: LocalTransferStatus, val sections: List<Pair<String, List<String>>>,
     val counters: io.github.gamesbyian.chunks.engine.LocalTransferCounters?)
@@ -40,17 +41,18 @@ internal fun LocalDetailsPort.readV2Diagnostics(expected: UnifiedTransferObserva
     val trackers = trackerEntries(hash)
     val counters = transferCounters(hash)
     val sections = buildList {
-        add("Transfer statistics" to localCounterLines(counters).map(LocalCounterLine::text))
-        add("Peer discovery" to localDiscoveryLines(discovery(hash)))
+        add(tr("common.transfer_statistics", "Transfer statistics") to localCounterLines(counters).map(LocalCounterLine::text))
+        add(tr("common.peer_discovery", "Peer discovery") to localDiscoveryLines(discovery(hash)))
         val incoming = reachability(hash)
-        add("Incoming connections" to (incoming?.let(::localReachabilityLines)
-            ?: listOf("Incoming connection information unavailable.")))
-        add("Trackers" to when {
-            trackers == null -> listOf("Tracker information unavailable.")
-            trackers.isEmpty() -> listOf("This transfer has no trackers.")
-            else -> listOf("Up to 50 trackers in tier order. Only addresses are shown.") + trackers.map(::localTrackerLine)
+        add(tr("common.incoming_connections", "Incoming connections") to (incoming?.let(::localReachabilityLines)
+            ?: listOf(tr("local_v2_diagnostics.incoming_connection_information_unavailable", "Incoming connection information unavailable."))))
+        add(tr("common.trackers", "Trackers") to when {
+            trackers == null -> listOf(tr("local_v2_diagnostics.tracker_information_unavailable", "Tracker information unavailable."))
+            trackers.isEmpty() -> listOf(tr("common.this_transfer_has_no_trackers", "This transfer has no trackers."))
+            else -> listOf(tr("local_v2_diagnostics.up_to_50_trackers_in_tier_order",
+                "Up to 50 trackers in tier order. Only addresses are shown.")) + trackers.map(::localTrackerLine)
         })
-        add("Web seeds" to localWebSeedLines(webSeedView(hash)))
+        add(tr("common.web_seeds", "Web seeds") to localWebSeedLines(webSeedView(hash)))
     }
     if (pureV2Registration(expected) == null) return null
     return LocalV2Diagnostics(row, sections, counters)
@@ -73,8 +75,9 @@ internal fun LocalV2Pieces(expected: UnifiedTransferObservation, engine: () -> L
                 read = true
             }
         }
-        Text(if (read) "Could not verify this transfer. Refresh Transfers and try again."
-            else "Reading the Local transfer…")
+        Text(if (read) tr("local_v2_diagnostics.could_not_verify_this_transfer_refresh_transfers",
+            "Could not verify this transfer. Refresh Transfers and try again.")
+            else tr("local_v2_diagnostics.reading_the_local_transfer", "Reading the Local transfer…"))
     }
     row?.let { LocalPieceMapPanel(it, engine) }
 }
@@ -86,8 +89,9 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
     var open by remember { mutableStateOf(startOpen) }
     var request by remember { mutableIntStateOf(0) }
     val touch = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    PartDisclosure("Transfer statistics, discovery and sources", open, "Transfer statistics, discovery and sources…",
-        "Hide v2 diagnostics") { open = !open }
+    PartDisclosure(tr("local_v2_diagnostics.transfer_statistics_discovery_and_sources", "Transfer statistics, discovery and sources"), open, tr("local_v2_diagnostics.transfer_statistics_discovery_and_sources_2",
+        "Transfer statistics, discovery and sources…"),
+        tr("local_v2_diagnostics.hide_v2_diagnostics", "Hide v2 diagnostics")) { open = !open }
     if (!open) return
     var reading by remember(request) { mutableStateOf(true) }
     var report by remember(request) { mutableStateOf<LocalV2Diagnostics?>(null) }
@@ -100,17 +104,20 @@ internal fun LocalV2DiagnosticsPanel(expected: UnifiedTransferObservation, engin
         reading = false
     }
     Text(when {
-        reading -> "Reading v2 transfer information…"
-        report == null -> "Could not verify this v2 registration. Refresh Transfers and try again."
-        else -> "Local engine sample. No tracker or peer was contacted for this check."
+        reading -> tr("local_v2_diagnostics.reading_v2_transfer_information", "Reading v2 transfer information…")
+        report == null -> tr("local_v2_diagnostics.could_not_verify_this_v2_registration_refresh",
+            "Could not verify this v2 registration. Refresh Transfers and try again.")
+        else -> tr("local_v2_diagnostics.local_engine_sample_no_tracker_or_peer",
+            "Local engine sample. No tracker or peer was contacted for this check.")
     }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    OutlinedButton({ request++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh v2 diagnostics") }
+    OutlinedButton({ request++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_v2_diagnostics.refresh_v2_diagnostics",
+        "Refresh v2 diagnostics")) }
     report?.let { sample ->
         if (LocalDetailsNav.current == null) key(sample) { LocalPieceMapPanel(sample.row, engine) }
         if (owner != null) LocalCompletionNoticePanel(sample.row, owner.current()) {
             engine()?.observeCompletion(sample.row.infoHash, sample.row.nativeReviewToken)
         }
-        sample.counters?.let { CopyDetailValue(owner, "Copy exact transfer statistics", exactTransferStatistics(it)) }
+        sample.counters?.let { CopyDetailValue(owner, tr("common.copy_exact_transfer_statistics", "Copy exact transfer statistics"), exactTransferStatistics(it)) }
         sample.sections.forEach { (title, lines) ->
             Text(title, Modifier.semantics { heading() })
             SelectableDetailText(owner, sample to title) {

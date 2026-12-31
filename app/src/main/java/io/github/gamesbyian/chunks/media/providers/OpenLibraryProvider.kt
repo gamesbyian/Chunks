@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.MediaProviderOutcome
 import io.github.gamesbyian.chunks.media.ProviderHttp
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Open Library search (work level) + Covers API. No key; low-volume human-initiated lookups only:
@@ -22,10 +23,11 @@ import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
  */
 class OpenLibraryProvider : MediaMetadataProvider {
     override val info = MediaProviderInfo(
-        id = ID, displayName = "Open Library",
+        id = ID, displayName = tr("providers.open_library_provider.open_library", "Open Library"),
         kinds = setOf(MediaKind.BOOK, MediaKind.AUDIOBOOK),
-        license = "Open Library data; covers © their owners",
-        attribution = "Book data and covers from Open Library (Internet Archive)",
+        license = tr("providers.open_library_provider.open_library_data_covers_their_owners", "Open Library data; covers © their owners"),
+        attribution = tr("providers.open_library_provider.book_data_and_covers_from_open_library",
+            "Book data and covers from Open Library (Internet Archive)"),
         termsUrl = "https://openlibrary.org/developers/api", minIntervalMs = 1_100,
         apiHosts = setOf("openlibrary.org"),
         artworkHosts = setOf("covers.openlibrary.org", ".archive.org"))
@@ -45,7 +47,8 @@ class OpenLibraryProvider : MediaMetadataProvider {
     private fun searchUrl(http: MediaHttp, params: String): MediaProviderOutcome {
         return ProviderHttp.searchJson(http, info,
             "https://openlibrary.org/search.json?$params&fields=key,title,author_name,author_key,first_publish_year,cover_i,edition_count") { json ->
-            val docs = json.get("docs") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing docs")
+            val docs = json.get("docs") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema(tr("providers.open_library_provider.missing_docs",
+                "Missing docs"))
             val candidates = docs.items.mapNotNull { d ->
                 val key = d["key"]?.string?.takeIf { it.matches(Regex("/works/OL\\d+W")) } ?: return@mapNotNull null
                 val title = d["title"]?.string?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -57,7 +60,7 @@ class OpenLibraryProvider : MediaMetadataProvider {
                     creators = d["author_name"]?.array?.mapNotNull { it.string }?.take(4) ?: emptyList(),
                     creatorRefs = authorRefs(d),
                     artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, "https://covers.openlibrary.org/b/id/$it-L.jpg?default=false", ArtworkRole.POSTER) }),
-                    attribution = MediaAttribution("Open Library", info.license, "https://openlibrary.org$key"),
+                    attribution = MediaAttribution(tr("providers.open_library_provider.open_library", "Open Library"), info.license, "https://openlibrary.org$key"),
                     // Edition count is only a tiebreaker between equally matching works.
                     providerScore = d["edition_count"]?.long?.let { minOf(1.0, it / 200.0) })
             }

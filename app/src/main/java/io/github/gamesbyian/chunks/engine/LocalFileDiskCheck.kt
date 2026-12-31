@@ -6,6 +6,9 @@ import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only "is this transfer's data where the engine expects it?" check
@@ -15,28 +18,34 @@ import java.nio.file.attribute.BasicFileAttributes
  * as verified content.
  */
 object LocalFileDiskCheck {
-    enum class Status(val label: String, val problem: Boolean) {
+    enum class Status(private val labelMessage: Message, val problem: Boolean) {
         /** The file is the expected size on disk. */
-        PRESENT("on disk at the expected size (contents not re-checked)", false),
+        PRESENT(message("engine.local_file_disk_check.on_disk_at_the_expected_size_contents",
+            "on disk at the expected size (contents not re-checked)"), false),
         /** No verified bytes yet and no file: normal for a file not started. */
-        NOT_STARTED("not downloaded yet", false),
+        NOT_STARTED(message("engine.local_file_disk_check.not_downloaded_yet", "not downloaded yet"), false),
         /** Skipped by the user and absent: nothing expected. */
-        SKIPPED("skipped", false),
+        SKIPPED(message("engine.local_file_disk_check.skipped", "skipped"), false),
         /** Exists but shorter than the torrent says, while some bytes are still to come. */
-        PARTIAL("partly on disk", false),
+        PARTIAL(message("engine.local_file_disk_check.partly_on_disk", "partly on disk"), false),
         /** The engine reports progress for this file, but nothing is at its path. */
-        MISSING("missing: the engine has data for it but no file is at its path", true),
-        SHORT("shorter than engine progress", true),
+        MISSING(message("engine.local_file_disk_check.missing_the_engine_has_data_for_it",
+            "missing: the engine has data for it but no file is at its path"), true),
+        SHORT(message("engine.local_file_disk_check.shorter_than_engine_progress", "shorter than engine progress"), true),
         /** A finished file whose size on disk differs from the torrent. */
-        SIZE_MISMATCH("size on disk differs from the torrent", true),
+        SIZE_MISMATCH(message("engine.local_file_disk_check.size_on_disk_differs_from_the_torrent", "size on disk differs from the torrent"), true),
         /** Something other than a regular file is at the path. */
-        NOT_A_FILE("something other than a file is at its path", true),
+        NOT_A_FILE(message("engine.local_file_disk_check.something_other_than_a_file_is_at", "something other than a file is at its path"), true),
         /** The path could not be inspected (permission or storage error). */
-        UNREADABLE("could not be inspected (storage access or permission)", true),
+        UNREADABLE(message("engine.local_file_disk_check.could_not_be_inspected_storage_access_or",
+            "could not be inspected (storage access or permission)"), true),
         /** The transfer's save folder is missing, not a folder or cannot be inspected. */
-        FOLDER_UNAVAILABLE("its save folder is missing, not a folder or cannot be inspected", true),
+        FOLDER_UNAVAILABLE(message("engine.local_file_disk_check.its_save_folder_is_missing_not_a",
+            "its save folder is missing, not a folder or cannot be inspected"), true),
         /** The torrent's path escapes the save folder; refused, never followed. */
-        UNSAFE_PATH("path leaves the transfer's folder; not inspected", true)
+        UNSAFE_PATH(message("engine.local_file_disk_check.path_leaves_the_transfers_folder_not_inspected",
+            "path leaves the transfer's folder; not inspected"), true);
+        val label: String get() = labelMessage.text
     }
 
     data class Observation(val exists: Boolean, val isFile: Boolean, val length: Long, val error: Boolean = false)
@@ -54,7 +63,7 @@ object LocalFileDiskCheck {
         fun count(status: Status) = results.count { it.status == status }
 
         fun summary(): String {
-            if (results.isEmpty()) return "No files to check."
+            if (results.isEmpty()) return tr("common.no_files_to_check", "No files to check.")
             val counts = IntArray(Status.entries.size)
             var problems = 0
             for (result in results) {
@@ -64,9 +73,13 @@ object LocalFileDiskCheck {
             val parts = Status.entries.mapNotNull { status ->
                 counts[status.ordinal].takeIf { it > 0 }?.let { "$it ${status.label}" }
             }
-            val lead = if (problems == 0) "No problems found on disk." else
-                "$problems of ${results.size} files need attention."
-            return lead + " " + parts.joinToString("; ") + ". This checks presence and size only, not contents."
+            val lead = if (problems == 0) tr("engine.local_file_disk_check.no_problems_found_on_disk", "No problems found on disk.") else
+                tr("engine.local_file_disk_check.of_files_need_attention",
+                    "{problems} of {resultsCount} files need attention.",
+                    problems, results.size)
+            return tr("engine.local_file_disk_check.this_checks_presence_and_size_only_not",
+                "{lead} {parts}. This checks presence and size only, not contents.",
+                lead, parts.joinToString("; "))
         }
     }
 

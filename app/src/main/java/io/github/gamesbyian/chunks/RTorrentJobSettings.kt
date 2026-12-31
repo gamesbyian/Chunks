@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun RTorrentJobSettings(
@@ -45,20 +46,23 @@ internal fun RTorrentJobSettings(
                         val fresh = withTimeoutOrNull(30_000) { editor.read() }
                         if (owned() && allowed) {
                             limits = fresh
-                            if (fresh == null) message = "Check that this transfer is stopped and either closed or fully checked on rTorrent 0.9.8 or 0.16.17."
+                            if (fresh == null) message = tr("r_torrent_job_settings.check_that_this_transfer_is_stopped_and",
+                                "Check that this transfer is stopped and either closed or fully checked on rTorrent 0.9.8 or 0.16.17.")
                         }
                     } finally { busy = false }
                 }
             }) { Text(when {
-                busy -> "Checking transfer limits…"
-                limits != null -> "Hide peer and slot limits"
-                else -> "Review peer and slot limits"
+                busy -> tr("r_torrent_job_settings.checking_transfer_limits", "Checking transfer limits…")
+                limits != null -> tr("r_torrent_job_settings.hide_peer_and_slot_limits", "Hide peer and slot limits")
+                else -> tr("r_torrent_job_settings.review_peer_and_slot_limits", "Review peer and slot limits")
             }) }
             if (message.isNotEmpty()) Text(message)
             val before = limits ?: return@Column
             fun current() = available() && limits === before
-            if (!before.open) Text("Closed transfer · progress may be rounded until rTorrent opens the files again.")
-            Text("These limits apply to this download only. Seeding or reloading may replace them with client defaults.")
+            if (!before.open) Text(tr("r_torrent_job_settings.closed_transfer_progress_may_be_rounded_until",
+                "Closed transfer · progress may be rounded until rTorrent opens the files again."))
+            Text(tr("r_torrent_job_settings.these_limits_apply_to_this_download_only",
+                "These limits apply to this download only. Seeding or reloading may replace them with client defaults."))
             RTorrentLimitDraft(before, lifecycle, comparison, { current() }) { field, value ->
                 if (current() && acquire()) {
                     // Acquiring the exclusive session marks the main inventory stale until settlement.
@@ -70,11 +74,15 @@ internal fun RTorrentJobSettings(
                                 withContext(RemoteWriteOwnerFence { owned() }) { editor.edit.apply(before, field, value) }
                             }
                             message = when (result) {
-                                is SettingEditOutcome.Verified -> "Verified ${field.label.lowercase()} at $value."
-                                is SettingEditOutcome.Unchanged -> "Already set."
+                                is SettingEditOutcome.Verified -> tr("r_torrent_job_settings.verified_at",
+                                    "Verified {fieldLabel} at {value}.",
+                                    field.label.lowercase(), value)
+                                is SettingEditOutcome.Unchanged -> tr("common.already_set_2", "Already set.")
                                 is SettingEditOutcome.ChangedSinceReview, is SettingEditOutcome.Refused ->
-                                    "Nothing sent. Read the current limits again."
-                                else -> "Change unconfirmed. Read the limits again before retrying."
+                                    tr("r_torrent_job_settings.nothing_sent_read_the_current_limits_again",
+                                        "Nothing sent. Read the current limits again.")
+                                else -> tr("r_torrent_job_settings.change_unconfirmed_read_the_limits_again_before",
+                                    "Change unconfirmed. Read the limits again before retrying.")
                             }
                         } finally {
                             busy = false
@@ -111,8 +119,11 @@ private fun RTorrentLimitDraft(
         val target = input.toLongOrNull()
         if (target != null && valid(field, target)) {
             OutlinedButton(enabled = current(), onClick = { apply(field, target) }) {
-                Text("Confirm ${field.label.lowercase()} · $value → $target")
+                Text(tr("r_torrent_job_settings.confirm",
+                    "Confirm {fieldLabel} · {value} → {target}",
+                    field.label.lowercase(), value, target))
             }
-        } else if (target != value) Text("Choose a value in range with minimum no higher than maximum.")
+        } else if (target != value) Text(tr("r_torrent_job_settings.choose_a_value_in_range_with_minimum",
+            "Choose a value in range with minimum no higher than maximum."))
     }
 }

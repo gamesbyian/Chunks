@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.io.InputStream
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun deliveryDocumentDigest(input: InputStream, expectedSize: Long, current: () -> Boolean): String? {
     if (expectedSize !in 1L..MAX_DAV_UPLOAD_BYTES.toLong()) return null
@@ -21,8 +22,11 @@ internal fun deliveryDocumentDigest(input: InputStream, expectedSize: Long, curr
 internal fun DeliveryDocumentPicker(rows: List<LocalWebDavReceiptJournal.Pending>, enabled: Boolean,
                                     current: () -> Boolean, compare: (Uri) -> Unit) {
     ComparisonDocumentPicker(rows, enabled, current,
-        "Read the selected document once (${rows.first().size} bytes), verify Local and recheck ${rows.size} WebDAV copies against the receipts below.",
-        "Compare document, Local and WebDAV", compare)
+        tr("delivery_document_picker.read_the_selected_document_once_bytes_verify",
+            "Read the selected document once ({rowsFirstCount} bytes), verify Local and recheck {rowsCount} WebDAV copies against the " +
+            "receipts below.",
+            rows.first().size, rows.size),
+        tr("delivery_document_picker.compare_document_local_and_webdav", "Compare document, Local and WebDAV"), compare)
 }
 
 @Composable
@@ -48,10 +52,13 @@ internal fun ComparisonDocumentPicker(owner: Any, enabled: Boolean, current: () 
                 try { picker.launch(arrayOf("*/*")) }
                 catch (_: android.content.ActivityNotFoundException) { failed = true; choosing = false }
             }
-        }) { Text("Choose another copy to compare…") }
-        if (failed) Text("Choose a readable document from the Android file picker.")
+        }) { Text(tr("delivery_document_picker.choose_another_copy_to_compare", "Choose another copy to compare…")) }
+        if (failed) Text(tr("delivery_document_picker.choose_a_readable_document_from_the_android",
+            "Choose a readable document from the Android file picker."))
     } else {
-        Text("$explanation The document provider may download the file. No uploads or changes.")
+        Text(tr("delivery_document_picker.the_document_provider_may_download_the_file",
+            "{explanation} The document provider may download the file. No uploads or changes.",
+            explanation))
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(enabled = enabled, modifier = place, onClick = {
                 if (current() && enabled && selected == file) {
@@ -59,7 +66,8 @@ internal fun ComparisonDocumentPicker(owner: Any, enabled: Boolean, current: () 
                     compare(file)
                 }
             }) { Text(action) }
-            OutlinedButton(enabled = enabled, modifier = place, onClick = { selected = null }) { Text("Clear document") }
+            OutlinedButton(enabled = enabled, modifier = place, onClick = { selected = null }) { Text(tr("delivery_document_picker.clear_document",
+                "Clear document")) }
         }
     }
 }

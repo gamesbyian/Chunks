@@ -33,6 +33,7 @@ import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.TransferCollectionStore
 import java.lang.ref.WeakReference
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Asks Android for a fresh confirmation before a sensitive action while a transfer lock is on.
@@ -63,7 +64,8 @@ internal object SensitiveActionConfirmation {
         if (needed.isEmpty()) return action()
         val activity = context.activityOrNull()
         if (activity == null || !TransferDeviceAuthenticator.hasSecureLock(activity)) {
-            refused(context, "Set up a screen lock in Android Settings first. Nothing was changed.")
+            refused(context, tr("privacy.sensitive_action_confirmation.set_up_a_screen_lock_in_android",
+                "Set up a screen lock in Android Settings first. Nothing was changed."))
             return
         }
         if (waiting?.live() == true) return
@@ -80,7 +82,8 @@ internal object SensitiveActionConfirmation {
                 } else {
                     waiting = null
                     if (stillApproved) action()
-                    else refused(context, "Not confirmed. Nothing was changed.")
+                    else refused(context, tr("privacy.sensitive_action_confirmation.not_confirmed_nothing_was_changed",
+                        "Not confirmed. Nothing was changed."))
                 }
             }
         }
@@ -143,7 +146,9 @@ internal fun rememberDisclosureGate(): SensitiveActionGate {
 internal fun rememberBroadChangeGate(): (count: Int, action: () -> Unit) -> Unit {
     val gate = rememberSensitiveActionGate()
     return remember(gate) { { count, action ->
-        if (count >= SensitiveActionConfirmation.BROAD_BATCH) gate("Change $count transfers", action) else action()
+        if (count >= SensitiveActionConfirmation.BROAD_BATCH) gate(tr("privacy.sensitive_action_confirmation.change_transfers",
+            "Change {count} transfers",
+            count), action) else action()
     } }
 }
 
@@ -169,27 +174,34 @@ internal fun FirstRunLockOffer() {
     androidx.compose.material3.Card(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
         androidx.compose.foundation.layout.Column(Modifier.padding(16.dp),
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            Text(if (on) "Your transfers on this device are locked with Android's screen lock. Change this in Options, Privacy & authentication."
-                else "You can lock your transfers with this device's fingerprint, face or screen lock. Downloads keep running while they are " +
-                    "locked. A connected client has its own lock in its Options.",
+            Text(if (on) tr("privacy.sensitive_action_confirmation.your_transfers_on_this_device_are_locked",
+                "Your transfers on this device are locked with Android's screen lock. Change this in Options, Privacy & " +
+                "authentication.")
+                else tr("privacy.sensitive_action_confirmation.you_can_lock_your_transfers_with_this",
+                    "You can lock your transfers with this device's fingerprint, face or screen lock. Downloads keep running while " +
+                    "they are locked. A connected client has its own lock in its Options."),
                 style = MaterialTheme.typography.bodyMedium)
             if (!on) OutlinedButton(enabled = !asking, modifier = Modifier.heightIn(min = 48.dp).testTag(FIRST_RUN_LOCK_TAG), onClick = {
                 problem = null
-                if (!TransferDeviceAuthenticator.hasSecureLock(activity)) problem = "Set up a screen lock in Android Settings first."
+                if (!TransferDeviceAuthenticator.hasSecureLock(activity)) problem = tr("privacy.sensitive_action_confirmation.set_up_a_screen_lock_in_android_2",
+                    "Set up a screen lock in Android Settings first.")
                 else {
                     asking = true
-                    SensitiveActionConfirmation.prompt(activity, "Lock Chunks transfers", TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) { passed ->
+                    SensitiveActionConfirmation.prompt(activity, tr("privacy.sensitive_action_confirmation.lock_chunks_transfers",
+                        "Lock Chunks transfers"), TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) { passed ->
                         asking = false
                         val session = TransferPrivacyRuntime.session
-                        if (!passed) problem = "Not confirmed. The lock is off."
+                        if (!passed) problem = tr("privacy.sensitive_action_confirmation.not_confirmed_the_lock_is_off",
+                            "Not confirmed. The lock is off.")
                         else if (TransferPrivacyPolicyStore(context).setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)) {
                             session.configure(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false)
                             session.beginUnlock(scope)?.let { session.finishUnlock(it, true) }
                             LocalEngineService.redactActiveNotification(context)
-                        } else problem = "The lock could not be saved."
+                        } else problem = tr("privacy.sensitive_action_confirmation.the_lock_could_not_be_saved",
+                            "The lock could not be saved.")
                     }
                 }
-            }) { GlyphLabel(R.drawable.chunks_glyph_privacy, "Lock transfers") }
+            }) { GlyphLabel(R.drawable.chunks_glyph_privacy, tr("privacy.sensitive_action_confirmation.lock_transfers", "Lock transfers")) }
             problem?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }
     }

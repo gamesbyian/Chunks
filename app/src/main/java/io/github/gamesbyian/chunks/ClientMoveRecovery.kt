@@ -34,6 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Journals one verified Copy so its Move can be finished later. Null when it could not be saved. */
 internal suspend fun journalVerifiedCopy(
@@ -70,7 +71,7 @@ internal suspend fun retireJournaledClientJob(
         record.targetScopeDigest == TransferMoveStore.scopeDigest(targetClientId) &&
         record.stage == TransferMove.Stage.TARGET_VERIFIED
     if (!scoped || withContext(Dispatchers.IO) { record !in store.fromClient(sourceClientId, record.infoHash) })
-        return ClientOperationOutcome.Refused(record.infoHash, "This move changed; source kept")
+        return ClientOperationOutcome.Refused(record.infoHash, tr("common.this_move_changed_source_kept", "This move changed; source kept"))
     var requested = false
     val outcome = retire {
         store.save(record.copy(stage = TransferMove.Stage.SOURCE_REMOVAL_REQUESTED)).also { requested = it }
@@ -97,10 +98,12 @@ internal suspend fun finishJobMove(
     clients: () -> Pair<ClientOperations, ClientOperations>, ownerCurrent: () -> Boolean
 ): ClientOperationOutcome {
     val hash = record.infoHash
-    val outcome = withContext(receipts.writeContext(ticket, ownerCurrent, "The selected connection changed; source kept")) {
+    val outcome = withContext(receipts.writeContext(ticket, ownerCurrent, tr("client_move_recovery.the_selected_connection_changed_source_kept",
+        "The selected connection changed; source kept"))) {
         val opened = try { clients() }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
-        if (opened == null) ClientOperationOutcome.Refused(hash, "Could not open both clients; source kept")
+        if (opened == null) ClientOperationOutcome.Refused(hash, tr("client_move_recovery.could_not_open_both_clients_source_kept",
+            "Could not open both clients; source kept"))
         else retireJournaledClientJob(store, record, sourceClientId, targetClientId) { journal ->
             val (source, target) = opened
             ClientJobTransfer(source, target, sourceClientId, targetClientId)
@@ -127,8 +130,8 @@ internal suspend fun checkRecordedClientSource(
         }
     } catch (cancel: CancellationException) { throw cancel }
       catch (_: Exception) { TransferMove.Observation.Unknown }
-    if (!stillAuthorized()) return "The connection changed. Nothing was checked."
-    val saveFailed = "Could not save the result on this device. Check again."
+    if (!stillAuthorized()) return tr("common.the_connection_changed_nothing_was_checked", "The connection changed. Nothing was checked.")
+    val saveFailed = tr("common.could_not_save_the_result_on_this", "Could not save the result on this device. Check again.")
     return withContext(Dispatchers.IO) {
         when (val next = TransferMove.onSourceObserved(record, seen)) {
             is TransferMove.Next.Save -> if (store.save(next.record)) next.message else saveFailed
@@ -200,30 +203,40 @@ private fun UnfinishedClientMove(
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // A client that is not connected may be hidden by a privacy lock, so it is never named.
-        Text("Unfinished move to ${target?.label ?: "another client"}", style = MaterialTheme.typography.titleSmall)
+        Text(tr("client_move_recovery.unfinished_move_to",
+            "Unfinished move to {targetLabel}",
+            target?.label ?: tr("common.another_client", "another client")), style = MaterialTheme.typography.titleSmall)
         if (record.stage == TransferMove.Stage.TARGET_VERIFIED) {
-            Text("The job was copied there. The original job was kept on $clientLabel.",
+            Text(tr("client_move_recovery.the_job_was_copied_there_the_original",
+                "The job was copied there. The original job was kept on {clientLabel}.",
+                clientLabel),
                 style = MaterialTheme.typography.bodySmall)
             FinishClientMove(record, clientLabel, target, ready, targetClear, review = { show ->
                 work {
                     val job = try { review() } catch (cancel: CancellationException) { throw cancel }
                         catch (_: Exception) { null }
                     show(job)
-                    if (job == null) "Could not read the original job on $clientLabel. Nothing was changed." else null
+                    if (job == null) tr("client_move_recovery.could_not_read_the_original_job_on",
+                        "Could not read the original job on {clientLabel}. Nothing was changed.",
+                        clientLabel) else null
                 }
             }) { destination, job ->
                 onNotice(null)
                 onFinish(record, destination, job)
             }
             OutlinedButton(onClick = {
-                work { if (forget()) "Both jobs kept." else "Could not save this choice. Both jobs were left in place." }
-            }, enabled = ready, modifier = button) { Text("Keep both jobs") }
+                work { if (forget()) tr("common.both_jobs_kept", "Both jobs kept.") else tr("common.could_not_save_this_choice_both_jobs",
+                    "Could not save this choice. Both jobs were left in place.") }
+            }, enabled = ready, modifier = button) { Text(tr("common.keep_both_jobs", "Keep both jobs")) }
         } else {
-            Text("Removing the original job from $clientLabel was requested, but the result is unknown. Nothing is repeated automatically.",
+            Text(tr("client_move_recovery.removing_the_original_job_from_was_requested",
+                "Removing the original job from {clientLabel} was requested, but the result is unknown. Nothing is repeated " +
+                "automatically.",
+                clientLabel),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { work(check) }, enabled = ready,
                 modifier = button.testTag(ChunksSemantics.PROTOCOL_MOVE_RESUME_CHECK)) {
-                Text("Check original job without changing it")
+                Text(tr("common.check_original_job_without_changing_it", "Check original job without changing it"))
             }
         }
     }
@@ -240,24 +253,32 @@ private fun FinishClientMove(
     val job = reviewed.value
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     if (target == null) {
-        Text("Connect or unlock the destination client to finish this move.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("common.connect_or_unlock_the_destination_client_to", "Connect or unlock the destination client to finish this move."), style = MaterialTheme.typography.bodySmall)
     } else if (!targetClear(target)) {
-        Text("Check the earlier request on ${target.label} first.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("client_move_recovery.check_the_earlier_request_on_first",
+            "Check the earlier request on {targetLabel} first.",
+            target.label), style = MaterialTheme.typography.bodySmall)
     } else if (job == null) {
         OutlinedButton(onClick = { review { reviewed.value = it } }, enabled = ready,
-            modifier = button.testTag(ChunksSemantics.PROTOCOL_MOVE_RESUME)) { Text("Review finishing the move…") }
+            modifier = button.testTag(ChunksSemantics.PROTOCOL_MOVE_RESUME)) { Text(tr("common.review_finishing_the_move",
+                "Review finishing the move…")) }
     } else {
-        Text("On $clientLabel now: ${job.name}" + (job.downloadDirectory?.let { "\n$it" } ?: ""),
+        Text(tr("client_move_recovery.on_now",
+            "On {clientLabel} now: {jobName}{downloadDirectory}",
+            clientLabel, job.name, (job.downloadDirectory?.let { "\n$it" } ?: "")),
             style = MaterialTheme.typography.bodySmall)
         if (!TransferMove.sourceIdentityMatches(record, job.name, null, job.downloadDirectory))
-            Text("Its name or folder changed since it was copied. Make sure this is the job you want to remove.",
+            Text(tr("client_move_recovery.its_name_or_folder_changed_since_it",
+                "Its name or folder changed since it was copied. Make sure this is the job you want to remove."),
                 style = MaterialTheme.typography.bodySmall)
-        Text("Removes only the job from $clientLabel. Its downloaded files stay there and keep using storage. " +
-            "${target.label} downloads its own copy. Both clients are checked again first.",
+        Text(tr("client_move_recovery.removes_only_the_job_from_its_downloaded",
+            "Removes only the job from {clientLabel}. Its downloaded files stay there and keep using storage. {targetLabel} downloads " +
+            "its own copy. Both clients are checked again first.",
+            clientLabel, target.label),
             style = MaterialTheme.typography.bodySmall)
         Button(onClick = { reviewed.value = null; onFinish(target, job) }, enabled = ready,
             modifier = button.testTag(ChunksSemantics.PROTOCOL_MOVE_RESUME_CONFIRM)) {
-            Text("Remove job from $clientLabel (keep files)")
+            Text(tr("client_move_recovery.remove_job_from_keep_files", "Remove job from {clientLabel} (keep files)", clientLabel))
         }
     }
 }

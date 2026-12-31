@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Display-only navigation for an already bounded server file listing. The
@@ -27,13 +28,15 @@ internal fun RemoteFilePagerControls(
 ) {
     if (page.count <= 1) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Showing ${page.firstIndex + 1}–${page.endExclusive} of $totalFiles files",
+        Text(tr("remote_file_pager_controls.showing_of_files",
+            "Showing {firstIndex}–{endExclusive} of {totalFiles} files",
+            page.firstIndex + 1, page.endExclusive, totalFiles),
             style = MaterialTheme.typography.bodySmall)
         RemoteFileActionGroup(equalWidths = true) { cell ->
             FilePageBack(page, onPrevious, cell)
             FilePageForward(page, onNext, cell)
         }
-        Text("Page ${page.number + 1} of ${page.count}",
+        Text(tr("remote_file_pager_controls.page_of", "Page {number} of {pageCount}", page.number + 1, page.count),
             style = MaterialTheme.typography.labelMedium)
     }
 }
@@ -44,7 +47,7 @@ private fun FilePageBack(page: FilePage, onClick: () -> Unit, modifier: Modifier
         onClick = onClick,
         enabled = page.number > 0,
         modifier = modifier.heightIn(min = 48.dp)
-    ) { Text("Previous ${FilePages.SIZE}") }
+    ) { Text(tr("remote_file_pager_controls.previous", "Previous {size}", FilePages.SIZE)) }
 }
 
 @Composable
@@ -53,5 +56,5 @@ private fun FilePageForward(page: FilePage, onClick: () -> Unit, modifier: Modif
         onClick = onClick,
         enabled = page.number < page.count - 1,
         modifier = modifier.heightIn(min = 48.dp)
-    ) { Text("Next ${FilePages.SIZE}") }
+    ) { Text(tr("remote_file_pager_controls.next", "Next {size}", FilePages.SIZE)) }
 }

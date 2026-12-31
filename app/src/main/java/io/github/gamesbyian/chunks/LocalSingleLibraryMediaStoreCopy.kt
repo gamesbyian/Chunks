@@ -16,6 +16,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The same qualified *fresh owned MediaStore row* adapter used by standalone ZIP
@@ -94,77 +95,95 @@ internal object LocalSingleLibraryMediaStoreCopy {
         context: Context, engine: LocalTorrentEngine, infoHash: String, expectedNativeReviewToken: String?,
         plex: PlexReview?, cancelled: () -> Boolean
     ): Result {
-        if (cancelled()) return blocked("Cancelled before destination creation.")
+        if (cancelled()) return blocked(tr("common.cancelled_before_destination_creation", "Cancelled before destination creation."))
         val transfer = try { engine.status(infoHash) } catch (_: Exception) { null }
-            ?: return blocked("This transfer is no longer available.")
+            ?: return blocked(tr("common.this_transfer_is_no_longer_available", "This transfer is no longer available."))
         val token = transfer.nativeReviewToken
         if (!transfer.infoHash.equals(infoHash, ignoreCase = true) || token.isBlank() ||
             (expectedNativeReviewToken != null && token != expectedNativeReviewToken))
-            return blocked("The reviewed transfer changed. No destination was created.")
+            return blocked(tr("local_single_library_media_store_copy.the_reviewed_transfer_changed_no_destination_was",
+                "The reviewed transfer changed. No destination was created."))
         if (!ready(transfer))
-            return blocked("The transfer's finished bytes are not ready for independent copying.")
+            return blocked(tr("local_single_library_media_store_copy.the_transfers_finished_bytes_are_not_ready",
+                "The transfer's finished bytes are not ready for independent copying."))
         val source = try { LocalLibraryCopySource.forDownloads(engine, transfer) } catch (_: Exception) { null }
-            ?: return blocked("The complete wanted files could not be enumerated.")
+            ?: return blocked(tr("local_single_library_media_store_copy.the_complete_wanted_files_could_not_be",
+                "The complete wanted files could not be enumerated."))
         val file = source.files.singleOrNull()
-            ?: return blocked("This transfer has several files. Use Copy multiple files to Downloads.")
+            ?: return blocked(tr("local_single_library_media_store_copy.this_transfer_has_several_files_use_copy",
+                "This transfer has several files. Use Copy multiple files to Downloads."))
         val relative = file.outputPath
         val (targetName, mime) = if (plex == null) {
             val name = LocalDownloadsCopyNames.plan(source.files)[relative]
-                ?: return blocked("This file is empty or its name can't be used in Downloads.")
+                ?: return blocked(tr("local_single_library_media_store_copy.this_file_is_empty_or_its_name",
+                    "This file is empty or its name can't be used in Downloads."))
             if (!LocalMultiLibraryMediaStoreCopy.inPlace(source, file))
-                return blocked("The file's folder could not be confirmed. No destination was created.")
+                return blocked(tr("local_single_library_media_store_copy.the_files_folder_could_not_be_confirmed",
+                    "The file's folder could not be confirmed. No destination was created."))
             name to requireNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
         } else {
             val planned = plex.proposedName to plex.mime
             if (plex.sourceRoot != source.sourceRoot || plex.source != file || file.sizeBytes !in 1L..MAX_BYTES ||
-                plexTarget(relative) != planned) return blocked("The reviewed media file or suggested name changed.")
+                plexTarget(relative) != planned) return blocked(tr("local_single_library_media_store_copy.the_reviewed_media_file_or_suggested_name",
+                    "The reviewed media file or suggested name changed."))
             planned
         }
-        if (cancelled()) return blocked("Cancelled before reading completed bytes.")
+        if (cancelled()) return blocked(tr("local_single_library_media_store_copy.cancelled_before_reading_completed_bytes",
+            "Cancelled before reading completed bytes."))
         LocalDownloadsCopyNames.shortage(context, file.sizeBytes)?.let { return blocked(it) }
 
         // A seeding/completed libtorrent snapshot may precede a durable on-disk
         // cache flush; do not trust a completed UI status as source-read proof.
         if (try { !engine.flushCompletedForLibraryRead(infoHash, 30_000L) }
             catch (_: Exception) { true })
-            return blocked("The native cache could not be confirmed flushed. No destination was created.")
+            return blocked(tr("local_single_library_media_store_copy.the_native_cache_could_not_be_confirmed",
+                "The native cache could not be confirmed flushed. No destination was created."))
 
         val refreshed = try { engine.status(infoHash) } catch (_: Exception) { null }
-            ?: return blocked("The transfer disappeared before copying.")
+            ?: return blocked(tr("local_single_library_media_store_copy.the_transfer_disappeared_before_copying",
+                "The transfer disappeared before copying."))
         if (refreshed.infoHash != transfer.infoHash || refreshed.nativeReviewToken != token || !ready(refreshed))
-            return blocked("The transfer changed before the copy.")
+            return blocked(tr("local_single_library_media_store_copy.the_transfer_changed_before_the_copy",
+                "The transfer changed before the copy."))
         val checked = try { LocalLibraryCopySource.forDownloads(engine, refreshed) } catch (_: Exception) { null }
         if (checked == null || checked.proof?.identity != source.proof?.identity || checked.files.size != 1 ||
             checked.files.single().outputPath != relative ||
             checked.files.single().sizeBytes != file.sizeBytes ||
             checked.files.single().source != file.source)
-            return blocked("The source inventory changed before the copy.")
+            return blocked(tr("local_single_library_media_store_copy.the_source_inventory_changed_before_the_copy",
+                "The source inventory changed before the copy."))
 
         var publication: Result? = null
         return try {
             LocalPinnedPayloadRead.withVerifiedStream(source.sourceRoot, file.source, file.sizeBytes, cancelled, source.proof) { payload, sha256 ->
-                if (cancelled()) return@withVerifiedStream blocked("Cancelled before destination creation.")
+                if (cancelled()) return@withVerifiedStream blocked(tr("common.cancelled_before_destination_creation",
+                    "Cancelled before destination creation."))
                 val latest = runCatching { engine.status(infoHash) }.getOrNull()
                 val latestSource = latest?.takeIf {
                     it.infoHash == transfer.infoHash && it.nativeReviewToken == token && ready(it)
                 }?.let { runCatching { LocalLibraryCopySource.forDownloads(engine, it) }.getOrNull() }
                 if (latestSource == null || latestSource.proof?.identity != source.proof?.identity ||
                     latestSource.sourceRoot != source.sourceRoot || latestSource.files != source.files)
-                    return@withVerifiedStream blocked("The reviewed source changed before destination creation.")
+                    return@withVerifiedStream blocked(tr("local_single_library_media_store_copy.the_reviewed_source_changed_before_destination_creation",
+                        "The reviewed source changed before destination creation."))
                 val outcome = try {
                     val receipt = OwnedMediaStoreDocumentPublication.publishVerified(
                         context, targetName, mime, payload, file.sizeBytes, sha256, cancelled = cancelled, maxBytes = MAX_BYTES)
-                    Result(State.COPIED, "A distinct verified Downloads copy was created; the original file remains available for seeding.",
+                    Result(State.COPIED, tr("local_single_library_media_store_copy.a_distinct_verified_downloads_copy_was_created",
+                        "A distinct verified Downloads copy was created; the original file remains available for seeding."),
                         receipt.publishedName, receipt.uri)
                 } catch (_: Exception) {
                     // A pending row may exist. Preserve its durable receipt for read-only reconciliation.
                     Result(State.NEEDS_ATTENTION,
-                        "Copy publication is uncertain. Review Downloads/Chunks Exports and the saved operation record. The original was not removed.")
+                        tr("local_single_library_media_store_copy.copy_publication_is_uncertain_review_downloads_chunks",
+                            "Copy publication is uncertain. Review Downloads/Chunks Exports and the saved operation record. The " +
+                            "original was not removed."))
                 }
                 outcome.also { publication = it }
             }
         } catch (_: Exception) {
-            publication ?: blocked("The original file changed or could not be read safely. No destination was created.")
+            publication ?: blocked(tr("local_single_library_media_store_copy.the_original_file_changed_or_could_not",
+                "The original file changed or could not be read safely. No destination was created."))
         }
     }
 }
@@ -224,7 +243,8 @@ internal object LocalPinnedPayloadRead {
             val value = use(bytes, result.sha256)
             if (!expected.matches(android.system.Os.fstat(fd)) ||
                 !expected.matches(android.system.Os.lstat(file.absolutePath)))
-                throw IOException("Source was replaced or changed during read")
+                throw IOException(tr("local_single_library_media_store_copy.source_was_replaced_or_changed_during_read",
+                    "Source was replaced or changed during read"))
             value
         }
     }
@@ -238,7 +258,8 @@ internal object LocalPinnedPayloadRead {
         val open = ArrayList<java.io.FileDescriptor>()
         fun next(at: Int): T {
             if (at == files.size) return use(PinnedFiles { file, offset, into, count ->
-                if (offset < 0 || count < 0 || offset > files[file].second.size - count) throw IOException("Range outside the reviewed file")
+                if (offset < 0 || count < 0 || offset > files[file].second.size - count) throw IOException(tr("local_single_library_media_store_copy.range_outside_the_reviewed_file",
+                    "Range outside the reviewed file"))
                 PinnedRegularFile.readExactly(open[file], offset, into, 0, count)
             })
             val (file, expected) = files[at]
@@ -247,7 +268,8 @@ internal object LocalPinnedPayloadRead {
                 val value = next(at + 1)
                 if (!expected.matches(android.system.Os.fstat(fd)) ||
                     !expected.matches(android.system.Os.lstat(file.absolutePath)))
-                    throw IOException("Source was replaced or changed during read")
+                    throw IOException(tr("local_single_library_media_store_copy.source_was_replaced_or_changed_during_read",
+                        "Source was replaced or changed during read"))
                 value
             }
         }
@@ -257,19 +279,22 @@ internal object LocalPinnedPayloadRead {
     /** One range of a file in [root], for a caller that checks these bytes against a piece hash of its own. */
     fun readRange(root: File, file: File, expectedLength: Long, offset: Long, count: Long, cancelled: () -> Boolean,
                   consume: (ByteArray, Int) -> Unit) {
-        if (offset < 0 || count < 0 || offset > expectedLength - count) throw IOException("Range outside the reviewed file")
+        if (offset < 0 || count < 0 || offset > expectedLength - count) throw IOException(tr("local_single_library_media_store_copy.range_outside_the_reviewed_file",
+            "Range outside the reviewed file"))
         val path = file.toPath()
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
-            !path.toRealPath().startsWith(root.toPath().toRealPath())) throw IOException("Untrusted source path")
+            !path.toRealPath().startsWith(root.toPath().toRealPath())) throw IOException(tr("local_single_library_media_store_copy.untrusted_source_path",
+                "Untrusted source path"))
         val fd = PinnedRegularFile.open(file)
         try {
-            if (android.system.Os.fstat(fd).st_size != expectedLength) throw IOException("Source file did not have expected size")
+            if (android.system.Os.fstat(fd).st_size != expectedLength) throw IOException(tr("local_single_library_media_store_copy.source_file_did_not_have_expected_size",
+                "Source file did not have expected size"))
             val block = ByteArray(minOf(64L * 1024, count).toInt())
             var done = 0L
             while (done < count) {
-                if (cancelled()) throw IOException("Read cancelled")
+                if (cancelled()) throw IOException(tr("common.read_cancelled", "Read cancelled"))
                 val n = android.system.Os.pread(fd, block, 0, minOf(block.size.toLong(), count - done).toInt(), offset + done)
-                if (n <= 0) throw IOException("Incomplete range read")
+                if (n <= 0) throw IOException(tr("local_single_library_media_store_copy.incomplete_range_read", "Incomplete range read"))
                 consume(block, n)
                 done += n
             }
@@ -314,13 +339,14 @@ internal object LocalPinnedPayloadRead {
         consume: (java.io.FileDescriptor, Result) -> T
     ): T {
         if (expectedLength !in 0..MAX_BYTES || captureLimit !in 0..PicturePreview.MAX_BYTES)
-            throw IOException("Unsafe source length or capture limit")
+            throw IOException(tr("local_single_library_media_store_copy.unsafe_source_length_or_capture_limit",
+                "Unsafe source length or capture limit"))
         val root = sourceRoot.toPath()
         val path = file.toPath()
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) ||
             !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
             !path.toRealPath().startsWith(root.toRealPath()))
-            throw IOException("Untrusted source path")
+            throw IOException(tr("local_single_library_media_store_copy.untrusted_source_path", "Untrusted source path"))
 
         val fd = PinnedRegularFile.open(file)
         try {
@@ -332,7 +358,8 @@ internal object LocalPinnedPayloadRead {
                     stat.st_size == expectedLength &&
                     (expected == null || stat.st_nlink == 1L && expected.matches(stat))
             if (!sameObject(before) || !sameObject(namedBefore))
-                throw IOException("Source file was substituted or did not have expected size")
+                throw IOException(tr("local_single_library_media_store_copy.source_file_was_substituted_or_did_not",
+                    "Source file was substituted or did not have expected size"))
             val buffer = ByteArray(expectedLength.coerceIn(1L, 64L * 1024).toInt())
             val captureBytes = minOf(captureLimit.toLong(), expectedLength).toInt()
             val captured = ByteArray(captureBytes)
@@ -370,7 +397,8 @@ internal object LocalPinnedPayloadRead {
             val after = android.system.Os.fstat(fd)
             if (!sameObject(namedAfter) || !sameObject(after) ||
                 !MessageDigest.isEqual(first, digestSecond.digest()))
-                throw IOException("Source was replaced or changed during read")
+                throw IOException(tr("local_single_library_media_store_copy.source_was_replaced_or_changed_during_read",
+                    "Source was replaced or changed during read"))
             val legacy = if (includeLegacy) mapOf(
                 LocalChecksumComparison.Algorithm.SHA1 to requireNotNull(sha1).digest().toHexString(),
                 LocalChecksumComparison.Algorithm.MD5 to requireNotNull(md5).digest().toHexString(),

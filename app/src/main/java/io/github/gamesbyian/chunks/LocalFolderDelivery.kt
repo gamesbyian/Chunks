@@ -34,6 +34,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import net.schmizz.sshj.userauth.UserAuthException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * "Deliver when finished" (O094/O116): one confirmed rule per Local transfer. Once every wanted file is complete,
@@ -245,7 +246,7 @@ internal object LocalFolderDeliveries {
         return ending
     }
 
-    const val NOT_REMOVED = "The unfinished file may still be there."
+    val NOT_REMOVED: String get() = tr("local_folder_delivery.the_unfinished_file_may_still_be_there", "The unfinished file may still be there.")
 
     /** Remembered sign-ins were turned off. Unfinished deliveries ask for the password again. */
     @Synchronized fun forgetPasswords(context: Context): Boolean = SavedPassword(context).clear()
@@ -379,17 +380,19 @@ internal object LocalFolderDeliveryRunner {
                         // The observation may be older than this rule, so only a fresh read can end it.
                         val exact = try { engine.exactStatus(rule.hash) } catch (_: IOException) { continue }
                         if (exact != null && exact.seedingIdentity() == rule.owner && !rule.owns(exact))
-                            stop(app, rule, "This torrent was removed and added again.")
+                            stop(app, rule, tr("local_folder_delivery.this_torrent_was_removed_and_added_again",
+                                "This torrent was removed and added again."))
                         else if (exact == null && engine.restoreProblems.isEmpty() && listed?.contains(rule.hash) == false)
-                            stop(app, rule, "The transfer was removed from this device.")
+                            stop(app, rule, tr("local_folder_delivery.the_transfer_was_removed_from_this_device",
+                                "The transfer was removed from this device."))
                         continue
                     }
                     if (!ready(row) || !LocalFolderDeliveries.due(rule.owner, now)) continue
                     val permits = FolderRequirements(rule.unmetered, rule.charging).guard(app).permits()
                     LocalFolderDeliveries.hold(rule.owner, !permits)
                     if (!permits) {
-                        val wants = listOfNotNull("an unmetered network".takeIf { rule.unmetered }, "charging".takeIf { rule.charging })
-                        val note = "Ready. Waiting for ${wants.joinToString(" and ")}."
+                        val wants = listOfNotNull(tr("local_folder_delivery.an_unmetered_network", "an unmetered network").takeIf { rule.unmetered }, "charging".takeIf { rule.charging })
+                        val note = tr("local_folder_delivery.ready_waiting_for", "Ready. Waiting for {wants}.", wants.joinToString(" and "))
                         if (rule.note != note) LocalFolderDeliveries.update(app, rule.copy(phase = Phase.WAITING, note = note))
                         continue
                     }
@@ -437,7 +440,7 @@ internal object LocalFolderDeliveryRunner {
         val place = SftpReadRoutes.place(reviewed.route)
         val chosen = SafRoute.of(reviewed.route)
         if (place == null && chosen == null && LocalFolderDeliveries.DavRoute.of(reviewed.route) == null)
-            return stop(app, reviewed, "The saved server is not valid.")
+            return stop(app, reviewed, tr("local_folder_delivery.the_saved_server_is_not_valid", "The saved server is not valid."))
         val signIn = if (chosen == null) LocalFolderDeliveries.serverSignIn(app, reviewed) else null
         if (signIn == null && chosen == null) {
             if (reviewed.phase != Phase.SIGN_IN)
@@ -458,17 +461,19 @@ internal object LocalFolderDeliveryRunner {
         }
         try {
             val members = members(engine, row, rule) { !current() }
-                ?: return stop(app, rule, "The finished files could not be confirmed on this device.")
+                ?: return stop(app, rule, tr("local_folder_delivery.the_finished_files_could_not_be_confirmed",
+                    "The finished files could not be confirmed on this device."))
             if (members.isEmpty()) {
                 // A standing rule simply does not apply to this download, and it is not set up for it again.
                 if (rule.standing != null) LocalFolderDeliveries.forget(app, rule.owner)
-                else stop(app, rule, "This download has none of the chosen files. Nothing was sent.")
+                else stop(app, rule, tr("local_folder_delivery.this_download_has_none_of_the_chosen",
+                    "This download has none of the chosen files. Nothing was sent."))
                 return
             }
             val record: (FolderDelivery.State) -> Unit = { next ->
                 val advanced = next.verified.size > rule.state.verified.size
                 rule = rule.copy(state = next, attempts = if (advanced) 0 else rule.attempts)
-                if (!LocalFolderDeliveries.update(app, rule)) throw IOException("Delivery ended")
+                if (!LocalFolderDeliveries.update(app, rule)) throw IOException(tr("local_folder_delivery.delivery_ended", "Delivery ended"))
             }
             val progress: (Long) -> Unit = { bytes ->
                 val shown = LocalFolderDeliveries.sent[rule.owner] ?: -1L
@@ -480,36 +485,42 @@ internal object LocalFolderDeliveryRunner {
             else requireNotNull(signIn).writer(rule.folder, if (signIn is FolderServerSignIn.Sftp) ::current else throttled(), record)
                 .run(members, rule.state, progress)
             rule = rule.copy(wanted = row.wantedBytes)
-            settle(Phase.DONE, "${members.size} files, ${members.sumOf { it.size }} bytes.")
+            settle(Phase.DONE, tr("local_folder_delivery.files_bytes",
+                "{membersCount} files, {sumOf} bytes.",
+                members.size, members.sumOf { it.size }))
             // This result means every wanted file was delivered, and a saved task may rely on it.
             if (rule.files == Files.ALL) TransferActionLog.finished(EnvironmentSnapshots.LOCAL.value,
                 row.localRecordIdentity(), TransferActionKind.DELIVER, TransferActionResult.VERIFIED, TransferActionOrigin.DELIVERY)
             LocalFolderDeliveries.finished(app, rule)
         } catch (conflict: FolderDelivery.Conflict) {
-            stop(app, rule, conflict.message ?: "The server's files differ.")
+            stop(app, rule, conflict.message ?: tr("local_folder_delivery.the_servers_files_differ", "The server's files differ."))
         } catch (_: UserAuthException) {
             // Its rule first, so no other delivery can try the refused password meanwhile.
             rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
-            settle(Phase.SIGN_IN, "The server refused the sign-in.")
+            settle(Phase.SIGN_IN, tr("common.the_server_refused_the_sign_in", "The server refused the sign-in."))
             LocalFolderDeliveries.finished(app, rule)
         } catch (_: WebDavDelivery.SignInRefused) {
             // Its rule first, so no other delivery can try the refused password meanwhile.
             rule.standing?.let { StandingFolderDeliveries.refused(app, it) }
-            settle(Phase.SIGN_IN, "The server refused the sign-in.")
+            settle(Phase.SIGN_IN, tr("common.the_server_refused_the_sign_in", "The server refused the sign-in."))
             LocalFolderDeliveries.finished(app, rule)
         } catch (failure: Exception) {
             val attempts = rule.attempts + 1
             when {
-                guard.stopped -> settle(Phase.WAITING, "Paused until the device conditions are met.")
-                !running() || !live() || !mine() -> settle(Phase.RETRY, "Paused.")
+                guard.stopped -> settle(Phase.WAITING, tr("local_folder_delivery.paused_until_the_device_conditions_are_met",
+                    "Paused until the device conditions are met."))
+                !running() || !live() || !mine() -> settle(Phase.RETRY, tr("local_folder_delivery.paused", "Paused."))
                 attempts >= MAX_ATTEMPTS -> settle(Phase.REVIEW,
-                    "It failed $attempts times without finishing another file. " + if (chosen != null)
-                        "Check that the storage is connected, has free space and can hold files this large."
-                    else "Check the server's address, fingerprint and free space.")
+                    tr("local_folder_delivery.it_failed_times_without_finishing_another_file",
+                        "It failed {attempts} times without finishing another file. {chosen, select, yes {Check that the storage is " +
+                        "connected, has free space and can hold files this large.} other {Check the server's address, fingerprint and " +
+                        "free space.}}",
+                        attempts, chosen != null))
                 else -> {
                     LocalFolderDeliveries.later(rule.owner, SystemClock.elapsedRealtime() + (15_000L shl attempts))
                     settle(Phase.RETRY,
-                        if (chosen != null) "The folder could not be written." else "The connection or upload failed.", attempts)
+                        if (chosen != null) tr("local_folder_delivery.the_folder_could_not_be_written", "The folder could not be written.") else tr("local_folder_delivery.the_connection_or_upload_failed",
+                            "The connection or upload failed."), attempts)
                 }
             }
         } finally { LocalFolderDeliveries.sent.remove(rule.owner) }

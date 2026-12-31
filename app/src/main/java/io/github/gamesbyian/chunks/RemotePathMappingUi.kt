@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Saved path rules, per exact remote client. Paths and folder links are device-private
@@ -233,10 +234,12 @@ internal fun RemoteFilesOnThisDevice(
         try { files(hash) } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel } catch (_: Exception) { null }
     }
 
-    fun clientFailure(error: Exception) = "$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
+    fun clientFailure(error: Exception) = tr("remote_path_mapping_ui.could_not_be_read",
+        "{clientLabel} could not be read: {error}",
+        clientLabel, RemoteProtocolConnect.explain(error))
 
     Column(Modifier.fillMaxWidth().testTag(REMOTE_PATHS_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Files on this device", style = MaterialTheme.typography.titleSmall)
+        Text(tr("remote_path_mapping_ui.files_on_this_device", "Files on this device"), style = MaterialTheme.typography.titleSmall)
         val saved = access.saved
         fun find(allPieces: Boolean, member: MappingCheck.Found? = null) {
             val binding = checkedRoot
@@ -256,8 +259,13 @@ internal fun RemoteFilesOnThisDevice(
                     val rule = if (member != null) binding?.first
                         else dir?.let { d -> saved.readRoutes(d).firstOrNull() }
                     when {
-                        torrent == null -> status = "$clientLabel no longer lists this transfer."
-                        rule == null -> status = "No folder on this device is set up for ${dir ?: "this transfer's folder"} on $clientLabel."
+                        torrent == null -> status = tr("common.no_longer_lists_this_transfer",
+                            "{clientLabel} no longer lists this transfer.",
+                            clientLabel)
+                        rule == null -> status = tr("remote_path_mapping_ui.no_folder_on_this_device_is_set",
+                            "No folder on this device is set up for {dir} on {clientLabel}.",
+                            dir ?: tr("remote_path_mapping_ui.this_transfers_folder",
+                            "this transfer's folder"), clientLabel)
                         else -> when (val check = withContext(Dispatchers.IO) {
                             fun stillMapped() = rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                             val changed = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
@@ -271,12 +279,20 @@ internal fun RemoteFilesOnThisDevice(
                                 if (dir != null) checkedRoot = rule to dir
                                 found = check.files
                                 whole = member == null && check.others == 0
-                                status = if (member != null) "Checked every piece touching this file (${check.pieces}). Find again to see other files."
-                                else "Found ${check.files.size} " +
-                                (if (check.files.size == 1) "file" else "files") +
-                                if (allPieces) " here. All ${check.pieces} pieces match the torrent."
-                                else " here; ${check.pieces} pieces match the torrent." +
-                                    if (check.others > 0) " ${check.others} not listed: unfinished on $clientLabel, or too small to check without the files next to them." else "" }
+                                status = if (member != null) tr("remote_path_mapping_ui.checked_every_piece_touching_this_file_find",
+                                    "Checked every piece touching this file ({pieces}). Find again to see other files.",
+                                    check.pieces)
+                                else tr("remote_path_mapping_ui.found_file",
+                                    "Found {filesCount} {filesCount, plural, one {file} other {files}}{detail}",
+                                    check.files.size, if (allPieces) tr("remote_path_mapping_ui.here_all_pieces_match_the_torrent",
+                                    " here. All {pieces} pieces match the torrent.",
+                                    check.pieces)
+                                else tr("remote_path_mapping_ui.here_pieces_match_the_torrent",
+                                    " here; {pieces} pieces match the torrent.{detail}",
+                                    check.pieces, if (check.others > 0) tr("remote_path_mapping_ui.not_listed_unfinished_on_or_too_small",
+                                        " {others} not listed: unfinished on {clientLabel}, or too small to check without the files " +
+                                        "next to them.",
+                                        check.others, clientLabel) else "")) }
                             is MappingCheck.Refused -> status = RemotePathMapper.explain(check)
                         }
                     }
@@ -287,13 +303,15 @@ internal fun RemoteFilesOnThisDevice(
         }
         OutlinedButton(onClick = { find(false) }, enabled = current && !busy && saved.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.find")) {
-            Text(if (busy) "Checking…" else "Find on this device")
+            Text(if (busy) tr("common.checking", "Checking…") else tr("remote_path_mapping_ui.find_on_this_device", "Find on this device"))
         }
         if (saved.isNotEmpty()) {
-            Text("A full check reads up to 128 MiB from the mapped folder. The provider may download these files.",
+            Text(tr("remote_path_mapping_ui.a_full_check_reads_up_to_128",
+                "A full check reads up to 128 MiB from the mapped folder. The provider may download these files."),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { find(true) }, enabled = current && !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Check every piece") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("remote_path_mapping_ui.check_every_piece",
+                    "Check every piece")) }
         }
         status?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"),
@@ -316,7 +334,7 @@ internal fun RemoteFilesOnThisDevice(
             var handingOff by remember { mutableStateOf<RemoteHandoffFile?>(null) }
             handingOff?.let { RemoteFileHandoffDialog(it,
                 binding?.first?.treeUri?.let(::serverRouteLabel)
-                    ?: "your folder for $clientLabel") { handingOff = null } }
+                    ?: tr("remote_path_mapping_ui.your_folder_for", "your folder for {clientLabel}", clientLabel)) { handingOff = null } }
             val privacyScope = copyOwner?.privacyScope
             val handOff: ((MappingCheck.Found) -> Unit)? = if (binding == null || privacyScope == null) null else ({ file ->
                 val rule = binding.first
@@ -357,7 +375,8 @@ internal fun RemoteFilesOnThisDevice(
                             }
                             if (!verified || !allowed()) {
                                 found = emptyList()
-                                status = "Could not confirm the mapped file. Check the folder again."
+                                status = tr("remote_path_mapping_ui.could_not_confirm_the_mapped_file_check",
+                                    "Could not confirm the mapped file. Check the folder again.")
                             } else {
                                 val open = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.node.uri), file.node.mime ?: "*/*")
                                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -365,21 +384,27 @@ internal fun RemoteFilesOnThisDevice(
                             }
                         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel
                         } catch (_: ActivityNotFoundException) {
-                            status = "No app on this device opens ${file.path.substringAfterLast('/')}."
+                            status = tr("remote_path_mapping_ui.no_app_on_this_device_opens",
+                                "No app on this device opens {substringAfterLast}.",
+                                file.path.substringAfterLast('/'))
                         } catch (_: Exception) {
                             found = emptyList()
-                            status = "Access to the folder changed. Check it again."
+                            status = tr("remote_path_mapping_ui.access_to_the_folder_changed_check_it",
+                                "Access to the folder changed. Check it again.")
                         } finally { opening = false }
                     }
                 }
             }
         }
 
-        FileAccessEditor(clientId, clientLabel, current, access, store, treeFactory, clock, folderPicker, "this transfer",
+        FileAccessEditor(clientId, clientLabel, current, access, store, treeFactory, clock, folderPicker, tr("common.this_transfer",
+            "this transfer"),
             suggestRoot = { readTransfer().first?.downloadDirectory },
             proofs = {
                 val (torrent, metainfo) = readTransfer()
-                if (torrent == null) FileProofs.None("$clientLabel no longer lists this transfer.")
+                if (torrent == null) FileProofs.None(tr("common.no_longer_lists_this_transfer",
+                    "{clientLabel} no longer lists this transfer.",
+                    clientLabel))
                 else FileProofs.Some(FileProof(torrent, metainfo, readFiles(), registered))
             },
             changed = { found = emptyList() }, login = { savedLogin(context, clientId) }) { rule, proof, check ->
@@ -425,58 +450,68 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
     var start by remember(files, query) { mutableStateOf(0) }
     if (copyOwner != null && query.isEmpty()) MappedChecksumTools(files, copyOwner)
     if (files.size > 1) ClearableTransferSearchField(query, { query = it.take(256) },
-        "Search mapped files", semanticTag = "$REMOTE_PATHS_TAG.search")
+        tr("remote_path_mapping_ui.search_mapped_files", "Search mapped files"), semanticTag = "$REMOTE_PATHS_TAG.search")
     val matches = rememberMatchingFileIndices(files, query) { it.path }
     val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     if (matches == null) {
-        Text("Searching mapped files…", modifier = feedback)
+        Text(tr("remote_path_mapping_ui.searching_mapped_files", "Searching mapped files…"), modifier = feedback)
         return
     }
     if (matches.isEmpty()) {
-        Text("No mapped files match this search.", modifier = feedback)
+        Text(tr("remote_path_mapping_ui.no_mapped_files_match_this_search", "No mapped files match this search."), modifier = feedback)
         return
     }
     val end = minOf(start + MAX_LISTED, matches.size)
     if (matches.size > MAX_LISTED || query.isNotBlank()) {
-        Text("Showing ${start + 1}–$end of ${matches.size} mapped files", modifier = feedback)
+        Text(tr("remote_path_mapping_ui.showing_of_mapped_files",
+            "Showing {start}–{end} of {matchesCount} mapped files",
+            start + 1, end, matches.size), modifier = feedback)
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     if (start > 0) OutlinedButton(modifier = button, onClick = { start = maxOf(0, start - MAX_LISTED) }) {
-        Text("Previous mapped files")
+        Text(tr("remote_path_mapping_ui.previous_mapped_files", "Previous mapped files"))
     }
     for (index in matches.subList(start, end)) {
         val file = files[index]
         key(index) {
             // Only a document on this device can be passed on as it is. Server files go through checked bytes.
             if (!isServerRoute(file.node.uri)) OutlinedButton(onClick = { open(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.open")) {
-                Text("Open ${file.path}")
+                Text(tr("remote_path_mapping_ui.open", "Open {path}", file.path))
             }
             if (handOff != null && file.checkedBytes != null) {
                 OutlinedButton(onClick = { handOff(file) }, modifier = button.testTag("$REMOTE_PATHS_TAG.handoff")) {
-                    Text((if (file.unproven > 0) "Open, share or save · " else "Open, share or save checked bytes · ") + file.path)
+                    Text((if (file.unproven > 0) tr("remote_path_mapping_ui.open_share_or_save", "Open, share or save · ") else tr("remote_path_mapping_ui.open_share_or_save_checked_bytes",
+                        "Open, share or save checked bytes · ")) + file.path)
                 }
             }
-            if (file.unproven > 0) Text("${Units.bytes(file.unproven)} at the ends of this file cannot be checked: those pieces are " +
-                "shared with files the client doesn't have. The rest is checked as it is read.", style = MaterialTheme.typography.bodySmall)
+            if (file.unproven > 0) Text(tr("remote_path_mapping_ui.at_the_ends_of_this_file_cannot",
+                "{unproven} at the ends of this file cannot be checked: those pieces are shared with files the client doesn't have. " +
+                "The rest is checked as it is read.",
+                Units.bytes(file.unproven)), style = MaterialTheme.typography.bodySmall)
             if (file.unproven == 0L && file.payloadSha256 == null && checkMember != null && (file.node.size ?: 0L) in 1L..RemotePathMapper.MAX_SAMPLE_BYTES) {
-                Text("Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data.",
+                Text(tr("remote_path_mapping_ui.checks_up_to_128_mib_including_shared",
+                    "Checks up to 128 MiB including shared pieces in adjacent files. The provider may download data."),
                     style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { checkMember(file) }, modifier = button) { Text("Verify all bytes of ${file.path}") }
+                OutlinedButton(onClick = { checkMember(file) }, modifier = button) { Text(tr("remote_path_mapping_ui.verify_all_bytes_of",
+                    "Verify all bytes of {path}",
+                    file.path)) }
             }
             if (inspect != null && file.pieceRanges != null) {
                 OutlinedButton(modifier = button, onClick = { inspect(file) }) {
-                    Text("Review media by piece · ${file.path}")
+                    Text(tr("remote_path_mapping_ui.review_media_by_piece", "Review media by piece · {path}", file.path))
                 }
             }
             file.payloadSha256?.let { digest ->
-                Text("SHA-256 of ${file.node.size} checked bytes · $digest", style = MaterialTheme.typography.bodySmall)
-                CopyDetailValue(copyOwner, "Copy SHA-256 for ${file.path}", digest)
+                Text(tr("remote_path_mapping_ui.sha_256_of_checked_bytes",
+                    "SHA-256 of {nodeCount} checked bytes · {digest}",
+                    file.node.size, digest), style = MaterialTheme.typography.bodySmall)
+                CopyDetailValue(copyOwner, tr("common.copy_sha_256_for", "Copy SHA-256 for {path}", file.path), digest)
                 if (inspect != null && (file.mediaEligible() || file.textEligible() || file.pictureEligible())) {
                     OutlinedButton(modifier = button, onClick = { inspect(file) }) {
                         Text(when {
-                            file.textEligible() -> "Review text · ${file.path}"
-                            file.pictureEligible() -> "Show picture · ${file.path}"
-                            else -> "Review media · ${file.path}"
+                            file.textEligible() -> tr("remote_path_mapping_ui.review_text", "Review text · {path}", file.path)
+                            file.pictureEligible() -> tr("remote_path_mapping_ui.show_picture", "Show picture · {path}", file.path)
+                            else -> tr("remote_path_mapping_ui.review_media", "Review media · {path}", file.path)
                         })
                     }
                 }
@@ -484,7 +519,7 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
         }
     }
     if (end < matches.size) OutlinedButton(modifier = button, onClick = { start = end }) {
-        Text("More mapped files")
+        Text(tr("remote_path_mapping_ui.more_mapped_files", "More mapped files"))
     }
 }
 
@@ -492,10 +527,12 @@ internal fun MappedFileResults(files: List<MappingCheck.Found>, copyOwner: Detai
 private fun MappedChecksumTools(files: List<MappingCheck.Found>, owner: DetailCopyOwner) {
     val rows = remember(files) { MappedChecksums.rows(files) } ?: return
     if (files.size == 1) {
-        PayloadChecksumTools(rows, owner, "this mapped file",
-            "Only this file is included. Verify it again if it may have changed.")
-    } else PayloadChecksumTools(rows, owner, "all ${files.size} mapped files",
-        "Uses the last full check across all pages. Run another full check if the files may have changed.")
+        PayloadChecksumTools(rows, owner, tr("remote_path_mapping_ui.this_mapped_file", "this mapped file"),
+            tr("remote_path_mapping_ui.only_this_file_is_included_verify_it",
+                "Only this file is included. Verify it again if it may have changed."))
+    } else PayloadChecksumTools(rows, owner, tr("remote_path_mapping_ui.all_mapped_files", "all {filesCount} mapped files", files.size),
+        tr("remote_path_mapping_ui.uses_the_last_full_check_across_all",
+            "Uses the last full check across all pages. Run another full check if the files may have changed."))
 }
 
 @Composable
@@ -508,14 +545,17 @@ internal fun PayloadChecksumTools(files: List<LocalChecksumComparison.Row>, owne
         var expanded by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { if (owner.current()) expanded = !expanded },
             modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (expanded) "Hide checksums" else "Compare or copy checksums for $scope")
+            Text(if (expanded) tr("remote_path_mapping_ui.hide_checksums", "Hide checksums") else tr("common.compare_or_copy_checksums_for",
+                "Compare or copy checksums for {scope}",
+                scope))
         }
         if (expanded) {
             Text(note)
-            CopyDetailValue(owner, "Copy SHA256SUMS for $scope", manifest)
+            CopyDetailValue(owner, tr("common.copy_sha256sums_for", "Copy SHA256SUMS for {scope}", scope), manifest)
             var input by remember { mutableStateOf("") }
             OutlinedTextField(input, { input = it.take(PayloadChecksums.LIMIT + 1) },
-                maxLines = 6, label = { Text("Paste SHA256SUMS with exact relative paths") })
+                maxLines = 6, label = { Text(tr("remote_path_mapping_ui.paste_sha256sums_with_exact_relative_paths",
+                    "Paste SHA256SUMS with exact relative paths")) })
             val report = remember(input, review) { review.compare(input) }
             report.forEachIndexed { index, line ->
                 Text(line, modifier = if (index == 0) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)

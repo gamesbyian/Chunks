@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O088: the certificate choices, one per exact server address and account. Fingerprints and certificates are public, so
@@ -149,36 +150,55 @@ internal object PrivateCertificate {
         val renewal = if (wanted.authority == null && saved?.authority == null && saved != null && wanted.pins.single() !in saved.pins)
             wanted.pins.single() else null
         val seen = check(account, if (renewal == null) wanted else ClientTrust.pinned(listOf(renewal, saved!!.pins.first())))
-        val shown = "The server's certificate is for ${seen.subject} and is valid until ${date(seen.until)}."
+        val shown = tr("private_certificate.the_servers_certificate_is_for_and_is",
+            "The server's certificate is for {subject} and is valid until {date}.",
+            seen.subject, date(seen.until))
         if (renewal != null && seen.matched != renewal) return Reviewed(account, ClientTrust.pinned(listOf(renewal, saved!!.pins.first())),
-            "$shown It is the one you saved before. The new fingerprint is not in use yet.", "Accept both until I replace the old one")
-        return Reviewed(account, wanted, "$shown It matches " + (if (wanted.authority == null) "your fingerprint." else "your certificate authority."),
-            if (saved == null) "Accept for this client only" else "Replace the saved choice")
+            tr("private_certificate.it_is_the_one_you_saved_before",
+                "{shown} It is the one you saved before. The new fingerprint is not in use yet.",
+                shown), tr("private_certificate.accept_both_until_i_replace_the_old",
+                "Accept both until I replace the old one"))
+        return Reviewed(account, wanted, tr("private_certificate.it_matches_your_fingerprint",
+            "{shown} It matches {authority, select, yes {your fingerprint.} other {your certificate authority.}}",
+            shown, wanted.authority == null),
+            if (saved == null) tr("private_certificate.accept_for_this_client_only", "Accept for this client only") else tr("private_certificate.replace_the_saved_choice",
+                "Replace the saved choice"))
     }
 
     fun problem(error: Exception): String = when (error) {
-        is IllegalArgumentException -> error.message ?: "That cannot be used."
+        is IllegalArgumentException -> error.message ?: tr("private_certificate.that_cannot_be_used", "That cannot be used.")
         is IOException -> when (TransportFailure.stageOf(error)) {
-            TransportFailure.Stage.TLS_CHANGED -> "The server's certificate does not match that fingerprint, so it was refused. Nothing was saved."
-            TransportFailure.Stage.TLS_CERTIFICATE -> "The server's certificate was refused. It may have expired, be for another address, " +
-                "or not come from that authority. Nothing was saved."
-            else -> TransportFailure.stageOf(error).explanation + " Nothing was saved."
+            TransportFailure.Stage.TLS_CHANGED -> tr("private_certificate.the_servers_certificate_does_not_match_that",
+                "The server's certificate does not match that fingerprint, so it was refused. Nothing was saved.")
+            TransportFailure.Stage.TLS_CERTIFICATE -> tr("private_certificate.the_servers_certificate_was_refused_it_may",
+                "The server's certificate was refused. It may have expired, be for another address, or not come from that authority. " +
+                "Nothing was saved.")
+            else -> tr("private_certificate.nothing_was_saved",
+                "{explanation} Nothing was saved.",
+                TransportFailure.stageOf(error).explanation)
         }
-        else -> "The certificate could not be checked. Nothing was saved."
+        else -> tr("private_certificate.the_certificate_could_not_be_checked_nothing",
+            "The certificate could not be checked. Nothing was saved.")
     }
 
     fun describe(found: ClientTrustLookup?): String = when (found) {
-        null -> "Reading the saved choice…"
-        ClientTrustLookup.None -> "Nothing saved. This device's usual certificate checks apply."
-        ClientTrustLookup.Unreadable -> "The saved choice cannot be read, so Chunks does not connect. Remove it or save a new one."
+        null -> tr("private_certificate.reading_the_saved_choice", "Reading the saved choice…")
+        ClientTrustLookup.None -> tr("private_certificate.nothing_saved_this_devices_usual_certificate_checks",
+            "Nothing saved. This device's usual certificate checks apply.")
+        ClientTrustLookup.Unreadable -> tr("private_certificate.the_saved_choice_cannot_be_read_so",
+            "The saved choice cannot be read, so Chunks does not connect. Remove it or save a new one.")
         is ClientTrustLookup.Saved -> found.trust.authority?.let {
-            "Accepts only certificates from your authority: ${it.subjectX500Principal.name.take(200)}." }
-            ?: ("Accepts only " + found.trust.pins.joinToString(" or ") { it.chunked(2).take(8).joinToString(":") + "…" } + " (SHA-256).")
+            tr("private_certificate.accepts_only_certificates_from_your_authority",
+                "Accepts only certificates from your authority: {subjectX500PrincipalName}.",
+                it.subjectX500Principal.name.take(200)) }
+            ?: (tr("private_certificate.accepts_only_sha_256",
+                "Accepts only {pins} (SHA-256).",
+                found.trust.pins.joinToString(" or ") { it.chunked(2).take(8).joinToString(":") + "…" }))
     }
 
     suspend fun readFile(context: Context, uri: Uri): ClientTrust {
         val bytes = CertificateFile.readDocument(context.contentResolver, uri, ClientTrust.MAX_FILE)
-            ?: throw IOException("No file")
+            ?: throw IOException(tr("private_certificate.no_file", "No file"))
         return ClientTrust.authorityFile(bytes)
     }
 }
@@ -190,7 +210,7 @@ internal const val PRIVATE_CERTIFICATE_TAG = "chunks.connection.certificate"
 internal fun PrivateCertificateSection(address: String, name: String, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp).testTag("$PRIVATE_CERTIFICATE_TAG.open")) {
-        Text(if (open) "Close private certificate" else "Private certificate")
+        Text(if (open) tr("private_certificate.close_private_certificate", "Close private certificate") else tr("private_certificate.private_certificate", "Private certificate"))
     }
     if (open) PrivateCertificateForm(ClientAccount.of(address, name).takeIf { address.isNotBlank() }, enabled)
 }
@@ -236,37 +256,43 @@ internal fun PrivateCertificateForm(account: ClientAccount?, enabled: Boolean,
     }
     val ready = enabled && !busy && account != null
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("For a server that uses its own certificate. The choice applies only to this exact address, port and username. " +
-            "The certificate must still name this address.", style = MaterialTheme.typography.bodySmall)
-        Text(if (account == null) "Enter the client's https:// address first." else PrivateCertificate.describe(saved),
+        Text(tr("private_certificate.for_a_server_that_uses_its_own",
+            "For a server that uses its own certificate. The choice applies only to this exact address, port and username. The " +
+            "certificate must still name this address."), style = MaterialTheme.typography.bodySmall)
+        Text(if (account == null) tr("common.enter_the_clients_https_address_first", "Enter the client's https:// address first.") else PrivateCertificate.describe(saved),
             modifier = Modifier.testTag("$PRIVATE_CERTIFICATE_TAG.saved"))
-        OutlinedTextField(typed, { typed = it.take(200); reviewed = null; message = null }, label = { Text("SHA-256 fingerprint") },
-            supportingText = { Text("Get it from the server itself or its provider, not from this connection. On the server: " +
-                "openssl x509 -in cert.pem -noout -fingerprint -sha256") },
+        OutlinedTextField(typed, { typed = it.take(200); reviewed = null; message = null }, label = { Text(tr("private_certificate.sha_256_fingerprint",
+            "SHA-256 fingerprint")) },
+            supportingText = { Text(tr("private_certificate.get_it_from_the_server_itself_or",
+                "Get it from the server itself or its provider, not from this connection. On the server: openssl x509 -in cert.pem " +
+                "-noout -fingerprint -sha256")) },
             enabled = ready, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("$PRIVATE_CERTIFICATE_TAG.pin"))
         ResponsiveActionGroup(maxColumns = 2) { place ->
             Button(onClick = {
                 val pin = ClientTrust.fingerprint(typed)
-                if (pin == null) message = "Enter a whole SHA-256 fingerprint: 64 letters and digits." else review { ClientTrust.pinned(listOf(pin)) }
+                if (pin == null) message = tr("private_certificate.enter_a_whole_sha_256_fingerprint_64",
+                    "Enter a whole SHA-256 fingerprint: 64 letters and digits.") else review { ClientTrust.pinned(listOf(pin)) }
             }, enabled = ready && typed.isNotBlank(), modifier = place.testTag("$PRIVATE_CERTIFICATE_TAG.check")) {
-                Text(if (busy) "Checking…" else "Check with this server")
+                Text(if (busy) tr("common.checking", "Checking…") else tr("private_certificate.check_with_this_server", "Check with this server"))
             }
             OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = ready, modifier = place) {
-                Text("Choose a certificate authority file")
+                Text(tr("private_certificate.choose_a_certificate_authority_file", "Choose a certificate authority file"))
             }
         }
         reviewed?.let { choice -> PrivateCertificateChoice(choice, ready) {
             reviewed = null
             run {
-                if (PrivateCertificateStore.shared(context).save(choice.account, choice.trust)) "Saved. Every new connection uses it."
-                else "The choice could not be saved."
+                if (PrivateCertificateStore.shared(context).save(choice.account, choice.trust)) tr("private_certificate.saved_every_new_connection_uses_it",
+                    "Saved. Every new connection uses it.")
+                else tr("private_certificate.the_choice_could_not_be_saved", "The choice could not be saved.")
             }
         } }
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$PRIVATE_CERTIFICATE_TAG.message")) }
         SavedCertificates(others, enabled && !busy) { chosen ->
             reviewed = null
-            run { if (PrivateCertificateStore.shared(context).remove(chosen)) "Removed. This device's usual checks apply again."
-                else "The saved choice could not be removed." }
+            run { if (PrivateCertificateStore.shared(context).remove(chosen)) tr("private_certificate.removed_this_devices_usual_checks_apply_again",
+                "Removed. This device's usual checks apply again.")
+                else tr("private_certificate.the_saved_choice_could_not_be_removed", "The saved choice could not be removed.") }
         }
     }
 }
@@ -282,10 +308,12 @@ private fun PrivateCertificateChoice(choice: PrivateCertificate.Reviewed, enable
 @Composable
 private fun SavedCertificates(accounts: List<ClientAccount>, enabled: Boolean, onRemove: (ClientAccount) -> Unit) {
     val confirmSensitive = rememberSensitiveActionGate()
-    if (accounts.isNotEmpty()) Text("Saved certificate choices", style = MaterialTheme.typography.titleSmall)
+    if (accounts.isNotEmpty()) Text(tr("private_certificate.saved_certificate_choices", "Saved certificate choices"), style = MaterialTheme.typography.titleSmall)
     accounts.forEach { account ->
-        TextButton(onClick = { confirmSensitive("Remove a certificate choice") { onRemove(account) } }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Remove for " + account.origin.removePrefix("https://") + if (account.name.isEmpty()) "" else " (${account.name})")
+        TextButton(onClick = { confirmSensitive(tr("private_certificate.remove_a_certificate_choice", "Remove a certificate choice")) { onRemove(account) } }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(tr("private_certificate.remove_for",
+                "Remove for {removePrefix}{detail}",
+                account.origin.removePrefix("https://"), if (account.name.isEmpty()) "" else " (${account.name})"))
         }
     }
 }

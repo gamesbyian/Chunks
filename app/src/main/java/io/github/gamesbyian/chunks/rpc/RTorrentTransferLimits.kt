@@ -2,14 +2,18 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class RTorrentTransferField(val method: String, val label: String, val minimum: Boolean) {
-    PEER_MIN("d.peers_min", "Minimum peers", true),
-    PEER_MAX("d.peers_max", "Maximum peers", false),
-    UP_MIN("d.uploads_min", "Minimum upload slots", true),
-    UP_MAX("d.uploads_max", "Maximum upload slots", false),
-    DOWN_MIN("d.downloads_min", "Minimum download slots", true),
-    DOWN_MAX("d.downloads_max", "Maximum download slots", false);
+internal enum class RTorrentTransferField(val method: String, private val labelMessage: Message, val minimum: Boolean) {
+    PEER_MIN("d.peers_min", message("rpc.r_torrent_transfer_limits.minimum_peers", "Minimum peers"), true),
+    PEER_MAX("d.peers_max", message("rpc.r_torrent_transfer_limits.maximum_peers", "Maximum peers"), false),
+    UP_MIN("d.uploads_min", message("rpc.r_torrent_transfer_limits.minimum_upload_slots", "Minimum upload slots"), true),
+    UP_MAX("d.uploads_max", message("rpc.r_torrent_transfer_limits.maximum_upload_slots", "Maximum upload slots"), false),
+    DOWN_MIN("d.downloads_min", message("rpc.r_torrent_transfer_limits.minimum_download_slots", "Minimum download slots"), true),
+    DOWN_MAX("d.downloads_max", message("rpc.r_torrent_transfer_limits.maximum_download_slots", "Maximum download slots"), false);
+    val label: String get() = labelMessage.text
 
     val range get() = (if (minimum) 0L else 1L)..ClientNetworkEditor.MAX_PEERS
 }
@@ -32,7 +36,8 @@ internal class RTorrentTransferEditor(private val remote: RTorrentRemote, privat
     private val family = object : ClientSettingFamily<RTorrentTransferLimits, RTorrentTransferField, Long> {
         override suspend fun read() = remote.transferLimits(job)
         override fun representable(reviewed: RTorrentTransferLimits, field: RTorrentTransferField, target: Long) =
-            if (reviewed.proposed(field, target).valid()) null else "Check the minimum and maximum together."
+            if (reviewed.proposed(field, target).valid()) null else tr("rpc.r_torrent_transfer_limits.check_the_minimum_and_maximum_together",
+                "Check the minimum and maximum together.")
         override suspend fun write(reviewed: RTorrentTransferLimits, field: RTorrentTransferField, target: Long) {
             remote.call(field.method + ".set", listOf(job.hash, target))
         }

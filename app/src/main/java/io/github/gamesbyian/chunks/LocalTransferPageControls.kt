@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.ManualCollectionPager
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * View-only paging of the local device transfer list. Keep the visible range and
@@ -27,21 +28,24 @@ internal fun LocalTransferPageControls(
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "On-local transfers: " + page.totalMatches +
-                " · page " + (page.pageIndex + 1) + " of " + page.totalPages,
+            tr("local_transfer_page_controls.on_local_transfers_page_of",
+                "On-local transfers: {totalMatches} · page {pageIndex} of {totalPages}",
+                page.totalMatches, (page.pageIndex + 1), page.totalPages),
             style = MaterialTheme.typography.bodyMedium
         )
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(
                 onClick = onPrevious,
                 enabled = page.hasPrevious,
-                modifier = place.semantics { contentDescription = "Previous local transfers" }
-            ) { Text("Previous local transfers") }
+                modifier = place.semantics { contentDescription = tr("local_transfer_page_controls.previous_local_transfers",
+                    "Previous local transfers") }
+            ) { Text(tr("local_transfer_page_controls.previous_local_transfers", "Previous local transfers")) }
             OutlinedButton(
                 onClick = onNext,
                 enabled = page.hasNext,
-                modifier = place.semantics { contentDescription = "Next local transfers" }
-            ) { Text("Next local transfers") }
+                modifier = place.semantics { contentDescription = tr("local_transfer_page_controls.next_local_transfers",
+                    "Next local transfers") }
+            ) { Text(tr("local_transfer_page_controls.next_local_transfers", "Next local transfers")) }
         }
     }
 }

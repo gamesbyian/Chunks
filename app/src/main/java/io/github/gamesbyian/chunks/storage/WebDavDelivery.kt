@@ -20,6 +20,9 @@ import java.net.URI
 import java.text.Normalizer
 import java.security.MessageDigest
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Exact, temporary credential and collection selection for an independent copy. */
 internal class WebDavPlace private constructor(val collection: URI, val principal: String, internal val authorization: String) : ServerPlace {
@@ -107,11 +110,14 @@ internal class WebDavDelivery(
         val hop = if (quota) route.transport.inspectDavQuota(place.collection, pinned, TIMEOUT, place.authorization, current)
             else route.transport.inspectDavCollection(place.collection, pinned, TIMEOUT, place.authorization, current)
         hop.use {
-            if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException("WebDAV collection inspection was refused")
+            if (it.status != 207 || it.contentLength > MAX_PROPFIND) throw IOException(tr("storage.web_dav_delivery.webdav_collection_inspection_was_refused",
+                "WebDAV collection inspection was refused"))
             val bytes = it.readCompleteBody(MAX_PROPFIND, current)
-                ?: throw IOException("WebDAV collection inspection did not return a complete reply")
+                ?: throw IOException(tr("storage.web_dav_delivery.webdav_collection_inspection_did_not_return_a",
+                    "WebDAV collection inspection did not return a complete reply"))
             return collectionProperties(place.collection, bytes)?.takeIf { current() }
-                ?: throw IOException("The reviewed WebDAV collection could not be confirmed")
+                ?: throw IOException(tr("storage.web_dav_delivery.the_reviewed_webdav_collection_could_not_be",
+                    "The reviewed WebDAV collection could not be confirmed"))
         }
     }
 
@@ -137,14 +143,15 @@ internal class WebDavDelivery(
     }
 
     /** The server refused the account. */
-    class SignInRefused : IOException("The server refused the sign-in.")
+    class SignInRefused : IOException(tr("common.the_server_refused_the_sign_in", "The server refused the sign-in."))
 
     enum class Entry { FILE, FOLDER }
 
     /** 403 is about this request, not the password: asking to sign in again could never settle it. */
     private fun refuse(status: Int) {
         if (status == 401) throw SignInRefused()
-        if (status == 403) throw FolderDelivery.Conflict("The account may not read or write there.")
+        if (status == 403) throw FolderDelivery.Conflict(tr("storage.web_dav_delivery.the_account_may_not_read_or_write",
+            "The account may not read or write there."))
     }
 
     /** What is at [path] below the reviewed folder, or null when the server says nothing is. */
@@ -164,13 +171,18 @@ internal class WebDavDelivery(
                 // Some servers answer a folder named without its slash with a redirect to the folder.
                 301 -> Described(Entry.FOLDER, null)
                 207 -> response.readCompleteBody(MAX_PROPFIND, current)?.let { described(uri, it) }
-                    ?: throw IOException("The server's description of what is there could not be read.")
-                else -> throw IOException("The server did not say what is there (${response.status}).")
+                    ?: throw IOException(tr("storage.web_dav_delivery.the_servers_description_of_what_is_there",
+                        "The server's description of what is there could not be read."))
+                else -> throw IOException(tr("storage.web_dav_delivery.the_server_did_not_say_what_is",
+                    "The server did not say what is there ({status}).",
+                    response.status))
             }
         }
     }
 
-    class Unlisted(val status: Int) : IOException("The server did not list the folder ($status).")
+    class Unlisted(val status: Int) : IOException(tr("storage.web_dav_delivery.the_server_did_not_list_the_folder",
+        "The server did not list the folder ({status}).",
+        status))
     class Listed(val name: String, val folder: Boolean, val size: Long?)
     class Listing(val rows: List<Listed>, val seen: Int, val truncated: Boolean)
 
@@ -181,7 +193,8 @@ internal class WebDavDelivery(
         return command(place, uri, "PROPFIND", mapOf("Depth" to "1"), current).use { response ->
             if (response.status != 207) throw Unlisted(response.status)
             val bytes = response.readCompleteBody(MAX_LISTING, current)
-                ?: throw IOException("The server did not return a complete folder listing.")
+                ?: throw IOException(tr("storage.web_dav_delivery.the_server_did_not_return_a_complete",
+                    "The server did not return a complete folder listing."))
             children(uri, bytes, rowLimit)
         }
     }
@@ -241,7 +254,9 @@ internal class WebDavDelivery(
     fun holdsPieces(area: WebDavPlace, folder: String, current: () -> Boolean): Boolean =
         plain(area, below(area, listOf(folder), true), "PROPFIND", mapOf("Depth" to "0"), TIMEOUT, current).let { status ->
             if (status == 207) true else if (refused(status) || status in 300..399) false
-            else throw IOException("The server did not say what is there ($status).")
+            else throw IOException(tr("storage.web_dav_delivery.the_server_did_not_say_what_is",
+                "The server did not say what is there ({status}).",
+                status))
         }
 
     /** Makes the private folder in [area] that collects the pieces of the caller's file at [path]. Returns the status. */
@@ -327,7 +342,9 @@ internal class WebDavDelivery(
             when (it.status) {
                 200, 201, 204 -> true
                 in 400..499, 501 -> false
-                else -> throw IOException("The server did not accept the upload (${it.status}).")
+                else -> throw IOException(tr("common.the_server_did_not_accept_the_upload",
+                    "The server did not accept the upload ({status}).",
+                    it.status))
             }
         }
     }
@@ -338,11 +355,13 @@ internal class WebDavDelivery(
         val headers = mapOf("Authorization" to place.authorization, "Accept-Encoding" to "identity")
         route.transport.getSignedLarge(uri, addresses(uri, current), TIMEOUT, headers, current).use { response ->
             refuse(response.status)
-            if (response.status != 200) throw IOException("The server did not return the file (${response.status}).")
+            if (response.status != 200) throw IOException(tr("storage.web_dav_delivery.the_server_did_not_return_the_file",
+                "The server did not return the file ({status}).",
+                response.status))
             if (response.contentLength >= 0 && response.contentLength != size) return null
             return response.body().use { stream ->
                 IndependentReadbackWitness.sha256OfExactStream(stream, size) {
-                    if (!current()) throw IOException("Delivery paused")
+                    if (!current()) throw IOException(tr("common.delivery_paused", "Delivery paused"))
                     false
                 }
             }
@@ -366,7 +385,8 @@ internal class WebDavDelivery(
      */
     private fun below(place: WebDavPlace, path: List<String>, folder: Boolean): URI {
         if (path.any { it.isEmpty() || it == "." || it == ".." || '/' in it || '\\' in it || it.any(Char::isISOControl) })
-            throw FolderDelivery.Conflict("A file or folder name cannot be used on a WebDAV server.")
+            throw FolderDelivery.Conflict(tr("storage.web_dav_delivery.a_file_or_folder_name_cannot_be",
+                "A file or folder name cannot be used on a WebDAV server."))
         val encoded = path.joinToString("/", transform = ::encodedSegment)
         return URI(place.collection.toASCIIString() + encoded + if (folder && path.isNotEmpty()) "/" else "")
     }
@@ -389,15 +409,17 @@ internal class WebDavDelivery(
         return readback(review, objectName, size, expected, etag, progress, current) == Readback.MATCH
     }
 
-    enum class Readback(val description: String) {
-        MATCH("Verified against receipt"),
-        VERSION("Server did not confirm the saved version"),
-        LENGTH("Reported size differs from receipt"),
-        DIGEST("SHA-256 differs from receipt"),
-        NOT_FOUND("Server reported not found or gone. Access may be restricted"),
-        DENIED("Server refused access"),
-        NOT_CHECKED("Not checked after an earlier refusal"),
-        UNKNOWN("Could not verify")
+    enum class Readback(private val descriptionMessage: Message) {
+        MATCH(message("storage.web_dav_delivery.verified_against_receipt", "Verified against receipt")),
+        VERSION(message("storage.web_dav_delivery.server_did_not_confirm_the_saved_version", "Server did not confirm the saved version")),
+        LENGTH(message("storage.web_dav_delivery.reported_size_differs_from_receipt", "Reported size differs from receipt")),
+        DIGEST(message("storage.web_dav_delivery.sha_256_differs_from_receipt", "SHA-256 differs from receipt")),
+        NOT_FOUND(message("storage.web_dav_delivery.server_reported_not_found_or_gone_access",
+            "Server reported not found or gone. Access may be restricted")),
+        DENIED(message("storage.web_dav_delivery.server_refused_access", "Server refused access")),
+        NOT_CHECKED(message("storage.web_dav_delivery.not_checked_after_an_earlier_refusal", "Not checked after an earlier refusal")),
+        UNKNOWN(message("storage.web_dav_delivery.could_not_verify", "Could not verify"));
+        val description: String get() = descriptionMessage.text
     }
 
     fun readback(review: ReviewedPlace, objectName: String, size: Long, expected: String, etag: String?,
@@ -506,10 +528,10 @@ internal class WebDavDelivery(
     }
 
     private fun addresses(uri: URI, current: () -> Boolean): List<InetAddress> {
-        if (!current()) throw IOException("Delivery review expired")
+        if (!current()) throw IOException(tr("common.delivery_review_expired", "Delivery review expired"))
         val pinned = route.resolve(uri.host)
         if (!current() || pinned.isEmpty() || !HomeServices.admits(uri, pinned, HomeServices.Use.WEBDAV))
-            throw IOException("The WebDAV destination is unavailable")
+            throw IOException(tr("storage.web_dav_delivery.the_webdav_destination_is_unavailable", "The WebDAV destination is unavailable"))
         return pinned
     }
 
@@ -568,7 +590,9 @@ internal fun rangedBody(response: io.github.gamesbyian.chunks.TorrentLinkHop, of
         response.header("Content-Range")?.startsWith("bytes $offset-${offset + length - 1}/") == true
     // A server ignoring Range answers from the start, which only serves a read from the start.
     if (!exact && response.status == 200 && offset > 0) throw MappedTree.NonSeekable()
-    if (!exact && response.status != 200) throw IOException("The server did not return the file (${response.status}).")
+    if (!exact && response.status != 200) throw IOException(tr("storage.web_dav_delivery.the_server_did_not_return_the_file",
+        "The server did not return the file ({status}).",
+        response.status))
     val body = response.body()
     return object : InputStream() {
         private var left = length
@@ -580,7 +604,7 @@ internal fun rangedBody(response: io.github.gamesbyian.chunks.TorrentLinkHop, of
         override fun read(target: ByteArray, at: Int, count: Int): Int {
             if (count == 0) return 0
             if (left == 0L) return -1
-            if (!current()) throw IOException("The sign-in ended")
+            if (!current()) throw IOException(tr("common.the_sign_in_ended", "The sign-in ended"))
             val read = body.read(target, at, minOf(count.toLong(), left).toInt())
             if (read > 0) left -= read
             return read

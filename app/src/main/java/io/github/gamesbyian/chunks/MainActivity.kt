@@ -123,6 +123,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 // Local aliases for the shared ChunksColors tokens (see ChunksTheme.kt).
 // Panels filled with an accent always carry Ink (near-black) text.
@@ -134,8 +135,9 @@ internal val Coral get() = ChunksColors.Orange
 internal val Blue get() = ChunksColors.Cyan
 
 internal const val SAVED_DOCUMENT_REVIEW = "chunks.add.document-review-present"
-internal const val INTERRUPTED_DOCUMENT_REVIEW =
-    "Android restarted Chunks. Check Transfers, then reopen the .torrent to review it again."
+internal val INTERRUPTED_DOCUMENT_REVIEW: String get() =
+    tr("main_activity.android_restarted_chunks_check_transfers_then_reopen",
+        "Android restarted Chunks. Check Transfers, then reopen the .torrent to review it again.")
 
 class MainActivity : ComponentActivity() {
     // Retained across Activity recreation, never persisted on process death.
@@ -313,7 +315,7 @@ internal class UniversalAddNavigationSearch {
 
 /** "12 shown", or "3 of 12 shown" when a search or filter narrows the list (as on the local device). */
 internal fun remoteShownCount(shown: Int, loaded: Int): String =
-    if (shown == loaded) "$shown shown" else "$shown of $loaded shown"
+    if (shown == loaded) tr("main_activity.shown", "{shown} shown", shown) else tr("main_activity.of_shown", "{shown} of {loaded} shown", shown, loaded)
 
 @Composable
 internal fun ChunksApp(
@@ -888,7 +890,8 @@ internal fun ChunksApp(
                 ?.let(remoteAddSessions::forAccount)
             if (incomingDocumentRead == document && reviewed.preview.infoHashV1 == null &&
                 ((!localSelected && !qBittorrentSelected) || addDestination != selected)) {
-                sharedTorrentError = "Choose This device or a supported qBittorrent client and open the v2 file again. The previous draft was kept."
+                sharedTorrentError = tr("main_activity.choose_this_device_or_a_supported_qbittorrent",
+                    "Choose This device or a supported qBittorrent client and open the v2 file again. The previous draft was kept.")
             } else if (incomingDocumentRead == document && witness.canApply(
                     magnet, localReviewedTorrent.value, remoteHandoff()?.bytes,
                     currentRemoteDraft)) {
@@ -899,7 +902,8 @@ internal fun ChunksApp(
                 )
                 intakeTrace("document_read_adopted")
             } else if (incomingDocumentRead == document) {
-                sharedTorrentError = "The draft changed while reading the shared document. Your newer source was kept."
+                sharedTorrentError = tr("main_activity.the_draft_changed_while_reading_the_shared",
+                    "The draft changed while reading the shared document. Your newer source was kept.")
                 intakeTrace("document_read_draft_changed")
             } else intakeTrace("document_read_superseded")
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -912,7 +916,9 @@ internal fun ChunksApp(
         } catch (_: Exception) {
             intakeTrace("document_read_failed")
             if (incomingDocumentRead == document) sharedTorrentError =
-                "The shared .torrent could not be verified (maximum 10 MiB). Choose This device or a supported qBittorrent client for v2. The previous draft was kept."
+                tr("main_activity.the_shared_torrent_could_not_be_verified",
+                    "The shared .torrent could not be verified (maximum 10 MiB). Choose This device or a supported qBittorrent client " +
+                    "for v2. The previous draft was kept.")
         } finally {
             if (shouldConsumeReviewedSourceOnExit(
                     isCurrentDocument = incomingDocumentRead == document,
@@ -1027,19 +1033,26 @@ internal fun ChunksApp(
                 connectionUi.verifiedConnectionNotice = null
                 section = Section.SERVER
             },
-            title = { Text("Connection verified") },
+            title = { Text(tr("main_activity.connection_verified", "Connection verified")) },
             text = {
                 Text(when (notice.saved) {
-                    true -> "${notice.label} is connected and saved. Open its transfers from Connections."
-                    false -> "${notice.label} is connected, but a saved profile was not confirmed. Check the Remember setting before restarting."
-                    null -> "${notice.label} is connected. Credential storage is still being confirmed; you can continue to Connections."
+                    true -> tr("main_activity.is_connected_and_saved_open_its_transfers",
+                        "{noticeLabel} is connected and saved. Open its transfers from Connections.",
+                        notice.label)
+                    false -> tr("main_activity.is_connected_but_a_saved_profile_was",
+                        "{noticeLabel} is connected, but a saved profile was not confirmed. Check the Remember setting before " +
+                        "restarting.",
+                        notice.label)
+                    null -> tr("main_activity.is_connected_credential_storage_is_still_being",
+                        "{noticeLabel} is connected. Credential storage is still being confirmed; you can continue to Connections.",
+                        notice.label)
                 })
             },
             confirmButton = {
                 TextButton(onClick = {
                     connectionUi.verifiedConnectionNotice = null
                     section = Section.SERVER
-                }) { Text("Continue to Connections") }
+                }) { Text(tr("main_activity.continue_to_connections", "Continue to Connections")) }
             }
         )
     }
@@ -1358,7 +1371,9 @@ internal fun ChunksApp(
         detachAuthenticatedRemoteSession()
         connectionUi.addLogin.requestAuthentication(RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
         selectSavedRTorrentForm(profile)
-        credentialNotice = "Sign in to ${profile.label} to go on with your Add. Your torrent is kept."
+        credentialNotice = tr("main_activity.sign_in_to_to_go_on_with",
+            "Sign in to {profileLabel} to go on with your Add. Your torrent is kept.",
+            profile.label)
         section = Section.SERVER
     }
     val addDestinationPicker: @Composable () -> Unit = {
@@ -1430,12 +1445,13 @@ internal fun ChunksApp(
     val smartRoutingTargets = remember(savedProfiles, combinedProtocolProfiles) {
         configuredRoutingTargets(savedProfiles, combinedProtocolProfiles)
     }
-    val portableClients = remember(savedProfiles, savedProtocolProfiles, smartRoutingTargets, setupImport) {
+    val setupSignIn = remember(savedConnections) { SavedSetupSignIn(savedConnections, credentialChanges) }
+    val portableClients = remember(savedProfiles, savedProtocolProfiles, smartRoutingTargets) {
         PortableClients(savedProfiles.map {
             SavedClientName(it.id, RemoteBackendKind.RTORRENT, it.label, PortableSetup.address(it.credentials.endpoint))
         } + savedProtocolProfiles.map {
             SavedClientName(it.id, it.backend, it.label, PortableSetup.address(it.credentials.endpoint))
-        }, smartRoutingTargets, setupImport)
+        }, smartRoutingTargets)
     }
     fun viewAddedTransfer(client: io.github.gamesbyian.chunks.model.EnvironmentId, hash: String) {
         addTransferSearch.viewTransfer(hash)
@@ -1599,9 +1615,10 @@ internal fun ChunksApp(
                 serverCopy = if (connectedRemote == null || localRemoteScope == null) null
                     else LocalServerCopyLink(runCatching {
                         java.net.URI(aliasScope.substringBefore('\u0000').trim()).host
-                    }.getOrNull() ?: "your remote client") { bytes ->
+                    }.getOrNull() ?: tr("common.your_remote_client", "your remote client")) { bytes ->
                         val place = connectedRemote.defaultDirectory()
-                            ?: error("The remote client reports no default download location")
+                            ?: error(tr("main_activity.the_remote_client_reports_no_default_download",
+                                "The remote client reports no default download location"))
                         connectedRemote.loadStoppedTorrentBytes(bytes, place, useRemoteDefault = true)
                     },
                 moveServer = if (connectedRemote == null || localRemoteScope == null) null
@@ -1984,7 +2001,8 @@ internal fun ChunksApp(
                             section = Section.ADD_CHOOSE
                         } else {
                             sharedTorrentError =
-                                "This rTorrent account is no longer verified. Reconnect before reviewing this .torrent."
+                                tr("main_activity.this_rtorrent_account_is_no_longer_verified",
+                                    "This rTorrent account is no longer verified. Reconnect before reviewing this .torrent.")
                         }
                     } else if (sharedDocument == null) {
                         pendingSharedMagnet?.let { source ->
@@ -2119,15 +2137,16 @@ internal fun ChunksApp(
                         check(savedProtocolProfiles.any { it == known })
                         "BiglyBT · " + known.label + " · Reconnected"
                     }
-                    ticket == null -> "BiglyBT · Connected without saving"
+                    ticket == null -> tr("main_activity.biglybt_connected_without_saving", "BiglyBT · Connected without saving")
                     else -> {
                         val roster = savedConnections.rememberInventory(read, ticket)
                         check(inventoryAccount === inventoryOwner && RemoteCredentialLock.current(ticket))
                         val profile = roster?.firstOrNull { it.id == inventoryOwner.id }
                         if (roster != null && profile != null) {
                             savedConnections.publishVerifiedProtocols(roster)
-                            "BiglyBT · " + profile.label + " · Saved connection"
-                        } else "BiglyBT · Connected but this login could not be saved"
+                            tr("main_activity.biglybt_saved_connection", "BiglyBT · {profileLabel} · Saved connection", profile.label)
+                        } else tr("main_activity.biglybt_connected_but_this_login_could_not",
+                            "BiglyBT · Connected but this login could not be saved")
                     }
                 }
             }, view = { profile ->
@@ -2153,6 +2172,8 @@ internal fun ChunksApp(
             ConnectionScreen(
                 addLogin = connectionUi.addLogin,
                 setupImport = setupImport,
+                setupSignIn = setupSignIn,
+                savedClients = portableClients.clients,
                 onRestoredConnections = savedConnections::reload,
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
@@ -2161,7 +2182,7 @@ internal fun ChunksApp(
                     savedProfiles.firstOrNull { profile ->
                         profile.id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots
                             .serverIdOfAliasScope(aliasScope)?.value
-                    }?.label ?: "Connected rTorrent client"
+                    }?.label ?: tr("main_activity.connected_rtorrent_client", "Connected rTorrent client")
                 },
                 connectedProfileId = server?.let { io.github.gamesbyian.chunks.model.EnvironmentSnapshots
                     .serverIdOfAliasScope(aliasScope)?.value },
@@ -2238,8 +2259,10 @@ internal fun ChunksApp(
                     RemoteCredentialLock.invalidate()
                     loading = false
                     connectionUi.connectDiagnostics = ConnectionDiagnostics()
-                    error = "Connection check cancelled. Nothing was changed on the remote client."
-                    connectionUi.readOnlyBackendError = "Connection check cancelled. Nothing was changed."
+                    error = tr("main_activity.connection_check_cancelled_nothing_was_changed_on",
+                        "Connection check cancelled. Nothing was changed on the remote client.")
+                    connectionUi.readOnlyBackendError = tr("main_activity.connection_check_cancelled_nothing_was_changed",
+                        "Connection check cancelled. Nothing was changed.")
                 },
                 rememberLogin = rememberLogin, savedLoginPresent = savedLoginPresent,
                 savedProfiles = savedProfiles, credentialNotice = credentialNotice,
@@ -2337,7 +2360,7 @@ internal fun ChunksApp(
                                         config, verified.read,
                                         label ?: (RemoteProtocolLabels.kind(kind) + " @ " +
                                             (runCatching { java.net.URI(config.credentials.endpoint).host }
-                                                .getOrNull() ?: "remote client")).take(100))
+                                                .getOrNull() ?: tr("common.remote_client_2", "remote client"))).take(100))
                                     connectWitness?.mark(TypedConnectStageWitness.Phase.TRANSIENT_PUBLISHED)
                                 }
                                 verifiedReadOnlyProfileId = id
@@ -2346,9 +2369,10 @@ internal fun ChunksApp(
                                 connectionUi.delugeDaemonHostId = config.delugeDaemonHostId.orEmpty()
                                 credentialNotice = when {
                                     roster != null -> null
-                                    saveThisLogin -> "Connected, but this login could not be saved. " +
-                                        "It stays available until you close Chunks."
-                                    else -> "Connected without remembering credentials."
+                                    saveThisLogin -> tr("main_activity.connected_but_this_login_could_not_be",
+                                        "Connected, but this login could not be saved. It stays available until you close Chunks.")
+                                    else -> tr("main_activity.connected_without_remembering_credentials",
+                                        "Connected without remembering credentials.")
                                 }
                                 catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
                                 catalogUi.savedProfileCatalogFocus = id
@@ -2359,7 +2383,8 @@ internal fun ChunksApp(
                                     TypedConnectStageWitness.Phase.TIMEOUT else TypedConnectStageWitness.Phase.CANCELLED)
                                 if (cancel is kotlinx.coroutines.TimeoutCancellationException &&
                                     connectionUi.readOnlyConnectJob === job) {
-                                    connectionUi.readOnlyBackendError = "The client did not answer in time. Nothing was changed."
+                                    connectionUi.readOnlyBackendError = tr("main_activity.the_client_did_not_answer_in_time",
+                                        "The client did not answer in time. Nothing was changed.")
                                 } else throw cancel
                             } catch (failure: Exception) {
                                 connectWitness?.mark(TypedConnectStageWitness.Phase.FAILED)
@@ -2400,7 +2425,8 @@ internal fun ChunksApp(
                 },
                 onSelectProfile = { profile ->
                     selectSavedRTorrentForm(profile)
-                    credentialNotice = "Selected saved profile. Connect to authenticate."
+                    credentialNotice = tr("main_activity.selected_saved_profile_connect_to_authenticate",
+                        "Selected saved profile. Connect to authenticate.")
                 },
                 onRenameProfile = { profile, label -> savedConnections.renameRTorrent(profile.id, label) },
                 onForgetProfile = { profile ->
@@ -2418,8 +2444,10 @@ internal fun ChunksApp(
                     savedConnections.forgetAll(scope) { cleared ->
                         if (cleared) {
                             secret.clear()
-                            credentialNotice = "Every saved login erased. This session's password field was cleared."
-                        } else credentialNotice = "Could not erase every saved login. Retry before leaving the app."
+                            credentialNotice = tr("main_activity.every_saved_login_erased_this_sessions_password",
+                                "Every saved login erased. This session's password field was cleared.")
+                        } else credentialNotice = tr("main_activity.could_not_erase_every_saved_login_retry",
+                            "Could not erase every saved login. Retry before leaving the app.")
                     }
                 },
                 onOpenProfileTransfers = { profile ->
@@ -2458,12 +2486,12 @@ internal fun ChunksApp(
             if (remotePrivacyScope == null) {
                 // Never present a connected rTorrent queue with an ambiguous
                 // account identity; scope policies could otherwise be bypassed.
-                Text("Cannot verify which rTorrent profile owns these transfers. " +
-                    "Go to the local device client or reconnect securely.",
+                Text(tr("main_activity.cannot_verify_which_rtorrent_profile_owns_these",
+                    "Cannot verify which rTorrent profile owns these transfers. Go to the local device client or reconnect securely."),
                     color = MaterialTheme.colorScheme.error)
                 OutlinedButton(onClick = { localFromCombined = false; section = Section.LOCAL },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Transfers on this device")
+                    Text(tr("common.transfers_on_this_device", "Transfers on this device"))
                 }
             } else {
                 RemoteTransferPrivacyGate(
@@ -2718,7 +2746,8 @@ internal fun ChunksApp(
                                 if (account == null || server !== account ||
                                     aliasScope != exactScope || stale || loading ||
                                     snapshotRevision != generation) {
-                                    send("The exact rTorrent session changed. Compare the snapshot again.")
+                                    send(tr("main_activity.the_exact_rtorrent_session_changed_compare_the",
+                                        "The exact rTorrent session changed. Compare the snapshot again."))
                                 } else scope.launch {
                                     try {
                                         // Read the complete authenticated session afresh.
@@ -2727,20 +2756,23 @@ internal fun ChunksApp(
                                             .singleOrNull { it.hash.equals(entry.infoHashV1, true) }
                                         if (server !== account || aliasScope != exactScope ||
                                             stale || loading || snapshotRevision != generation) {
-                                            send("The rTorrent session changed. No alias was applied.")
+                                            send(tr("main_activity.the_rtorrent_session_changed_no_alias_was",
+                                                "The rTorrent session changed. No alias was applied."))
                                         } else {
                                             val feedback = withContext(Dispatchers.IO) {
                                                 applyRemoteSnapshotAlias(aliasStore, exactScope,
                                                     entry, current)
                                             }
-                                            if (feedback == "Saved remote display alias verified on this device.")
+                                            if (feedback == tr("main_activity.saved_remote_display_alias_verified_on_this",
+                                                "Saved remote display alias verified on this device."))
                                                 aliasRevision++
                                             send(feedback)
                                         }
                                     } catch (cancel: kotlinx.coroutines.CancellationException) {
                                         throw cancel
                                     } catch (_: Exception) {
-                                        send("Could not confirm this remote client's current transfer. No alias was applied.")
+                                        send(tr("main_activity.could_not_confirm_this_remote_clients_current",
+                                            "Could not confirm this remote client's current transfer. No alias was applied."))
                                     }
                                 }
                             },
@@ -2775,7 +2807,8 @@ internal fun ChunksApp(
                                 if (account == null || server !== account ||
                                     aliasScope != expectedScope || stale || loading ||
                                     snapshotRevision != generation) {
-                                    send("The exact rTorrent session changed. No priorities were submitted.")
+                                    send(tr("main_activity.the_exact_rtorrent_session_changed_no_priorities",
+                                        "The exact rTorrent session changed. No priorities were submitted."))
                                 } else scope.launch {
                                     val result = try {
                                         SnapshotRemotePriorityApply.apply(
@@ -2809,18 +2842,24 @@ internal fun ChunksApp(
                                     if (result.verifiedWrites > 0) snapshotRevision++
                                     send(when (result.outcome) {
                                         SnapshotRemotePriorityApply.Outcome.VERIFIED ->
-                                            "All ${result.verifiedWrites} rTorrent priority changes verified. " +
-                                                "No Start/Stop operation was submitted."
+                                            tr("main_activity.all_rtorrent_priority_changes_verified_no_start",
+                                                "All {verifiedWrites} rTorrent priority changes verified. No Start/Stop operation was " +
+                                                "submitted.",
+                                                result.verifiedWrites)
                                         SnapshotRemotePriorityApply.Outcome.NO_CHANGES ->
-                                            "Saved priorities already match; no write submitted."
+                                            tr("main_activity.saved_priorities_already_match_no_write_submitted",
+                                                "Saved priorities already match; no write submitted.")
                                         SnapshotRemotePriorityApply.Outcome.REFUSED ->
-                                            "Priority restore refused before writing. Review again."
+                                            tr("main_activity.priority_restore_refused_before_writing_review_again",
+                                                "Priority restore refused before writing. Review again.")
                                         SnapshotRemotePriorityApply.Outcome.STALE ->
-                                            "The session or file layout changed. No write submitted."
+                                            tr("main_activity.the_session_or_file_layout_changed_no",
+                                                "The session or file layout changed. No write submitted.")
                                         SnapshotRemotePriorityApply.Outcome.NEEDS_READ_ONLY_REVIEW ->
-                                            "Stopped after ${result.verifiedWrites} verified changes. " +
-                                                "A write or postcondition may be uncertain; check current priorities read-only. " +
-                                                "Nothing was retried."
+                                            tr("main_activity.stopped_after_verified_changes_a_write_or",
+                                                "Stopped after {verifiedWrites} verified changes. A write or postcondition may be " +
+                                                "uncertain; check current priorities read-only. Nothing was retried.",
+                                                result.verifiedWrites)
                                     })
                                 }
                             },
@@ -2830,7 +2869,8 @@ internal fun ChunksApp(
                                 // with an earlier Android document.
                                 if (prepareRemoteTorrent(document)) selectAuthenticatedAddTarget()
                                 else android.widget.Toast.makeText(context,
-                                    "Finish the current Add review before preparing another source.",
+                                    tr("common.finish_the_current_add_review_before_preparing",
+                                        "Finish the current Add review before preparing another source."),
                                     android.widget.Toast.LENGTH_LONG).show()
                             },
                             onPrepareMagnet = { link ->
@@ -2890,8 +2930,9 @@ internal fun ChunksApp(
                         secret.clear()
                         savedConnections.forgetAll(scope) { cleared ->
                             credentialNotice = if (cleared)
-                                "Every saved login erased. Current connection remains active."
-                            else "Could not erase every saved login."
+                                tr("main_activity.every_saved_login_erased_current_connection_remains",
+                                    "Every saved login erased. Current connection remains active.")
+                            else tr("main_activity.could_not_erase_every_saved_login", "Could not erase every saved login.")
                         }
                     },
                     onRefresh = refresh,
@@ -2946,7 +2987,7 @@ internal fun ChunksApp(
                 screensBehind = emptyList()
                 section = Section.SERVER
             },
-            addDescription = "Add a torrent",
+            addDescription = tr("common.add_a_torrent", "Add a torrent"),
             activeDestination = footerDestinationForVisibleScreen(section.name, server != null, screensBehind.lastOrNull()?.name)
         )
     }
@@ -2958,24 +2999,35 @@ internal fun readableFailure(failure: Exception): String = when (failure) {
     is io.github.gamesbyian.chunks.rpc.RpcHttpStatusException -> httpStatusExplanation(failure.status)
     is io.github.gamesbyian.chunks.rpc.TransportFailure ->
         if (failure.stage == io.github.gamesbyian.chunks.rpc.TransportFailure.Stage.UNKNOWN)
-            "Network or proxy error. Check your network and connection settings."
+            tr("main_activity.network_or_proxy_error_check_your_network",
+                "Network or proxy error. Check your network and connection settings.")
         else failure.stage.explanation
-    is java.net.UnknownHostException -> "The host name could not be resolved."
-    is java.net.SocketTimeoutException -> "The remote client did not respond before the timeout. If a command was submitted, its outcome must be checked before retrying."
-    is java.net.ConnectException -> "The host did not accept the connection."
-    is java.io.IOException -> "Network or proxy error. Check your network and connection settings."
-    else -> "The remote client returned an incompatible or unsupported RPC response. Check its configuration before retrying an operation."
+    is java.net.UnknownHostException -> tr("main_activity.the_host_name_could_not_be_resolved", "The host name could not be resolved.")
+    is java.net.SocketTimeoutException -> tr("main_activity.the_remote_client_did_not_respond_before",
+        "The remote client did not respond before the timeout. If a command was submitted, its outcome must be checked before " +
+        "retrying.")
+    is java.net.ConnectException -> tr("main_activity.the_host_did_not_accept_the_connection", "The host did not accept the connection.")
+    is java.io.IOException -> tr("main_activity.network_or_proxy_error_check_your_network",
+        "Network or proxy error. Check your network and connection settings.")
+    else -> tr("main_activity.the_remote_client_returned_an_incompatible_or",
+        "The remote client returned an incompatible or unsupported RPC response. Check its configuration before retrying an " +
+        "operation.")
 }
 
 /** Plain-language meaning of an observed gateway HTTP status; never a retry instruction for writes. */
 internal fun httpStatusExplanation(status: Int): String = when (status) {
-    401, 403 -> "The server refused this login (HTTP $status). Its password or access may have " +
-        "changed. Open Connections, Disconnect, then sign in again; your torrents are unchanged."
-    407 -> "A proxy between this device and the host requires its own login (HTTP 407)."
-    429 -> "The server is limiting requests (HTTP 429). Wait a moment, then refresh."
-    in 500..599 -> "The server's web gateway returned HTTP $status. It may be restarting or " +
-        "overloaded; refresh again shortly."
-    else -> "The server returned HTTP $status for this list request."
+    401, 403 -> tr("main_activity.the_server_refused_this_login_http_its",
+        "The server refused this login (HTTP {status}). Its password or access may have changed. Open Connections, Disconnect, then " +
+        "sign in again; your torrents are unchanged.",
+        status)
+    407 -> tr("main_activity.a_proxy_between_this_device_and_the",
+        "A proxy between this device and the host requires its own login (HTTP 407).")
+    429 -> tr("main_activity.the_server_is_limiting_requests_http_429",
+        "The server is limiting requests (HTTP 429). Wait a moment, then refresh.")
+    in 500..599 -> tr("main_activity.the_servers_web_gateway_returned_http_it",
+        "The server's web gateway returned HTTP {status}. It may be restarting or overloaded; refresh again shortly.",
+        status)
+    else -> tr("main_activity.the_server_returned_http_for_this_list", "The server returned HTTP {status} for this list request.", status)
 }
 
 /** True for an observed login refusal, where the repair is signing in again. */
@@ -3120,7 +3172,7 @@ private fun configuredRoutingTargets(
     combinedProtocolProfiles: List<CombinedReadOnlyProtocolProfile>
 ) =
     buildList {
-        add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, "Local"))
+        add(SmartRoutingTargetChoice(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value, tr("common.local", "Local")))
         val eligible = combinedProtocolProfiles.filter { it.addOperations != null || it.backend == RemoteBackendKind.BIGLYBT }
             .distinctBy { it.id }
         val roster = savedProfiles.map { it.id } + eligible.map { it.id }

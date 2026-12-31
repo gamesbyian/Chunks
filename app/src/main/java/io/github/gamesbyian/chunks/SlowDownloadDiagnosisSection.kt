@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 private sealed interface DiagnosisRun {
     data object Idle : DiagnosisRun
@@ -59,7 +60,7 @@ private sealed interface DiagnosisRun {
 /** One line per finding; the stage, evidence kind and safe next action are all in the text, not only in styling. */
 internal fun diagnosisLines(findings: List<SlowDownloadDiagnosis.Finding>): List<String> = findings.map { finding ->
     "${finding.stage.label} (${finding.evidence.label.lowercase()}): ${finding.text}" +
-        (finding.nextAction?.let { " Next: $it" } ?: "")
+        (finding.nextAction?.let { tr("slow_download_diagnosis_section.next", " Next: {value}", it) } ?: "")
 }
 
 /**
@@ -132,17 +133,18 @@ internal fun SlowDownloadDiagnosisSection(
     val current = detail.readState == TransferDetailReadState.CURRENT
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Diagnose slow download", style = MaterialTheme.typography.titleSmall,
+            Text(tr("slow_download_diagnosis_section.diagnose_slow_download", "Diagnose slow download"), style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
-            Text("Watch this transfer's progress using the client's current reads.", style = MaterialTheme.typography.bodySmall)
-            Text("Observation window", style = MaterialTheme.typography.bodyMedium)
+            Text(tr("slow_download_diagnosis_section.watch_this_transfers_progress_using_the_clients",
+                "Watch this transfer's progress using the client's current reads."), style = MaterialTheme.typography.bodySmall)
+            Text(tr("slow_download_diagnosis_section.observation_window", "Observation window"), style = MaterialTheme.typography.bodyMedium)
             ResponsiveActionGroup(maxColumns = 3) { cell ->
                 SlowDownloadDiagnosis.Window.entries.forEach { choice ->
                     FilterChip(
                         selected = choice == (watching?.window ?: window),
                         enabled = watching == null,
                         onClick = { window = choice },
-                        label = { Text("${choice.seconds} seconds", Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                        label = { Text(tr("slow_download_diagnosis_section.seconds", "{choiceSeconds} seconds", choice.seconds), Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
                         modifier = cell.heightIn(min = 48.dp)
                     )
                 }
@@ -152,27 +154,38 @@ internal fun SlowDownloadDiagnosisSection(
                 is DiagnosisRun.Watching -> {
                     val span = if (state.samples.size < 2) 0
                         else (state.samples.last().atEpochMillis - state.samples.first().atEpochMillis) / 1000
-                    if (current) listOf("Watching current reads: ${state.samples.size} so far, ${span}s watched.")
-                    else listOf("Waiting for a current read. ${detail.readState.explanation}")
+                    if (current) listOf(tr("slow_download_diagnosis_section.watching_current_reads_so_far_s_watched",
+                        "Watching current reads: {samplesCount} so far, {span}s watched.",
+                        state.samples.size, span))
+                    else listOf(tr("slow_download_diagnosis_section.waiting_for_a_current_read",
+                        "Waiting for a current read. {explanation}",
+                        detail.readState.explanation))
                 }
                 is DiagnosisRun.Done -> {
-                    val context = if (current) emptyList() else listOf("Results from the last check. ${detail.readState.explanation}")
+                    val context = if (current) emptyList() else listOf(tr("slow_download_diagnosis_section.results_from_the_last_check",
+                        "Results from the last check. {explanation}",
+                        detail.readState.explanation))
                     val findings = remember(state, freeSpace, reported) {
                         diagnosisLines(SlowDownloadDiagnosis.diagnose(state.detail, state.samples, freeSpace, reported))
                     }
                     context + findings +
-                        "Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence."
+                        tr("slow_download_diagnosis_section.tested_read_from_the_client_during_this",
+                            "Tested: read from the client during this check. Inferred: a likely cause. Unknown: unavailable evidence.")
                 }
-                DiagnosisRun.Cancelled -> listOf("Check cancelled. Nothing was changed.")
-                is DiagnosisRun.TimedOut -> listOf("Stopped after ${SlowDownloadDiagnosis.TIMEOUT_MILLIS / 60_000} min: " +
-                    "only ${state.reads} current reads arrived, so the check could not finish. Nothing was changed.")
+                DiagnosisRun.Cancelled -> listOf(tr("slow_download_diagnosis_section.check_cancelled_nothing_was_changed",
+                    "Check cancelled. Nothing was changed."))
+                is DiagnosisRun.TimedOut -> listOf(tr("slow_download_diagnosis_section.stopped_after_min_only_current_reads_arrived",
+                    "Stopped after {timeoutMILLIS} min: only {reads} current reads arrived, so the check could not finish. Nothing " +
+                    "was changed.",
+                    SlowDownloadDiagnosis.TIMEOUT_MILLIS / 60_000, state.reads))
             }
             if (status.isNotEmpty()) Column(Modifier.testTag("slow-download-diagnosis-status")
                 .semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 status.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             }
             if (watching != null) OutlinedButton(onClick = { run = DiagnosisRun.Cancelled },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("slow-download-diagnosis-cancel")) { Text("Cancel check") }
+                modifier = Modifier.heightIn(min = 48.dp).testTag("slow-download-diagnosis-cancel")) { Text(tr("common.cancel_check",
+                    "Cancel check")) }
             else {
                 OutlinedButton(enabled = current, modifier = Modifier.heightIn(min = 48.dp).testTag("slow-download-diagnosis-start"),
                     onClick = {
@@ -184,8 +197,11 @@ internal fun SlowDownloadDiagnosisSection(
                     run = if (observation != null && first != null && SlowDownloadDiagnosis.conclusiveNow(observation))
                         DiagnosisRun.Done(token, detail, listOf(first))
                     else DiagnosisRun.Watching(token, window, listOfNotNull(first))
-                }) { Text(if (run == DiagnosisRun.Idle) "Diagnose" else "Diagnose again") }
-                if (!current) Text("Needs a current read: ${detail.readState.explanation}",
+                }) { Text(if (run == DiagnosisRun.Idle) tr("common.diagnose", "Diagnose") else tr("slow_download_diagnosis_section.diagnose_again",
+                    "Diagnose again")) }
+                if (!current) Text(tr("slow_download_diagnosis_section.needs_a_current_read",
+                    "Needs a current read: {explanation}",
+                    detail.readState.explanation),
                     style = MaterialTheme.typography.bodySmall)
             }
         }

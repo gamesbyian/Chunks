@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner.Decision
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Advances one transfer's Finish in Order policy by at most one verified
@@ -54,23 +55,27 @@ internal class FinishInOrderRunner(private val port: Port) {
                 current.policy.order.map { it.index }.toSet().containsAll(pendingIndices)
             if (identityProblem != null || !validPending) {
                 val suspended = current.copy(suspendedReason =
-                    (identityProblem ?: "Invalid interrupted priority journal") +
-                    ". The interrupted change cannot be confirmed. Review the files before resuming.")
+                    tr("engine.finish_in_order_runner.the_interrupted_change_cannot_be_confirmed_review",
+                        "{identityProblem}. The interrupted change cannot be confirmed. Review the files before resuming.",
+                        (identityProblem ?: tr("engine.finish_in_order_runner.invalid_interrupted_priority_journal",
+                        "Invalid interrupted priority journal"))))
                 return persist(infoHash, current, suspended, { Step.Suspended(it) })
             }
             val reconciled = when {
                 current.pending.all { byIndex[it.index]?.file?.priority == it.requestedPriority } ->
                     if (!port.confirmRecovered(infoHash, observed.map { it.file }))
                         current.copy(suspendedReason =
-                            "The priorities match, but saving them is still unconfirmed. Review the files before resuming.")
+                            tr("engine.finish_in_order_runner.the_priorities_match_but_saving_them_is",
+                                "The priorities match, but saving them is still unconfirmed. Review the files before resuming."))
                     else current.copy(pending = emptyList(),
                         lastApplied = current.lastApplied +
                             current.pending.associate { it.index to it.requestedPriority })
                 current.pending.all { byIndex[it.index]?.file?.priority == it.expectedPriority } ->
                     current.copy(pending = emptyList())
                 else -> current.copy(suspendedReason =
-                    "An earlier priority change was interrupted and only partly landed. " +
-                    "Review the file priorities, then resume Finish in Order.")
+                    tr("engine.finish_in_order_runner.an_earlier_priority_change_was_interrupted_and",
+                        "An earlier priority change was interrupted and only partly landed. Review the file priorities, then resume " +
+                        "Finish in Order."))
             }
             return persist(infoHash, current, reconciled) {
                 if (it.suspendedReason != null) Step.Suspended(it) else Step.Reconciled(it)
@@ -80,8 +85,9 @@ internal class FinishInOrderRunner(private val port: Port) {
         val decision = FinishInOrderPlanner.plan(current.policy, observed,
             current.lastApplied, current.pinned, port.twoBands)
         if (decision is Decision.Refused) {
-            val suspended = current.copy(suspendedReason = decision.reason +
-                ". Choose the order again to continue.")
+            val suspended = current.copy(suspendedReason = tr("engine.finish_in_order_runner.choose_the_order_again_to_continue",
+                "{reason}. Choose the order again to continue.",
+                decision.reason))
             return persist(infoHash, current, suspended, { Step.Suspended(it) })
         }
         val plan = decision as Decision.Plan
@@ -122,17 +128,18 @@ internal class FinishInOrderRunner(private val port: Port) {
             // native mutation and hides the user's required re-review.
             LocalFileBatchOutcome.STALE_REVIEW -> {
                 val blocked = record.copy(suspendedReason =
-                    "Chunks stopped Finish in Order because a reviewed file changed or " +
-                    "native backing-file safety could not be verified. " +
-                    "Review the transfer and its download location before resuming.")
+                    tr("engine.finish_in_order_runner.chunks_stopped_finish_in_order_because_a",
+                        "Chunks stopped Finish in Order because a reviewed file changed or native backing-file safety could not be " +
+                        "verified. Review the transfer and its download location before resuming."))
                 persist(infoHash, journaled, blocked, { Step.Suspended(it) })
             }
             LocalFileBatchOutcome.NOT_FOUND -> persist(infoHash, journaled, record) { Step.Idle(it, null) }
             LocalFileBatchOutcome.UNCERTAIN -> {
                 // Keep the journal so a later observation can tell what landed.
                 val suspended = journaled.copy(suspendedReason =
-                    "Chunks could not confirm the last priority change. Nothing will be " +
-                    "retried automatically; review the files, then resume.")
+                    tr("engine.finish_in_order_runner.chunks_could_not_confirm_the_last_priority",
+                        "Chunks could not confirm the last priority change. Nothing will be retried automatically; review the files, " +
+                        "then resume."))
                 persist(infoHash, journaled, suspended, { Step.Suspended(it) })
             }
         }
@@ -160,8 +167,11 @@ internal class FinishInOrderRunner(private val port: Port) {
             catch (_: Exception) { false }
         if (confirmed) { port.persistNativeState(); return null }
         val suspended = record.copy(suspendedReason = if (wanted)
-            "Chunks could not confirm that Sequential Playback is on. File priorities still follow the order; review, then resume."
-            else "Chunks could not confirm that Sequential Playback is off. Review, then resume.")
+            tr("engine.finish_in_order_runner.chunks_could_not_confirm_that_sequential_playback",
+                "Chunks could not confirm that Sequential Playback is on. File priorities still follow the order; review, then " +
+                "resume.")
+            else tr("engine.finish_in_order_runner.chunks_could_not_confirm_that_sequential_playback_2",
+                "Chunks could not confirm that Sequential Playback is off. Review, then resume."))
         port.save(infoHash, suspended)
         return suspended
     }

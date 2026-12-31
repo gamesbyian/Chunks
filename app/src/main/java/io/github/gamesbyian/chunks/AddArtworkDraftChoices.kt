@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One in-progress artwork choice for the local device, and one for each independently
@@ -21,13 +22,15 @@ internal class AddArtworkDraftChoices {
 
     /** One saved protocol profile is one Add identity, never a shared cross-client opt-out. */
     fun onProtocol(exactProfileId: String): MutableState<Boolean> {
-        require(exactProfileId.isNotBlank()) { "An exact protocol profile is required" }
+        require(exactProfileId.isNotBlank()) { tr("add_artwork_draft_choices.an_exact_protocol_profile_is_required",
+            "An exact protocol profile is required") }
         return protocolChoices.getOrPut(exactProfileId) { mutableStateOf(true) }
     }
 
     /** The account scope includes the exact endpoint/numbered route AND principal. */
     fun onRemoteClient(exactAccountScope: String): MutableState<Boolean> {
-        require(exactAccountScope.isNotBlank()) { "An authenticated Add account is required" }
+        require(exactAccountScope.isNotBlank()) { tr("add_artwork_draft_choices.an_authenticated_add_account_is_required",
+            "An authenticated Add account is required") }
         return serverChoices.getOrPut(exactAccountScope) { mutableStateOf(true) }
     }
 }

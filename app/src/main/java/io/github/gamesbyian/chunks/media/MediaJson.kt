@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Minimal, strict, bounded JSON reader/writer for media provider responses and the
  * app-private media store. Provider bodies are untrusted: depth, length and member
@@ -39,11 +41,11 @@ sealed class Json {
             parse(text, maxChars, maxMembers, rejectDuplicates = true)
 
         private fun parse(text: String, maxChars: Int, maxMembers: Int, rejectDuplicates: Boolean): Json {
-            if (text.length > maxChars) throw MediaJsonException("Response too large")
+            if (text.length > maxChars) throw MediaJsonException(tr("common.response_too_large", "Response too large"))
             val p = Parser(text, maxMembers, rejectDuplicates)
             val v = p.value(0)
             p.ws()
-            if (p.i != text.length) throw MediaJsonException("Trailing content")
+            if (p.i != text.length) throw MediaJsonException(tr("media.media_json.trailing_content", "Trailing content"))
             return v
         }
 
@@ -101,9 +103,9 @@ sealed class Json {
         fun fail(msg: String): Nothing = throw MediaJsonException("$msg at $i")
 
         fun value(depth: Int): Json {
-            if (depth > MAX_DEPTH) fail("Nesting too deep")
+            if (depth > MAX_DEPTH) fail(tr("media.media_json.nesting_too_deep", "Nesting too deep"))
             ws()
-            if (i >= s.length) fail("Unexpected end")
+            if (i >= s.length) fail(tr("media.media_json.unexpected_end", "Unexpected end"))
             return when (val c = s[i]) {
                 '{' -> objectValue(depth)
                 '[' -> arrayValue(depth)
@@ -111,14 +113,15 @@ sealed class Json {
                 't' -> literal("true", Bool(true))
                 'f' -> literal("false", Bool(false))
                 'n' -> literal("null", Null)
-                else -> if (c == '-' || c in '0'..'9') number() else fail("Unexpected character")
+                else -> if (c == '-' || c in '0'..'9') number() else fail(tr("media.media_json.unexpected_character",
+                    "Unexpected character"))
             }
         }
 
-        private fun count() { if (++members > maxMembers) fail("Too many members") }
+        private fun count() { if (++members > maxMembers) fail(tr("media.media_json.too_many_members", "Too many members")) }
 
         private fun literal(word: String, v: Json): Json {
-            if (!s.startsWith(word, i)) fail("Bad literal")
+            if (!s.startsWith(word, i)) fail(tr("media.media_json.bad_literal", "Bad literal"))
             i += word.length
             return v
         }
@@ -126,15 +129,18 @@ sealed class Json {
         private fun number(): Json {
             val start = i
             if (s[i] == '-') i++
-            if (i >= s.length) fail("Bad number")
-            if (s[i] == '0') i++ else if (s[i] in '1'..'9') { while (i < s.length && s[i].isAsciiDigit()) i++ } else fail("Bad number")
-            if (i < s.length && s[i] == '.') { i++; val d = i; while (i < s.length && s[i].isAsciiDigit()) i++; if (i == d) fail("Bad fraction") }
+            if (i >= s.length) fail(tr("media.media_json.bad_number", "Bad number"))
+            if (s[i] == '0') i++ else if (s[i] in '1'..'9') { while (i < s.length && s[i].isAsciiDigit()) i++ } else fail(tr("media.media_json.bad_number",
+                "Bad number"))
+            if (i < s.length && s[i] == '.') { i++; val d = i; while (i < s.length && s[i].isAsciiDigit()) i++; if (i == d) fail(tr("media.media_json.bad_fraction",
+                "Bad fraction")) }
             if (i < s.length && (s[i] == 'e' || s[i] == 'E')) {
                 i++
                 if (i < s.length && (s[i] == '+' || s[i] == '-')) i++
-                val d = i; while (i < s.length && s[i].isAsciiDigit()) i++; if (i == d) fail("Bad exponent")
+                val d = i; while (i < s.length && s[i].isAsciiDigit()) i++; if (i == d) fail(tr("media.media_json.bad_exponent",
+                    "Bad exponent"))
             }
-            if (i - start > 40) fail("Number too long")
+            if (i - start > 40) fail(tr("media.media_json.number_too_long", "Number too long"))
             return Num(s.substring(start, i))
         }
 
@@ -144,28 +150,28 @@ sealed class Json {
             i++ // opening quote
             val sb = StringBuilder()
             while (true) {
-                if (i >= s.length) fail("Unterminated string")
+                if (i >= s.length) fail(tr("media.media_json.unterminated_string", "Unterminated string"))
                 val c = s[i++]
                 when {
                     c == '"' -> return sb.toString()
                     c == '\\' -> {
-                        if (i >= s.length) fail("Bad escape")
+                        if (i >= s.length) fail(tr("media.media_json.bad_escape", "Bad escape"))
                         when (val e = s[i++]) {
                             '"' -> sb.append('"'); '\\' -> sb.append('\\'); '/' -> sb.append('/')
                             'b' -> sb.append('\b'); 'f' -> sb.append('\u000c'); 'n' -> sb.append('\n')
                             'r' -> sb.append('\r'); 't' -> sb.append('\t')
                             'u' -> {
-                                if (i + 4 > s.length) fail("Bad unicode escape")
+                                if (i + 4 > s.length) fail(tr("media.media_json.bad_unicode_escape", "Bad unicode escape"))
                                 val digits = s.substring(i, i + 4)
                                 if (digits.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' })
-                                    fail("Bad unicode escape")
+                                    fail(tr("media.media_json.bad_unicode_escape", "Bad unicode escape"))
                                 val code = digits.toInt(16)
                                 sb.append(code.toChar()); i += 4
                             }
-                            else -> fail("Bad escape '$e'")
+                            else -> fail(tr("media.media_json.bad_escape_2", "Bad escape '{e}'", e))
                         }
                     }
-                    c < ' ' -> fail("Control character in string")
+                    c < ' ' -> fail(tr("media.media_json.control_character_in_string", "Control character in string"))
                     else -> sb.append(c)
                 }
             }
@@ -180,7 +186,7 @@ sealed class Json {
                 count()
                 items.add(value(depth + 1))
                 ws()
-                if (i >= s.length) fail("Unterminated array")
+                if (i >= s.length) fail(tr("media.media_json.unterminated_array", "Unterminated array"))
                 when (s[i++]) { ',' -> continue; ']' -> return Arr(items); else -> fail("Expected , or ]") }
             }
         }
@@ -193,15 +199,15 @@ sealed class Json {
             while (true) {
                 count()
                 ws()
-                if (i >= s.length || s[i] != '"') fail("Expected key")
+                if (i >= s.length || s[i] != '"') fail(tr("media.media_json.expected_key", "Expected key"))
                 val key = stringValue().let { name -> names[name] ?: name.also { if (names.size < 1_024) names[name] = name } }
-                if (rejectDuplicates && key in map) fail("Duplicate object member")
+                if (rejectDuplicates && key in map) fail(tr("media.media_json.duplicate_object_member", "Duplicate object member"))
                 ws()
                 if (i >= s.length || s[i++] != ':') fail("Expected :")
                 val v = value(depth + 1)
                 if (!map.containsKey(key)) map[key] = v
                 ws()
-                if (i >= s.length) fail("Unterminated object")
+                if (i >= s.length) fail(tr("media.media_json.unterminated_object", "Unterminated object"))
                 when (s[i++]) { ',' -> continue; '}' -> return Obj(map); else -> fail("Expected , or }") }
             }
         }

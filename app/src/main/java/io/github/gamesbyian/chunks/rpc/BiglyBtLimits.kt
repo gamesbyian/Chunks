@@ -2,17 +2,21 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class BiglyLimit(val key: String, val label: String) {
-    DOWNLOADS("download-queue-size", "Active downloads"),
-    TOTAL("active-queue-size", "All active transfers"),
-    RATE("speed-limit-down", "Download speed limit"),
-    UPLOAD("speed-limit-up", "Upload speed limit"),
-    RATIO("seedRatioLimit", "Stop ratio"),
-    START("start-added-torrents", "Automatic start for new transfers"),
-    SUFFIX("rename-partial-files", "Incomplete file suffix"),
-    PORT("peer-port", "Incoming TCP port"),
-    ENCRYPTION("encryption", "Peer encryption");
+internal enum class BiglyLimit(val key: String, private val labelMessage: Message) {
+    DOWNLOADS("download-queue-size", message("common.active_downloads", "Active downloads")),
+    TOTAL("active-queue-size", message("common.all_active_transfers", "All active transfers")),
+    RATE("speed-limit-down", message("rpc.bigly_bt_limits.download_speed_limit", "Download speed limit")),
+    UPLOAD("speed-limit-up", message("rpc.bigly_bt_limits.upload_speed_limit", "Upload speed limit")),
+    RATIO("seedRatioLimit", message("rpc.bigly_bt_limits.stop_ratio", "Stop ratio")),
+    START("start-added-torrents", message("rpc.bigly_bt_limits.automatic_start_for_new_transfers", "Automatic start for new transfers")),
+    SUFFIX("rename-partial-files", message("rpc.bigly_bt_limits.incomplete_file_suffix", "Incomplete file suffix")),
+    PORT("peer-port", message("rpc.bigly_bt_limits.incoming_tcp_port", "Incoming TCP port")),
+    ENCRYPTION("encryption", message("rpc.bigly_bt_limits.peer_encryption", "Peer encryption"));
+    val label: String get() = labelMessage.text
 
     val isSwitch get() = this == START || this == SUFFIX || this == ENCRYPTION
     val isRate get() = this == RATE || this == UPLOAD
@@ -161,21 +165,25 @@ internal data class BiglyBtLimits private constructor(
 
         private fun details(values: JSONObject, readOnlyRatio: Double?) = buildList {
             (values.opt("peer-port-random-on-start") as? Boolean)?.let {
-                add("Random port on launch · " + (if (it) "On" else "Off") + " (read-only)")
+                add(tr("rpc.bigly_bt_limits.random_port_on_launch_on_read_only",
+                    "Random port on launch · {value, select, yes {On} other {Off}} (read-only)",
+                    it))
             }
             // XMWebUI includes the initializing state in its DHT flag.
             (values.opt("dht-enabled") as? Boolean)?.let {
-                add("DHT · " + (if (it) "Enabled or starting" else "Not reported active") + " (read-only)")
+                add(tr("rpc.bigly_bt_limits.dht_enabled_or_starting_read_only",
+                    "DHT · {value, select, yes {Enabled or starting} other {Not reported active}} (read-only)",
+                    it))
             }
-            readOnlyRatio?.let { add("Stop ratio · $it (read-only)") }
+            readOnlyRatio?.let { add(tr("rpc.bigly_bt_limits.stop_ratio_read_only", "Stop ratio · {value} (read-only)", it)) }
         }
 
         fun from(binding: Any, instance: String, queue: BiglyBtQueueRoster, values: JSONObject): BiglyBtLimits {
             fun count(field: BiglyLimit) = values.exactFileInteger(field.key)?.takeIf { it in 0..Int.MAX_VALUE.toLong() }
-                ?: throw IOException("Missing BiglyBT queue limit")
+                ?: throw IOException(tr("rpc.bigly_bt_limits.missing_biglybt_queue_limit", "Missing BiglyBT queue limit"))
             val downloads = count(BiglyLimit.DOWNLOADS)
             if (values.opt("download-queue-enabled") != (downloads > 0))
-                throw IOException("Conflicting BiglyBT queue limits")
+                throw IOException(tr("rpc.bigly_bt_limits.conflicting_biglybt_queue_limits", "Conflicting BiglyBT queue limits"))
             // XMWebUI can return the last manual rate while disabled. Only the flag proves a cap.
             fun rate(key: String): Long? {
                 val raw = values.exactFileInteger(key)?.takeIf { it in 0..Int.MAX_VALUE.toLong() } ?: return null

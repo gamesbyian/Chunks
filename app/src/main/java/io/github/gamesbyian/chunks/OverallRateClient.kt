@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.NativeBandwidth
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O043: the overall download and upload limits of a saved aria2 or BiglyBT client, as [TimedLimits] reads and sets them.
@@ -37,15 +38,17 @@ internal class OverallRateClient<S : Any> private constructor(
     }
 
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
-        val (observed, shown) = last ?: throw ClientRefusedException("Read the limits first")
-        if (shown != reviewed) throw ClientRefusedException("The limits changed")
+        val (observed, shown) = last ?: throw ClientRefusedException(tr("overall_rate_client.read_the_limits_first",
+            "Read the limits first"))
+        if (shown != reviewed) throw ClientRefusedException(tr("overall_rate_client.the_limits_changed", "The limits changed"))
         val bytes = when (target) {
             BandwidthTarget.Unlimited -> 0L
             is BandwidthTarget.Limit -> target.bytesPerSecond
-            is BandwidthTarget.Stored -> throw ClientRefusedException("This client keeps no separate saved rate")
+            is BandwidthTarget.Stored -> throw ClientRefusedException(tr("overall_rate_client.this_client_keeps_no_separate_saved_rate",
+                "This client keeps no separate saved rate"))
         }
         if (field != BandwidthField.DOWNLOAD && field != BandwidthField.UPLOAD)
-            throw ClientRefusedException("This client has no alternative limits")
+            throw ClientRefusedException(tr("common.this_client_has_no_alternative_limits", "This client has no alternative limits"))
         write(observed, field, bytes)
     }
 

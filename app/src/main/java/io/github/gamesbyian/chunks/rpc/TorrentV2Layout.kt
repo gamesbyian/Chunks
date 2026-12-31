@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A validated definition and its protocol geometry. This does not verify payload bytes. */
 internal class TorrentV2Definition(
@@ -168,21 +169,22 @@ internal object TorrentV2Layout {
         var offset = 0L
 
         fun walk(node: Any?, path: String) {
-            val directory = node as? Map<*, *> ?: error("Invalid v2 file tree")
-            require(directory.isNotEmpty()) { "Empty v2 file tree entry" }
+            val directory = node as? Map<*, *> ?: error(tr("rpc.torrent_v2_layout.invalid_v2_file_tree", "Invalid v2 file tree"))
+            require(directory.isNotEmpty()) { tr("rpc.torrent_v2_layout.empty_v2_file_tree_entry", "Empty v2 file tree entry") }
             if (directory.containsKey("")) {
                 require(path.isNotEmpty() && directory.size == 1 && files.size < MAX_FILES) {
-                    "Invalid v2 file leaf or file count"
+                    tr("rpc.torrent_v2_layout.invalid_v2_file_leaf_or_file_count", "Invalid v2 file leaf or file count")
                 }
-                val fields = directory[""] as? Map<*, *> ?: error("Invalid v2 file properties")
-                val length = fields["length"] as? Long ?: error("Missing v2 file length")
-                require(length >= 0) { "Negative v2 file length" }
+                val fields = directory[""] as? Map<*, *> ?: error(tr("rpc.torrent_v2_layout.invalid_v2_file_properties",
+                    "Invalid v2 file properties"))
+                val length = fields["length"] as? Long ?: error(tr("rpc.torrent_v2_layout.missing_v2_file_length", "Missing v2 file length"))
+                require(length >= 0) { tr("rpc.torrent_v2_layout.negative_v2_file_length", "Negative v2 file length") }
                 requireOrdinaryFile(fields)
                 val piecesRoot = fields["pieces root"] as? ByteArray
                 val validRoot = if (length > 0) piecesRoot?.size == TorrentV2Merkle.HASH_BYTES
                     else !fields.containsKey("pieces root")
                 require(validRoot) {
-                    "Invalid v2 file pieces root"
+                    tr("rpc.torrent_v2_layout.invalid_v2_file_pieces_root", "Invalid v2 file pieces root")
                 }
                 if (length > 0) offset = checkedAdd(offset, gap(offset, pieceLength))
                 files += TorrentV2File(path, length, offset, piecesRoot?.toHexString())
@@ -191,7 +193,8 @@ internal object TorrentV2Layout {
                     val root = requireNotNull(piecesRoot).toString(Charsets.ISO_8859_1)
                     val count = (length - 1) / pieceLength + 1
                     val previous = expectedLayers.put(root, count)
-                    require(previous == null || previous == count) { "Conflicting v2 piece layer lengths" }
+                    require(previous == null || previous == count) { tr("rpc.torrent_v2_layout.conflicting_v2_piece_layer_lengths",
+                        "Conflicting v2 piece layer lengths") }
                 }
                 return
             }
@@ -202,18 +205,20 @@ internal object TorrentV2Layout {
         }
 
         walk(tree, "")
-        val layerMap = layers as? Map<*, *> ?: error("Missing v2 piece layers dictionary")
-        require(layerMap.keys == expectedLayers.keys) { "Missing or unrelated v2 piece layer" }
+        val layerMap = layers as? Map<*, *> ?: error(tr("rpc.torrent_v2_layout.missing_v2_piece_layers_dictionary",
+            "Missing v2 piece layers dictionary"))
+        require(layerMap.keys == expectedLayers.keys) { tr("rpc.torrent_v2_layout.missing_or_unrelated_v2_piece_layer",
+            "Missing or unrelated v2 piece layer") }
         val verifiedLayers = HashMap<String, ByteArray>()
         for ((root, count) in expectedLayers) {
-            val layer = layerMap[root] as? ByteArray ?: error("Invalid v2 piece layer")
+            val layer = layerMap[root] as? ByteArray ?: error(tr("rpc.torrent_v2_layout.invalid_v2_piece_layer", "Invalid v2 piece layer"))
             val hashBytes = TorrentV2Merkle.HASH_BYTES
             require(layer.size % hashBytes == 0 && layer.size / hashBytes.toLong() == count) {
-                "Incorrect v2 piece layer length"
+                tr("rpc.torrent_v2_layout.incorrect_v2_piece_layer_length", "Incorrect v2 piece layer length")
             }
             val expectedRoot = root.toByteArray(Charsets.ISO_8859_1)
             require(TorrentV2Merkle.layerRoot(layer, pieceLength).contentEquals(expectedRoot)) {
-                "V2 piece layer does not match its root"
+                tr("rpc.torrent_v2_layout.v2_piece_layer_does_not_match_its", "V2 piece layer does not match its root")
             }
             verifiedLayers[expectedRoot.toHexString()] = layer
         }
@@ -231,11 +236,11 @@ internal object TorrentV2Layout {
             requireOrdinaryFile(info)
             val only = v2Files.singleOrNull()
             require(only != null && only.path == name && only.length == v1.sizeBytes) {
-                "Hybrid single-file layouts disagree"
+                tr("rpc.torrent_v2_layout.hybrid_single_file_layouts_disagree", "Hybrid single-file layouts disagree")
             }
             return
         }
-        require(!info.containsKey("length")) { "Hybrid file mode is ambiguous" }
+        require(!info.containsKey("length")) { tr("rpc.torrent_v2_layout.hybrid_file_mode_is_ambiguous", "Hybrid file mode is ambiguous") }
         val v1Rows = info["files"] as List<*>
         var offset = 0L
         var nextFile = 0
@@ -245,24 +250,28 @@ internal object TorrentV2Layout {
             requireOrdinaryFile(fields, allowPadding = file.padding)
             if (file.padding) {
                 require(nextFile > 0 && file.sizeBytes > 0 && file.sizeBytes == gap(offset, v1.pieceLength)) {
-                    "Invalid hybrid padding"
+                    tr("rpc.torrent_v2_layout.invalid_hybrid_padding", "Invalid hybrid padding")
                 }
             } else {
-                val v2 = v2Files.getOrNull(nextFile++) ?: error("Extra v1 file in hybrid torrent")
+                val v2 = v2Files.getOrNull(nextFile++) ?: error(tr("rpc.torrent_v2_layout.extra_v1_file_in_hybrid_torrent",
+                    "Extra v1 file in hybrid torrent"))
                 require(file.path == "$name/${v2.path}" && file.sizeBytes == v2.length &&
-                    (v2.length == 0L || offset == v2.offset)) { "Hybrid file layouts disagree" }
+                    (v2.length == 0L || offset == v2.offset)) { tr("rpc.torrent_v2_layout.hybrid_file_layouts_disagree",
+                        "Hybrid file layouts disagree") }
             }
             offset = checkedAdd(offset, file.sizeBytes)
         }
-        require(nextFile == v2Files.size) { "Missing v1 file in hybrid torrent" }
+        require(nextFile == v2Files.size) { tr("rpc.torrent_v2_layout.missing_v1_file_in_hybrid_torrent",
+            "Missing v1 file in hybrid torrent") }
     }
 
     private fun requireOrdinaryFile(fields: Map<*, *>, allowPadding: Boolean = false) {
         val attr = fields["attr"]
         require(attr == null || attr is ByteArray && attr.all {
             it == 'h'.code.toByte() || it == 'x'.code.toByte() || allowPadding && it == 'p'.code.toByte()
-        }) { "Unsupported v2 or hybrid file attributes" }
-        require(!fields.containsKey("symlink path")) { "Symlinks are unsupported in v2 and hybrid metainfo" }
+        }) { tr("rpc.torrent_v2_layout.unsupported_v2_or_hybrid_file_attributes", "Unsupported v2 or hybrid file attributes") }
+        require(!fields.containsKey("symlink path")) { tr("rpc.torrent_v2_layout.symlinks_are_unsupported_in_v2_and_hybrid",
+            "Symlinks are unsupported in v2 and hybrid metainfo") }
     }
 
     private fun requireUnambiguousPath(fields: Map<*, *>) {
@@ -274,14 +283,14 @@ internal object TorrentV2Layout {
                 val b = alternate[index] as? ByteArray
                 a != null && b != null && a.contentEquals(b)
             }
-        require(same) { "Conflicting hybrid filename encodings" }
+        require(same) { tr("rpc.torrent_v2_layout.conflicting_hybrid_filename_encodings", "Conflicting hybrid filename encodings") }
     }
 
     private fun gap(offset: Long, pieceLength: Long): Long =
         (pieceLength - offset % pieceLength) % pieceLength
 
     private fun checkedAdd(a: Long, b: Long): Long {
-        require(b <= Long.MAX_VALUE - a) { "V2 file layout size overflow" }
+        require(b <= Long.MAX_VALUE - a) { tr("rpc.torrent_v2_layout.v2_file_layout_size_overflow", "V2 file layout size overflow") }
         return a + b
     }
 }

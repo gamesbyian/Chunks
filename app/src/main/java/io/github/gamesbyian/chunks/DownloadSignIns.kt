@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F01.18: a sign-in the person saved for downloading .torrent files from one site. It is kept apart from remote
@@ -65,13 +66,16 @@ internal data class DownloadSignIn(
         /** Why this sign-in cannot be saved, or null when it can. */
         fun problem(kind: Kind, name: String, value: String): String? = when {
             kind == Kind.HEADER && (!TOKEN.matches(name) || name.lowercase(Locale.ROOT) in FORBIDDEN) ->
-                "Use the header name the site documents, such as Authorization or X-Api-Key. Host, Cookie and " +
-                    "connection headers cannot be set here."
+                tr("download_sign_ins.use_the_header_name_the_site_documents",
+                    "Use the header name the site documents, such as Authorization or X-Api-Key. Host, Cookie and connection headers " +
+                    "cannot be set here.")
             kind == Kind.HEADER && (!HEADER_VALUE.matches(value) || value.isBlank()) ->
-                "The header value must be plain text on one line."
-            kind == Kind.COOKIE && !TOKEN.matches(name) -> "Use the cookie name the site documents."
+                tr("download_sign_ins.the_header_value_must_be_plain_text", "The header value must be plain text on one line.")
+            kind == Kind.COOKIE && !TOKEN.matches(name) -> tr("download_sign_ins.use_the_cookie_name_the_site_documents",
+                "Use the cookie name the site documents.")
             kind == Kind.COOKIE && !COOKIE_VALUE.matches(value) ->
-                "The cookie value cannot contain spaces, quotes, commas, semicolons or backslashes."
+                tr("download_sign_ins.the_cookie_value_cannot_contain_spaces_quotes",
+                    "The cookie value cannot contain spaces, quotes, commas, semicolons or backslashes.")
             else -> null
         }
     }
@@ -195,7 +199,9 @@ internal fun describeLinkSignIn(source: DownloadSignInSource, uri: java.net.URI,
     val host = uri.host.orEmpty()
     return when (val found = runCatching { source.lookup(origin, now) }.getOrElse { DownloadSignInLookup.Unreadable(origin) }) {
         DownloadSignInLookup.None -> null
-        is DownloadSignInLookup.Usable -> "Uses your saved sign-in for $host. It is sent only to $host."
+        is DownloadSignInLookup.Usable -> tr("download_sign_ins.uses_your_saved_sign_in_for_it",
+            "Uses your saved sign-in for {host}. It is sent only to {host}.",
+            host)
         is DownloadSignInLookup.Expired -> TorrentLinkResult.signInExpired(host)
         is DownloadSignInLookup.Unreadable -> TorrentLinkResult.signInUnreadable(host)
     }
@@ -228,7 +234,7 @@ internal fun DownloadSignInOptions(
     fun change(work: () -> String) {
         busy = true; message = null
         scope.launch {
-            message = io("The change could not be made.") { work() }
+            message = io(tr("common.the_change_could_not_be_made", "The change could not be made.")) { work() }
             entries = io(entries) { port.entries() }
             busy = false
         }
@@ -237,22 +243,29 @@ internal fun DownloadSignInOptions(
     val small = androidx.compose.material3.MaterialTheme.typography.bodySmall
     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxWidth().testTag(DOWNLOAD_SIGNIN_TAG),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-        androidx.compose.material3.Text("Download sign-ins", style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+        androidx.compose.material3.Text(tr("common.download_sign_ins", "Download sign-ins"), style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
             modifier = androidx.compose.ui.Modifier.semantics { heading() })
-        androidx.compose.material3.Text("Optional, for sites whose .torrent links need you signed in. Enter only what the " +
-            "site documents for apps: a token header or a cookie. Each is sealed on this device, sent only to its own " +
-            "site, and never used when a link moves to another site. Separate from remote client logins.", style = small)
+        androidx.compose.material3.Text(tr("download_sign_ins.optional_for_sites_whose_torrent_links_need",
+            "Optional, for sites whose .torrent links need you signed in. Enter only what the site documents for apps: a token header " +
+            "or a cookie. Each is sealed on this device, sent only to its own site, and never used when a link moves to another site. " +
+            "Separate from remote client logins."), style = small)
         val list = entries
-        if (list != null && list.isEmpty()) androidx.compose.material3.Text("No sign-ins saved.", style = small,
+        if (list != null && list.isEmpty()) androidx.compose.material3.Text(tr("download_sign_ins.no_sign_ins_saved", "No sign-ins saved."), style = small,
             modifier = androidx.compose.ui.Modifier.testTag("$DOWNLOAD_SIGNIN_TAG.empty"))
         list.orEmpty().forEach { entry ->
             val state = when {
-                !entry.readable -> "cannot be read on this device; enter it again"
-                entry.expiresAt != null && clock() >= entry.expiresAt -> "expired ${date(entry.expiresAt)}"
-                entry.expiresAt != null -> "until ${date(entry.expiresAt)}"
-                else -> "no end date"
+                !entry.readable -> tr("download_sign_ins.cannot_be_read_on_this_device_enter",
+                    "cannot be read on this device; enter it again")
+                entry.expiresAt != null && clock() >= entry.expiresAt -> tr("download_sign_ins.expired",
+                    "expired {date}",
+                    date(entry.expiresAt))
+                entry.expiresAt != null -> tr("download_sign_ins.until", "until {date}", date(entry.expiresAt))
+                else -> tr("download_sign_ins.no_end_date", "no end date")
             }
-            val what = when (entry.kind) { DownloadSignIn.Kind.HEADER -> "header ${entry.name}"; DownloadSignIn.Kind.COOKIE -> "cookie ${entry.name}"; null -> "sign-in" }
+            val what = when (entry.kind) { DownloadSignIn.Kind.HEADER -> tr("download_sign_ins.header", "header {entryName}", entry.name); DownloadSignIn.Kind.COOKIE -> tr("download_sign_ins.cookie",
+                "cookie {entryName}",
+                entry.name); null -> tr("download_sign_ins.sign_in",
+                "sign-in") }
             val origin = entry.origin.takeIf { DownloadSignIn.origin(it) == it }
             val canCopy = origin != null && !busy && showSiteCopy() && list?.count { it.origin == origin } == 1
             val clipboard = if (canCopy) rememberInformationClipboard(entry, sensitive = true) {
@@ -268,11 +281,14 @@ internal fun DownloadSignInOptions(
                     }
                     androidx.compose.material3.Text("$what · $state", style = small)
                 }
-                androidx.compose.material3.TextButton(onClick = { confirmSensitive("Remove a saved sign-in") { change {
-                    if (port.remove(entry.origin)) "Removed the sign-in for ${entry.origin.removePrefix("https://")}."
-                    else "The sign-in could not be removed." } } }, enabled = !busy,
+                androidx.compose.material3.TextButton(onClick = { confirmSensitive(tr("common.remove_a_saved_sign_in",
+                    "Remove a saved sign-in")) { change {
+                    if (port.remove(entry.origin)) tr("download_sign_ins.removed_the_sign_in_for",
+                        "Removed the sign-in for {removePrefix}.",
+                        entry.origin.removePrefix("https://"))
+                    else tr("download_sign_ins.the_sign_in_could_not_be_removed", "The sign-in could not be removed.") } } }, enabled = !busy,
                     modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp).testTag("$DOWNLOAD_SIGNIN_TAG.remove.${entry.origin.removePrefix("https://")}")) {
-                    androidx.compose.material3.Text("Remove")
+                    androidx.compose.material3.Text(tr("common.remove", "Remove"))
                 }
             }
             if (origin != null && clipboard != null) {
@@ -281,11 +297,14 @@ internal fun DownloadSignInOptions(
                         if (io(false) { port.hasUniqueOrigin(origin) }) clipboard.copy(origin)
                     }
                 }, modifier = androidx.compose.ui.Modifier.heightIn(min = 48.dp)) {
-                    androidx.compose.material3.Text("Copy site address for ${origin.removePrefix("https://")}")
+                    androidx.compose.material3.Text(tr("download_sign_ins.copy_site_address_for",
+                        "Copy site address for {removePrefix}",
+                        origin.removePrefix("https://")))
                 }
             }
         }
-        OutlinedTextField(site, { site = it }, label = { androidx.compose.material3.Text("Site address (https://…)") },
+        OutlinedTextField(site, { site = it }, label = { androidx.compose.material3.Text(tr("download_sign_ins.site_address_https",
+            "Site address (https://…)")) },
             singleLine = true, enabled = !busy, modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.site"))
         androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.fillMaxWidth().selectableGroup()) {
             DownloadSignIn.Kind.entries.forEach { k ->
@@ -294,34 +313,41 @@ internal fun DownloadSignInOptions(
                         onClick = { kind = k }).testTag("$DOWNLOAD_SIGNIN_TAG.kind.${k.name.lowercase()}"),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     RadioButton("DownloadSignIns.1", selected = kind == k, onClick = null, modifier = androidx.compose.ui.Modifier.padding(end = 10.dp))
-                    androidx.compose.material3.Text(if (k == DownloadSignIn.Kind.HEADER) "Token header" else "Cookie")
+                    androidx.compose.material3.Text(if (k == DownloadSignIn.Kind.HEADER) tr("common.token_header", "Token header") else tr("common.cookie", "Cookie"))
                 }
             }
         }
         OutlinedTextField(name, { name = it.trim() },
-            label = { androidx.compose.material3.Text(if (kind == DownloadSignIn.Kind.HEADER) "Header name, e.g. Authorization" else "Cookie name") },
+            label = { androidx.compose.material3.Text(if (kind == DownloadSignIn.Kind.HEADER) tr("download_sign_ins.header_name_e_g_authorization",
+                "Header name, e.g. Authorization") else tr("common.cookie_name",
+                "Cookie name")) },
             singleLine = true, enabled = !busy, modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.name"))
-        SecurePasswordInput(value, { value = it }, label = "Value", enabled = !busy,
+        SecurePasswordInput(value, { value = it }, label = tr("download_sign_ins.value", "Value"), enabled = !busy,
             modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.value"))
         OutlinedTextField(days, { days = it.filter(Char::isDigit).take(4) },
-            label = { androidx.compose.material3.Text("Stop using it after this many days (optional)") }, singleLine = true, enabled = !busy,
+            label = { androidx.compose.material3.Text(tr("download_sign_ins.stop_using_it_after_this_many_days",
+                "Stop using it after this many days (optional)")) }, singleLine = true, enabled = !busy,
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
             modifier = androidx.compose.ui.Modifier.fillMaxWidth().testTag("$DOWNLOAD_SIGNIN_TAG.days"))
         Button(onClick = {
             val origin = DownloadSignIn.origin(site)
             val problem = when {
-                origin == null -> "Enter the site's https:// address."
+                origin == null -> tr("download_sign_ins.enter_the_sites_https_address", "Enter the site's https:// address.")
                 else -> DownloadSignIn.problem(kind, name, value)
             }
             if (problem != null) { message = problem; return@Button }
             val expires = days.toIntOrNull()?.takeIf { it > 0 }?.let { clock() + it * 86_400_000L }
             val signIn = DownloadSignIn(requireNotNull(origin), kind, name, value, expires)
             change {
-                if (port.save(signIn)) { value = ""; "Saved for ${origin.removePrefix("https://")}. Links from that site use it from now on." }
-                else "The sign-in could not be saved; nothing changed. At most ${DownloadSignInStore.MAX} sites can be saved."
+                if (port.save(signIn)) { value = ""; tr("download_sign_ins.saved_for_links_from_that_site_use",
+                    "Saved for {removePrefix}. Links from that site use it from now on.",
+                    origin.removePrefix("https://")) }
+                else tr("download_sign_ins.the_sign_in_could_not_be_saved",
+                    "The sign-in could not be saved; nothing changed. At most {max} sites can be saved.",
+                    DownloadSignInStore.MAX)
             }
         }, enabled = !busy, modifier = androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$DOWNLOAD_SIGNIN_TAG.save")) {
-            androidx.compose.material3.Text("Save sign-in")
+            androidx.compose.material3.Text(tr("download_sign_ins.save_sign_in", "Save sign-in"))
         }
         message?.let { androidx.compose.material3.Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
             modifier = androidx.compose.ui.Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }

@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Best-effort, read-only enrichment of already verified definitions and exact-scope aliases. */
 internal class SnapshotSettingsCapture(
@@ -35,7 +36,8 @@ internal class SnapshotSettingsCapture(
 
         suspend fun checkSource() {
             currentCoroutineContext().ensureActive()
-            check(stillCurrent()) { "Snapshot source changed during settings capture" }
+            check(stillCurrent()) { tr("snapshots.snapshot_settings_capture.snapshot_source_changed_during_settings_capture",
+                "Snapshot source changed during settings capture") }
         }
 
         val items = manifest.items.sortedBy { it.infoHashV1 }.map { item ->

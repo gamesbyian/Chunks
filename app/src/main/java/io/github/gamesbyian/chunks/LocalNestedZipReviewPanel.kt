@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.util.concurrent.atomic.AtomicBoolean
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun inspectNestedLocalZip(context: Context, uri: Uri, expectedSha256: String): LocalNestedZipReview.Report? =
     LocalZipDocumentInspector.stage(context, uri, LocalNestedZipReview.MAX_ROOT_BYTES, captureDigest = true).use { stage ->
@@ -55,9 +56,9 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
             val pending = active
             if (pending != null) {
                 pending.cancel()
-                status = "Nested ZIP review cancelled."
+                status = tr("local_nested_zip_review_panel.nested_zip_review_cancelled", "Nested ZIP review cancelled.")
             } else {
-                status = "Checking nested ZIPs…"
+                status = tr("local_nested_zip_review_panel.checking_nested_zips", "Checking nested ZIPs…")
                 result = null
                 active = scope.launch {
                     try {
@@ -66,9 +67,12 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                         }
                         result = observed
                         status = when {
-                            observed == null -> "Choose and review the ZIP again to confirm its bytes."
-                            observed.complete -> "Nested ZIP integrity review complete."
-                            else -> "Nested ZIP integrity could only be checked in part."
+                            observed == null -> tr("local_nested_zip_review_panel.choose_and_review_the_zip_again_to",
+                                "Choose and review the ZIP again to confirm its bytes.")
+                            observed.complete -> tr("local_nested_zip_review_panel.nested_zip_integrity_review_complete",
+                                "Nested ZIP integrity review complete.")
+                            else -> tr("local_nested_zip_review_panel.nested_zip_integrity_could_only_be_checked",
+                                "Nested ZIP integrity could only be checked in part.")
                         }
                     } finally {
                         active = null
@@ -78,26 +82,33 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
         },
         enabled = !saving,
         modifier = action
-    ) { Text(if (active == null) "Inspect nested ZIPs" else "Cancel nested ZIP review") }
+    ) { Text(if (active == null) tr("local_nested_zip_review_panel.inspect_nested_zips", "Inspect nested ZIPs") else tr("local_nested_zip_review_panel.cancel_nested_zip_review",
+        "Cancel nested ZIP review")) }
     status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     result?.let { report ->
         val currentReview = { result === report && active == null }
         val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = currentReview)
         SelectableInformation(clipboard) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Keep the original archive for seeding or later extraction.",
+                Text(tr("local_nested_zip_review_panel.keep_the_original_archive_for_seeding_or",
+                    "Keep the original archive for seeding or later extraction."),
                     style = MaterialTheme.typography.bodySmall)
                 report.levels.forEach { level ->
-                    val name = if (level.path.isEmpty()) "Outer ZIP" else level.path.joinToString(" › ")
+                    val name = if (level.path.isEmpty()) tr("local_nested_zip_review_panel.outer_zip", "Outer ZIP") else level.path.joinToString(" › ")
                     Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    level.memberCount?.let { Text("$it files") }
-                    level.declaredBytes?.let { Text("Declared size " + Units.bytes(it)) }
-                    level.streamedBytes?.let { Text("Verified expanded bytes " + Units.bytes(it)) }
+                    level.memberCount?.let { Text(tr("common.files_2", "{value} files", it)) }
+                    level.declaredBytes?.let { Text(tr("local_nested_zip_review_panel.declared_size",
+                        "Declared size {value}",
+                        Units.bytes(it))) }
+                    level.streamedBytes?.let { Text(tr("local_nested_zip_review_panel.verified_expanded_bytes",
+                        "Verified expanded bytes {value}",
+                        Units.bytes(it))) }
                     level.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
-        ArchivePathCopy(report.levels.mapNotNull { it.path.lastOrNull() }.distinct(), "Copy path in parent ZIP…",
+        ArchivePathCopy(report.levels.mapNotNull { it.path.lastOrNull() }.distinct(), tr("local_nested_zip_review_panel.copy_path_in_parent_zip",
+            "Copy path in parent ZIP…"),
             "chunks.nested-zip.copy-member", clipboard, currentReview)
         if (report.choices.isNotEmpty()) key(report) {
             var choosing by remember { mutableStateOf(false) }
@@ -109,7 +120,8 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
             var batchStopping by remember { mutableStateOf(false) }
             if (!batchOpen) {
                 OutlinedButton(onClick = { choosing = !choosing }, enabled = !saving && selected == null,
-                    modifier = action) { Text(if (choosing) "Hide nested files" else "Choose a verified nested file") }
+                    modifier = action) { Text(if (choosing) tr("local_nested_zip_review_panel.hide_nested_files", "Hide nested files") else tr("local_nested_zip_review_panel.choose_a_verified_nested_file",
+                        "Choose a verified nested file")) }
             }
             if (report.choices.size >= 2 && selected == null && !choosing) {
                 if (batchOpen) {
@@ -136,14 +148,16 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                     }
                     val stop = batchCancellation
                     if (stop != null) {
-                        Text(if (batchStopping) "Stopping the save…" else "Saving reviewed files…",
+                        Text(if (batchStopping) tr("local_nested_zip_review_panel.stopping_the_save", "Stopping the save…") else tr("local_nested_zip_review_panel.saving_reviewed_files",
+                            "Saving reviewed files…"),
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                         OutlinedButton(onClick = { stop.set(true); batchStopping = true }, enabled = !batchStopping,
-                            modifier = action) { Text("Stop saving files") }
+                            modifier = action) { Text(tr("local_nested_zip_review_panel.stop_saving_files", "Stop saving files")) }
                     }
                 } else {
                     OutlinedButton(onClick = { batchOpen = true; saved = null }, enabled = !saving,
-                        modifier = action) { Text("Choose several verified nested files") }
+                        modifier = action) { Text(tr("local_nested_zip_review_panel.choose_several_verified_nested_files",
+                            "Choose several verified nested files")) }
                 }
             }
             if (choosing) report.choices.forEachIndexed { index, choice ->
@@ -161,7 +175,8 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                 }
             }
             selected?.let { choice ->
-                Text("Save one new file in Downloads/Chunks Exports. The original ZIP is kept.")
+                Text(tr("local_nested_zip_review_panel.save_one_new_file_in_downloads_chunks",
+                    "Save one new file in Downloads/Chunks Exports. The original ZIP is kept."))
                 SelectableInformation(clipboard) {
                     Text(choice.archives.joinToString(" › ") + " › " + choice.name)
                     Text(Units.bytes(choice.bytes))
@@ -170,9 +185,11 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                 if (!LocalSingleZipMediaStoreExport.supports(choice.name)) {
                     OutlinedTextField(outputName, { outputName = it.take(170) }, singleLine = true,
                         enabled = !saving, isError = !nameValid,
-                        label = { Text("Downloads file name") },
+                        label = { Text(tr("local_nested_zip_review_panel.downloads_file_name", "Downloads file name")) },
                         supportingText = {
-                            Text("Start with an ASCII letter or number and keep the original extension. Spaces and . _ ( ) - are allowed.")
+                            Text(tr("local_nested_zip_review_panel.start_with_an_ascii_letter_or_number",
+                                "Start with an ASCII letter or number and keep the original extension. Spaces and . _ ( ) - are " +
+                                "allowed."))
                         }, modifier = Modifier.fillMaxWidth())
                 }
                 ResponsiveActionGroup(maxColumns = 2) { modifier ->
@@ -193,9 +210,9 @@ internal fun LocalNestedZipReviewPanel(uri: Uri, expectedSha256: String) = key(u
                                 }
                             }
                         }
-                    }) { Text("Save nested file to Downloads") }
+                    }) { Text(tr("local_nested_zip_review_panel.save_nested_file_to_downloads", "Save nested file to Downloads")) }
                     OutlinedButton(enabled = !saving, onClick = { selected = null }, modifier = modifier) {
-                        Text("Cancel")
+                        Text(tr("common.cancel", "Cancel"))
                     }
                 }
             }
@@ -228,7 +245,9 @@ private fun LocalNestedZipSetPicker(
     val clipboard = rememberInformationClipboard(report, sensitive = true, authorized = visibleReport)
 
     if (reviewing) {
-        Text("Save ${selection.size} new files in Downloads/Chunks Exports. The original ZIP is kept.")
+        Text(tr("local_nested_zip_review_panel.save_new_files_in_downloads_chunks_exports",
+            "Save {selectionCount} new files in Downloads/Chunks Exports. The original ZIP is kept.",
+            selection.size))
         selection.forEachIndexed { index, output ->
             val choice = output.source
             SelectableInformation(clipboard) {
@@ -241,8 +260,9 @@ private fun LocalNestedZipSetPicker(
                 selection.count { it.name.equals(output.name, ignoreCase = true) } == 1
             OutlinedTextField(output.name, { selected = selected + (choice to it.take(170)) }, singleLine = true,
                 enabled = !saving, isError = !nameValid,
-                supportingText = { if (!nameValid) Text("Use a distinct Downloads name and keep the original extension.") },
-                label = { Text("Downloads file name ${index + 1}") }, modifier = Modifier.fillMaxWidth())
+                supportingText = { if (!nameValid) Text(tr("local_nested_zip_review_panel.use_a_distinct_downloads_name_and_keep",
+                    "Use a distinct Downloads name and keep the original extension.")) },
+                label = { Text(tr("local_nested_zip_review_panel.downloads_file_name_2", "Downloads file name {index}", index + 1)) }, modifier = Modifier.fillMaxWidth())
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             Button(enabled = !saving && valid && visibleReport(), modifier = place, onClick = {
@@ -251,9 +271,9 @@ private fun LocalNestedZipSetPicker(
                     reviewing = false
                     selected = emptyMap()
                 }
-            }) { Text("Save reviewed nested files to Downloads") }
+            }) { Text(tr("local_nested_zip_review_panel.save_reviewed_nested_files_to_downloads", "Save reviewed nested files to Downloads")) }
             OutlinedButton(onClick = { reviewing = false }, enabled = !saving, modifier = place) {
-                Text("Back to nested files")
+                Text(tr("local_nested_zip_review_panel.back_to_nested_files", "Back to nested files"))
             }
         }
     } else {
@@ -262,7 +282,7 @@ private fun LocalNestedZipSetPicker(
                 add(result.message)
                 result.receipts.forEach { receipt ->
                     add(receipt.publishedName)
-                    add("Verified size · ${receipt.sizeBytes} bytes")
+                    add(tr("local_nested_zip_review_panel.verified_size_bytes", "Verified size · {sizeBytes} bytes", receipt.sizeBytes))
                     add("SHA-256 · ${receipt.sha256}")
                 }
             }
@@ -275,9 +295,11 @@ private fun LocalNestedZipSetPicker(
                 }
             }
             OutlinedButton(onClick = { receiptClipboard.copy(lines.joinToString("\n")) }, modifier = action,
-                enabled = !saving) { Text("Copy nested ZIP save receipt") }
+                enabled = !saving) { Text(tr("local_nested_zip_review_panel.copy_nested_zip_save_receipt", "Copy nested ZIP save receipt")) }
         }
-        Text("Choose 2 to 8 files within ${Units.bytes(report.selectionBudget)}.")
+        Text(tr("local_nested_zip_review_panel.choose_2_to_8_files_within",
+            "Choose 2 to 8 files within {selectionBudget}.",
+            Units.bytes(report.selectionBudget)))
         report.choices.forEachIndexed { index, choice ->
             val checked = choice in selected
             val canCheck = checked || (selected.size < LocalNestedZipReview.MAX_SELECTED &&
@@ -298,9 +320,10 @@ private fun LocalNestedZipSetPicker(
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { reviewing = true }, enabled = fits && !saving, modifier = place) {
-                Text("Review selected nested files")
+                Text(tr("local_nested_zip_review_panel.review_selected_nested_files", "Review selected nested files"))
             }
-            OutlinedButton(onClick = onClose, enabled = !saving, modifier = place) { Text("Close file selection") }
+            OutlinedButton(onClick = onClose, enabled = !saving, modifier = place) { Text(tr("local_nested_zip_review_panel.close_file_selection",
+                "Close file selection")) }
         }
     }
 }

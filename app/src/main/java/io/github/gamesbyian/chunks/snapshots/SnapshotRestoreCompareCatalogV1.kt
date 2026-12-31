@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Read-only, complete navigation of a bounded snapshot-versus-local comparison. */
 internal object SnapshotRestoreCompareCatalogV1 {
@@ -23,7 +24,8 @@ internal object SnapshotRestoreCompareCatalogV1 {
         decision: SnapshotRestorePreviewV1.Decision?,
         requestedPage: Int
     ): Page {
-        require(entries.size <= 512) { "Restore comparison exceeds snapshot v1 limit" }
+        require(entries.size <= 512) { tr("snapshots.snapshot_restore_compare_catalog_v1.restore_comparison_exceeds_snapshot_v1_limit",
+            "Restore comparison exceeds snapshot v1 limit") }
         val needle = query.trim().lowercase(Locale.ROOT)
         val filtered = entries.filter { item ->
             (decision == null || item.decision == decision) &&

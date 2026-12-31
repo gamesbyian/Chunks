@@ -2,19 +2,23 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** Local queue is observed data: searching/sorting must never call libtorrent. */
-internal enum class LocalQueueFilter(val label: String) {
-    ALL("All"), RUNNING("Running"), STOPPED("Stopped"),
-    COMPLETE("Complete"), NEEDS_ATTENTION("Attention")
+internal enum class LocalQueueFilter(private val labelMessage: Message) {
+    ALL(message("common.all", "All")), RUNNING(message("common.running", "Running")), STOPPED(message("common.stopped_2", "Stopped")),
+    COMPLETE(message("common.complete", "Complete")), NEEDS_ATTENTION(message("model.local_queue_catalog.attention", "Attention"));
+    val label: String get() = labelMessage.text
 }
 
-internal enum class LocalQueueOrder(val label: String, val kind: TransferSortOrdering.Kind) {
-    NAME("Name", TransferSortOrdering.Kind.NAME),
-    PROGRESS("Progress", TransferSortOrdering.Kind.PROGRESS),
-    SIZE("Size", TransferSortOrdering.Kind.SIZE),
-    PEERS("Peers", TransferSortOrdering.Kind.PEERS),
-    ADDED("Added", TransferSortOrdering.Kind.ADDED);
+internal enum class LocalQueueOrder(private val labelMessage: Message, val kind: TransferSortOrdering.Kind) {
+    NAME(message("common.name", "Name"), TransferSortOrdering.Kind.NAME),
+    PROGRESS(message("common.progress", "Progress"), TransferSortOrdering.Kind.PROGRESS),
+    SIZE(message("common.size", "Size"), TransferSortOrdering.Kind.SIZE),
+    PEERS(message("common.peers_2", "Peers"), TransferSortOrdering.Kind.PEERS),
+    ADDED(message("common.added", "Added"), TransferSortOrdering.Kind.ADDED);
+    val label: String get() = labelMessage.text
 
     val naturalDirection: UnifiedSortDirection get() = TransferSortOrdering.naturalDirection(kind)
     fun directionLabel(direction: UnifiedSortDirection): String = TransferSortOrdering.label(kind, direction)

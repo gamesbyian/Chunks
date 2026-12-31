@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private class FullOrderAction(val lease: AutoCloseable, val ownerCurrent: () -> Boolean)
 
@@ -54,8 +55,10 @@ internal fun FullIdentityFinishInOrder(
     ServerFinishInOrderPanel(
         hash = registration.receiptHash, scope = FinishInOrderScopes.protocol(profileId),
         asLocal = remember(shown) { shown.map(ClientFinishInOrderPort::asPlannerFile) }, stale = !current,
-        intro = "On $clientLabel the current file gets High and the rest stay Normal. " +
-            "It moves on while Chunks is open and connected to this client.",
+        intro = tr("common.on_the_current_file_gets_high_and",
+            "On {clientLabel} the current file gets High and the rest stay Normal. It moves on while Chunks is open and connected to " +
+            "this client.",
+            clientLabel),
         isActive = { index -> shown.firstOrNull { it.index == index }?.priority == ClientFilePriority.HIGH },
         twoBands = true,
         step = { store ->

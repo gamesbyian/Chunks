@@ -27,15 +27,22 @@ import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun runningQueueNote(running: Int) =
-    "$running not stopped. A move can let this client start or pause other transfers under its own limits."
+    tr("reviewed_queue_order_actions.not_stopped_a_move_can_let_this",
+        "{running} not stopped. A move can let this client start or pause other transfers under its own limits.",
+        running)
 
 internal fun queueOrderSummary(queue: ReviewedQueueRoster, position: Int): String {
-    val state = if (queue.allStopped) "All transfers are stopped." else runningQueueNote(queue.notStopped)
-    return if (queue.excludedSeeds == 0) "Full client queue · position $position of ${queue.size}. $state"
-    else "Download queue · position $position of ${queue.size}. $state " +
-        (if (queue.allStopped) "Stopped seeds" else "Seeds") + " outside this order · ${queue.excludedSeeds}."
+    val state = if (queue.allStopped) tr("reviewed_queue_order_actions.all_transfers_are_stopped", "All transfers are stopped.") else runningQueueNote(queue.notStopped)
+    return if (queue.excludedSeeds == 0) tr("reviewed_queue_order_actions.full_client_queue_position_of",
+        "Full client queue · position {position} of {queueCount}. {state}",
+        position, queue.size, state)
+    else tr("reviewed_queue_order_actions.download_queue_position_of_stopped_seeds_outside",
+        "Download queue · position {position} of {queueCount}. {state} {allStopped, select, yes {Stopped seeds} other {Seeds}} " +
+        "outside this order · {excludedSeeds}.",
+        position, queue.size, state, queue.allStopped, queue.excludedSeeds)
 }
 
 @Composable
@@ -69,9 +76,12 @@ internal fun ReviewedQueueOrderActions(
                 if (currentOwner()) {
                     val position = observed.position(hash)
                     status = observed.targetProblem(hash, generation, local) ?: when {
-                        observed.outsideDownloadOrder(hash) -> "This seed has no download queue position."
-                        position == null -> "The transfer is missing from the current queue."
-                        observed.size < 2 -> "There are no other transfers in this queue."
+                        observed.outsideDownloadOrder(hash) -> tr("reviewed_queue_order_actions.this_seed_has_no_download_queue_position",
+                            "This seed has no download queue position.")
+                        position == null -> tr("reviewed_queue_order_actions.the_transfer_is_missing_from_the_current",
+                            "The transfer is missing from the current queue.")
+                        observed.size < 2 -> tr("reviewed_queue_order_actions.there_are_no_other_transfers_in_this",
+                            "There are no other transfers in this queue.")
                         else -> null
                     }
                     if (status == null) queue = observed
@@ -79,13 +89,15 @@ internal fun ReviewedQueueOrderActions(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (currentOwner()) status = ("Could not read a complete native queue of up to ${client.queueReviewLimit} transfers. " +
-                    "Check that native queueing is enabled and every transfer has a supported identity.")
+                if (currentOwner()) status = (tr("reviewed_queue_order_actions.could_not_read_a_complete_native_queue",
+                    "Could not read a complete native queue of up to {queueReviewLimit} transfers. Check that native queueing is " +
+                    "enabled and every transfer has a supported identity.",
+                    client.queueReviewLimit))
             } finally {
                 checking = false
             }
         }
-    }) { Text(if (checking) "Reading queue…" else "Review queue order") }
+    }) { Text(if (checking) tr("reviewed_queue_order_actions.reading_queue", "Reading queue…") else tr("reviewed_queue_order_actions.review_queue_order", "Review queue order")) }
 
     status?.let {
         Text(it, style = MaterialTheme.typography.bodySmall,
@@ -97,8 +109,9 @@ internal fun ReviewedQueueOrderActions(
         val target = chosenMove
         val summary = queueOrderSummary(reviewed, position)
         val proposed = target?.let {
-            "Move this transfer from position $position to ${reviewed.targetPosition(position, it)}. " +
-                "Other transfers keep their relative order."
+            tr("reviewed_queue_order_actions.move_this_transfer_from_position_to_other",
+                "Move this transfer from position {position} to {targetPosition}. Other transfers keep their relative order.",
+                position, reviewed.targetPosition(position, it))
         }
         val clipboard = rememberInformationClipboard(Triple(reviewed, position, target), sensitive = true) {
             currentOwner() && mayCopy() && queue === reviewed && chosenMove == target
@@ -111,7 +124,7 @@ internal fun ReviewedQueueOrderActions(
         }
         OutlinedButton(modifier = touch, onClick = {
             clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
-        }) { Text("Copy reviewed queue order") }
+        }) { Text(tr("reviewed_queue_order_actions.copy_reviewed_queue_order", "Copy reviewed queue order")) }
         if (target == null) {
             if ((client is TransmissionClient || client is LocalTorrentClient) && reviewed.size > 3) {
                 var input by remember(reviewed) { mutableStateOf("") }
@@ -119,20 +132,23 @@ internal fun ReviewedQueueOrderActions(
                 OutlinedTextField(value = input, onValueChange = { value ->
                     if (value.length <= 3 && value.all { it in '0'..'9' }) input = value
                 }, singleLine = true, isError = input.isNotEmpty() && destination == null,
-                    label = { Text("New position (1 to ${reviewed.size})") },
+                    label = { Text(tr("reviewed_queue_order_actions.new_position_1_to",
+                        "New position (1 to {reviewedCount})",
+                        reviewed.size)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedButton(modifier = touch, enabled = destination != null, onClick = {
                     if (destination != null) chosenMove = QueuePositionTarget(destination)
-                }) { Text("Review numbered position") }
+                }) { Text(tr("reviewed_queue_order_actions.review_numbered_position", "Review numbered position")) }
             }
             QueueOrderMove.entries.forEach { choice ->
                 if (reviewed.targetPosition(position, choice) != position) {
                     OutlinedButton(modifier = touch, onClick = { chosenMove = choice }) {
                         Text(when (choice) {
-                            QueueOrderMove.FRONT -> "Move to front…"
-                            QueueOrderMove.EARLIER -> "Move one position earlier…"
-                            QueueOrderMove.LATER -> "Move one position later…"
-                            QueueOrderMove.BACK -> "Move to back…"
+                            QueueOrderMove.FRONT -> tr("reviewed_queue_order_actions.move_to_front", "Move to front…")
+                            QueueOrderMove.EARLIER -> tr("reviewed_queue_order_actions.move_one_position_earlier",
+                                "Move one position earlier…")
+                            QueueOrderMove.LATER -> tr("reviewed_queue_order_actions.move_one_position_later", "Move one position later…")
+                            QueueOrderMove.BACK -> tr("reviewed_queue_order_actions.move_to_back", "Move to back…")
                         })
                     }
                 }
@@ -142,8 +158,9 @@ internal fun ReviewedQueueOrderActions(
                 queue = null
                 chosenMove = null
                 if (currentOwner()) apply(reviewed, target)
-            }) { Text("Confirm queue move") }
+            }) { Text(tr("reviewed_queue_order_actions.confirm_queue_move", "Confirm queue move")) }
         }
-        OutlinedButton(modifier = touch, onClick = { queue = null; chosenMove = null }) { Text("Cancel queue review") }
+        OutlinedButton(modifier = touch, onClick = { queue = null; chosenMove = null }) { Text(tr("reviewed_queue_order_actions.cancel_queue_review",
+            "Cancel queue review")) }
     }
 }

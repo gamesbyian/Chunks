@@ -1,5 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.ActiveLanguage
+import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,11 +76,24 @@ internal fun ReviewableAlertDialog(
                 FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     CopySelectedText(selection)
+                    EnglishTextAction()
                     SelectTextAction()
                     dismissButton?.invoke()
                     confirmButton()
                 }
             }
         }
+    }
+}
+
+/** With a language pack in use, shows this dialog's built-in English and back. It presses nothing and changes no setting. */
+@Composable
+private fun EnglishTextAction() {
+    if (ActiveLanguage.chosen == null) return
+    // Kept on by the Language settings, or by this dialog until it closes.
+    val before = remember { ActiveLanguage.showsEnglish }
+    DisposableEffect(Unit) { onDispose { ActiveLanguage.showsEnglish = before } }
+    TextButton({ ActiveLanguage.showsEnglish = !ActiveLanguage.showsEnglish }, Modifier.testTag("dialog.english")) {
+        Text(if (ActiveLanguage.showsEnglish) ActiveLanguage.chosen?.name.orEmpty() else "English")
     }
 }

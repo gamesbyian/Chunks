@@ -7,6 +7,9 @@ import io.github.gamesbyian.chunks.storage.sha256
 import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O109: an explicitly reviewed entry for a portable public-share manifest.
@@ -156,12 +159,15 @@ internal class PublicShareManifest private constructor(
         private fun decodeCollection(json: JSONObject): List<PublicShareManifest> {
             check(json.keys().asSequence().toSet() == setOf("format", "version", "entries"))
             check(json.opt("format") == FORMAT)
-            val entries = json.opt("entries") as? JSONArray ?: error("Invalid collection")
+            val entries = json.opt("entries") as? JSONArray ?: error(tr("create.public_share_manifest.invalid_collection",
+                "Invalid collection"))
             check(entries.length() <= MAX_ENTRIES)
             return List(entries.length()) { index ->
-                val item = entries.opt(index) as? JSONObject ?: error("Invalid public entry")
+                val item = entries.opt(index) as? JSONObject ?: error(tr("create.public_share_manifest.invalid_public_entry",
+                    "Invalid public entry"))
                 check(item.keys().asSequence().toSet() == ENTRY_KEYS)
-                fun field(key: String): String = item.opt(key) as? String ?: error("Invalid public entry")
+                fun field(key: String): String = item.opt(key) as? String ?: error(tr("create.public_share_manifest.invalid_public_entry",
+                    "Invalid public entry"))
                 val id = field("id")
                 check(id.startsWith(ID_PREFIX))
                 val identity = checkNotNull(TorrentIdentity.decode(id.removePrefix(ID_PREFIX)))
@@ -202,7 +208,8 @@ internal class PublicShareManifest private constructor(
             reviewedAt: Instant
         ): PublicShareManifest {
             val identity = requireNotNull(publicIdentity(created, privateTorrent)) {
-                "Only a current public creation with complete torrent topics can be exported."
+                tr("create.public_share_manifest.only_a_current_public_creation_with_complete",
+                    "Only a current public creation with complete torrent topics can be exported.")
             }
             return checkedEntry(identity, title, description, reviewedAt)
         }
@@ -213,10 +220,12 @@ internal class PublicShareManifest private constructor(
             val name = title.trim()
             val detail = description.trim()
             require(name.isNotEmpty() && title.length <= MAX_TITLE && validText(title, false)) {
-                "Enter a public title of 1 to 256 characters without control characters."
+                tr("create.public_share_manifest.enter_a_public_title_of_1_to",
+                    "Enter a public title of 1 to 256 characters without control characters.")
             }
             require(description.length <= MAX_DESCRIPTION && validText(description, true)) {
-                "Enter a description of up to 1,024 characters without control characters."
+                tr("create.public_share_manifest.enter_a_description_of_up_to_1",
+                    "Enter a description of up to 1,024 characters without control characters.")
             }
             return PublicShareManifest(identity, name, detail, reviewedAt)
         }
@@ -238,7 +247,9 @@ internal class PublicShareManifest private constructor(
     }
 }
 
-internal enum class PublicShareExportFormat(val fileName: String, val mime: String, val label: String) {
-    JSON(PublicShareManifest.FILE_NAME, "application/json", "public share manifest"),
-    ATOM(PublicShareAtom.FILE_NAME, PublicShareAtom.MIME, "public Atom feed")
+internal enum class PublicShareExportFormat(val fileName: String, val mime: String, private val labelMessage: Message) {
+    JSON(PublicShareManifest.FILE_NAME, "application/json", message("create.public_share_manifest.public_share_manifest",
+        "public share manifest")),
+    ATOM(PublicShareAtom.FILE_NAME, PublicShareAtom.MIME, message("create.public_share_manifest.public_atom_feed", "public Atom feed"));
+    val label: String get() = labelMessage.text
 }

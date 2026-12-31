@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.net.InetAddress
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Copy a completed server transfer's actual bytes onto the local device, with the
@@ -46,18 +47,25 @@ internal object ServerToLocalCopy {
     ): Plan {
         val identity = if (registered != null) TorrentIdentityHandoff.prepare(registered, transfer.name)
             else TorrentIdentityHandoff.prepare(transfer.hash, transfer.name)
-                ?: return Refused("Only transfers with a v1 info hash can be copied to the local device.")
+                ?: return Refused(tr("model.server_to_local_copy.only_transfers_with_a_v1_info_hash",
+                    "Only transfers with a v1 info hash can be copied to the local device."))
         if (transfer.sizeBytes <= 0 || transfer.completedBytes != transfer.sizeBytes)
-            return Refused("The remote client has ${(transfer.fractionComplete * 100).toInt()}% of this transfer. " +
-                "It can only send what it holds, so finish the download on the remote client first.")
+            return Refused(tr("model.server_to_local_copy.the_remote_client_has_of_this_transfer",
+                "The remote client has {fractionComplete}% of this transfer. It can only send what it holds, so finish the download " +
+                "on the remote client first.",
+                (transfer.fractionComplete * 100).toInt()))
         if (source.isPrivate)
-            return Refused("This is a private torrent. ${source.client} does not share private torrents' metadata " +
-                "this way, and their trackers' rules may forbid it.")
+            return Refused(tr("model.server_to_local_copy.this_is_a_private_torrent_does_not",
+                "This is a private torrent. {client} does not share private torrents' metadata this way, and their trackers' rules " +
+                "may forbid it.",
+                source.client))
         if (!source.isActive)
-            return Refused("The remote client is not running this torrent right now, so it cannot send it. " +
-                "Start it on the remote client, then try again.")
+            return Refused(tr("model.server_to_local_copy.the_remote_client_is_not_running_this",
+                "The remote client is not running this torrent right now, so it cannot send it. Start it on the remote client, then " +
+                "try again."))
         if (source.listenPort !in 1L..65535L)
-            return Refused("The remote client did not report a usable BitTorrent listening port.")
+            return Refused(tr("model.server_to_local_copy.the_remote_client_did_not_report_a",
+                "The remote client did not report a usable BitTorrent listening port."))
         return when (val at = RemotePeerAddress.resolve(source, resolve, addressOverride)) {
             is RemotePeerAddress.Refused -> Refused(at.reason, at.addressProblem)
             is RemotePeerAddress.At -> {

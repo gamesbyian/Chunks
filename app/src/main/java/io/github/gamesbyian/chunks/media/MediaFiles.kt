@@ -12,6 +12,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal object MediaFiles {
     class UnconfirmedReplacement(cause: IOException) : IOException(cause)
@@ -26,7 +27,8 @@ internal object MediaFiles {
         val verified = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use {
             IndependentReadbackWitness.matchesBytes(it, bytes)
         }
-        if (!verified) throw IOException("Media preferences could not be read back")
+        if (!verified) throw IOException(tr("media.media_files.media_preferences_could_not_be_read_back",
+            "Media preferences could not be read back"))
     }) { it.write(bytes) }
 
     fun atomicWrite(file: File, durable: Boolean = true, write: (OutputStream) -> Unit) =

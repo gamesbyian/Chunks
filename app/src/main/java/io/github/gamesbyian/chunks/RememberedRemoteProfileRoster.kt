@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import java.net.URI
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Independently encrypted roster of at most 12 previously authenticated
@@ -41,7 +42,7 @@ internal class RememberedRemoteProfileRoster(
             val uri = URI(endpoint.trim())
             val port = if (uri.port == -1) "" else ":" + uri.port
             (uri.host.orEmpty() + port + uri.rawPath.orEmpty()).take(160)
-        } catch (_: Exception) { "rTorrent client" }
+        } catch (_: Exception) { tr("common.rtorrent_client", "rTorrent client") }
         /** Local presentation label only; never changes a server principal or credentials. */
         internal fun validFriendlyName(raw: String): Boolean {
             val value = raw.trim()
@@ -93,7 +94,7 @@ internal class RememberedRemoteProfileRoster(
 
     private fun displayName(credentials: RemoteCredentials): String {
         val server = try { URI(credentials.endpoint).host } catch (_: Exception) { null }
-        val host = server?.take(96) ?: "rTorrent client"
+        val host = server?.take(96) ?: tr("common.rtorrent_client", "rTorrent client")
         return if (credentials.username.isBlank()) host else
             credentials.username.take(40) + " @ " + host
     }
@@ -113,9 +114,11 @@ internal class RememberedRemoteProfileRoster(
             require(packed.length in 20..MAX_ENCODED)
             val bytes = Base64.decode(packed, Base64.NO_WRAP)
             require(bytes.size in 29..131_072)
-            if (rejectDecryptForTest) throw IllegalStateException("Injected encrypted-roster key outage")
+            if (rejectDecryptForTest) throw IllegalStateException(tr("remembered_remote_profile_roster.injected_encrypted_roster_key_outage",
+                "Injected encrypted-roster key outage"))
             val savedKey = keys.decryptionKey()
-                ?: throw IllegalStateException("Profile encryption key unavailable")
+                ?: throw IllegalStateException(tr("remembered_remote_profile_roster.profile_encryption_key_unavailable",
+                    "Profile encryption key unavailable"))
             val plain = SealedBlob.open(savedKey, bytes)
             val rows = JSONArray(String(plain, Charsets.UTF_8))
             require(rows.length() <= MAX_PROFILES)

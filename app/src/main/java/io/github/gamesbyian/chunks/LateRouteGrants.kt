@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O153: the person's saved permission for ONE stopped job copy of ONE Local magnet to ONE exact saved client once its
@@ -48,18 +51,27 @@ internal data class LateRouteGrant(
     /** Also give the copy this job's own speed limits and seeding rule. */
     val carryRules: Boolean = false
 ) {
-    enum class State(val text: String) {
-        WAITING("Waiting for metadata"),
-        SENT("Sent, but the result was not recorded. Check the client. Nothing is sent again"),
-        COPIED("Copied"),
-        RULES("Copied, but not every speed limit or seeding rule was carried. The job here was kept. Compare both jobs"),
-        MOVED("Copied, and the job here was removed. No files were deleted"),
-        KEPT("Copied. The job here was not confirmed as removed. Check it in Transfers"),
-        UNSUPPORTED("Not copied: this is a hybrid (v1 and v2) torrent, and that client cannot take one by its full identity"),
-        REFUSED("Not copied: the client refused it, or the job, rule or client no longer matched what you allowed"),
-        UNCONFIRMED("May have been copied. Check the client. Nothing is sent again"),
-        ENDED("Ended: the transfer, client or rules changed"),
-        EXPIRED("Ended unused: metadata, or proof of the full identity, did not arrive in time")
+    enum class State(private val textMessage: Message) {
+        WAITING(message("common.waiting_for_metadata", "Waiting for metadata")),
+        SENT(message("late_route_grants.sent_but_the_result_was_not_recorded",
+            "Sent, but the result was not recorded. Check the client. Nothing is sent again")),
+        COPIED(message("common.copied", "Copied")),
+        RULES(message("late_route_grants.copied_but_not_every_speed_limit_or",
+            "Copied, but not every speed limit or seeding rule was carried. The job here was kept. Compare both jobs")),
+        MOVED(message("late_route_grants.copied_and_the_job_here_was_removed",
+            "Copied, and the job here was removed. No files were deleted")),
+        KEPT(message("late_route_grants.copied_the_job_here_was_not_confirmed",
+            "Copied. The job here was not confirmed as removed. Check it in Transfers")),
+        UNSUPPORTED(message("late_route_grants.not_copied_this_is_a_hybrid_v1",
+            "Not copied: this is a hybrid (v1 and v2) torrent, and that client cannot take one by its full identity")),
+        REFUSED(message("late_route_grants.not_copied_the_client_refused_it_or",
+            "Not copied: the client refused it, or the job, rule or client no longer matched what you allowed")),
+        UNCONFIRMED(message("late_route_grants.may_have_been_copied_check_the_client",
+            "May have been copied. Check the client. Nothing is sent again")),
+        ENDED(message("late_route_grants.ended_the_transfer_client_or_rules_changed", "Ended: the transfer, client or rules changed")),
+        EXPIRED(message("late_route_grants.ended_unused_metadata_or_proof_of_the",
+            "Ended unused: metadata, or proof of the full identity, did not arrive in time"));
+        val text: String get() = textMessage.text
     }
     init {
         require(hash.matches(HASH) && id.isNotBlank() && place.isNotBlank() && addedAt > 0 && ruleId.isNotBlank())
@@ -329,7 +341,7 @@ internal object LateRouteGrants {
     private suspend fun carried(context: Context, claimed: LateRouteGrant, here: ClientOperations, target: ProtocolMoveTarget,
                                 identity: TorrentIdentity, store: LateRouteGrantStore, current: () -> Boolean, clock: () -> Long): Boolean {
         if (!claimed.carryRules) return true
-        val notes = CarryJobRules.carry(context, here.client, EnvironmentSnapshots.LOCAL.value, "This device", target, identity, current)
+        val notes = CarryJobRules.carry(context, here.client, EnvironmentSnapshots.LOCAL.value, tr("common.this_device_2", "This device"), target, identity, current)
         if (notes.all { it.carried }) return true
         store.read()?.singleOrNull { it.id == claimed.id && it.state == LateRouteGrant.State.COPIED }
             ?.let { store.settle(it, LateRouteGrant.State.RULES, clock()) }

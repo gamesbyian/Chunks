@@ -7,10 +7,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class CompletionDelivery(val label: String, val blocked: Outcome, val uncertain: Outcome) {
-    APP("handoff", Outcome.HANDOFF_BLOCKED, Outcome.HANDOFF_UNCERTAIN),
-    WEBHOOK("webhook", Outcome.WEBHOOK_BLOCKED, Outcome.WEBHOOK_UNCERTAIN)
+internal enum class CompletionDelivery(private val labelMessage: Message, val blocked: Outcome, val uncertain: Outcome) {
+    APP(message("local_completion_delivery.handoff", "handoff"), Outcome.HANDOFF_BLOCKED, Outcome.HANDOFF_UNCERTAIN),
+    WEBHOOK(message("local_completion_delivery.webhook", "webhook"), Outcome.WEBHOOK_BLOCKED, Outcome.WEBHOOK_UNCERTAIN);
+    val label: String get() = labelMessage.text
 }
 
 /** Consume one reviewed live offer, then settle it even if its screen leaves during delivery. */
@@ -22,7 +26,7 @@ internal suspend fun settleCompletionDelivery(
     omitTime: Boolean = receipt.omitTime,
     dispatch: suspend (Receipt, settle: (Outcome) -> Unit) -> Unit
 ): String {
-    if (!current()) return "Review expired. Nothing sent."
+    if (!current()) return tr("local_completion_delivery.review_expired_nothing_sent", "Review expired. Nothing sent.")
     val reservation = receipt.copy(outcome = delivery.uncertain, omitTime = omitTime)
     var reserved = false
     var result = delivery.blocked
@@ -34,7 +38,9 @@ internal suspend fun settleCompletionDelivery(
                 reserved = LocalCompletionNotices.transitionHandoff(context, receipt, reservation.outcome, omitTime)
             }
         }
-        if (!reserved) return "Could not reserve this ${delivery.label}. Nothing sent."
+        if (!reserved) return tr("local_completion_delivery.could_not_reserve_this_nothing_sent",
+            "Could not reserve this {deliveryLabel}. Nothing sent.",
+            delivery.label)
         dispatch(reservation) { result = it }
     } finally {
         if (reserved) {
@@ -43,5 +49,7 @@ internal suspend fun settleCompletionDelivery(
             }
         }
     }
-    return if (confirmed) result.description else "${delivery.label.replaceFirstChar { it.uppercase() }} result could not be saved. Do not resend."
+    return if (confirmed) result.description else tr("local_completion_delivery.result_could_not_be_saved_do_not",
+        "{deliveryLabel} result could not be saved. Do not resend.",
+        delivery.label.replaceFirstChar { it.uppercase() })
 }

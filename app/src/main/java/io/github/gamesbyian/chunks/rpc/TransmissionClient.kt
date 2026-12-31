@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Authenticated Transmission client over its documented JSON RPC.
@@ -38,7 +39,7 @@ internal class TransmissionClient(
     override suspend fun session(): ClientSessionInfo {
         val args = call("session-get", JSONObject(), mutating = false)
         val version = args.optString("version").takeIf { it.isNotBlank() && it.length <= 128 }
-            ?: throw IOException("Transmission version unavailable")
+            ?: throw IOException(tr("rpc.transmission_client.transmission_version_unavailable", "Transmission version unavailable"))
         val dir = args.optString("download-dir").takeIf { it.startsWith("/") }
         return ClientSessionInfo(kind, version, dir, ClientCapability.entries.toSet() - ClientCapability.ADD_WITH_FILE_CHOICES)
     }
@@ -96,9 +97,11 @@ internal class TransmissionClient(
      * off and keeps its saved value; enabling sends the flag only when it was off.
      */
     override suspend fun setNativeBandwidth(reviewed: NativeBandwidth, field: BandwidthField, target: BandwidthTarget) {
-        val step = reviewed.nativeStepBytes ?: throw ClientRefusedException("Transmission speed unit unknown")
+        val step = reviewed.nativeStepBytes ?: throw ClientRefusedException(tr("rpc.transmission_client.transmission_speed_unit_unknown",
+            "Transmission speed unit unknown"))
         fun units(bytes: Long): Long = bytes.takeIf { it > 0 && it % step == 0L }?.div(step)
-            ?: throw ClientRefusedException("Transmission stores limits in whole speed units")
+            ?: throw ClientRefusedException(tr("rpc.transmission_client.transmission_stores_limits_in_whole_speed_units",
+                "Transmission stores limits in whole speed units"))
         val args = JSONObject()
         when (field) {
             BandwidthField.DOWNLOAD, BandwidthField.UPLOAD -> {
@@ -107,7 +110,8 @@ internal class TransmissionClient(
                 when (target) {
                     is BandwidthTarget.Stored -> {
                         if (ClientBandwidthEditor.representable(reviewed, field, target) != null)
-                            throw ClientRefusedException("The saved rate cannot be changed while enabled or unsupported")
+                            throw ClientRefusedException(tr("rpc.transmission_client.the_saved_rate_cannot_be_changed_while",
+                                "The saved rate cannot be changed while enabled or unsupported"))
                         args.put(prefix, target.bytesPerSecond / step)
                     }
                     BandwidthTarget.Unlimited -> args.put("$prefix-enabled", false)
@@ -119,7 +123,8 @@ internal class TransmissionClient(
             }
             BandwidthField.ALTERNATE_DOWNLOAD, BandwidthField.ALTERNATE_UPLOAD -> {
                 val limit = target as? BandwidthTarget.Limit
-                    ?: throw ClientRefusedException("Transmission alternative limits cannot be unlimited")
+                    ?: throw ClientRefusedException(tr("rpc.transmission_client.transmission_alternative_limits_cannot_be_unlimited",
+                        "Transmission alternative limits cannot be unlimited"))
                 args.put(if (field == BandwidthField.ALTERNATE_DOWNLOAD) "alt-speed-down" else "alt-speed-up",
                     units(limit.bytesPerSecond))
             }
@@ -147,14 +152,14 @@ internal class TransmissionClient(
     override suspend fun setNativeSchedule(reviewed: NativeSchedule, field: ScheduleField, target: ScheduleTarget) {
         val args = when (field) {
             ScheduleField.ENABLED -> JSONObject().put("alt-speed-time-enabled",
-                (target as? ScheduleTarget.Switch)?.on ?: throw ClientRefusedException("Choose on or off"))
+                (target as? ScheduleTarget.Switch)?.on ?: throw ClientRefusedException(tr("common.choose_on_or_off", "Choose on or off")))
             ScheduleField.START, ScheduleField.END -> {
                 val minute = (target as? ScheduleTarget.Minute)?.minute?.takeIf { it in 0..1439 }
-                    ?: throw ClientRefusedException("Choose a time of day")
+                    ?: throw ClientRefusedException(tr("common.choose_a_time_of_day", "Choose a time of day"))
                 JSONObject().put(if (field == ScheduleField.START) "alt-speed-time-begin" else "alt-speed-time-end", minute)
             }
             ScheduleField.DAYS -> JSONObject().put("alt-speed-time-day", ClientScheduleEditor.transmissionMask(
-                (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException("Choose days")))
+                (target as? ScheduleTarget.Days)?.days ?: throw ClientRefusedException(tr("common.choose_days", "Choose days"))))
         }
         // A new session requires another schedule review, even after a pre-execution rejection.
         call("session-set", args, mutating = true, allowNegotiation = false)
@@ -180,8 +185,10 @@ internal class TransmissionClient(
         val args = when (field) {
             DownloadsField.ADD_PAUSED -> JSONObject().put("start-added-torrents", !on)
             DownloadsField.PARTIAL_SUFFIX -> JSONObject().put("rename-partial-files", on)
-            DownloadsField.QUEUE_NEW_FIRST -> throw ClientRefusedException("Transmission does not offer this queue default")
-            DownloadsField.PREALLOCATE -> throw ClientRefusedException("Transmission preallocation is not offered here")
+            DownloadsField.QUEUE_NEW_FIRST -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_does_not_offer_this_queue_default",
+                "Transmission does not offer this queue default"))
+            DownloadsField.PREALLOCATE -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_preallocation_is_not_offered_here",
+                "Transmission preallocation is not offered here"))
         }
         call("session-set", args, mutating = true, allowNegotiation = false)
     }
@@ -204,10 +211,13 @@ internal class TransmissionClient(
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            throw ClientRefusedException("Could not check for unfinished transfers on Transmission")
+            throw ClientRefusedException(tr("rpc.transmission_client.could_not_check_for_unfinished_transfers_on",
+                "Could not check for unfinished transfers on Transmission"))
         }
         if (unfinished > 0) throw ClientRefusedException(
-            "Transmission has $unfinished unfinished transfer(s) whose files it could lose track of. Finish them first")
+            tr("rpc.transmission_client.transmission_has_unfinished_transfer_s_whose_files",
+                "Transmission has {unfinished} unfinished transfer(s) whose files it could lose track of. Finish them first",
+                unfinished))
         call("session-set", JSONObject().put("incomplete-dir", folder).put("incomplete-dir-enabled", target.enabled),
             mutating = true, allowNegotiation = false)
     }
@@ -222,7 +232,8 @@ internal class TransmissionClient(
     /** One `session-set` of `cache-size-mb`. */
     override suspend fun setNativeDiskCache(reviewed: NativeDiskCache, field: DiskCacheField, target: DiskCacheTarget) {
         val kib = (target as? DiskCacheTarget.Value)?.value?.takeIf { field == DiskCacheField.CACHE_SIZE }
-            ?: throw ClientRefusedException("Transmission has only a cache size")
+            ?: throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_only_a_cache_size",
+                "Transmission has only a cache size"))
         call("session-set", JSONObject().put("cache-size-mb", kib / 1024), mutating = true)
     }
 
@@ -230,7 +241,8 @@ internal class TransmissionClient(
     override suspend fun advancedValues() = ClientAdvancedSettings(AdvancedSetting.read(advancedSettings,
         call("session-get", JSONObject().put("fields", JSONArray(advancedSettings.map { it.key })), mutating = false)))
     override suspend fun setAdvanced(setting: AdvancedSetting, value: Any) {
-        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException("Transmission has no such setting")
+        if (setting !in advancedSettings || !setting.accepts(value)) throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_such_setting",
+            "Transmission has no such setting"))
         call("session-set", JSONObject().put(setting.key, value), mutating = true)
     }
 
@@ -253,9 +265,11 @@ internal class TransmissionClient(
                 NativeNetwork.Encryption.REQUIRED -> "required"
                 NativeNetwork.Encryption.PREFERRED -> "preferred"
                 NativeNetwork.Encryption.ALLOWED -> "tolerated"
-                else -> throw ClientRefusedException("Transmission has no such encryption rule")
+                else -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_such_encryption_rule",
+                    "Transmission has no such encryption rule"))
             })
-            else -> throw ClientRefusedException("Transmission has no such setting")
+            else -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_such_setting",
+                "Transmission has no such setting"))
         }
         call("session-set", change, mutating = true)
     }
@@ -281,7 +295,8 @@ internal class TransmissionClient(
         when {
             field == PeerFilterField.ON && target is PeerFilterTarget.Switch -> change.put("blocklist-enabled", target.on)
             field == PeerFilterField.SOURCE && target is PeerFilterTarget.Source -> change.put("blocklist-url", target.value)
-            else -> throw ClientRefusedException("Transmission has no such setting")
+            else -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_such_setting",
+                "Transmission has no such setting"))
         }
         call("session-set", change, mutating = true)
     }
@@ -319,20 +334,25 @@ internal class TransmissionClient(
             NetworkField.PORT_FORWARDING -> "port-forwarding-enabled"
             NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.GLOBAL_DOWNLOAD_CEILING,
             NetworkField.MIN_UPLOAD_SLOTS, NetworkField.MIN_DOWNLOAD_SLOTS,
-            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException("rTorrent default only")
+            NetworkField.NORMAL_MINIMUM, NetworkField.SEED_MINIMUM, NetworkField.SEED_PEERS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> throw ClientRefusedException(tr("common.rtorrent_default_only",
+                "rTorrent default only"))
             NetworkField.PEERS_GLOBAL -> "peer-limit-global"
             NetworkField.PEERS_PER_TORRENT -> "peer-limit-per-torrent"
-            NetworkField.ATTEMPTS_PER_SECOND -> throw ClientRefusedException("No connection attempt rate over RPC")
+            NetworkField.ATTEMPTS_PER_SECOND -> throw ClientRefusedException(tr("rpc.transmission_client.no_connection_attempt_rate_over_rpc",
+                "No connection attempt rate over RPC"))
             NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT ->
-                throw ClientRefusedException("Transmission has no upload-slot setting over RPC")
+                throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_upload_slot_setting_over",
+                    "Transmission has no upload-slot setting over RPC"))
         }
         val args = JSONObject()
         when (target) {
             is NetworkTarget.Switch -> args.put(key, target.on)
             is NetworkTarget.Count -> args.put(key, target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-                ?: throw ClientRefusedException("Invalid Transmission peer limit"))
-            NetworkTarget.Inherit -> throw ClientRefusedException("No inherited peer limit here")
-            NetworkTarget.Unlimited -> throw ClientRefusedException("Transmission needs a peer limit")
+                ?: throw ClientRefusedException(tr("rpc.transmission_client.invalid_transmission_peer_limit",
+                    "Invalid Transmission peer limit")))
+            NetworkTarget.Inherit -> throw ClientRefusedException(tr("common.no_inherited_peer_limit_here", "No inherited peer limit here"))
+            NetworkTarget.Unlimited -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_needs_a_peer_limit",
+                "Transmission needs a peer limit"))
         }
         call("session-set", args, mutating = true)
     }
@@ -353,32 +373,35 @@ internal class TransmissionClient(
     /** One `session-set` of only the changed keys; turning a limit off keeps its saved value. */
     override suspend fun setNativeSeedingLimit(reviewed: NativeSeedingLimits, field: SeedingLimitField, target: SeedingLimitTarget) {
         if (target.keepOff && ClientSeedingLimitEditor.representable(reviewed, field, target) != null)
-            throw ClientRefusedException("Review this inactive seeding limit again")
+            throw ClientRefusedException(tr("common.review_this_inactive_seeding_limit_again", "Review this inactive seeding limit again"))
         val args = JSONObject()
         when (field) {
             SeedingLimitField.RATIO -> {
-                val current = reviewed.ratio ?: throw ClientRefusedException("No Transmission ratio limit")
+                val current = reviewed.ratio ?: throw ClientRefusedException(tr("rpc.transmission_client.no_transmission_ratio_limit",
+                    "No Transmission ratio limit"))
                 when (target) {
                     SeedingLimitTarget.Off -> args.put("seedRatioLimited", false)
                     is SeedingLimitTarget.Ratio -> {
                         args.put("seedRatioLimit", target.value.toDouble())
                         if (!current.enabled && !target.keepOff) args.put("seedRatioLimited", true)
                     }
-                    else -> throw ClientRefusedException("Choose a ratio")
+                    else -> throw ClientRefusedException(tr("common.choose_a_ratio", "Choose a ratio"))
                 }
             }
             SeedingLimitField.IDLE_TIME -> {
-                val current = reviewed.idleMinutes ?: throw ClientRefusedException("No Transmission idle limit")
+                val current = reviewed.idleMinutes ?: throw ClientRefusedException(tr("rpc.transmission_client.no_transmission_idle_limit",
+                    "No Transmission idle limit"))
                 when (target) {
                     SeedingLimitTarget.Off -> args.put("idle-seeding-limit-enabled", false)
                     is SeedingLimitTarget.Minutes -> {
                         args.put("idle-seeding-limit", target.minutes)
                         if (!current.enabled && !target.keepOff) args.put("idle-seeding-limit-enabled", true)
                     }
-                    else -> throw ClientRefusedException("Choose minutes")
+                    else -> throw ClientRefusedException(tr("rpc.transmission_client.choose_minutes", "Choose minutes"))
                 }
             }
-            SeedingLimitField.SEEDING_TIME -> throw ClientRefusedException("Transmission has no total seeding-time limit")
+            SeedingLimitField.SEEDING_TIME -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_total_seeding_time_limit",
+                "Transmission has no total seeding-time limit"))
         }
         call("session-set", args, mutating = true, allowNegotiation = !target.keepOff)
     }
@@ -445,7 +468,7 @@ internal class TransmissionClient(
             var requested = false
             call(method, args, mutating = true, beforeWrite = {
                 if (requested || !review.boundTo(this, requireNotNull(csrfSession).generation))
-                    throw ClientRefusedException("Review this connection again")
+                    throw ClientRefusedException(tr("rpc.transmission_client.review_this_connection_again", "Review this connection again"))
                 dispatch()
                 requested = true
             })
@@ -456,37 +479,46 @@ internal class TransmissionClient(
         val (prefix, current) = when (field) {
             QueueField.DOWNLOADS -> "download-queue" to reviewed.downloads
             QueueField.SEEDS -> "seed-queue" to reviewed.seeds
-            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException("qBittorrent setting only")
+            QueueField.SLOW_DOWNLOAD, QueueField.SLOW_UPLOAD, QueueField.SLOW_SECONDS -> throw ClientRefusedException(tr("common.qbittorrent_setting_only",
+                "qBittorrent setting only"))
             QueueField.STALLED_MINUTES -> {
                 if (target !is QueueTarget.Minutes || ClientQueueEditor.representable(reviewed, field, target) != null)
-                    throw ClientRefusedException("Review a positive stalled interval first")
+                    throw ClientRefusedException(tr("rpc.transmission_client.review_a_positive_stalled_interval_first",
+                        "Review a positive stalled interval first"))
                 call("session-set", JSONObject().put("queue-stalled-minutes", target.count), mutating = true, allowNegotiation = false)
                 return
             }
             QueueField.EXEMPT_SLOW -> {
                 if (reviewed.exemptSlow == null || reviewed.stalledMinutes == null || target !is QueueTarget.Switch)
-                    throw ClientRefusedException("Review the stalled queue interval first")
+                    throw ClientRefusedException(tr("rpc.transmission_client.review_the_stalled_queue_interval_first",
+                        "Review the stalled queue interval first"))
                 call("session-set", JSONObject().put("queue-stalled-enabled", target.on), mutating = true, allowNegotiation = false)
                 return
             }
-            QueueField.TOTAL -> throw ClientRefusedException("Transmission has no overall active limit")
-            QueueField.QUEUEING -> throw ClientRefusedException("Transmission has no single queueing switch")
-            QueueField.CHECKING -> throw ClientRefusedException("Transmission has no checking limit")
+            QueueField.TOTAL -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_overall_active_limit",
+                "Transmission has no overall active limit"))
+            QueueField.QUEUEING -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_single_queueing_switch",
+                "Transmission has no single queueing switch"))
+            QueueField.CHECKING -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_has_no_checking_limit",
+                "Transmission has no checking limit"))
         }
         val args = JSONObject()
         when (target) {
             is QueueTarget.StoredSlots -> {
                 if (ClientQueueEditor.representable(reviewed, field, target) != null)
-                    throw ClientRefusedException("Review the disabled queue and its saved count")
+                    throw ClientRefusedException(tr("rpc.transmission_client.review_the_disabled_queue_and_its_saved",
+                        "Review the disabled queue and its saved count"))
                 args.put("$prefix-size", target.count)
             }
             QueueTarget.Unlimited -> args.put("$prefix-enabled", false)
             is QueueTarget.Slots -> {
                 args.put("$prefix-size", target.count.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-                    ?: throw ClientRefusedException("Transmission queues need at least one slot"))
+                    ?: throw ClientRefusedException(tr("rpc.transmission_client.transmission_queues_need_at_least_one_slot",
+                        "Transmission queues need at least one slot")))
                 if (!current.limited) args.put("$prefix-enabled", true)
             }
-            is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException("Choose a number of transfers")
+            is QueueTarget.Threshold, is QueueTarget.Minutes, is QueueTarget.Switch -> throw ClientRefusedException(tr("common.choose_a_number_of_transfers",
+                "Choose a number of transfers"))
         }
         call("session-set", args, mutating = true)
     }
@@ -496,9 +528,11 @@ internal class TransmissionClient(
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray().put(exact))
             .put("fields", JSONArray(listOf("hashString", "magnetLink", "isPrivate", "metadataPercentComplete"))),
             mutating = false, exactDecimals = true)
-            .optJSONArray("torrents") ?: throw IOException("Transmission source unavailable")
+            .optJSONArray("torrents") ?: throw IOException(tr("rpc.transmission_client.transmission_source_unavailable",
+                "Transmission source unavailable"))
         val row = exactProtocolRow((0 until rows.length()).map {
-            rows.optJSONObject(it) ?: throw IOException("Invalid Transmission source row")
+            rows.optJSONObject(it) ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_source_row",
+                "Invalid Transmission source row"))
         }, exact) { it.optString("hashString") } ?: return null
         // A pending magnet reports isPrivate=false even though its tracker privacy is unknown.
         if (row.opt("isPrivate") != false ||
@@ -515,9 +549,11 @@ internal class TransmissionClient(
         val rows = call("torrent-get", JSONObject().put("ids", JSONArray(exact))
             .put("fields", JSONArray(listOf("hashString", "magnetLink", "metadataPercentComplete"))),
             mutating = false, exactDecimals = true)
-            .optJSONArray("torrents") ?: throw IOException("Transmission identities unavailable")
+            .optJSONArray("torrents") ?: throw IOException(tr("rpc.transmission_client.transmission_identities_unavailable",
+                "Transmission identities unavailable"))
         val proven = (0 until rows.length()).mapNotNull { index ->
-            val row = rows.optJSONObject(index) ?: throw IOException("Invalid Transmission identity row")
+            val row = rows.optJSONObject(index) ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_identity_row",
+                "Invalid Transmission identity row"))
             val hash = row.opt("hashString") as? String
             val magnet = row.opt("magnetLink") as? String
             // Until its metadata arrives, a hybrid job added by its v1 hash looks like a plain one.
@@ -582,7 +618,8 @@ internal class TransmissionClient(
 
     private suspend fun recoveryWrite(method: String, args: JSONObject, expected: RecoveryState) {
         call(method, args, mutating = true, allowNegotiation = false, beforeWrite = {
-            if (csrfSession?.generation !== expected.session) throw ClientRefusedException("The Transmission session changed")
+            if (csrfSession?.generation !== expected.session) throw ClientRefusedException(tr("rpc.transmission_client.the_transmission_session_changed",
+                "The Transmission session changed"))
         })
     }
 
@@ -649,7 +686,7 @@ internal class TransmissionClient(
             listOf("hashString", "queuePosition", "id", "status", "downloadDir"))),
             mutating = false, searchBounded = true, exactResponse = true)
         return ReviewedQueueRoster.transmission(this, args.optJSONArray("torrents")
-            ?: throw IOException("Transmission queue unavailable"))
+            ?: throw IOException(tr("rpc.transmission_client.transmission_queue_unavailable", "Transmission queue unavailable")))
     }
 
     /** Confirm exact active/waiting categories and order through two complete observations. */
@@ -658,7 +695,8 @@ internal class TransmissionClient(
             val reply = call("torrent-get", JSONObject().put("fields", JSONArray(TransmissionQueueActivity.fields)),
                 mutating = false, searchBounded = true, exactResponse = true)
             return TransmissionQueueActivity.read(reply.optJSONArray("torrents")
-                ?: throw IOException("Transmission did not report a complete queue"))
+                ?: throw IOException(tr("rpc.transmission_client.transmission_did_not_report_a_complete_queue",
+                    "Transmission did not report a complete queue")))
         }
         val first = read()
         return read().takeIf { it == first }
@@ -737,7 +775,8 @@ internal class TransmissionClient(
         val reply = readFileRow(ClientHashes.requireHash(hash),
             listOfNotNull("hashString", field, "trackerList".takeIf { kind == ClientSourceKind.TRACKER }), searchBounded = false)
         val rows = reply.optJSONArray(field) ?: return null
-        fun invalid(): Nothing = throw IOException("Invalid Transmission source row")
+        fun invalid(): Nothing = throw IOException(tr("rpc.transmission_client.invalid_transmission_source_row",
+            "Invalid Transmission source row"))
         return if (kind == ClientSourceKind.WEB_SEED)
             ClientSourceText.list(ClientSourceText.rows(rows) { ClientSource(it as? String ?: invalid()) }, adds = false, removes = false)
         else ClientSourceText.list(ClientSourceText.rows(rows) { row ->
@@ -749,7 +788,8 @@ internal class TransmissionClient(
 
     /** One address per line, with an empty line between tiers. */
     override suspend fun orderTrackers(hash: String, tiers: List<List<ClientSource>>) {
-        if (tiers.flatten().any { source -> source.address.any { it <= ' ' } }) throw ClientRefusedException("An address cannot be sent in a list")
+        if (tiers.flatten().any { source -> source.address.any { it <= ' ' } }) throw ClientRefusedException(tr("rpc.transmission_client.an_address_cannot_be_sent_in_a",
+            "An address cannot be sent in a list"))
         call("torrent-set", ids(ClientHashes.requireHash(hash))
             .put("trackerList", tiers.joinToString("\n\n") { tier -> tier.joinToString("\n") { it.address } }), mutating = true)
     }
@@ -758,7 +798,8 @@ internal class TransmissionClient(
     override suspend fun changeSource(
         hash: String, kind: ClientSourceKind, fresh: ClientSources, add: String?, remove: ClientSource?
     ) {
-        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException("Transmission does not change web seeds")
+        if (kind != ClientSourceKind.TRACKER) throw ClientRefusedException(tr("rpc.transmission_client.transmission_does_not_change_web_seeds",
+            "Transmission does not change web seeds"))
         require((add == null) != (remove == null))
         val args = ids(ClientHashes.requireHash(hash))
         if (add != null) args.put("trackerAdd", JSONArray().put(add))
@@ -783,22 +824,27 @@ internal class TransmissionClient(
         val fields = (if (searchStamp == null) listOf("hashString") else FILE_ROSTER_IDENTITY) +
             listOf("files", "fileStats")
         val row = readFileRow(exact, fields, searchBounded = searchStamp != null)
-        val files = row.optJSONArray("files") ?: throw IOException("Transmission file list unavailable")
-        val stats = row.optJSONArray("fileStats") ?: throw IOException("Transmission file list unavailable")
-        if (files.length() != stats.length()) throw IOException("Inconsistent Transmission file list")
+        val files = row.optJSONArray("files") ?: throw IOException(tr("rpc.transmission_client.transmission_file_list_unavailable",
+            "Transmission file list unavailable"))
+        val stats = row.optJSONArray("fileStats") ?: throw IOException(tr("rpc.transmission_client.transmission_file_list_unavailable",
+            "Transmission file list unavailable"))
+        if (files.length() != stats.length()) throw IOException(tr("rpc.transmission_client.inconsistent_transmission_file_list",
+            "Inconsistent Transmission file list"))
         if (maxFiles != null && files.length() > maxFiles) throw FileSearchLimitReached()
         if (searchStamp != null) verifyFileRoster(searchStamp, fileRosterStamp(row), files.length())
         return (0 until files.length()).map { i ->
             val file = files.getJSONObject(i)
             val stat = stats.getJSONObject(i)
             val size = file.exactFileInteger("length")?.takeIf { it >= 0 }
-                ?: throw IOException("Invalid Transmission file length")
-            val wanted = stat.opt("wanted") as? Boolean ?: throw IOException("Invalid Transmission file selection")
+                ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_file_length", "Invalid Transmission file length"))
+            val wanted = stat.opt("wanted") as? Boolean ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_file_selection",
+                "Invalid Transmission file selection"))
             val priority = when (stat.exactFileInteger("priority")) {
                 -1L -> ClientFilePriority.LOW
                 0L -> ClientFilePriority.NORMAL
                 1L -> ClientFilePriority.HIGH
-                else -> throw IOException("Invalid Transmission file priority")
+                else -> throw IOException(tr("rpc.transmission_client.invalid_transmission_file_priority",
+                    "Invalid Transmission file priority"))
             }
             ClientFile(
                 index = i,
@@ -816,9 +862,10 @@ internal class TransmissionClient(
             .put("ids", JSONArray().put(exact))
             .put("fields", JSONArray(fields)), mutating = false, searchBounded = searchBounded,
             exactDecimals = exactDecimals)
-        val rows = args.optJSONArray("torrents") ?: throw IOException("Transmission file list unavailable")
+        val rows = args.optJSONArray("torrents") ?: throw IOException(tr("rpc.transmission_client.transmission_file_list_unavailable",
+            "Transmission file list unavailable"))
         return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
-            ?: throw IOException("Transmission transfer not found")
+            ?: throw IOException(tr("rpc.transmission_client.transmission_transfer_not_found", "Transmission transfer not found"))
     }
 
     private val RECOVERY_FIELDS = listOf("hashString", "id", "addedDate", "downloadDir", "status",
@@ -830,11 +877,12 @@ internal class TransmissionClient(
         // The exact hash still addresses both calls. The transient numeric ID
         // only rejects replacement of the same hash during this observation.
         val id = row.exactFileInteger("id")?.takeIf { it > 0 }
-            ?: throw IOException("Transmission file roster lacks a native ID")
+            ?: throw IOException(tr("rpc.transmission_client.transmission_file_roster_lacks_a_native_id",
+                "Transmission file roster lacks a native ID"))
         // Check the actual RPC version before treating zero or an omitted
         // count as unsupported. Transmission 3.00 can report a zero placeholder.
         val count = if (row.has("file-count")) row.exactFileInteger("file-count")?.takeIf { it >= 0 }
-            ?: throw IOException("Invalid Transmission file count") else null
+            ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_file_count", "Invalid Transmission file count")) else null
         return FileRosterStamp(id, count)
     }
 
@@ -848,7 +896,8 @@ internal class TransmissionClient(
                 if (version != null && version in 1L..16L) return
             }
         }
-        throw IOException("Transmission file roster changed or was incomplete")
+        throw IOException(tr("rpc.transmission_client.transmission_file_roster_changed_or_was_incomplete",
+            "Transmission file roster changed or was incomplete"))
     }
 
     override suspend fun add(request: ClientAddRequest) {
@@ -862,11 +911,13 @@ internal class TransmissionClient(
         val result = call("torrent-add", args, mutating = true)
         val added = result.has("torrent-added")
         val duplicate = result.has("torrent-duplicate")
-        if (added == duplicate) throw ClientWriteUncertainException("Transmission did not identify the Add result")
+        if (added == duplicate) throw ClientWriteUncertainException(tr("rpc.transmission_client.transmission_did_not_identify_the_add_result",
+            "Transmission did not identify the Add result"))
         val row = result.optJSONObject(if (added) "torrent-added" else "torrent-duplicate")
         if (!(row?.opt("hashString") as? String).equals(request.source.infoHash, true))
-            throw ClientWriteUncertainException("Transmission replied with a different or missing transfer identity")
-        if (duplicate) throw ClientRefusedException("Already in this client")
+            throw ClientWriteUncertainException(tr("rpc.transmission_client.transmission_replied_with_a_different_or_missing",
+                "Transmission replied with a different or missing transfer identity"))
+        if (duplicate) throw ClientRefusedException(tr("common.already_in_this_client", "Already in this client"))
     }
 
     override suspend fun setStarted(hash: String, started: Boolean) {
@@ -918,7 +969,8 @@ internal class TransmissionClient(
     private suspend fun pathProblem(path: String): String? = try {
         val size = call("free-space", JSONObject().put("path", ClientHashes.requireDirectory(path)),
             mutating = false, exactResponse = true).opt("size-bytes") as? Number
-        if (size == null || size.toLong() < 0) throw IOException("Transmission did not report this path")
+        if (size == null || size.toLong() < 0) throw IOException(tr("rpc.transmission_client.transmission_did_not_report_this_path",
+            "Transmission did not report this path"))
         null
     } catch (missing: ClientNotFoundException) { missing.message.orEmpty() }
 
@@ -930,7 +982,8 @@ internal class TransmissionClient(
         suspend fun shown(path: String): Boolean {
             val problem = pathProblem(path) ?: return true
             val unused = pathProblem(path.substringBeforeLast('/') + "/.chunks-" + java.util.UUID.randomUUID())
-                ?: throw IOException("Transmission did not report this path")
+                ?: throw IOException(tr("rpc.transmission_client.transmission_did_not_report_this_path",
+                    "Transmission did not report this path"))
             return problem != unused
         }
         return shown(existing) && !shown(absent)
@@ -953,7 +1006,8 @@ internal class TransmissionClient(
         suspend fun row(fields: List<String>): JSONObject? {
             val rows = call("torrent-get", JSONObject().put("fields", JSONArray(fields + "hashString"))
                 .put("ids", JSONArray().put(exact)), mutating = false).optJSONArray("torrents")
-                ?: throw IOException("Transmission seeding facts unavailable")
+                ?: throw IOException(tr("rpc.transmission_client.transmission_seeding_facts_unavailable",
+                    "Transmission seeding facts unavailable"))
             return exactProtocolRow((0 until rows.length()).map { rows.getJSONObject(it) }, exact) { it.optString("hashString") }
         }
         val r = row(listOf("uploadedEver", "downloadedEver", "secondsSeeding", "status", "leftUntilDone", "isPrivate",
@@ -1074,7 +1128,8 @@ internal class TransmissionClient(
     }
 
     override suspend fun setUploadCapBytesPerSecond(hash: String, bytesPerSecond: Long) {
-        val step = uploadCapStepBytes() ?: throw ClientRefusedException("Transmission speed unit unknown")
+        val step = uploadCapStepBytes() ?: throw ClientRefusedException(tr("rpc.transmission_client.transmission_speed_unit_unknown",
+            "Transmission speed unit unknown"))
         require(bytesPerSecond > 0 && bytesPerSecond % step == 0L)
         call("torrent-set", ids(hash).put("uploadLimit", bytesPerSecond / step).put("uploadLimited", true), mutating = true)
     }
@@ -1083,15 +1138,18 @@ internal class TransmissionClient(
         val args = JSONObject().put("fields", JSONArray(FIELDS))
         hashes?.let { args.put("ids", JSONArray(it)) }
         val rows = call("torrent-get", args, mutating = false).optJSONArray("torrents")
-            ?: throw IOException("Transmission inventory was incomplete")
-        if (rows.length() > 50_000) throw IOException("Transmission inventory exceeded safety limit")
+            ?: throw IOException(tr("common.transmission_inventory_was_incomplete", "Transmission inventory was incomplete"))
+        if (rows.length() > 50_000) throw IOException(tr("common.transmission_inventory_exceeded_safety_limit",
+            "Transmission inventory exceeded safety limit"))
         val list = (0 until rows.length()).map {
-            rows.optJSONObject(it) ?: throw IOException("Invalid Transmission inventory row")
+            rows.optJSONObject(it) ?: throw IOException(tr("common.invalid_transmission_inventory_row",
+                "Invalid Transmission inventory row"))
         }
         val seen = HashSet<String>()
         list.forEach {
             val h = it.optString("hashString").lowercase()
-            if (h.length != 40 || !seen.add(h)) throw IOException("Ambiguous Transmission identities")
+            if (h.length != 40 || !seen.add(h)) throw IOException(tr("rpc.transmission_client.ambiguous_transmission_identities",
+                "Ambiguous Transmission identities"))
         }
         return list
     }
@@ -1148,34 +1206,42 @@ internal class TransmissionClient(
                     throw e
                 } catch (limit: FileSearchLimitReached) {
                     if (searchBounded && !mutating) throw limit
-                    if (mutating) throw ClientWriteUncertainException("Transmission reply lost")
-                    throw IOException("Transmission RPC transport failed")
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.transmission_client.transmission_reply_lost",
+                        "Transmission reply lost"))
+                    throw IOException(tr("rpc.transmission_client.transmission_rpc_transport_failed", "Transmission RPC transport failed"))
                 } catch (e: Exception) {
-                    if (mutating) throw ClientWriteUncertainException("Transmission reply lost")
-                    throw TransportFailure.wrap("Transmission RPC transport failed", e)
+                    if (mutating) throw ClientWriteUncertainException(tr("rpc.transmission_client.transmission_reply_lost",
+                        "Transmission reply lost"))
+                    throw TransportFailure.wrap(tr("rpc.transmission_client.transmission_rpc_transport_failed",
+                        "Transmission RPC transport failed"), e)
                 }
                 when (response.status) {
                     409 -> {
-                        if (!allowNegotiation || answeredSession) throw ClientRefusedException("Transmission session negotiation failed")
+                        if (!allowNegotiation || answeredSession) throw ClientRefusedException(tr("common.transmission_session_negotiation_failed",
+                            "Transmission session negotiation failed"))
                         val token = response.header("X-Transmission-Session-Id").singleOrNull()
                         if (token == null || token.length !in 1..256 || token.any { it.code !in 33..126 })
-                            throw ClientRefusedException("Invalid Transmission session challenge")
+                            throw ClientRefusedException(tr("common.invalid_transmission_session_challenge",
+                                "Invalid Transmission session challenge"))
                         csrfSession = RpcSession(token)
                         answeredSession = true
                     }
                     401 -> {
-                        if (!allowNegotiation || answeredAuth || auth.username.isEmpty()) throw ClientRefusedException("Transmission login refused")
+                        if (!allowNegotiation || answeredAuth || auth.username.isEmpty()) throw ClientRefusedException(tr("rpc.transmission_client.transmission_login_refused",
+                            "Transmission login refused"))
                         authorization = try {
                             HttpRpcAuthorization.fromChallenge(
                                 response.header("WWW-Authenticate"), auth, "POST", endpoint.rawPath)
                         } catch (_: IOException) {
-                            throw ClientRefusedException("Transmission login refused")
+                            throw ClientRefusedException(tr("rpc.transmission_client.transmission_login_refused",
+                                "Transmission login refused"))
                         }
                         answeredAuth = true
                     }
                     in 200..299 -> {
                         if (requireChallenge && !answeredAuth)
-                            throw ClientRefusedException("Transmission did not authenticate this profile")
+                            throw ClientRefusedException(tr("rpc.transmission_client.transmission_did_not_authenticate_this_profile",
+                                "Transmission did not authenticate this profile"))
                         if (searchBounded && response.body.toByteArray(Charsets.UTF_8).size > TransmissionReadOnlyRpc.MAX_BODY)
                             throw FileSearchLimitReached()
                         val observesSpeedUnits = method == "session-get" && args.optJSONArray("fields")?.opt(0) == "units"
@@ -1185,27 +1251,34 @@ internal class TransmissionClient(
                                 ExactRpcJson.objectBody(response.body, preserveDecimals = observesSpeedUnits || exactDecimals)
                             else JSONObject(response.body)
                         } catch (_: Exception) {
-                            if (mutating) throw ClientWriteUncertainException("Invalid Transmission reply")
-                            throw IOException("Invalid Transmission RPC response")
+                            if (mutating) throw ClientWriteUncertainException(tr("rpc.transmission_client.invalid_transmission_reply",
+                                "Invalid Transmission reply"))
+                            throw IOException(tr("common.invalid_transmission_rpc_response", "Invalid Transmission RPC response"))
                         }
                         val result = (root.opt("result") as? String)?.takeIf { it.isNotBlank() }
                         if (result == null) {
-                            if (mutating) throw ClientWriteUncertainException("Invalid Transmission reply")
-                            throw IOException("Invalid Transmission RPC response")
+                            if (mutating) throw ClientWriteUncertainException(tr("rpc.transmission_client.invalid_transmission_reply",
+                                "Invalid Transmission reply"))
+                            throw IOException(tr("common.invalid_transmission_rpc_response", "Invalid Transmission RPC response"))
                         }
                         if (result != "success") {
                             // The server parsed and executed the request and
                             // reported a definite refusal (e.g. invalid metainfo).
                             throw if (method == "free-space") ClientNotFoundException(result.take(200))
-                                else ClientRefusedException("Transmission refused this request")
+                                else ClientRefusedException(tr("rpc.transmission_client.transmission_refused_this_request",
+                                    "Transmission refused this request"))
                         }
                         return@withContext root.optJSONObject("arguments") ?: JSONObject()
                     }
-                    403 -> throw ClientRefusedException("Transmission denied this request")
+                    403 -> throw ClientRefusedException(tr("rpc.transmission_client.transmission_denied_this_request",
+                        "Transmission denied this request"))
                     else -> {
                         if (mutating && response.status >= 500)
-                            throw ClientWriteUncertainException("Transmission client returned an HTTP server error")
-                        throw ClientRefusedException("Transmission HTTP " + response.status)
+                            throw ClientWriteUncertainException(tr("rpc.transmission_client.transmission_client_returned_an_http_server_error",
+                                "Transmission client returned an HTTP server error"))
+                        throw ClientRefusedException(tr("rpc.transmission_client.transmission_http",
+                            "Transmission HTTP {status}",
+                            response.status))
                     }
                 }
             }
@@ -1231,12 +1304,14 @@ internal class TransmissionClient(
 
 /** One exact `torrent-get` row with `peers`. A missing or malformed list is an error, never zero peers. */
 internal fun transmissionPeerDirections(row: JSONObject): io.github.gamesbyian.chunks.model.RemotePeerDirections {
-    val peers = row.opt("peers") as? JSONArray ?: throw IOException("Transmission did not report a peer list")
+    val peers = row.opt("peers") as? JSONArray ?: throw IOException(tr("rpc.transmission_client.transmission_did_not_report_a_peer_list",
+        "Transmission did not report a peer list"))
     if (peers.length() > io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS)
-        throw IOException("Transmission reported too many peers")
+        throw IOException(tr("rpc.transmission_client.transmission_reported_too_many_peers", "Transmission reported too many peers"))
     val builder = io.github.gamesbyian.chunks.model.RemotePeerDirections.Builder()
     for (i in 0 until peers.length()) {
-        val peer = peers.opt(i) as? JSONObject ?: throw IOException("Invalid Transmission peer entry")
+        val peer = peers.opt(i) as? JSONObject ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_peer_entry",
+            "Invalid Transmission peer entry"))
         builder.peer(incoming = peer.opt("isIncoming") as? Boolean, address = peer.opt("address") as? String)
     }
     return builder.build()
@@ -1248,17 +1323,19 @@ internal fun transmissionPeerDirections(row: JSONObject): io.github.gamesbyian.c
  * announce and scrape addresses in each row are never read. A missing or malformed list is an error, never zero.
  */
 internal fun transmissionTrackerStatus(row: JSONObject): io.github.gamesbyian.chunks.model.TrackerFacts {
-    val stats = row.opt("trackerStats") as? JSONArray ?: throw IOException("Transmission did not report tracker stats")
+    val stats = row.opt("trackerStats") as? JSONArray ?: throw IOException(tr("rpc.transmission_client.transmission_did_not_report_tracker_stats",
+        "Transmission did not report tracker stats"))
     if (stats.length() > io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS)
-        throw IOException("Transmission reported too many trackers")
+        throw IOException(tr("rpc.transmission_client.transmission_reported_too_many_trackers", "Transmission reported too many trackers"))
     val builder = io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Builder()
     for (i in 0 until stats.length()) {
-        val stat = stats.opt(i) as? JSONObject ?: throw IOException("Invalid Transmission tracker entry")
+        val stat = stats.opt(i) as? JSONObject ?: throw IOException(tr("rpc.transmission_client.invalid_transmission_tracker_entry",
+            "Invalid Transmission tracker entry"))
         val state = (stat.opt("announceState") as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
         val announced = stat.opt("hasAnnounced") as? Boolean
         val succeeded = stat.opt("lastAnnounceSucceeded") as? Boolean
         if (state == null || state !in 0..3 || announced == null || succeeded == null)
-            throw IOException("Invalid Transmission tracker entry")
+            throw IOException(tr("rpc.transmission_client.invalid_transmission_tracker_entry", "Invalid Transmission tracker entry"))
         builder.tracker(when {
             state == 3 -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.UPDATING
             !announced -> io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Outcome.NOT_CONTACTED

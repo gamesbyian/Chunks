@@ -62,6 +62,7 @@ import io.github.gamesbyian.chunks.media.ArtworkPickerImage
 import io.github.gamesbyian.chunks.media.ArtworkPickerState
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.TransferMediaAssignment
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** An image from outside the providers. Each only adds to the grid; "Use this image" still applies it. */
 internal class OwnImageSource(val label: String, val busy: Boolean = false, val add: () -> Unit)
@@ -78,12 +79,12 @@ internal fun ArtworkPickerDialog(
     grid: LazyGridState = rememberLazyGridState()
 ) {
     val apply = when (state.choice) {
-        ArtworkPickerChoice.Automatic -> "Use automatic artwork"
-        is ArtworkPickerChoice.BuiltIn -> "Use built-in art"
-        else -> "Use this image"
+        ArtworkPickerChoice.Automatic -> tr("ui.artwork_picker_dialog.use_automatic_artwork", "Use automatic artwork")
+        is ArtworkPickerChoice.BuiltIn -> tr("ui.artwork_picker_dialog.use_built_in_art", "Use built-in art")
+        else -> tr("ui.artwork_picker_dialog.use_this_image", "Use this image")
     }
-    ChunksModal("Choose artwork", onDismiss, status = { PickerStatus(state) }, footer = {
-        ModalActions("Cancel", onDismiss, if (state.applying) "Applying…" else apply, state.usable, onApply)
+    ChunksModal(tr("ui.artwork_picker_dialog.choose_artwork", "Choose artwork"), onDismiss, status = { PickerStatus(state) }, footer = {
+        ModalActions(tr("common.cancel", "Cancel"), onDismiss, if (state.applying) tr("ui.artwork_picker_dialog.applying", "Applying…") else apply, state.usable, onApply)
     }) { place ->
         val covers = state.images.filterNot { it.wide }
         val wide = state.images.filter { it.wide }
@@ -93,22 +94,26 @@ internal fun ArtworkPickerDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             line("own") { OwnImages(ownImages, state.adding, customised(current), state.choice == ArtworkPickerChoice.Automatic,
                 onImageLink) { onChoose(ArtworkPickerChoice.Automatic) } }
-            if (covers.isNotEmpty()) line("covers-title") { SectionTitle("Posters and covers", "Shown in the transfer list") }
+            if (covers.isNotEmpty()) line("covers-title") { SectionTitle(tr("ui.artwork_picker_dialog.posters_and_covers",
+                "Posters and covers"), tr("ui.artwork_picker_dialog.shown_in_the_transfer_list",
+                "Shown in the transfer list")) }
             items(covers, key = { "c|" + it.id }) { image ->
                 PickerTile(image, state.choice, inUse = current?.userArtwork?.url == image.id, onChoose)
             }
-            if (wide.isNotEmpty()) line("wide-title") { SectionTitle("Wide images", "Shown at the top of Details") }
+            if (wide.isNotEmpty()) line("wide-title") { SectionTitle(tr("ui.artwork_picker_dialog.wide_images", "Wide images"), tr("ui.artwork_picker_dialog.shown_at_the_top_of_details",
+                "Shown at the top of Details")) }
             items(wide, key = { "w|" + it.id }, span = { GridItemSpan(minOf(2, maxLineSpan)) }) { image ->
                 PickerTile(image, state.choice, inUse = current?.userBannerUrl == image.id, onChoose)
             }
             if (state.images.isEmpty() && !state.loading) line("empty") {
-                Text(if (state.limit == null) "No artwork was found." else "No saved artwork to show.",
+                Text(if (state.limit == null) tr("ui.artwork_picker_dialog.no_artwork_was_found", "No artwork was found.") else tr("ui.artwork_picker_dialog.no_saved_artwork_to_show",
+                    "No saved artwork to show."),
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 12.dp))
             }
             line("built-in-title") {
                 OutlinedButton(onClick = { builtIn = !builtIn }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .semantics { stateDescription = if (builtIn) "Expanded" else "Collapsed" }) {
-                    Text(if (builtIn) "Hide built-in art" else "Built-in art")
+                    .semantics { stateDescription = if (builtIn) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+                    Text(if (builtIn) tr("ui.artwork_picker_dialog.hide_built_in_art", "Hide built-in art") else tr("ui.artwork_picker_dialog.built_in_art", "Built-in art"))
                 }
             }
             if (builtIn) items(categoryChoices, key = { "b|" + it.name }) { kind ->
@@ -130,7 +135,9 @@ private fun PickerStatus(state: ArtworkPickerState) {
     val waiting = state.sources.filter { it.loading }.map { it.name }
     val problems = state.sources.mapNotNull { s -> s.problem?.let { "${s.name} $it." } }
     val text = listOfNotNull(state.message, state.limit,
-        waiting.takeIf { it.isNotEmpty() }?.let { "Getting images from ${it.joinToString(", ")}…" }) + problems
+        waiting.takeIf { it.isNotEmpty() }?.let { tr("ui.artwork_picker_dialog.getting_images_from",
+            "Getting images from {value}…",
+            it.joinToString(", ")) }) + problems
     if (state.loading || state.adding) LinearProgressIndicator(Modifier.fillMaxWidth(), color = ChunksColors.Cyan, trackColor = ChunksColors.Muted)
     if (text.isNotEmpty()) Text(text.joinToString(" "), style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("artwork-status")
@@ -152,8 +159,10 @@ private fun PickerTile(image: ArtworkPickerImage, choice: ArtworkPickerChoice?, 
     val shape = RoundedCornerShape(12.dp)
     val bitmap = remember(image.thumbnail) { image.thumbnail.asImageBitmap() }
     val ratio = image.thumbnail.width.toFloat() / image.thumbnail.height
-    val what = (if (image.wide) "Wide image" else "Cover") + " from ${image.sourceName}" + imageFacts(image.candidate) +
-        (image.workTitle?.let { ", $it" } ?: "") + if (inUse) ", in use now" else ""
+    val what = tr("ui.artwork_picker_dialog.wide_image_from_in_use_now",
+        "{wide, select, yes {Wide image} other {Cover}} from {sourceName}{imageFacts}{workTitle}{inUse, select, yes {, in use now} " +
+        "other {}}",
+        image.wide, image.sourceName, imageFacts(image.candidate), (image.workTitle?.let { ", $it" } ?: ""), inUse)
     Column(Modifier.clip(shape).selectable(selected, role = Role.RadioButton) { onChoose(ArtworkPickerChoice.Image(image.id)) }
         .semantics { contentDescription = what }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         // Whole image at its own shape inside an even tile: nothing is stretched or cut off.
@@ -164,7 +173,7 @@ private fun PickerTile(image: ArtworkPickerImage, choice: ArtworkPickerChoice?, 
             Image(bitmap, contentDescription = null, contentScale = ContentScale.Fit,
                 modifier = Modifier.padding(3.dp).aspectRatio(ratio, matchHeightConstraintsFirst = ratio < (if (image.wide) 16f / 9f else 2f / 3f)))
             if (selected) Badge("✓ Selected", ChunksColors.Green, Modifier.align(Alignment.BottomCenter))
-            else if (inUse) Badge("In use", ChunksColors.Cyan, Modifier.align(Alignment.BottomCenter))
+            else if (inUse) Badge(tr("ui.artwork_picker_dialog.in_use", "In use"), ChunksColors.Cyan, Modifier.align(Alignment.BottomCenter))
         }
         Text(listOfNotNull(image.workTitle, image.sourceName).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
             color = ChunksColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -182,7 +191,9 @@ private fun BuiltInTile(kind: MediaKind, selected: Boolean, onChoose: () -> Unit
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.clip(shape).selectable(selected, role = Role.RadioButton, onClick = onChoose)
         .border(if (selected) 3.dp else 1.dp, if (selected) ChunksColors.Green else ChunksColors.Outline, shape)
-        .padding(8.dp).fillMaxWidth().semantics { contentDescription = "Built-in ${kind.label} art" },
+        .padding(8.dp).fillMaxWidth().semantics { contentDescription = tr("ui.artwork_picker_dialog.built_in_art_2",
+            "Built-in {kindLabel} art",
+            kind.label) },
         horizontalAlignment = Alignment.CenterHorizontally) {
         MediaCategoryTile(kind, 56.dp, showLabel = false)
         Text(if (selected) "✓ ${kind.label}" else kind.label, style = MaterialTheme.typography.labelMedium)
@@ -202,16 +213,18 @@ private fun OwnImages(sources: List<OwnImageSource>, adding: Boolean, customised
                 OutlinedButton(onClick = s.add, enabled = !adding && !s.busy, modifier = Modifier.heightIn(min = 48.dp)) { Text(s.label) }
             }
             OutlinedButton(onClick = { linkOpen = !linkOpen }, modifier = Modifier.heightIn(min = 48.dp)
-                .semantics { stateDescription = if (linkOpen) "Expanded" else "Collapsed" }) { Text("Image link") }
+                .semantics { stateDescription = if (linkOpen) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) { Text(tr("common.image_link", "Image link")) }
             if (customised) OutlinedButton(onClick = onAutomatic, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (automaticChosen) "✓ Automatic artwork" else "Automatic artwork")
+                Text(if (automaticChosen) tr("ui.artwork_picker_dialog.automatic_artwork", "✓ Automatic artwork") else tr("ui.artwork_picker_dialog.automatic_artwork_2", "Automatic artwork"))
             }
         }
         if (linkOpen) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(link, { link = it.take(2_000) }, label = { Text("https:// image link") }, singleLine = true,
+            OutlinedTextField(link, { link = it.take(2_000) }, label = { Text(tr("ui.artwork_picker_dialog.https_image_link",
+                "https:// image link")) }, singleLine = true,
                 modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { useLink() }))
-            OutlinedButton(onClick = ::useLink, enabled = link.isNotBlank() && !adding, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add") }
+            OutlinedButton(onClick = ::useLink, enabled = link.isNotBlank() && !adding, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.add",
+                "Add")) }
         }
     }
 }

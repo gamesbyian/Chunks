@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 internal class LocalPendingRequest(val v1: String, val proposedV2: String?, val indices: String?,
                                    val startRequested: Boolean)
 
@@ -10,7 +12,7 @@ internal object LocalMagnetSelection {
         var first = bits.nextSetBit(0)
         while (first >= 0) {
             if (ranges.size >= maxRanges) {
-                ranges += "and more"
+                ranges += tr("engine.local_magnet_selection.and_more", "and more")
                 break
             }
             val end = bits.nextClearBit(first)
@@ -27,16 +29,22 @@ internal object LocalMagnetSelection {
         val padding = java.util.BitSet()
         for (index in wanted.indices) if (selected[index] && !wanted[index]) padding.set(index)
         return buildList {
-            add("Payload Start held.")
-            if (wanted.none { it }) add("No requested file matched. Starting now could download all files.")
-            else add("Matched ${wanted.count { it }} of ${selected.cardinality()} requested indices.")
-            describe(missing, 8)?.let { add("Missing indices · $it.") }
-            describe(padding, 8)?.let { add("Padding indices · $it.") }
-            add(if (restored) "Review files in Details before starting." else "Review file choices in Details before starting.")
+            add(tr("engine.local_magnet_selection.payload_start_held", "Payload Start held."))
+            if (wanted.none { it }) add(tr("engine.local_magnet_selection.no_requested_file_matched_starting_now_could",
+                "No requested file matched. Starting now could download all files."))
+            else add(tr("engine.local_magnet_selection.matched_of_requested_indices",
+                "Matched {wantedCount} of {cardinality} requested indices.",
+                wanted.count { it }, selected.cardinality()))
+            describe(missing, 8)?.let { add(tr("engine.local_magnet_selection.missing_indices", "Missing indices · {value}.", it)) }
+            describe(padding, 8)?.let { add(tr("engine.local_magnet_selection.padding_indices", "Padding indices · {value}.", it)) }
+            add(if (restored) tr("engine.local_magnet_selection.review_files_in_details_before_starting",
+                "Review files in Details before starting.") else tr("engine.local_magnet_selection.review_file_choices_in_details_before_starting",
+                "Review file choices in Details before starting."))
         }.joinToString(" ")
     }
 
-    const val PROBLEM = "Check the magnet’s file selection. Use one valid list of file numbers or ranges."
+    val PROBLEM: String get() = tr("engine.local_magnet_selection.check_the_magnets_file_selection_use_one",
+        "Check the magnet’s file selection. Use one valid list of file numbers or ranges.")
 
     /**
      * Empty means no selection. Null means the supplied selection cannot be honored.

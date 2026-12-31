@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalDownloadCapControl(expected: UnifiedTransferObservation, detail: DetailCopyOwner) {
@@ -32,9 +33,9 @@ internal fun LocalDownloadCapControl(expected: UnifiedTransferObservation, detai
 }
 
 private fun rateDescription(bytes: Int) = when {
-    bytes == 0 -> "no cap"
-    bytes % 1024 == 0 -> "${bytes / 1024} KiB/s"
-    else -> "$bytes B/s"
+    bytes == 0 -> tr("common.no_cap", "no cap")
+    bytes % 1024 == 0 -> tr("local_download_cap_control.kib_s", "{bytes} KiB/s", bytes / 1024)
+    else -> tr("local_download_cap_control.b_s", "{bytes} B/s", bytes)
 }
 
 @Composable
@@ -42,12 +43,14 @@ private fun TransferCapEditor(
     expected: UnifiedTransferObservation, owner: LocalFolderOwner,
     engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, detail: DetailCopyOwner, upload: Boolean
 ) {
-    val direction = if (upload) "upload" else "download"
-    val title = if (upload) "Upload" else "Download"
+    val direction = if (upload) tr("common.upload_2", "upload") else tr("common.download_2", "download")
+    val title = if (upload) tr("common.upload", "Upload") else tr("common.download", "Download")
     val touch = Modifier.heightIn(min = 48.dp)
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = !open }, touch) {
-        Text(if (open) "Close $direction limit" else "$title limit for this transfer…")
+        Text(if (open) tr("local_download_cap_control.close_limit", "Close {direction} limit", direction) else tr("local_download_cap_control.limit_for_this_transfer",
+            "{title} limit for this transfer…",
+            title))
     }
     if (!open) return
     var revision by remember { mutableIntStateOf(0) }
@@ -80,16 +83,24 @@ private fun TransferCapEditor(
         }
         reading = false
     }
-    OutlinedButton({ revision++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh $direction limits") }
+    OutlinedButton({ revision++ }, touch, enabled = !reading) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_download_cap_control.refresh_limits",
+        "Refresh {direction} limits",
+        direction)) }
     val reviewed = sample
     if (reviewed == null) {
-        Text(if (reading) "Reading limits…" else "Could not confirm this transfer and its $direction limit.")
+        Text(if (reading) tr("local_download_cap_control.reading_limits", "Reading limits…") else tr("local_download_cap_control.could_not_confirm_this_transfer_and_its",
+            "Could not confirm this transfer and its {direction} limit.",
+            direction))
         return
     }
-    Text("This $direction · ${rateDescription(reviewed.bytes)}")
-    Text("Shared session limit · ${rateDescription(reviewed.sessionBytes)}. Network conditions, schedules and other jobs can limit speed further.")
+    Text(tr("local_download_cap_control.this", "This {direction} · {rateDescription}", direction, rateDescription(reviewed.bytes)))
+    Text(tr("local_download_cap_control.shared_session_limit_network_conditions_schedules_and",
+        "Shared session limit · {rateDescription}. Network conditions, schedules and other jobs can limit speed further.",
+        rateDescription(reviewed.sessionBytes)))
     if (!writable) {
-        Text("Manual upload changes require a confirmed Smart Seeding assignment with no managed upload limit or pending warning. Check Smart Seeding and refresh.")
+        Text(tr("local_download_cap_control.manual_upload_changes_require_a_confirmed_smart",
+            "Manual upload changes require a confirmed Smart Seeding assignment with no managed upload limit or pending warning. " +
+            "Check Smart Seeding and refresh."))
         return
     }
     val target = proposed
@@ -98,40 +109,57 @@ private fun TransferCapEditor(
         if (comparison != null && comparison.live.downloadBytesPerSecond == reviewed.bytes) {
             Text(comparison.describe())
             if (comparison.live != comparison.saved) {
-                Text("Save the stopped transfer’s current resume data, including both limits and file priorities. No limits will be applied again.")
+                Text(tr("local_download_cap_control.save_the_stopped_transfers_current_resume_data",
+                    "Save the stopped transfer’s current resume data, including both limits and file priorities. No limits will be " +
+                    "applied again."))
                 OutlinedButton({
                     if (current()) LocalDetailsRuns.run(expected.key.infoHash, expected.key.storedIdentity()) {
                         when (engine.checkpointRates(owner, comparison, current)) {
-                            LocalCapResult.SAVED -> "Saved resume data. Both transfer limits match the current engine."
-                            LocalCapResult.REFUSED -> "The stopped transfer or its limits changed. Refresh before saving."
-                            else -> "Could not confirm the saved limits. Check the recovery record before another save."
+                            LocalCapResult.SAVED -> tr("local_download_cap_control.saved_resume_data_both_transfer_limits_match",
+                                "Saved resume data. Both transfer limits match the current engine.")
+                            LocalCapResult.REFUSED -> tr("local_download_cap_control.the_stopped_transfer_or_its_limits_changed",
+                                "The stopped transfer or its limits changed. Refresh before saving.")
+                            else -> tr("local_download_cap_control.could_not_confirm_the_saved_limits_check",
+                                "Could not confirm the saved limits. Check the recovery record before another save.")
                         }
                     }
-                }, touch, enabled = current()) { Text("Save current resume data") }
+                }, touch, enabled = current()) { Text(tr("local_download_cap_control.save_current_resume_data", "Save current resume data")) }
             }
         }
         val range = 0..LocalTransferCap.MAX / 1024
-        NativeSettingNumber("$title limit (KiB/s)", input, range, true) { input = it }
-        Text("Zero removes only this transfer’s $direction cap. Other limits stay unchanged.")
+        NativeSettingNumber(tr("local_download_cap_control.limit_kib_s", "{title} limit (KiB/s)", title), input, range, true) { input = it }
+        Text(tr("local_download_cap_control.zero_removes_only_this_transfers_cap_other",
+            "Zero removes only this transfer’s {direction} cap. Other limits stay unchanged.",
+            direction))
         val bytes = input.validNativeNumber(range)?.times(1024)
         OutlinedButton({ proposed = bytes }, touch, enabled = bytes != null && bytes != reviewed.bytes) {
-            Text("Review $direction limit")
+            Text(tr("local_download_cap_control.review_limit", "Review {direction} limit", direction))
         }
     } else {
-        Text("This transfer · ${rateDescription(reviewed.bytes)} → ${rateDescription(target)}")
+        Text(tr("local_download_cap_control.this_transfer",
+            "This transfer · {rateDescription} → {rateDescription2}",
+            rateDescription(reviewed.bytes), rateDescription(target)))
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton({
                 if (current()) LocalDetailsRuns.run(expected.key.infoHash, expected.key.storedIdentity()) {
                     when (engine.applyTransferCap(reviewed, target) { manual() && current() }) {
-                        LocalCapResult.SAVED -> "$title limit verified and saved · ${rateDescription(target)}."
-                        LocalCapResult.LIVE -> "$title limit verified · ${rateDescription(target)}. Saving for restart was not confirmed."
-                        LocalCapResult.UNCHANGED -> "The transfer already has this limit."
-                        LocalCapResult.REFUSED -> "The transfer or its limits changed. Refresh before applying."
-                        LocalCapResult.UNKNOWN -> "Could not confirm the $direction limit. Refresh before another change."
+                        LocalCapResult.SAVED -> tr("local_download_cap_control.limit_verified_and_saved",
+                            "{title} limit verified and saved · {rateDescription}.",
+                            title, rateDescription(target))
+                        LocalCapResult.LIVE -> tr("local_download_cap_control.limit_verified_saving_for_restart_was_not",
+                            "{title} limit verified · {rateDescription}. Saving for restart was not confirmed.",
+                            title, rateDescription(target))
+                        LocalCapResult.UNCHANGED -> tr("local_download_cap_control.the_transfer_already_has_this_limit",
+                            "The transfer already has this limit.")
+                        LocalCapResult.REFUSED -> tr("local_download_cap_control.the_transfer_or_its_limits_changed_refresh",
+                            "The transfer or its limits changed. Refresh before applying.")
+                        LocalCapResult.UNKNOWN -> tr("local_download_cap_control.could_not_confirm_the_limit_refresh_before",
+                            "Could not confirm the {direction} limit. Refresh before another change.",
+                            direction)
                     }
                 }
-            }, place, enabled = current()) { Text("Apply $direction limit") }
-            OutlinedButton({ proposed = null }, place) { Text("Edit limit") }
+            }, place, enabled = current()) { Text(tr("local_download_cap_control.apply_limit", "Apply {direction} limit", direction)) }
+            OutlinedButton({ proposed = null }, place) { Text(tr("local_download_cap_control.edit_limit", "Edit limit")) }
         }
     }
 }

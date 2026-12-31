@@ -42,6 +42,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Result contains only bounded metadata. The temporary ZIP is never retained. */
 internal data class LocalZipReview(
@@ -67,15 +68,16 @@ internal object LocalZipDocumentInspector {
     fun inspect(context: Context, uri: Uri, maxInputBytes: Long = MAX_INPUT_BYTES): LocalZipReview {
         require(maxInputBytes in 1..MAX_INPUT_BYTES)
         if (uri.scheme != "content")
-            return LocalZipReview("Selected document", 0,
-                failure = "Choose a document using Android's file picker.")
+            return LocalZipReview(tr("local_zip_archive_review.selected_document", "Selected document"), 0,
+                failure = tr("local_zip_archive_review.choose_a_document_using_androids_file_picker",
+                    "Choose a document using Android's file picker."))
 
         val resolver = context.contentResolver
         val label = try {
             resolver.openableDocumentName(uri)
         } catch (_: Exception) { null }
         val safeLabel = label?.take(160)?.filter { !it.isISOControl() && it != '/' && it != '\\' }
-            ?.trim()?.takeIf { it.isNotBlank() } ?: "Selected document"
+            ?.trim()?.takeIf { it.isNotBlank() } ?: tr("local_zip_archive_review.selected_document", "Selected document")
 
         val staged = stage(context, uri, maxInputBytes, captureDigest = true)
         return staged.use { owned ->
@@ -116,24 +118,30 @@ internal object LocalZipDocumentInspector {
               cancelled: () -> Boolean = { false }, captureDigest: Boolean = false): Staged {
         require(maxInputBytes in 1..MAX_INPUT_BYTES)
         if (uri.scheme != "content")
-            return Staged(null, 0, "Choose a document using Android's file picker.")
+            return Staged(null, 0, tr("local_zip_archive_review.choose_a_document_using_androids_file_picker",
+                "Choose a document using Android's file picker."))
         return try {
             val owned = AnonymousZipReviewStage.stage(context.contentResolver, uri,
                 context.cacheDir, maxInputBytes, cancelled, captureDigest)
             Staged(owned.file, owned.copiedBytes, null, owned)
         } catch (_: SecurityException) {
-            Staged(null, 0, "Android did not grant access to this document.")
+            Staged(null, 0, tr("local_zip_archive_review.android_did_not_grant_access_to_this",
+                "Android did not grant access to this document."))
         } catch (error: IOException) {
             val reason = when {
-                error.message?.contains("exceeds permitted staging bytes") == true ->
-                    "Local ZIP exceeds the " + Units.bytes(maxInputBytes) + " review input limit."
-                error.message?.contains("input stream made no progress") == true ->
-                    "The ZIP document stream made no progress."
-                else -> "Safe anonymous ZIP staging is unsupported or the document could not be read."
+                error is AnonymousZipReviewStage.TooLarge ->
+                    tr("local_zip_archive_review.local_zip_exceeds_the_review_input_limit",
+                        "Local ZIP exceeds the {maxInputBytes} review input limit.",
+                        Units.bytes(maxInputBytes))
+                error is AnonymousZipReviewStage.Stalled ->
+                    tr("local_zip_archive_review.the_zip_document_stream_made_no_progress", "The ZIP document stream made no progress.")
+                else -> tr("local_zip_archive_review.safe_anonymous_zip_staging_is_unsupported_or",
+                    "Safe anonymous ZIP staging is unsupported or the document could not be read.")
             }
             Staged(null, 0, reason)
         } catch (_: RuntimeException) {
-            Staged(null, 0, "The ZIP document provider could not be inspected safely.")
+            Staged(null, 0, tr("local_zip_archive_review.the_zip_document_provider_could_not_be",
+                "The ZIP document provider could not be inspected safely."))
         }
     }
 
@@ -157,8 +165,9 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
                 val result = withContext(Dispatchers.IO) {
                     try { LocalZipDocumentInspector.inspect(context, selected) }
                     catch (_: Exception) {
-                        LocalZipReview("Selected document", 0,
-                            failure = "This document could not be inspected.")
+                        LocalZipReview(tr("local_zip_archive_review.selected_document", "Selected document"), 0,
+                            failure = tr("local_zip_archive_review.this_document_could_not_be_inspected",
+                                "This document could not be inspected."))
                     }
                 }
                 review = result
@@ -174,20 +183,24 @@ internal fun LocalZipReviewScreen(onBack: (() -> Unit)? = null) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (onBack != null) {
             OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Back")
+                Text(tr("common.back", "Back"))
             }
         }
-        Text("Local ZIP review", style = MaterialTheme.typography.headlineSmall,
+        Text(tr("local_zip_archive_review.local_zip_review", "Local ZIP review"), style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold)
-        Text("Choose a ZIP saved on this device. Chunks checks archive paths, member types and actual decompressed bytes. Review supported files before saving new copies to Downloads/Chunks Exports. The original ZIP is kept.")
+        Text(tr("local_zip_archive_review.choose_a_zip_saved_on_this_device",
+            "Choose a ZIP saved on this device. Chunks checks archive paths, member types and actual decompressed bytes. Review " +
+            "supported files before saving new copies to Downloads/Chunks Exports. The original ZIP is kept."))
         LocalZipInterruptedExtractions()
         // Android document providers disagree on ZIP MIME types. Show all
         // openable documents, then trust ONLY our actual ZIP validation.
-        ActionTile(if (busy) "Checking ZIP…" else "Choose local ZIP", ChunksColors.Yellow,
+        ActionTile(if (busy) tr("local_zip_archive_review.checking_zip", "Checking ZIP…") else tr("local_zip_archive_review.choose_local_zip", "Choose local ZIP"), ChunksColors.Yellow,
             onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_archive, stacked = false,
-            identity = "Choose local ZIP")
-        Text("Read-only limits: up to 256 MiB ZIP input and 64 MiB expanded output. Larger or unsupported archives are not verified or extracted. The private temporary copy is discarded after each review or extraction.",
+            identity = tr("local_zip_archive_review.choose_local_zip", "Choose local ZIP"))
+        Text(tr("local_zip_archive_review.read_only_limits_up_to_256_mib",
+            "Read-only limits: up to 256 MiB ZIP input and 64 MiB expanded output. Larger or unsupported archives are not verified or " +
+            "extracted. The private temporary copy is discarded after each review or extraction."),
             style = MaterialTheme.typography.bodySmall)
         val shown = review
         val reviewedSource = source
@@ -210,28 +223,38 @@ internal fun LocalZipReviewResults(review: LocalZipReview, isCurrent: () -> Bool
             SelectableInformation(clipboard) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(review.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("Copied for inspection: " + Units.bytes(review.stagedBytes))
+                    Text(tr("local_zip_archive_review.copied_for_inspection",
+                        "Copied for inspection: {stagedBytes}",
+                        Units.bytes(review.stagedBytes)))
                     val preflight = review.inventory
                     when {
-                        review.failure != null -> Text("Not verified: " + review.failure,
+                        review.failure != null -> Text(tr("local_zip_archive_review.not_verified",
+                            "Not verified: {failure}",
+                            review.failure),
                             color = MaterialTheme.colorScheme.error)
-                        preflight == null -> Text("No ZIP result available.",
+                        preflight == null -> Text(tr("local_zip_archive_review.no_zip_result_available", "No ZIP result available."),
                             color = MaterialTheme.colorScheme.error)
                         preflight.status == ZipPreflightStatus.BLOCKED ->
-                            Text("Unsafe or unsupported ZIP: " + preflight.reasons.joinToString("; "),
+                            Text(tr("local_zip_archive_review.unsafe_or_unsupported_zip",
+                                "Unsafe or unsupported ZIP: {reasons}",
+                                preflight.reasons.joinToString("; ")),
                                 color = MaterialTheme.colorScheme.error)
                         review.verification?.status == ZipPayloadStatus.VERIFIED_READ_ONLY -> {
                             val outcome = requireNotNull(review.verification)
-                            Text("Read-only integrity checks passed for " + outcome.verifiedFiles +
-                                " files (" + Units.bytes(outcome.actualOutputBytes ?: 0L) +
-                                " decompressed).", color = MaterialTheme.colorScheme.primary)
+                            Text(tr("local_zip_archive_review.read_only_integrity_checks_passed_for_files",
+                                "Read-only integrity checks passed for {verifiedFiles} files ({actualOutputBytes} decompressed).",
+                                outcome.verifiedFiles, Units.bytes(outcome.actualOutputBytes ?: 0L)), color = MaterialTheme.colorScheme.primary)
                         }
-                        else -> Text("ZIP not verified: " +
-                            (review.verification?.reason ?: "No streamed integrity result"),
+                        else -> Text(tr("local_zip_archive_review.zip_not_verified",
+                            "ZIP not verified: {reason}",
+                            (review.verification?.reason ?: tr("local_zip_archive_review.no_streamed_integrity_result",
+                                "No streamed integrity result"))),
                             color = MaterialTheme.colorScheme.error)
                     }
                     if (preflight != null && preflight.status != ZipPreflightStatus.BLOCKED) {
-                        Text("Contents preview: " + preflight.fileCount + " files")
+                        Text(tr("local_zip_archive_review.contents_preview_files",
+                            "Contents preview: {fileCount} files",
+                            preflight.fileCount))
                         preflight.previewSourceNames.forEach { name ->
                             androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -242,15 +265,18 @@ internal fun LocalZipReviewResults(review: LocalZipReview, isCurrent: () -> Bool
                         }
                         val hiddenPaths = preflight.names.size - preflight.previewSourceNames.size
                         if (hiddenPaths > 0) {
-                            Text("And $hiddenPaths more entries…",
+                            Text(tr("local_zip_archive_review.and_more_entries", "And {hiddenPaths} more entries…", hiddenPaths),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    Text("A successful review does not authorize extraction, deletion, or changes to seeding. Archives stored on a remote rTorrent client are not accessible through this device-only picker.",
+                    Text(tr("local_zip_archive_review.a_successful_review_does_not_authorize_extraction",
+                        "A successful review does not authorize extraction, deletion, or changes to seeding. Archives stored on a " +
+                        "remote rTorrent client are not accessible through this device-only picker."),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            ArchivePathCopy(review.inventory?.previewSourceNames.orEmpty(), "Copy reviewed member path…",
+            ArchivePathCopy(review.inventory?.previewSourceNames.orEmpty(), tr("local_zip_archive_review.copy_reviewed_member_path",
+                "Copy reviewed member path…"),
                 "chunks.zip.copy-member", clipboard, isCurrent)
         }
     }
@@ -268,7 +294,7 @@ internal fun ArchivePathCopy(
             modifier = Modifier.heightIn(min = 48.dp)) { Text(label) }
     } else {
         PartBackHandler { choosingPath = false }
-        Text("Choose a member path to copy.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_zip_archive_review.choose_a_member_path_to_copy", "Choose a member path to copy."), style = MaterialTheme.typography.bodySmall)
         paths.forEachIndexed { index, path ->
             TextButton(onClick = { choosingPath = false; clipboard.copy(path) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$rowTag.$index")) {
@@ -276,7 +302,7 @@ internal fun ArchivePathCopy(
             }
         }
         OutlinedButton(onClick = { choosingPath = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Cancel path selection")
+            Text(tr("local_zip_archive_review.cancel_path_selection", "Cancel path selection"))
         }
     }
 }

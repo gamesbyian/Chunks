@@ -15,6 +15,7 @@ import io.github.gamesbyian.chunks.media.SubtitlePairing
 import io.github.gamesbyian.chunks.storage.SafFolderDelivery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O140: the names a copied folder's files get for Plex. Only the copies are named; the transfer keeps its own names.
@@ -76,10 +77,11 @@ internal object PlexDeliveryNames {
 /** The choice, and for a transfer whose files are known, exactly which copies get another name. */
 @Composable
 internal fun DeliveryNames(plex: Boolean, tag: String, folder: String = "", files: (() -> List<String>?)? = null, change: (Boolean) -> Unit) {
-    FilterChip(plex, { change(!plex) }, { Text("Name the copies for Plex") }, modifier = Modifier.testTag("$tag.plex"))
+    FilterChip(plex, { change(!plex) }, { Text(tr("plex_delivery_names.name_the_copies_for_plex", "Name the copies for Plex")) }, modifier = Modifier.testTag("$tag.plex"))
     if (!plex) return
-    Text("Small documented changes only, such as (1999) around a movie's year, s01e05 for 1x05, or Season for Staffel. Subtitles follow " +
-        "their video. Names that are unclear stay as they are, and so do the names in this transfer.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("plex_delivery_names.small_documented_changes_only_such_as_1999",
+        "Small documented changes only, such as (1999) around a movie's year, s01e05 for 1x05, or Season for Staffel. Subtitles " +
+        "follow their video. Names that are unclear stay as they are, and so do the names in this transfer."), style = MaterialTheme.typography.bodySmall)
     if (files == null) return
     val roster = key(files) {
         produceState<List<String>?>(null) {
@@ -93,9 +95,9 @@ internal fun DeliveryNames(plex: Boolean, tag: String, folder: String = "", file
     } ?: return
     val lines = remember(shown) { shown.entries.take(SHOWN).map { "${shownPath(it.key)} → ${shownPath(it.value)}" } }
     Column(Modifier.testTag("$tag.plex_changes")) {
-        if (shown.isEmpty()) Text("No file here needs another name.", style = MaterialTheme.typography.bodySmall)
+        if (shown.isEmpty()) Text(tr("plex_delivery_names.no_file_here_needs_another_name", "No file here needs another name."), style = MaterialTheme.typography.bodySmall)
         lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        if (shown.size > SHOWN) Text("And ${shown.size - SHOWN} more.", style = MaterialTheme.typography.bodySmall)
+        if (shown.size > SHOWN) Text(tr("plex_delivery_names.and_more", "And {shownCount} more.", shown.size - SHOWN), style = MaterialTheme.typography.bodySmall)
     }
 }
 

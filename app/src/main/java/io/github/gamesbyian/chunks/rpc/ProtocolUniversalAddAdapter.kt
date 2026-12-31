@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.model.UniversalAddRun
 import io.github.gamesbyian.chunks.model.UniversalAddSettlement
 import io.github.gamesbyian.chunks.model.UniversalAddWriteBoundary
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Bridges the shared Universal Add ticket to a Transmission/qBittorrent/Deluge
@@ -55,7 +56,8 @@ internal object ProtocolUniversalAddAdapter {
         executor.requireTicket(ticket)
         return when (val run = UniversalAddLifecycle.run(coordinator, ticket, executor)) {
             is UniversalAddRun.Completed -> run.result
-            is UniversalAddRun.Failed -> ClientOperationOutcome.Uncertain(request.source.infoHash, "unexpected failure")
+            is UniversalAddRun.Failed -> ClientOperationOutcome.Uncertain(request.source.infoHash, tr("common.unexpected_failure",
+                "unexpected failure"))
         }
     }
 }
@@ -78,21 +80,24 @@ internal class ProtocolAddExecutor(
 
     fun requireTicket(ticket: UniversalAddCoordinator.Ticket) {
         require(ticket.intent.source.expectedInfoHash.equals(request.source.infoHash, ignoreCase = true)) {
-            "The request is not the reviewed ticket's source"
+            tr("rpc.protocol_universal_add_adapter.the_request_is_not_the_reviewed_tickets",
+                "The request is not the reviewed ticket's source")
         }
         if (operations.client is Aria2Rpc.AddClient) {
             require(ticket.intent.target.environment.value == operations.client.profileId)
             require(ticket.intent.source.magnetForSubmission() == (request.source as? ClientAddSource.Magnet)?.uri) {
-                "The aria2 magnet changed after review"
+                tr("rpc.protocol_universal_add_adapter.the_aria2_magnet_changed_after_review", "The aria2 magnet changed after review")
             }
         }
-        require(ticket.intent.target is UniversalAddTarget.ProtocolClient) { "Not a protocol client ticket" }
+        require(ticket.intent.target is UniversalAddTarget.ProtocolClient) { tr("rpc.protocol_universal_add_adapter.not_a_protocol_client_ticket",
+            "Not a protocol client ticket") }
         val place = ticket.intent.place
         require(ticket.intent.startWhenAdded == request.startNow && when (place) {
             is UniversalAddPlace.RemoteCustom -> ClientHashes.sameDirectory(place.absolutePath, request.directory)
             is UniversalAddPlace.RemoteDefault -> request.directory == null
             else -> false
-        }) { "The request is not the reviewed ticket's Place and Start" }
+        }) { tr("rpc.protocol_universal_add_adapter.the_request_is_not_the_reviewed_tickets_2",
+            "The request is not the reviewed ticket's Place and Start") }
     }
 
     override suspend fun execute(
@@ -104,7 +109,8 @@ internal class ProtocolAddExecutor(
         val reviewedDefault = (place as? UniversalAddPlace.RemoteDefault)?.reviewedProtocolFolder()
         if (place is UniversalAddPlace.RemoteDefault && reviewedDefault == null) {
             return ClientOperationOutcome.Refused(request.source.infoHash,
-                "The default folder could not be confirmed; choose an explicit folder")
+                tr("rpc.protocol_universal_add_adapter.the_default_folder_could_not_be_confirmed",
+                    "The default folder could not be confirmed; choose an explicit folder"))
         }
         val result = operations.add(request, reviewedDefaultDirectory = reviewedDefault, beforeStart = beforeStart) {
             if (reviewedDefault != null) {
@@ -114,7 +120,8 @@ internal class ProtocolAddExecutor(
                     throw cancel
                 } catch (_: Exception) { null }
                 if (!ClientHashes.sameDirectory(reviewedDefault, currentDefault)) {
-                    return@add "The reviewed default folder could not be confirmed; review Save to again"
+                    return@add tr("rpc.protocol_universal_add_adapter.the_reviewed_default_folder_could_not_be",
+                        "The reviewed default folder could not be confirmed; review Save to again")
                 }
             }
             // Read-only absence/capability checks have already passed. A refusal
@@ -124,7 +131,8 @@ internal class ProtocolAddExecutor(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) { false }
-            if (!prepared) "The artwork preference could not be saved; nothing was sent"
+            if (!prepared) tr("rpc.protocol_universal_add_adapter.the_artwork_preference_could_not_be_saved",
+                "The artwork preference could not be saved; nothing was sent")
             else {
                 writeStartedAt = clock()
                 boundary.enter()
@@ -134,7 +142,8 @@ internal class ProtocolAddExecutor(
         if (result is ClientOperationOutcome.Verified &&
             !ClientHashes.sameDirectory(result.observed?.downloadDirectory, place.reviewedProtocolFolder())) {
             return ClientOperationOutcome.Pending(result.hash, result.observed,
-                "Registered, but the reviewed folder could not be confirmed")
+                tr("rpc.protocol_universal_add_adapter.registered_but_the_reviewed_folder_could_not",
+                    "Registered, but the reviewed folder could not be confirmed"))
         }
         return result
     }
@@ -230,7 +239,8 @@ internal class QBittorrentMagnetExecutor(
     override suspend fun execute(ticket: UniversalAddCoordinator.Ticket, boundary: UniversalAddWriteBoundary):
         ClientOperationOutcome {
         val hash = reviewed.source.expectedInfoHash
-        fun refused() = ClientOperationOutcome.Refused(hash, "Review the stopped Add and its folder again")
+        fun refused() = ClientOperationOutcome.Refused(hash, tr("rpc.protocol_universal_add_adapter.review_the_stopped_add_and_its_folder",
+            "Review the stopped Add and its folder again"))
         val uri = reviewed.source.magnetForSubmission()
         val topics = reviewed.source.reviewedIdentity ?: return refused()
         val folder = reviewed.place.reviewedProtocolFolder() ?: return refused()

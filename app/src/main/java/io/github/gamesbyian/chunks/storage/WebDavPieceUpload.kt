@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.IOException
 import java.io.InputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Sends a large file to Nextcloud or ownCloud in pieces, so an interrupted one can continue. The server keeps the
@@ -54,7 +55,9 @@ internal class WebDavPieceUpload(
                 return Sent.NO
             }
             // It may have been opened all the same. The next run looks.
-            if (status != 201) throw IOException("The server did not open the upload ($status).")
+            if (status != 201) throw IOException(tr("storage.web_dav_piece_upload.the_server_did_not_open_the_upload",
+                "The server did not open the upload ({status}).",
+                status))
         }
         val held = if (!kept) emptyMap() else try {
             held(area, folder)
@@ -84,7 +87,8 @@ internal class WebDavPieceUpload(
             } else {
                 // An interrupted piece is sent again from its start.
                 if (old != null && old.name == name && !server.delete(area, listOf(folder, name), current))
-                    throw IOException("An unfinished piece could not be removed.")
+                    throw IOException(tr("storage.web_dav_piece_upload.an_unfinished_piece_could_not_be_removed",
+                        "An unfinished piece could not be removed."))
                 val start = at
                 val status = server.putPiece(area, folder, name, place, path, input, length, size, { progress(start + it) }, current)
                 if (status != 201 && status != 204) {
@@ -94,7 +98,9 @@ internal class WebDavPieceUpload(
                     if (sent || !none && !WebDavDelivery.refused(status) ||
                         // This very piece can have arrived since the folder was listed.
                         kept && status == 412 && held(area, folder).keys.any { it !in held })
-                        throw IOException("The server did not accept the upload ($status).")
+                        throw IOException(tr("common.the_server_did_not_accept_the_upload",
+                            "The server did not accept the upload ({status}).",
+                            status))
                     if (held.isEmpty()) supported = false
                     return Sent.NO
                 }
@@ -110,7 +116,9 @@ internal class WebDavPieceUpload(
             // Joining needs room for a second copy, and can fail each time where a whole upload would not.
             val fails = status == 500 || status == 507
             if (fails) onJoin(false)
-            if (!WebDavDelivery.refused(status) && (sent || !fails)) throw IOException("The server did not join the upload ($status).")
+            if (!WebDavDelivery.refused(status) && (sent || !fails)) throw IOException(tr("storage.web_dav_piece_upload.the_server_did_not_join_the_upload",
+                "The server did not join the upload ({status}).",
+                status))
             // An earlier request, whose answer was lost, may have joined them in the meantime.
             if (server.size(place, path, current) == size) {
                 drop(path)
@@ -126,7 +134,8 @@ internal class WebDavPieceUpload(
     /** By number: some servers list a piece without the zeros it was sent with. */
     private fun held(area: WebDavPlace, folder: String): Map<Long, WebDavDelivery.Listed> {
         val found = server.list(area, listOf(folder), MAX_PIECES + 10, current)
-        if (found.truncated) throw IOException("The unfinished upload could not be read.")
+        if (found.truncated) throw IOException(tr("storage.web_dav_piece_upload.the_unfinished_upload_could_not_be_read",
+            "The unfinished upload could not be read."))
         return found.rows.mapNotNull { row -> row.name.toLongOrNull()?.let { it to row } }.toMap()
     }
 
@@ -134,7 +143,7 @@ internal class WebDavPieceUpload(
     fun drop(path: List<String>): Boolean {
         if (!holds(path)) return false
         if (!server.delete(requireNotNull(area), listOf(folder(path)), current))
-            throw IOException("An unfinished upload could not be removed.")
+            throw IOException(tr("common.an_unfinished_upload_could_not_be_removed", "An unfinished upload could not be removed."))
         return true
     }
 
@@ -144,14 +153,14 @@ internal class WebDavPieceUpload(
         while (left > 0) {
             active()
             val count = input.read(block, 0, minOf(left, block.size.toLong()).toInt())
-            if (count <= 0) throw IOException("The file on this device changed")
+            if (count <= 0) throw IOException(tr("common.the_file_on_this_device_changed", "The file on this device changed"))
             left -= count
         }
     }
 
     private fun folder(path: List<String>) = path.last().trimStart('.').substringBeforeLast('.')
 
-    private fun active() { if (!current()) throw IOException("Upload paused") }
+    private fun active() { if (!current()) throw IOException(tr("common.upload_paused", "Upload paused")) }
 
     companion object {
         const val PIECE = 10L shl 20

@@ -5,6 +5,7 @@ import android.util.Base64
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
 import io.github.gamesbyian.chunks.SealedBlob
 import io.github.gamesbyian.chunks.SealingKeys
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Media privacy preferences (plain, app-private) plus the user's *own* optional TMDB credential,
@@ -51,7 +52,8 @@ class MediaSettingsStore internal constructor(
         return runCatching {
             val bytes = Base64.decode(packed, Base64.NO_WRAP)
             // Reading never creates a key: a missing key is simply no credential.
-            val key = checkNotNull(keys.decryptionKey()) { "Media credential key unavailable" }
+            val key = checkNotNull(keys.decryptionKey()) { tr("media.media_settings_store.media_credential_key_unavailable",
+                "Media credential key unavailable") }
             String(SealedBlob.open(key, bytes), Charsets.UTF_8)
         }.getOrNull()
     }

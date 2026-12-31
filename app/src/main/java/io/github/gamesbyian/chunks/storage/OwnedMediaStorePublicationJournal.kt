@@ -16,6 +16,7 @@ import java.nio.file.Path
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * An app-private, exclusive and fsynced forensic journal for a single owned
@@ -74,7 +75,7 @@ internal class OwnedMediaStorePublicationJournal private constructor(
             require(OwnedMediaStoreDocumentPublication.validPublication(name, mime, publishedName = true) &&
                 validPayload(size, sha256) &&
                 (exactOperationId == null || ID.matches(exactOperationId))) {
-                "Unsafe publication receipt"
+                tr("storage.owned_media_store_publication_journal.unsafe_publication_receipt", "Unsafe publication receipt")
             }
             val dir = journalRoot(context)
             try {
@@ -83,7 +84,8 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                 // A concurrent operation may have created the directory.
             }
             check(Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                "Publication journal root must be an owned private directory"
+                tr("storage.owned_media_store_publication_journal.publication_journal_root_must_be_an_owned",
+                    "Publication journal root must be an owned private directory")
             }
             // Always flush the parent, even if the directory preexisted:
             // another thread could have just created it but not yet fsynced
@@ -106,7 +108,8 @@ internal class OwnedMediaStorePublicationJournal private constructor(
                     throw error
                 }
             }
-            throw IOException("Could not reserve unique durable publication journal")
+            throw IOException(tr("storage.owned_media_store_publication_journal.could_not_reserve_unique_durable_publication_journal",
+                "Could not reserve unique durable publication journal"))
         }
 
         /**
@@ -228,10 +231,12 @@ internal class OwnedMediaStorePublicationJournal private constructor(
     fun rowReceived(uri: Uri) {
         val root = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val id = try { ContentUris.parseId(uri) } catch (_: Exception) {
-            throw IOException("Refusing journal of nonnumeric URI")
+            throw IOException(tr("storage.owned_media_store_publication_journal.refusing_journal_of_nonnumeric_uri",
+                "Refusing journal of nonnumeric URI"))
         }
         if (id <= 0 || uri != ContentUris.withAppendedId(root, id))
-            throw IOException("Refusing journal of non-platform Downloads URI")
+            throw IOException(tr("storage.owned_media_store_publication_journal.refusing_journal_of_non_platform_downloads_uri",
+                "Refusing journal of non-platform Downloads URI"))
         journal.append("$VERSION\tROW\t$uri")
     }
     fun bytesSynced() = journal.append("$VERSION\tSYNCED")
@@ -241,4 +246,5 @@ internal class OwnedMediaStorePublicationJournal private constructor(
 }
 
 /** A previous exact intent exists. Resolve it by readback before any new request. */
-internal class PublicationAlreadyRecorded : IOException("An exact owned publication already needs readback")
+internal class PublicationAlreadyRecorded : IOException(tr("storage.owned_media_store_publication_journal.an_exact_owned_publication_already_needs_readback",
+    "An exact owned publication already needs readback"))

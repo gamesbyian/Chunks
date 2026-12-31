@@ -29,6 +29,9 @@ import java.io.DataInputStream
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One saved rule for every download on this device, unlike [DurableDownloadNotices], which covers one chosen
@@ -39,10 +42,12 @@ import java.util.Date
  * lasting error is announced once and one that comes back after the transfer worked again is announced again.
  */
 internal sealed class StandingDownloadRule(private val errors: Boolean, private val fileName: String, val noticeId: Int) {
-    enum class Result(val label: String) {
-        POSTED("notification submitted"), BLOCKED("notification could not be posted"),
-        CONDITIONS("conditions were not met, no notification"),
-        UNCERTAIN("posting uncertain, will not repeat")
+    enum class Result(private val labelMessage: Message) {
+        POSTED(message("standing_download_notices.notification_submitted", "notification submitted")), BLOCKED(message("standing_download_notices.notification_could_not_be_posted",
+            "notification could not be posted")),
+        CONDITIONS(message("standing_download_notices.conditions_were_not_met_no_notification", "conditions were not met, no notification")),
+        UNCERTAIN(message("standing_download_notices.posting_uncertain_will_not_repeat", "posting uncertain, will not repeat"));
+        val label: String get() = labelMessage.text
     }
     data class Last(val at: Long, val count: Int, val result: Result)
 
@@ -225,18 +230,23 @@ internal object StandingErrorNotices : StandingDownloadRule(true, "standing-erro
 @Composable
 internal fun StandingDownloadNoticeOptions(context: Context) {
     val heading = Modifier.semantics { heading() }
-    Text("Every download on this device", style = MaterialTheme.typography.titleSmall, modifier = heading)
-    Text("One notification when a download finishes and its files are verified. Covers downloads still running and any " +
-        "you add later, also after a restart. Works while Chunks is downloading. Downloads with more than 10,000 files " +
-        "cannot be verified, so they are not announced. A download with its own notice below gets both.", style = MaterialTheme.typography.bodySmall)
-    StandingRuleControls(context, StandingDownloadNotices, LocalCompletionWatches.Rule.DEFAULT, "Notify for every download",
-        "On for every download", "Stop notifying for every download", "finished")
-    Text("Every error on this device", style = MaterialTheme.typography.titleSmall, modifier = heading)
-    Text("One notification when a transfer on this device stops with an error, such as a full or missing folder. A lasting " +
-        "error is announced once, and again only if it comes back after the transfer has worked. Errors a transfer already " +
-        "has are not announced. The notification names no transfer.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("common.every_download_on_this_device", "Every download on this device"), style = MaterialTheme.typography.titleSmall, modifier = heading)
+    Text(tr("standing_download_notices.one_notification_when_a_download_finishes_and",
+        "One notification when a download finishes and its files are verified. Covers downloads still running and any you add later, " +
+        "also after a restart. Works while Chunks is downloading. Downloads with more than 10,000 files cannot be verified, so they " +
+        "are not announced. A download with its own notice below gets both."), style = MaterialTheme.typography.bodySmall)
+    StandingRuleControls(context, StandingDownloadNotices, LocalCompletionWatches.Rule.DEFAULT, tr("standing_download_notices.notify_for_every_download",
+        "Notify for every download"),
+        tr("standing_download_notices.on_for_every_download", "On for every download"), tr("standing_download_notices.stop_notifying_for_every_download", "Stop notifying for every download"), "finished")
+    Text(tr("standing_download_notices.every_error_on_this_device", "Every error on this device"), style = MaterialTheme.typography.titleSmall, modifier = heading)
+    Text(tr("standing_download_notices.one_notification_when_a_transfer_on_this",
+        "One notification when a transfer on this device stops with an error, such as a full or missing folder. A lasting error is " +
+        "announced once, and again only if it comes back after the transfer has worked. Errors a transfer already has are not " +
+        "announced. The notification names no transfer."), style = MaterialTheme.typography.bodySmall)
     StandingRuleControls(context, StandingErrorNotices, LocalCompletionWatches.Rule.DEFAULT.copy(onError = true),
-        "Notify for every error", "On for every error", "Stop notifying for every error", "with an error")
+        tr("standing_download_notices.notify_for_every_error", "Notify for every error"), tr("standing_download_notices.on_for_every_error", "On for every error"), tr("standing_download_notices.stop_notifying_for_every_error",
+            "Stop notifying for every error"), tr("standing_download_notices.with_an_error",
+            "with an error"))
 }
 
 @Composable
@@ -269,22 +279,25 @@ private fun StandingRuleControls(context: Context, notices: StandingDownloadRule
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     when (val now = reading) {
-        null -> Text("Reading…")
+        null -> Text(tr("common.reading", "Reading…"))
         StandingDownloadRule.Reading.Unreadable -> {
-            Text("This rule could not be read, so it is not running.")
-            OutlinedButton({ change("The rule could not be cleared.") { notices.disable(context) } }, button, enabled = !busy) {
-                Text("Clear this rule")
+            Text(tr("standing_download_notices.this_rule_could_not_be_read_so", "This rule could not be read, so it is not running."))
+            OutlinedButton({ change(tr("standing_download_notices.the_rule_could_not_be_cleared", "The rule could not be cleared.")) { notices.disable(context) } }, button, enabled = !busy) {
+                Text(tr("standing_download_notices.clear_this_rule", "Clear this rule"))
             }
         }
         StandingDownloadRule.Reading.Off -> {
-            val failure = "Could not turn this on. Allow Chunks notifications and unlock this device's transfers, then try again."
+            val failure = tr("standing_download_notices.could_not_turn_this_on_allow_chunks",
+                "Could not turn this on. Allow Chunks notifications and unlock this device's transfers, then try again.")
             // One about to finish must not slip past before the next check.
             fun running() = try { LocalEngineHolder.current()?.baseInventory().orEmpty() } catch (_: RuntimeException) { emptyList() }
             OutlinedButton({ change(failure) { notices.enable(context, plain, running()) } },
                 button, enabled = !busy) { Text(start) }
             templates.forEach { rule ->
                 OutlinedButton({ change(failure) { notices.enable(context, rule, running()) } }, button, enabled = !busy) {
-                    Text("$start with these conditions\n" + rule.templateDescription(null))
+                    Text(tr("standing_download_notices.with_these_conditions",
+                        "{start} with these conditions\n{templateDescription}",
+                        start, rule.templateDescription(null)))
                 }
             }
         }
@@ -292,10 +305,12 @@ private fun StandingRuleControls(context: Context, notices: StandingDownloadRule
             Text(on)
             if (now.state.rule != plain) Text(now.state.rule.templateDescription(null))
             now.state.last?.let {
-                Text("Last · ${DateFormat.getDateTimeInstance().format(Date(it.at))} · " +
-                    "${it.count} $counted, ${it.result.label}")
+                Text(tr("standing_download_notices.last",
+                    "Last · {getDateTimeInstanceFormat} · {count} {counted}, {resultLabel}",
+                    DateFormat.getDateTimeInstance().format(Date(it.at)), it.count, counted, it.result.label))
             }
-            OutlinedButton({ change("The rule could not be turned off. Unlock this device's transfers and try again.") {
+            OutlinedButton({ change(tr("standing_download_notices.the_rule_could_not_be_turned_off",
+                "The rule could not be turned off. Unlock this device's transfers and try again.")) {
                 notices.disable(context) } }, button, enabled = !busy) { Text(stop) }
         }
     }

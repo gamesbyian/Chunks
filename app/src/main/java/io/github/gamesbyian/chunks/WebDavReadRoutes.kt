@@ -20,6 +20,7 @@ import io.github.gamesbyian.chunks.storage.WebDavPlace
 import io.github.gamesbyian.chunks.storage.WebDavSeedUpload
 import java.io.IOException
 import java.io.InputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A reviewed HTTPS folder read through WebDAV. It only lists and reads. */
 internal class WebDavReadTree(
@@ -92,7 +93,7 @@ internal object WebDavReadRoutes {
 
     /** Separately confirmed: one new folder under this route's folder. The read tree never writes. */
     fun upload(value: String, name: String, current: () -> Boolean): WebDavSeedUpload {
-        val entry = signIns[value] ?: throw IOException("Sign in first")
+        val entry = signIns[value] ?: throw IOException(tr("common.sign_in_first", "Sign in first"))
         return WebDavSeedUpload(server(), entry.place, name, signedIn = { entry.open }) { entry.open && current() }
     }
 
@@ -101,8 +102,9 @@ internal object WebDavReadRoutes {
     private object SignedOut : MappedTree {
         override fun root(): MappedTree.Node? = null
         override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing =
-            throw IOException("Sign in first")
-        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException("Sign in first")
+            throw IOException(tr("common.sign_in_first", "Sign in first"))
+        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException(tr("common.sign_in_first",
+            "Sign in first"))
     }
 }
 
@@ -123,7 +125,7 @@ internal fun serverRouteLabel(value: String) = SftpReadRoutes.place(value)?.labe
 internal fun serverRouteKind(value: String) = when {
     SftpReadRoutes.isSftp(value) -> "SFTP"
     WebDavReadRoutes.isWebDav(value) -> "WebDAV"
-    else -> "Web address"
+    else -> tr("file_access_editor.web_address", "Web address")
 }
 
 internal fun signOutServerRoute(value: String) = when {
@@ -150,7 +152,7 @@ internal fun WebDavReadSetup(enabled: Boolean, address: String, account: String,
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav")) {
-            Text("Use WebDAV…")
+            Text(tr("web_dav_read_routes.use_webdav", "Use WebDAV…"))
         }
         return
     }
@@ -159,25 +161,26 @@ internal fun WebDavReadSetup(enabled: Boolean, address: String, account: String,
     val secret = remember { SecretDraft() }
     val route = WebDavReadRoutes.route(folder, user)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("WebDAV", style = MaterialTheme.typography.titleSmall)
-        Text("Chunks only reads, unless you later confirm an upload. HTTPS with a certificate this device trusts is required.",
+        Text(tr("common.webdav", "WebDAV"), style = MaterialTheme.typography.titleSmall)
+        Text(tr("web_dav_read_routes.chunks_only_reads_unless_you_later_confirm",
+            "Chunks only reads, unless you later confirm an upload. HTTPS with a certificate this device trusts is required."),
             style = MaterialTheme.typography.bodySmall)
         RestoredServerChoice(webDav = true, enabled) { restored ->
             LocalFolderDeliveries.DavRoute.of(restored.route)?.let { folder = it.folder; user = it.user; secret.useSaved(restored.password) }
         }
         OutlinedTextField(folder, { if (it.length <= 1400) { secret.clear(); folder = it } }, enabled = enabled, singleLine = true,
-            label = { Text("The same folder's HTTPS address") },
+            label = { Text(tr("web_dav_read_routes.the_same_folders_https_address", "The same folder's HTTPS address")) },
             modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.folder"))
         HomeServiceAccess(folder, HomeServices.Use.WEBDAV, enabled)
         OutlinedTextField(user, { if (it.length <= 128) { secret.clear(); user = it } }, enabled = enabled, singleLine = true,
-            label = { Text("WebDAV account") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.user"))
-        SecretInput(secret, label = "WebDAV password", enabled = enabled, max = 512)
+            label = { Text(tr("web_dav_read_routes.webdav_account", "WebDAV account")) }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.webdav.user"))
+        SecretInput(secret, label = tr("common.webdav_password", "WebDAV password"), enabled = enabled, max = 512)
         OutlinedButton(onClick = {
             if (route != null && WebDavReadRoutes.signIn(route, secret.use())) test(route, secret.use())
             secret.clear()
         }, enabled = enabled && route != null && !secret.isEmpty,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.webdav.test")) {
-            Text("Test & save")
+            Text(tr("common.test_save", "Test & save"))
         }
     }
 }

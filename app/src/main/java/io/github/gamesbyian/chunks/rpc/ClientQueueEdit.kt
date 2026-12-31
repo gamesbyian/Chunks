@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One client-wide queue limit a person can change. */
 internal enum class QueueField(val thresholdKey: String? = null) {
@@ -9,7 +10,7 @@ internal enum class QueueField(val thresholdKey: String? = null) {
     SLOW_UPLOAD("slow_torrent_ul_rate_threshold"),
     SLOW_SECONDS("slow_torrent_inactive_timer");
 
-    val thresholdUnit get() = if (this == SLOW_SECONDS) "seconds" else "KiB/s"
+    val thresholdUnit get() = if (this == SLOW_SECONDS) tr("common.seconds_2", "seconds") else "KiB/s"
     // qBittorrent multiplies rates by 1024 into a signed libtorrent setting.
     val thresholdRange get() = if (this == SLOW_SECONDS) 0L..86400L else 0L..(Int.MAX_VALUE / 1024L)
     val isSwitch get() = this == QUEUEING || this == EXEMPT_SLOW
@@ -85,42 +86,60 @@ internal class ClientQueueEditor(
 
         fun representable(reviewed: NativeQueue, field: QueueField, target: QueueTarget): String? {
             if (field.thresholdKey != null) return when {
-                !present(reviewed, field) -> "No verified slow transfer thresholds"
+                !present(reviewed, field) -> tr("rpc.client_queue_edit.no_verified_slow_transfer_thresholds",
+                    "No verified slow transfer thresholds")
                 target !is QueueTarget.Threshold || target.count !in field.thresholdRange ->
-                    "Choose 0 to ${field.thresholdRange.last} ${field.thresholdUnit}"
+                    tr("rpc.client_queue_edit.choose_0_to",
+                        "Choose 0 to {thresholdRangeLast} {thresholdUnit}",
+                        field.thresholdRange.last, field.thresholdUnit)
                 else -> null
             }
-            if (target is QueueTarget.Threshold) return "Choose a slow transfer threshold first"
+            if (target is QueueTarget.Threshold) return tr("rpc.client_queue_edit.choose_a_slow_transfer_threshold_first",
+                "Choose a slow transfer threshold first")
             if (target is QueueTarget.StoredSlots) return when {
-                storedSlots(reviewed, field) == null -> "Review an unlimited queue with a saved count"
-                target.count !in 1L..MAX_SLOTS -> "Choose between 1 and $MAX_SLOTS slots"
+                storedSlots(reviewed, field) == null -> tr("rpc.client_queue_edit.review_an_unlimited_queue_with_a_saved",
+                    "Review an unlimited queue with a saved count")
+                target.count !in 1L..MAX_SLOTS -> tr("rpc.client_queue_edit.choose_between_1_and_slots",
+                    "Choose between 1 and {maxSLOTS} slots",
+                    MAX_SLOTS)
                 else -> null
             }
             if (field == QueueField.STALLED_MINUTES) return when {
-                !present(reviewed, field) -> "No reported stalled interval and exemption switch"
-                target !is QueueTarget.Minutes || target.count !in 1L..Int.MAX_VALUE.toLong() -> "Enter positive whole minutes"
+                !present(reviewed, field) -> tr("rpc.client_queue_edit.no_reported_stalled_interval_and_exemption_switch",
+                    "No reported stalled interval and exemption switch")
+                target !is QueueTarget.Minutes || target.count !in 1L..Int.MAX_VALUE.toLong() -> tr("rpc.client_queue_edit.enter_positive_whole_minutes",
+                    "Enter positive whole minutes")
                 else -> null
             }
-            if (target is QueueTarget.Minutes) return "Choose the stalled interval first"
+            if (target is QueueTarget.Minutes) return tr("rpc.client_queue_edit.choose_the_stalled_interval_first",
+                "Choose the stalled interval first")
             if (field.isSwitch) return when {
-                !present(reviewed, field) -> "This client did not report that queue switch"
-                target !is QueueTarget.Switch -> "Choose on or off"
+                !present(reviewed, field) -> tr("rpc.client_queue_edit.this_client_did_not_report_that_queue",
+                    "This client did not report that queue switch")
+                target !is QueueTarget.Switch -> tr("common.choose_on_or_off", "Choose on or off")
                 else -> null
             }
-            if (target is QueueTarget.Switch) return "Choose a number of transfers"
+            if (target is QueueTarget.Switch) return tr("common.choose_a_number_of_transfers", "Choose a number of transfers")
             if (field == QueueField.CHECKING) {
-                if (reviewed.checking == null) return "This client has no checking limit"
+                if (reviewed.checking == null) return tr("rpc.client_queue_edit.this_client_has_no_checking_limit",
+                    "This client has no checking limit")
                 if (reviewed.localActivity != null && target == QueueTarget.Unlimited) return null
                 // qBittorrent documents no unlimited or zero value for this key; offer only counts it accepts.
-                val count = (target as? QueueTarget.Slots)?.count ?: return "Choose a number of checking transfers"
-                if (count !in 1L..MAX_SLOTS) return "Choose between 1 and $MAX_SLOTS checking transfers"
+                val count = (target as? QueueTarget.Slots)?.count ?: return tr("common.choose_a_number_of_checking_transfers",
+                    "Choose a number of checking transfers")
+                if (count !in 1L..MAX_SLOTS) return tr("rpc.client_queue_edit.choose_between_1_and_checking_transfers",
+                    "Choose between 1 and {maxSLOTS} checking transfers",
+                    MAX_SLOTS)
                 return null
             }
-            if (limitOf(reviewed, field) == null) return "This client has no overall active-transfer limit"
+            if (limitOf(reviewed, field) == null) return tr("rpc.client_queue_edit.this_client_has_no_overall_active_transfer",
+                "This client has no overall active-transfer limit")
             val count = (target as? QueueTarget.Slots)?.count ?: return null
             // A client with a per-queue switch (Transmission) turns a queue off instead of using 0.
             val minimum = if (reviewed.queueing == null && reviewed.total == null) 1L else 0L
-            if (count !in minimum..MAX_SLOTS) return "Choose between $minimum and $MAX_SLOTS active transfers"
+            if (count !in minimum..MAX_SLOTS) return tr("rpc.client_queue_edit.choose_between_and_active_transfers",
+                "Choose between {minimum} and {maxSLOTS} active transfers",
+                minimum, MAX_SLOTS)
             return null
         }
 

@@ -24,6 +24,7 @@ import io.github.gamesbyian.chunks.privacy.ProtocolTransferPrivacyGate
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Receipt for an authenticated instance, deliberately distinct from a LIVE transfer snapshot. */
 internal class BiglyAccount(
@@ -72,14 +73,16 @@ internal fun BiglyAccountScreen(
         RemoteBackendKind.BIGLYBT, account.id))
     ProtocolTransferPrivacyGate(privacy, "BiglyBT", onBack = close) {
         var review by remember(account) { mutableStateOf<ClientInventoryReview?>(null) }
-        var notice by remember(account) { mutableStateOf("Checking BiglyBT authentication and inventory…") }
+        var notice by remember(account) { mutableStateOf(tr("bigly_account.checking_biglybt_authentication_and_inventory",
+            "Checking BiglyBT authentication and inventory…")) }
         LaunchedEffect(account) {
             try {
                 val read = BiglyAccount.Read.authenticate(account)
                 notice = onVerified(read)
                 review = read.review
             } catch (_: TimeoutCancellationException) {
-                notice = "BiglyBT did not answer in time. Reconnect to try again."
+                notice = tr("bigly_account.biglybt_did_not_answer_in_time_reconnect",
+                    "BiglyBT did not answer in time. Reconnect to try again.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
@@ -89,7 +92,7 @@ internal fun BiglyAccountScreen(
         Column {
             Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             OutlinedButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Back to connections")
+                Text(tr("bigly_account.back_to_connections", "Back to connections"))
             }
         }
         review?.let {

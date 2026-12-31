@@ -32,6 +32,9 @@ import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun QBittorrentRegistrationPanel(
@@ -50,14 +53,16 @@ internal fun QBittorrentRegistrationPanel(
     }
     if (checked != null) ClientFileCheckPanel(fileCheck, checked, registration.locator, profile.label, canCheck = false,
         enabled = false, ownerCurrent = ownerCurrent, check = {}, finished = refresh)
-    if (fileCheck.moved) Text("${profile.label} reports the new folder. To make sure every file arrived whole, settle the request " +
-        "below, then use Check downloaded files. Until then, do not remove anything from the old folder.")
+    if (fileCheck.moved) Text(tr("protocol_piece_map_panel.reports_the_new_folder_to_make_sure",
+        "{profileLabel} reports the new folder. To make sure every file arrived whole, settle the request below, then use Check " +
+        "downloaded files. Until then, do not remove anything from the old folder.",
+        profile.label))
     key(profile.identityWitness, registration, metadataPending, lookupActive) {
         InSection(DetailsSection.DIAGNOSTICS) {
-            Text("qBittorrent reports these hashes.")
-            registration.identity.v1?.let { Text("v1 info hash $it") }
-            Text("v2 info hash ${registration.identity.v2}")
-            Text("API locator ${registration.locator}")
+            Text(tr("protocol_piece_map_panel.qbittorrent_reports_these_hashes", "qBittorrent reports these hashes."))
+            registration.identity.v1?.let { Text(tr("protocol_piece_map_panel.v1_info_hash", "v1 info hash {value}", it)) }
+            Text(tr("protocol_piece_map_panel.v2_info_hash", "v2 info hash {v2}", registration.identity.v2))
+            Text(tr("protocol_piece_map_panel.api_locator", "API locator {locator}", registration.locator))
         }
         QBittorrentRunControl(profile, registration, (active ?: true.takeIf { waiting }).takeUnless { metadataPending }, refresh, ownerCurrent,
             documentPicker = documentPicker, stopLookup = metadataPending && lookupActive,
@@ -65,9 +70,10 @@ internal fun QBittorrentRegistrationPanel(
         ReportedAnnounceControls(profile, registration, active == true, ownerCurrent)
         if (metadataPending) {
             OnDetailsDashboard {
-                Text("Waiting for metadata. qBittorrent reports the magnet topics only.")
+                Text(tr("protocol_piece_map_panel.waiting_for_metadata_qbittorrent_reports_the_magnet",
+                    "Waiting for metadata. qBittorrent reports the magnet topics only."))
                 OutlinedButton(onClick = { if (ownerCurrent()) refresh() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Refresh registration")
+                    Text(tr("protocol_piece_map_panel.refresh_registration", "Refresh registration"))
                 }
             }
         } else {
@@ -127,8 +133,9 @@ private fun ReportedDefinitionControls(
     ownerCurrent: () -> Boolean
 ) {
     InSection(DetailsSection.SHARE) {
-        Text("Reviewing sharing reads the private definition twice, whether or not the transfer is running. " +
-            "Sharing or copying checks them again. Nothing is sent to another app until you choose an action.")
+        Text(tr("protocol_piece_map_panel.reviewing_sharing_reads_the_private_definition_twice",
+            "Reviewing sharing reads the private definition twice, whether or not the transfer is running. Sharing or copying checks " +
+            "them again. Nothing is sent to another app until you choose an action."))
         VerifiedV2ShareReview(registration, ownerCurrent) {
             val operations = profile.operations?.invoke() ?: return@VerifiedV2ShareReview null
             val client = operations.client as? QBittorrentClient ?: return@VerifiedV2ShareReview null
@@ -151,8 +158,9 @@ private fun ReportedDefinitionControls(
         }
     }
     InSection(DetailsSection.PIECES) {
-        Text("For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1, review piece states to check the exported definition. " +
-            "The private definition is read for this check and is not saved.")
+        Text(tr("protocol_piece_map_panel.for_paused_downloads_on_qbittorrent_4_6",
+            "For paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1, review piece states to " +
+            "check the exported definition. The private definition is read for this check and is not saved."))
         RemotePieceMapReport(PieceSource.QBITTORRENT, registration.locator, ownerCurrent) {
             val operations = profile.operations?.invoke() ?: return@RemotePieceMapReport null
             val client = operations.client as? QBittorrentClient ?: return@RemotePieceMapReport null
@@ -173,7 +181,8 @@ internal fun ProtocolPieceMapPanel(
         client is DelugeClient && sessionVersion in DelugePieceStates.versions -> PieceSource.DELUGE
         else -> {
             if (LocalDetailsNav.current != null) InSection(DetailsSection.PIECES) {
-                Text("This client or its version doesn't tell Chunks which pieces it has.",
+                Text(tr("protocol_piece_map_panel.this_client_or_its_version_doesnt_tell",
+                    "This client or its version doesn't tell Chunks which pieces it has."),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             return
@@ -199,20 +208,31 @@ internal fun RTorrentPieceMapPanel(remote: RTorrentRemote, exactHash: String, ac
 }
 
 /** O068: whose word a remote piece state is. Only the pieces of a transfer on this device are checked by Chunks. */
-internal fun remotePieceBasis(client: String) = "This is $client's own record of the pieces it checked when it stored them. " +
-    "Chunks has not read these files. For a fresh answer, ask $client to check the files, then refresh."
+internal fun remotePieceBasis(client: String) = tr("protocol_piece_map_panel.this_is_s_own_record_of_the",
+    "This is {client}'s own record of the pieces it checked when it stored them. Chunks has not read these files. For a fresh answer, " +
+    "ask {client} to check the files, then refresh.",
+    client)
 
 private enum class PieceSource(
-    val title: String, val includesRequests: Boolean, val unavailable: String, val includesAvailability: Boolean = false
+    private val titleMessage: Message, val includesRequests: Boolean, private val unavailableMessage: Message, val includesAvailability: Boolean = false
 ) {
-    QBITTORRENT("qBittorrent", true, "Could not confirm piece states. V2 and hybrid review requires a stopped job, a complete definition and matching file layout. Multi-file review supports up to 256 nonempty wanted files."),
-    TRANSMISSION("Transmission", false,
-        "Piece states are unavailable. Transmission needs two matching reads of checked pieces. Try again after checking or pausing the transfer."),
-    DELUGE("Deluge", true,
-        "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client.",
+    QBITTORRENT(Message { "qBittorrent" }, true, message("protocol_piece_map_panel.could_not_confirm_piece_states_v2_and",
+        "Could not confirm piece states. V2 and hybrid review requires a stopped job, a complete definition and matching file layout. " +
+        "Multi-file review supports up to 256 nonempty wanted files.")),
+    TRANSMISSION(message("common.transmission", "Transmission"), false,
+        message("protocol_piece_map_panel.piece_states_are_unavailable_transmission_needs_two",
+            "Piece states are unavailable. Transmission needs two matching reads of checked pieces. Try again after checking or " +
+            "pausing the transfer.")),
+    DELUGE(message("common.deluge", "Deluge"), true,
+        message("protocol_piece_map_panel.current_deluge_piece_states_could_not_be",
+            "Current Deluge piece states could not be confirmed. The review requires a WebUI dedicated to this client."),
         includesAvailability = true),
-    RTORRENT("rTorrent", false,
-        "Piece states are unavailable. Use rTorrent 0.9.8 or 0.16.17 with an open, checked v1 transfer. If progress changed during the read, try again.")
+    RTORRENT(Message { "rTorrent" }, false,
+        message("protocol_piece_map_panel.piece_states_are_unavailable_use_rtorrent_0",
+            "Piece states are unavailable. Use rTorrent 0.9.8 or 0.16.17 with an open, checked v1 transfer. If progress changed " +
+            "during the read, try again."));
+    val title: String get() = titleMessage.text
+    val unavailable: String get() = unavailableMessage.text
 }
 
 @Composable
@@ -247,12 +267,13 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
     InSection(DetailsSection.PIECES) {
         // qBittorrent may export the private definition, so wait for explicit retrieval.
         if (source != PieceSource.QBITTORRENT) ReadWhenShown { check() }
-        PartRead("Piece states", if (opened) "Refresh piece states" else "Review piece states…", !busy, null) { check() }
+        PartRead(tr("protocol_piece_map_panel.piece_states", "Piece states"), if (opened) tr("protocol_piece_map_panel.refresh_piece_states", "Refresh piece states") else tr("protocol_piece_map_panel.review_piece_states",
+            "Review piece states…"), !busy, null) { check() }
         val map = observed.takeIf { lease() }
         if (opened) when {
-            busy -> Text("Reading ${source.title} piece states…")
+            busy -> Text(tr("protocol_piece_map_panel.reading_piece_states", "Reading {sourceTitle} piece states…", source.title))
             map == null -> Text(source.unavailable, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            failed -> Text("Refresh unavailable · showing the last read", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            failed -> Text(tr("common.refresh_unavailable_showing_the_last_read", "Refresh unavailable · showing the last read"), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         if (map != null) RemotePieceGrid(source, transfer, map)
         if (!details && map != null) RemotePieceDiagnostics(source, map) { lease() && observed === map }
@@ -264,9 +285,9 @@ private fun RemotePieceMapReport(source: PieceSource, transfer: String, ownerCur
 }
 
 private fun pieceSummary(source: PieceSource, map: ReportedPieceMap): String =
-    "${map.ranges.sumOf { it.downloaded }} of ${map.pieceCount} " +
-        (if (source == PieceSource.QBITTORRENT) "pieces downloaded" else "pieces verified") +
-        " · ${source.title} report"
+    tr("protocol_piece_map_panel.of_pieces_downloaded_report",
+        "{sumOf} of {pieceCount} {source, select, yes {pieces downloaded} other {pieces verified}} · {sourceTitle} report",
+        map.ranges.sumOf { it.downloaded }, map.pieceCount, source == PieceSource.QBITTORRENT, source.title)
 
 @Composable
 private fun RemotePieceGrid(source: PieceSource, transfer: String, map: ReportedPieceMap) {
@@ -285,10 +306,12 @@ private fun RemotePieceGrid(source: PieceSource, transfer: String, map: Reported
         }
     }, ColourRole.PIECE_MISSING.color)
     val legend = buildList {
-        if (source.includesRequests) add("${counts.first} in progress")
-        if (source.includesAvailability) add("${counts.second} available")
-        add("${counts.third} ${if (source.includesAvailability) "without a known source" else "absent"}")
-        if (!source.includesAvailability) add("peer availability unknown")
+        if (source.includesRequests) add(tr("protocol_piece_map_panel.in_progress", "{countsFirst} in progress", counts.first))
+        if (source.includesAvailability) add(tr("protocol_piece_map_panel.available", "{second} available", counts.second))
+        add(tr("protocol_piece_map_panel.without_a_known_source",
+            "{third} {includesAvailability, select, yes {without a known source} other {absent}}",
+            counts.third, source.includesAvailability))
+        if (!source.includesAvailability) add(tr("protocol_piece_map_panel.peer_availability_unknown", "peer availability unknown"))
     }
     Text(legend.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
 }
@@ -300,40 +323,50 @@ private fun RemotePieceDiagnostics(source: PieceSource, map: ReportedPieceMap, c
     val clipboard = rememberInformationClipboard(map to selectedPage, sensitive = true) { current() && page == selectedPage }
     val lines = remember(source, map, page) {
         map.ranges.drop(page * 16).take(16).map { range ->
-            val name = if (range.size == 1) "Piece ${range.start + 1}"
-                else "Pieces ${range.start + 1}–${range.start + range.size}"
+            val name = if (range.size == 1) tr("protocol_piece_map_panel.piece", "Piece {start}", range.start + 1)
+                else tr("protocol_piece_map_panel.pieces", "Pieces {start}–{start2}", range.start + 1, range.start + range.size)
             when {
-                source.includesAvailability -> "$name · ${range.downloaded} verified · ${range.inProgress} downloading · " +
-                    "${range.availableNotDownloaded} known available · ${range.notDownloaded - range.availableNotDownloaded} missing with no known source"
-                source.includesRequests -> "$name · ${range.downloaded} downloaded · ${range.inProgress} requested or downloading · ${range.notDownloaded} not downloaded"
-                else -> "$name · ${range.downloaded} reported verified · ${range.notDownloaded} absent"
+                source.includesAvailability -> tr("protocol_piece_map_panel.verified_downloading_known_available_missing_with_no",
+                    "{name} · {downloaded} verified · {inProgress} downloading · {availableNotDownloaded} known available · " +
+                    "{notDownloaded} missing with no known source",
+                    name, range.downloaded, range.inProgress, range.availableNotDownloaded, range.notDownloaded - range.availableNotDownloaded)
+                source.includesRequests -> tr("protocol_piece_map_panel.downloaded_requested_or_downloading_not_downloaded",
+                    "{name} · {downloaded} downloaded · {inProgress} requested or downloading · {notDownloaded} not downloaded",
+                    name, range.downloaded, range.inProgress, range.notDownloaded)
+                else -> tr("protocol_piece_map_panel.reported_verified_absent",
+                    "{name} · {downloaded} reported verified · {notDownloaded} absent",
+                    name, range.downloaded, range.notDownloaded)
             }
         }
     }
     Text(remotePieceBasis(source.title), style = MaterialTheme.typography.bodySmall)
-    Text("Cells follow torrent order. Colours in a mixed cell show counts within its range.",
+    Text(tr("common.cells_follow_torrent_order_colours_in_a",
+        "Cells follow torrent order. Colours in a mixed cell show counts within its range."),
         style = MaterialTheme.typography.bodySmall)
     SelectableInformation(clipboard) {
         Column {
             map.definition?.let { identity ->
-                identity.v1?.let { Text("v1 info hash $it") }
-                Text("v2 info hash ${identity.v2}")
-                Text("The exported definition matches. Piece states are reported by the client.")
+                identity.v1?.let { Text(tr("protocol_piece_map_panel.v1_info_hash", "v1 info hash {value}", it)) }
+                Text(tr("protocol_piece_map_panel.v2_info_hash", "v2 info hash {v2}", identity.v2))
+                Text(tr("protocol_piece_map_panel.the_exported_definition_matches_piece_states_are",
+                    "The exported definition matches. Piece states are reported by the client."))
             }
             Text(pieceSummary(source, map))
             lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
     OutlinedButton(onClick = { clipboard.copy((listOf(pieceSummary(source, map)) + lines).joinToString("\n")) },
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy reviewed piece states") }
+        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("protocol_piece_map_panel.copy_reviewed_piece_states",
+            "Copy reviewed piece states")) }
     PieceDiagnosticPages(page, map.ranges.size) { page = it }
 }
 
 @Composable
 internal fun PieceDiagnosticPages(page: Int, ranges: Int, onPage: (Int) -> Unit) {
     if (ranges > 16) ResponsiveActionGroup(maxColumns = 2) { place ->
-        OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = place) { Text("Previous ranges") }
+        OutlinedButton(onClick = { onPage(page - 1) }, enabled = page > 0, modifier = place) { Text(tr("protocol_piece_map_panel.previous_ranges",
+            "Previous ranges")) }
         OutlinedButton(onClick = { onPage(page + 1) }, enabled = (page + 1) * 16 < ranges,
-            modifier = place) { Text("Next ranges") }
+            modifier = place) { Text(tr("protocol_piece_map_panel.next_ranges", "Next ranges")) }
     }
 }

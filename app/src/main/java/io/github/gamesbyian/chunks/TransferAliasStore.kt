@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.model.AliasReviewPlanner
 import io.github.gamesbyian.chunks.model.TransferDisplayNames
 import java.security.MessageDigest
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Device-local, Chunks-owned aliases. Preference keys are fingerprints of the connected endpoint
@@ -370,7 +371,8 @@ internal class TransferAliasStore(context: Context) {
     }
 
     private fun key(endpoint: String, hash: String, digest: MessageDigest = MessageDigest.getInstance("SHA-256")): String {
-        require(endpoint.isNotBlank() && hash.isNotBlank()) { "Missing transfer identity" }
+        require(endpoint.isNotBlank() && hash.isNotBlank()) { tr("transfer_alias_store.missing_transfer_identity",
+            "Missing transfer identity") }
         // The server scope is endpoint + NUL + the *exact* authenticated
         // username. Trimming the entire scope silently drops trailing spaces
         // from usernames, potentially projecting one account's private alias
@@ -378,12 +380,12 @@ internal class TransferAliasStore(context: Context) {
         val separator = endpoint.indexOf('\u0000')
         val scope = if (separator < 0) endpoint.trim() else {
             require(separator > 0 && separator == endpoint.lastIndexOf('\u0000')) {
-                "Invalid exact server account scope"
+                tr("transfer_alias_store.invalid_exact_server_account_scope", "Invalid exact server account scope")
             }
             endpoint.substring(0, separator).trim() + '\u0000' +
                 endpoint.substring(separator + 1)
         }
-        require(scope.isNotBlank()) { "Missing transfer scope" }
+        require(scope.isNotBlank()) { tr("transfer_alias_store.missing_transfer_scope", "Missing transfer scope") }
         if (scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && hash.startsWith("1:"))
             return "alias_" + privateTransferRecordKey(scope, hash, digest)
         val identity = scope + "\u0000" + hash.trim().uppercase(Locale.ROOT)

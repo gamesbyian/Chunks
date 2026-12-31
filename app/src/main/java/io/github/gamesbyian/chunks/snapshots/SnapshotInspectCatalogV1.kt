@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Bounded, read-only catalog navigation for a verified offline .chunksnap. */
 internal object SnapshotInspectCatalogV1 {
@@ -25,7 +26,8 @@ internal object SnapshotInspectCatalogV1 {
         requestedPage: Int,
         bep52: List<SnapshotManifestV1.Bep52Inventory> = emptyList()
     ): Page {
-        require(items.size + bep52.size <= 512) { "Snapshot catalog exceeds bounded schema" }
+        require(items.size + bep52.size <= 512) { tr("snapshots.snapshot_inspect_catalog_v1.snapshot_catalog_exceeds_bounded_schema",
+            "Snapshot catalog exceeds bounded schema") }
         val needle = search.trim().lowercase(Locale.ROOT)
         val filtered = items.filter { item ->
             (recovery == null || item.recovery == recovery) &&

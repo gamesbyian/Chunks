@@ -38,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private val magnetExportTimestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
 
@@ -87,20 +88,23 @@ internal fun BatchMagnetExportPanel(
                 feedback = null
             }, enabled = !saving && !stale && rows.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (expanded) "Close batch magnet export" else "Export multiple magnet identities")
+                Text(if (expanded) tr("batch_magnet_export_panel.close_batch_magnet_export", "Close batch magnet export") else tr("batch_magnet_export_panel.export_multiple_magnet_identities",
+                    "Export multiple magnet identities"))
             }
             if (expanded) {
-                Text("Batch identity-only handoff", style = MaterialTheme.typography.titleMedium)
-                Text("Selected: ${selected.size}. Sources will not be stopped or deleted. " +
-                    "This file contains no torrent payload, verified pieces, directories, " +
-                    "trackers, passkeys or resume state. An importing client may have to " +
-                    "re-download every byte. Private/tracker-only torrents may not work.",
+                Text(tr("batch_magnet_export_panel.batch_identity_only_handoff", "Batch identity-only handoff"), style = MaterialTheme.typography.titleMedium)
+                Text(tr("batch_magnet_export_panel.selected_sources_will_not_be_stopped_or",
+                    "Selected: {selectedCount}. Sources will not be stopped or deleted. This file contains no torrent payload, " +
+                    "verified pieces, directories, trackers, passkeys or resume state. An importing client may have to re-download " +
+                    "every byte. Private/tracker-only torrents may not work.",
+                    selected.size),
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
                         val matches = rows.map { it.infoHash.lowercase(Locale.ROOT) }.toSet()
                         if (matches.size > BatchMagnetHandoff.MAX_ITEMS) {
-                            feedback = "More than 512 visible transfers. Narrow the search."
+                            feedback = tr("batch_magnet_export_panel.more_than_512_visible_transfers_narrow_the",
+                                "More than 512 visible transfers. Narrow the search.")
                         } else {
                             selected = matches
                             reviewed = false
@@ -108,14 +112,14 @@ internal fun BatchMagnetExportPanel(
                         }
                     }, enabled = !saving && rows.isNotEmpty(),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Text("Select shown (${rows.size})")
+                        Text(tr("batch_magnet_export_panel.select_shown", "Select shown ({rowsCount})", rows.size))
                     }
                     OutlinedButton(onClick = {
                         selected = emptySet()
                         reviewed = false
                     }, enabled = !saving && selected.isNotEmpty(),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Text("Clear")
+                        Text(tr("common.clear", "Clear"))
                     }
                 }
                 rows.take(20).forEach { row ->
@@ -138,8 +142,8 @@ internal fun BatchMagnetExportPanel(
                     }
                 }
                 if (rows.size > 20)
-                    Text("Individual controls show the first 20 matches. Use Select shown " +
-                        "for all currently filtered records.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("batch_magnet_export_panel.individual_controls_show_the_first_20_matches",
+                        "Individual controls show the first 20 matches. Use Select shown for all currently filtered records."), style = MaterialTheme.typography.bodySmall)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                         value = includeTitles, enabled = !saving,
@@ -150,12 +154,13 @@ internal fun BatchMagnetExportPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox("BatchMagnetExportPanel.2", checked = includeTitles, onCheckedChange = null)
-                    Text("Include original titles (may expose private information)")
+                    Text(tr("batch_magnet_export_panel.include_original_titles_may_expose_private_information",
+                        "Include original titles (may expose private information)"))
                 }
                 if (reviewed) Text(
-                    "Confirm export of supported magnet links for the selected transfers. " +
-                        "No tracker URLs or account credentials are copied. " +
-                        "The receiving torrent client must independently discover metadata.")
+                    tr("batch_magnet_export_panel.confirm_export_of_supported_magnet_links_for",
+                        "Confirm export of supported magnet links for the selected transfers. No tracker URLs or account credentials " +
+                        "are copied. The receiving torrent client must independently discover metadata."))
                 Button(onClick = {
                     if (!reviewed) {
                         reviewed = true
@@ -180,7 +185,8 @@ internal fun BatchMagnetExportPanel(
                                     BatchMagnetHandoff.prepare(rows, picked, titles)
                                 }
                                 if (report == null) {
-                                    feedback = "No supported selected magnet identities, or source selection changed. Nothing was saved."
+                                    feedback = tr("batch_magnet_export_panel.no_supported_selected_magnet_identities_or_source",
+                                        "No supported selected magnet identities, or source selection changed. Nothing was saved.")
                                     return@launch
                                 }
                                 if (!current()) return@launch
@@ -189,21 +195,24 @@ internal fun BatchMagnetExportPanel(
                                     context, name, { report.bytes },
                                     reviewStillCurrent = { report.localRows.all { latestLocalRead?.invoke(it) == true } },
                                     mayHandoff = ::current
-                                ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", "magnet identity handoff") }
+                                ) { uri -> OwnedDiagnosticShare.openChooser(context, uri, "text/plain", tr("batch_magnet_export_panel.magnet_identity_handoff",
+                                    "magnet identity handoff")) }
                                 if (handedOff) {
                                     verified = true
-                                    feedback = "Prepared ${report.exported} trackerless magnets from " +
-                                        sourceLabel + " for sharing. ${report.unsupported} unsupported " +
-                                        "entries omitted. No receiving app has saved them yet."
+                                    feedback = tr("batch_magnet_export_panel.prepared_trackerless_magnets_from_for_sharing_unsupporte",
+                                        "Prepared {exported} trackerless magnets from {sourceLabel} for sharing. {unsupported} " +
+                                        "unsupported entries omitted. No receiving app has saved them yet.",
+                                        report.exported, sourceLabel, report.unsupported)
                                 } else {
-                                    feedback = "The reviewed transfers or session changed. Nothing was shared."
+                                    feedback = tr("batch_magnet_export_panel.the_reviewed_transfers_or_session_changed_nothing",
+                                        "The reviewed transfers or session changed. Nothing was shared.")
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (error: Exception) {
-                                feedback = "Cannot prepare safe magnet handoff: " +
-                                    (error.message ?: "Private export unavailable") +
-                                    ". No existing document was changed."
+                                feedback = tr("batch_magnet_export_panel.cannot_prepare_safe_magnet_handoff_no_existing",
+                                    "Cannot prepare safe magnet handoff: {errorMessage}. No existing document was changed.",
+                                    (error.message ?: tr("common.private_export_unavailable", "Private export unavailable")))
                             } finally {
                                 reviewed = false
                                 includeTitles = false
@@ -213,8 +222,8 @@ internal fun BatchMagnetExportPanel(
                     }
                 }, enabled = !saving && !stale && selected.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(if (reviewed) "Share reviewed magnet identities"
-                        else "Review magnet identity export")
+                    Text(if (reviewed) tr("batch_magnet_export_panel.share_reviewed_magnet_identities", "Share reviewed magnet identities")
+                        else tr("batch_magnet_export_panel.review_magnet_identity_export", "Review magnet identity export"))
                 }
                 feedback?.let {
                     Text(it, color = if (verified) MaterialTheme.colorScheme.primary

@@ -8,11 +8,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import io.github.gamesbyian.chunks.model.EnvironmentHue
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** The parts of the interface whose colours can be chosen, as Options shows them. */
-internal enum class ColourGroup(val title: String) {
-    STATUS("Status badges"), PROGRESS("Progress bars"), RATES("Transfer rates"), RATIO("Ratio"),
-    PIECES("Piece map"), STORAGE("Storage"), CONTROLS("Switches and choices"), ACCENT("Interface accent");
+internal enum class ColourGroup(private val titleMessage: Message) {
+    STATUS(message("colour_choices.status_badges", "Status badges")), PROGRESS(message("colour_choices.progress_bars", "Progress bars")), RATES(message("colour_choices.transfer_rates", "Transfer rates")), RATIO(message("common.ratio_2", "Ratio")),
+    PIECES(message("colour_choices.piece_map", "Piece map")), STORAGE(message("colour_choices.storage", "Storage")), CONTROLS(message("colour_choices.switches_and_choices", "Switches and choices")), ACCENT(message("colour_choices.interface_accent",
+        "Interface accent"));
+    val title: String get() = titleMessage.text
 
     val roles: List<ColourRole> get() = ColourRole.entries.filter { it.group == this }
 }
@@ -21,38 +25,39 @@ internal enum class ColourGroup(val title: String) {
  * One meaning that has a colour. [usual] is the theme's own colour for it. A chosen colour is one of the named hues that
  * clients use too, whose shade follows the theme. Client colours themselves belong to [EnvironmentColourStore].
  */
-internal enum class ColourRole(val group: ColourGroup, val label: String, private val usual: () -> Color) {
-    STATUS_ACTIVE(ColourGroup.STATUS, "Downloading", { ChunksColors.Cyan }),
-    STATUS_COMPLETE(ColourGroup.STATUS, "Sharing or complete", { ChunksColors.Green }),
-    STATUS_PAUSED(ColourGroup.STATUS, "Stopped", { ChunksColors.Yellow }),
-    STATUS_CHECKING(ColourGroup.STATUS, "Checking", { ChunksColors.Cyan }),
-    STATUS_ERROR(ColourGroup.STATUS, "Error", { ChunksColors.Red }),
-    STATUS_WAITING(ColourGroup.STATUS, "Waiting or unknown", { ChunksColors.Muted }),
-    PROGRESS_ACTIVE(ColourGroup.PROGRESS, "Downloading", { ChunksColors.Cyan }),
-    PROGRESS_COMPLETE(ColourGroup.PROGRESS, "Sharing or complete", { ChunksColors.Green }),
-    PROGRESS_PAUSED(ColourGroup.PROGRESS, "Stopped", { ChunksColors.Yellow }),
-    PROGRESS_CHECKING(ColourGroup.PROGRESS, "Checking", { ChunksColors.Cyan }),
-    PROGRESS_ERROR(ColourGroup.PROGRESS, "Error", { ChunksColors.Red }),
+internal enum class ColourRole(val group: ColourGroup, private val labelMessage: Message, private val usual: () -> Color) {
+    STATUS_ACTIVE(ColourGroup.STATUS, message("common.downloading", "Downloading"), { ChunksColors.Cyan }),
+    STATUS_COMPLETE(ColourGroup.STATUS, message("colour_choices.sharing_or_complete", "Sharing or complete"), { ChunksColors.Green }),
+    STATUS_PAUSED(ColourGroup.STATUS, message("common.stopped_2", "Stopped"), { ChunksColors.Yellow }),
+    STATUS_CHECKING(ColourGroup.STATUS, message("common.checking_2", "Checking"), { ChunksColors.Cyan }),
+    STATUS_ERROR(ColourGroup.STATUS, message("common.error", "Error"), { ChunksColors.Red }),
+    STATUS_WAITING(ColourGroup.STATUS, message("colour_choices.waiting_or_unknown", "Waiting or unknown"), { ChunksColors.Muted }),
+    PROGRESS_ACTIVE(ColourGroup.PROGRESS, message("common.downloading", "Downloading"), { ChunksColors.Cyan }),
+    PROGRESS_COMPLETE(ColourGroup.PROGRESS, message("colour_choices.sharing_or_complete", "Sharing or complete"), { ChunksColors.Green }),
+    PROGRESS_PAUSED(ColourGroup.PROGRESS, message("common.stopped_2", "Stopped"), { ChunksColors.Yellow }),
+    PROGRESS_CHECKING(ColourGroup.PROGRESS, message("common.checking_2", "Checking"), { ChunksColors.Cyan }),
+    PROGRESS_ERROR(ColourGroup.PROGRESS, message("common.error", "Error"), { ChunksColors.Red }),
     // The neutral outline is too faint to show how much is complete.
-    PROGRESS_WAITING(ColourGroup.PROGRESS, "Waiting or unknown", { ChunksColors.TextSecondary }),
-    RATE_DOWN(ColourGroup.RATES, "Download", { ChunksColors.Cyan }),
-    RATE_UP(ColourGroup.RATES, "Upload", { ChunksColors.Pink }),
-    RATIO_REACHED(ColourGroup.RATIO, "1.00 or more", { ChunksColors.palette.readableHue(EnvironmentHue.GREEN) }),
-    RATIO_BELOW(ColourGroup.RATIO, "Below 1.00", { ChunksColors.palette.readableHue(EnvironmentHue.RED) }),
-    PIECE_VERIFIED(ColourGroup.PIECES, "Downloaded", { ChunksColors.Green }),
-    PIECE_RECEIVED(ColourGroup.PIECES, "Partly received", { ChunksColors.Blue }),
-    PIECE_REQUESTED(ColourGroup.PIECES, "Downloading", { ChunksColors.Purple }),
-    PIECE_AVAILABLE(ColourGroup.PIECES, "Available from peers", { ChunksColors.Cyan }),
-    PIECE_ABSENT(ColourGroup.PIECES, "Unavailable from peers", { ChunksColors.Orange }),
-    PIECE_RARE(ColourGroup.PIECES, "From one peer only", { ChunksColors.Purple }),
-    PIECE_SKIPPED(ColourGroup.PIECES, "Skipped", { ChunksColors.Orange }),
-    PIECE_SHARED(ColourGroup.PIECES, "Shared between files", { ChunksColors.PurpleLight }),
-    PIECE_MISSING(ColourGroup.PIECES, "Missing", { ChunksColors.Muted }),
-    STORAGE_USED(ColourGroup.STORAGE, "Occupied", { ChunksDarkPalette.blue }),
-    STORAGE_FREE(ColourGroup.STORAGE, "Free", { ChunksDarkPalette.progressSlot }),
-    CONTROL_THUMB(ColourGroup.CONTROLS, "Switches and sliders", { ChunksColors.PurpleLight }),
-    CONTROL_CHOICE(ColourGroup.CONTROLS, "Checkboxes and radio buttons", { ChunksColors.PurpleLight }),
-    ACCENT(ColourGroup.ACCENT, "Selected tabs, fields and tools", { ChunksColors.PurpleLight });
+    PROGRESS_WAITING(ColourGroup.PROGRESS, message("colour_choices.waiting_or_unknown", "Waiting or unknown"), { ChunksColors.TextSecondary }),
+    RATE_DOWN(ColourGroup.RATES, message("common.download", "Download"), { ChunksColors.Cyan }),
+    RATE_UP(ColourGroup.RATES, message("common.upload", "Upload"), { ChunksColors.Pink }),
+    RATIO_REACHED(ColourGroup.RATIO, message("colour_choices.1_00_or_more", "1.00 or more"), { ChunksColors.palette.readableHue(EnvironmentHue.GREEN) }),
+    RATIO_BELOW(ColourGroup.RATIO, message("colour_choices.below_1_00", "Below 1.00"), { ChunksColors.palette.readableHue(EnvironmentHue.RED) }),
+    PIECE_VERIFIED(ColourGroup.PIECES, message("colour_choices.downloaded", "Downloaded"), { ChunksColors.Green }),
+    PIECE_RECEIVED(ColourGroup.PIECES, message("colour_choices.partly_received", "Partly received"), { ChunksColors.Blue }),
+    PIECE_REQUESTED(ColourGroup.PIECES, message("common.downloading", "Downloading"), { ChunksColors.Purple }),
+    PIECE_AVAILABLE(ColourGroup.PIECES, message("colour_choices.available_from_peers", "Available from peers"), { ChunksColors.Cyan }),
+    PIECE_ABSENT(ColourGroup.PIECES, message("colour_choices.unavailable_from_peers", "Unavailable from peers"), { ChunksColors.Orange }),
+    PIECE_RARE(ColourGroup.PIECES, message("colour_choices.from_one_peer_only", "From one peer only"), { ChunksColors.Purple }),
+    PIECE_SKIPPED(ColourGroup.PIECES, message("common.skipped", "Skipped"), { ChunksColors.Orange }),
+    PIECE_SHARED(ColourGroup.PIECES, message("colour_choices.shared_between_files", "Shared between files"), { ChunksColors.PurpleLight }),
+    PIECE_MISSING(ColourGroup.PIECES, message("colour_choices.missing", "Missing"), { ChunksColors.Muted }),
+    STORAGE_USED(ColourGroup.STORAGE, message("common.occupied", "Occupied"), { ChunksDarkPalette.blue }),
+    STORAGE_FREE(ColourGroup.STORAGE, message("common.free", "Free"), { ChunksDarkPalette.progressSlot }),
+    CONTROL_THUMB(ColourGroup.CONTROLS, message("colour_choices.switches_and_sliders", "Switches and sliders"), { ChunksColors.PurpleLight }),
+    CONTROL_CHOICE(ColourGroup.CONTROLS, message("colour_choices.checkboxes_and_radio_buttons", "Checkboxes and radio buttons"), { ChunksColors.PurpleLight }),
+    ACCENT(ColourGroup.ACCENT, message("colour_choices.selected_tabs_fields_and_tools", "Selected tabs, fields and tools"), { ChunksColors.PurpleLight });
+    val label: String get() = labelMessage.text
 
     /** Read on each use, so it follows the applied theme and the saved choice at once. */
     val color: Color get() = shown(ColourChoices.state.hues[this])

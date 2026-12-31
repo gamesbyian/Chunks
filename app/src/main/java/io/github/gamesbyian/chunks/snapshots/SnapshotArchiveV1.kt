@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The bounded transport container for portable .chunksnap archives.
@@ -51,19 +52,20 @@ internal object SnapshotArchiveV1 {
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes)).toString()
         } catch (_: CharacterCodingException) {
-            throw IllegalArgumentException("Archive metadata is not valid UTF-8")
+            throw IllegalArgumentException(tr("snapshots.snapshot_archive_v1.archive_metadata_is_not_valid_utf_8",
+                "Archive metadata is not valid UTF-8"))
         }
     }
 
     private fun checkManifest(bytes: ByteArray) {
         require(bytes.isNotEmpty() && bytes.size <= MAX_MANIFEST_BYTES) {
-            "Missing or oversized snapshot manifest"
+            tr("snapshots.snapshot_archive_v1.missing_or_oversized_snapshot_manifest", "Missing or oversized snapshot manifest")
         }
         val body = text(bytes).trim()
         // Canonical JSON parsing/schema validation is deliberately a distinct
         // gate at the importer, not claimed by this container transport.
         require(body.startsWith("{") && body.endsWith("}")) {
-            "Snapshot manifest must be JSON-object-shaped"
+            tr("snapshots.snapshot_archive_v1.snapshot_manifest_must_be_json_object_shaped", "Snapshot manifest must be JSON-object-shaped")
         }
     }
 
@@ -97,24 +99,27 @@ internal object SnapshotArchiveV1 {
 
     private fun writeArchive(manifestJson: ByteArray, metainfoByHash: Map<String, ByteArray>, output: OutputStream) {
         checkManifest(manifestJson)
-        require(metainfoByHash.size <= MAX_TORRENTS) { "Too many torrent definitions" }
+        require(metainfoByHash.size <= MAX_TORRENTS) { tr("snapshots.snapshot_archive_v1.too_many_torrent_definitions",
+            "Too many torrent definitions") }
         val inputMembers = linkedMapOf(MANIFEST_NAME to manifestJson)
         var remaining = MAX_TOTAL_UNCOMPRESSED - manifestJson.size
         for ((hash, bytes) in metainfoByHash.entries.sortedBy { it.key }) {
-            require(identity.matches(hash)) { "Noncanonical torrent identity" }
+            require(identity.matches(hash)) { tr("snapshots.snapshot_archive_v1.noncanonical_torrent_identity",
+                "Noncanonical torrent identity") }
             require(bytes.isNotEmpty() && bytes.size <= MAX_TORRENT_BYTES) {
-                "Torrent metadata is empty or too large"
+                tr("snapshots.snapshot_archive_v1.torrent_metadata_is_empty_or_too_large", "Torrent metadata is empty or too large")
             }
             remaining -= bytes.size
-            require(remaining >= 0) { "Snapshot payload is too large" }
+            require(remaining >= 0) { tr("snapshots.snapshot_archive_v1.snapshot_payload_is_too_large", "Snapshot payload is too large") }
             require(inputMembers.put("torrents/$hash.torrent", bytes) == null) {
-                "Duplicate metainfo identity"
+                tr("snapshots.snapshot_archive_v1.duplicate_metainfo_identity", "Duplicate metainfo identity")
             }
         }
         // Own the bytes used by both the receipt and the ZIP writer after admitting the total size.
         val members = inputMembers.mapValues { (_, bytes) -> bytes.copyOf() }
         val checksums = receipt(members, members.mapValues { (_, bytes) -> digest(bytes) })
-        require(checksums.size <= remaining) { "Snapshot payload is too large" }
+        require(checksums.size <= remaining) { tr("snapshots.snapshot_archive_v1.snapshot_payload_is_too_large",
+            "Snapshot payload is too large") }
         ZipOutputStream(BoundedArchiveOutput(output)).use { zip ->
             for ((path, bytes) in members) writeMember(zip, path, bytes)
             writeMember(zip, CHECKSUM_NAME, checksums)
@@ -132,7 +137,8 @@ internal object SnapshotArchiveV1 {
         private var remaining = MAX_ARCHIVE_BYTES
 
         private fun reserve(count: Int) {
-            require(count <= remaining) { "Compressed snapshot is too large" }
+            require(count <= remaining) { tr("snapshots.snapshot_archive_v1.compressed_snapshot_is_too_large",
+                "Compressed snapshot is too large") }
             remaining -= count
         }
 
@@ -163,7 +169,7 @@ internal object SnapshotArchiveV1 {
     ): ByteArray {
         require(individualLimit in 1..MAX_TORRENT_BYTES &&
             remainingTotal in 0L..MAX_TOTAL_UNCOMPRESSED) {
-            "Invalid snapshot member read budget"
+            tr("snapshots.snapshot_archive_v1.invalid_snapshot_member_read_budget", "Invalid snapshot member read budget")
         }
         val output = ByteArrayOutputStream()
         var noProgress = 0
@@ -172,14 +178,16 @@ internal object SnapshotArchiveV1 {
             if (read < 0) break
             if (read == 0) {
                 require(++noProgress <= 16) {
-                    "Snapshot ZIP member provider made no progress"
+                    tr("snapshots.snapshot_archive_v1.snapshot_zip_member_provider_made_no_progress",
+                        "Snapshot ZIP member provider made no progress")
                 }
                 continue
             }
             noProgress = 0
             require(output.size().toLong() + read <= individualLimit &&
                 output.size().toLong() + read <= remainingTotal) {
-                "Snapshot member decompression limit exceeded"
+                tr("snapshots.snapshot_archive_v1.snapshot_member_decompression_limit_exceeded",
+                    "Snapshot member decompression limit exceeded")
             }
             output.write(buffer, 0, read)
         }
@@ -188,7 +196,7 @@ internal object SnapshotArchiveV1 {
 
     fun decode(archive: ByteArray): Contents {
         require(archive.isNotEmpty() && archive.size <= MAX_ARCHIVE_BYTES) {
-            "Snapshot archive is empty or too large"
+            tr("snapshots.snapshot_archive_v1.snapshot_archive_is_empty_or_too_large", "Snapshot archive is empty or too large")
         }
         return readContents(ByteArrayInputStream(archive)) {}
     }
@@ -203,7 +211,8 @@ internal object SnapshotArchiveV1 {
         private var remaining = MAX_ARCHIVE_BYTES
 
         private fun consume(count: Int) {
-            require(count <= remaining) { "This backup exceeds the 64 MiB limit" }
+            require(count <= remaining) { tr("snapshots.snapshot_archive_v1.this_backup_exceeds_the_64_mib_limit",
+                "This backup exceeds the 64 MiB limit") }
             remaining -= count
         }
 
@@ -216,7 +225,8 @@ internal object SnapshotArchiveV1 {
             if (length == 0) return 0
             checkActive()
             val count = super.read(buffer, offset, minOf(length, remaining + 1))
-            if (count == 0) throw IOException("Snapshot input made no progress")
+            if (count == 0) throw IOException(tr("snapshots.snapshot_archive_v1.snapshot_input_made_no_progress",
+                "Snapshot input made no progress"))
             if (count > 0) consume(count)
             return count
         }
@@ -227,7 +237,8 @@ internal object SnapshotArchiveV1 {
                 // ZipInputStream has already consumed the entries and buffered input is counted.
             }
             checkActive()
-            require(remaining < MAX_ARCHIVE_BYTES) { "Snapshot archive is empty or too large" }
+            require(remaining < MAX_ARCHIVE_BYTES) { tr("snapshots.snapshot_archive_v1.snapshot_archive_is_empty_or_too_large",
+                "Snapshot archive is empty or too large") }
         }
     }
 
@@ -241,10 +252,10 @@ internal object SnapshotArchiveV1 {
                 val name = entry.name
                 require(!entry.isDirectory && (name == MANIFEST_NAME ||
                     name == CHECKSUM_NAME || torrentPath.matches(name))) {
-                    "Unexpected or unsafe snapshot member"
+                    tr("snapshots.snapshot_archive_v1.unexpected_or_unsafe_snapshot_member", "Unexpected or unsafe snapshot member")
                 }
                 require(name !in members && members.size < MAX_TORRENTS + 2) {
-                    "Duplicate or excessive snapshot members"
+                    tr("snapshots.snapshot_archive_v1.duplicate_or_excessive_snapshot_members", "Duplicate or excessive snapshot members")
                 }
                 val individualLimit = when (name) {
                     MANIFEST_NAME -> MAX_MANIFEST_BYTES
@@ -259,22 +270,24 @@ internal object SnapshotArchiveV1 {
             }
             finishInput()
         }
-        val manifest = members[MANIFEST_NAME] ?: throw IllegalArgumentException("Missing manifest")
+        val manifest = members[MANIFEST_NAME] ?: throw IllegalArgumentException(tr("snapshots.snapshot_archive_v1.missing_manifest",
+            "Missing manifest"))
         checkManifest(manifest)
         val actualReceipt = members.remove(CHECKSUM_NAME)
-            ?: throw IllegalArgumentException("Missing snapshot checksums")
+            ?: throw IllegalArgumentException(tr("snapshots.snapshot_archive_v1.missing_snapshot_checksums", "Missing snapshot checksums"))
         val digests = members.mapValues { (_, bytes) -> digest(bytes) }
         require(actualReceipt.contentEquals(receipt(members, digests))) {
-            "Snapshot archive checksum or membership mismatch"
+            tr("snapshots.snapshot_archive_v1.snapshot_archive_checksum_or_membership_mismatch",
+                "Snapshot archive checksum or membership mismatch")
         }
         val torrents = linkedMapOf<String, ByteArray>()
         val torrentDigests = linkedMapOf<String, String>()
         for ((name, bytes) in members) {
             if (name == MANIFEST_NAME) continue
-            require(bytes.isNotEmpty()) { "Empty torrent metadata" }
+            require(bytes.isNotEmpty()) { tr("snapshots.snapshot_archive_v1.empty_torrent_metadata", "Empty torrent metadata") }
             val hash = name.removePrefix("torrents/").removeSuffix(".torrent")
             require(identity.matches(hash) && torrents.put(hash, bytes) == null) {
-                "Untrusted torrent entry"
+                tr("snapshots.snapshot_archive_v1.untrusted_torrent_entry", "Untrusted torrent entry")
             }
             torrentDigests[hash] = digests.getValue(name)
         }

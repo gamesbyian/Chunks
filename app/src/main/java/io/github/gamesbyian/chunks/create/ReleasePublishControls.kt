@@ -31,6 +31,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O161: one reviewed release write with an access token typed for this action. The token stays in memory,
@@ -60,38 +61,50 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
     outcome?.let { Text(it.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (action == null && !working) return
     if (reviewed != null && action != Action.PUBLISH)
-        Text("Reviewed release #${reviewed.id}. Avoid simultaneous edits. A change can race the final check.")
+        Text(tr("create.release_publish_controls.reviewed_release_avoid_simultaneous_edits_a_change",
+            "Reviewed release #{id}. Avoid simultaneous edits. A change can race the final check.",
+            reviewed.id))
     val github = repo.startsWith("https://github.com/")
-    Text(if (github) "Optional: change this release with a GitHub token that can write releases in this repository. " +
-            "The token goes only to api.github.com for this action and is not saved."
-        else "Optional: change this release with a Gitea token with write:repository and read:user scopes. " +
-            "The token goes only to the repository host for this action and is not saved.")
+    Text(if (github) tr("create.release_publish_controls.optional_change_this_release_with_a_github",
+        "Optional: change this release with a GitHub token that can write releases in this repository. The token goes only to " +
+        "api.github.com for this action and is not saved.")
+        else tr("create.release_publish_controls.optional_change_this_release_with_a_gitea",
+            "Optional: change this release with a Gitea token with write:repository and read:user scopes. The token goes only to the " +
+            "repository host for this action and is not saved."))
     SecurePasswordInput(token, { token = it.trim() }, enabled = enabled && !working,
-        label = "Access token",
+        label = tr("create.release_publish_controls.access_token", "Access token"),
         modifier = Modifier.fillMaxWidth())
     val label = when (action) {
-        Action.PUBLISH -> "Publish this release…"
-        Action.REVISE -> "Update the public release to this text…"
-        Action.WITHDRAW -> "Withdraw release to a draft…"
-        null -> "Working…"
+        Action.PUBLISH -> tr("create.release_publish_controls.publish_this_release", "Publish this release…")
+        Action.REVISE -> tr("create.release_publish_controls.update_the_public_release_to_this_text",
+            "Update the public release to this text…")
+        Action.WITHDRAW -> tr("create.release_publish_controls.withdraw_release_to_a_draft", "Withdraw release to a draft…")
+        null -> tr("common.working", "Working…")
     }
     OutlinedButton(onClick = { reviewing = action }, enabled = enabled && !working && action != null && token.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (working) "Working…" else label) }
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (working) tr("common.working", "Working…") else label) }
     val review = reviewing ?: return
     ReviewableAlertDialog(onDismissRequest = { reviewing = null },
         title = { Text(when (review) {
-            Action.PUBLISH -> "Publish release?"
-            Action.REVISE -> "Update public release?"
-            Action.WITHDRAW -> "Withdraw release?"
+            Action.PUBLISH -> tr("create.release_publish_controls.publish_release", "Publish release?")
+            Action.REVISE -> tr("create.release_publish_controls.update_public_release", "Update public release?")
+            Action.WITHDRAW -> tr("create.release_publish_controls.withdraw_release", "Withdraw release?")
         }) },
-        text = { Text(when (review) {
-            Action.PUBLISH -> "Publish tag $tag in $repo as $author. The title, text and magnet shown above become public " +
-                "and can be copied by anyone. If the tag is missing, the site creates it at the default branch."
-            Action.REVISE -> "Replace the public title and text of tag $tag in $repo with the reviewed share above. " +
-                "Earlier text can remain in feeds and copies."
-            Action.WITHDRAW -> "Convert tag $tag in $repo to a draft. The tag and files stay. " +
-                "Copies, feeds and caches can still hold the release."
-        } + " The site sees your IP address. Chunks sends the change once and then checks the public listing.") },
+        text = { Text(tr("create.release_publish_controls.the_site_sees_your_ip_address_chunks",
+            "{review} The site sees your IP address. Chunks sends the change once and then checks the public listing.",
+            when (review) {
+            Action.PUBLISH -> tr("create.release_publish_controls.publish_tag_in_as_the_title_text",
+                "Publish tag {tag} in {repo} as {author}. The title, text and magnet shown above become public and can be copied by " +
+                "anyone. If the tag is missing, the site creates it at the default branch.",
+                tag, repo, author)
+            Action.REVISE -> tr("create.release_publish_controls.replace_the_public_title_and_text_of",
+                "Replace the public title and text of tag {tag} in {repo} with the reviewed share above. Earlier text can remain in " +
+                "feeds and copies.",
+                tag, repo)
+            Action.WITHDRAW -> tr("create.release_publish_controls.convert_tag_in_to_a_draft_the",
+                "Convert tag {tag} in {repo} to a draft. The tag and files stay. Copies, feeds and caches can still hold the release.",
+                tag, repo)
+        })) },
         confirmButton = { TextButton(onClick = {
             reviewing = null
             val key = token
@@ -121,9 +134,9 @@ internal fun ReleasePublishControls(repo: String, author: String, tag: String, p
                 }
             }
         }) { Text(when (review) {
-            Action.PUBLISH -> "Publish"
-            Action.REVISE -> "Update"
-            Action.WITHDRAW -> "Withdraw"
+            Action.PUBLISH -> tr("create.release_publish_controls.publish", "Publish")
+            Action.REVISE -> tr("create.release_publish_controls.update", "Update")
+            Action.WITHDRAW -> tr("create.release_publish_controls.withdraw", "Withdraw")
         }) } },
-        dismissButton = { TextButton(onClick = { reviewing = null }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { reviewing = null }) { Text(tr("common.cancel", "Cancel")) } })
 }

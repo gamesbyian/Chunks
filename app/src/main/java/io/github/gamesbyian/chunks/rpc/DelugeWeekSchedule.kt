@@ -3,6 +3,9 @@ package io.github.gamesbyian.chunks.rpc
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O037: Deluge's own bundled Scheduler plugin. Each hour of the week, in the server's local time, uses the normal
@@ -10,7 +13,8 @@ import org.json.JSONObject
  * then does not report it.
  */
 internal data class DelugeWeekSchedule(val hours: List<List<Mode>>?, val slow: Slow?) {
-    enum class Mode(val label: String, val wire: Int) { NORMAL("Normal", 0), SLOW("Slow", 1), STOPPED("Stopped", 2) }
+    enum class Mode(private val labelMessage: Message, val wire: Int) { NORMAL(message("common.normal", "Normal"), 0), SLOW(message("rpc.deluge_week_schedule.slow", "Slow"), 1), STOPPED(message("common.stopped_2", "Stopped"), 2);
+        val label: String get() = labelMessage.text }
 
     /** KiB/s; null is unlimited. The active counts are the plugin's own and are only shown. */
     data class Slow(val down: Double?, val up: Double?, val active: Long?, val downloading: Long?, val seeding: Long?)
@@ -108,13 +112,16 @@ internal class DelugeScheduleEditor(private val client: DelugeClient, readbackAt
 
     companion object {
         fun representable(reviewed: DelugeWeekSchedule, field: DelugeScheduleField, target: DelugeScheduleTarget): String? = when {
-            field == DelugeScheduleField.PLUGIN -> if (target is DelugeScheduleTarget.Plugin) null else "Choose on or off"
-            !reviewed.on -> "Turn the schedule on first"
+            field == DelugeScheduleField.PLUGIN -> if (target is DelugeScheduleTarget.Plugin) null else tr("common.choose_on_or_off",
+                "Choose on or off")
+            !reviewed.on -> tr("rpc.deluge_week_schedule.turn_the_schedule_on_first", "Turn the schedule on first")
             field == DelugeScheduleField.HOURS -> if ((target as? DelugeScheduleTarget.Hours)?.hours?.let {
                     it.size == DelugeWeekSchedule.HOURS && it.all { row -> row.size == DelugeWeekSchedule.DAYS } } == true) null
-                else "Choose the days and hours"
+                else tr("common.choose_the_days_and_hours", "Choose the days and hours")
             else -> if (target is DelugeScheduleTarget.Limit && (target.kib == null || target.kib in 1..DelugeWeekSchedule.MAX_KIB)) null
-                else "Enter 1 to ${DelugeWeekSchedule.MAX_KIB} KiB/s, or choose unlimited"
+                else tr("rpc.deluge_week_schedule.enter_1_to_kib_s_or_choose",
+                    "Enter 1 to {maxKIB} KiB/s, or choose unlimited",
+                    DelugeWeekSchedule.MAX_KIB)
         }
     }
 }

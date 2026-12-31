@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O043: a saved remote client's normal download or upload limit, set for a chosen time. At the end a fresh read must
@@ -113,11 +114,12 @@ internal object TimedLimits {
             val store = Store(context)
             if (outcome is BandwidthEditOutcome.Verified || outcome is BandwidthEditOutcome.Pending || outcome is BandwidthEditOutcome.Uncertain)
                 PhoneSpeedRules.Store(context).overridden(target.profileId, field)
-            if (outcome !is BandwidthEditOutcome.Verified) return@withContext if (durationMillis != null) "No end was set." else null
+            if (outcome !is BandwidthEditOutcome.Verified) return@withContext if (durationMillis != null) tr("timed_limits.no_end_was_set",
+                "No end was set.") else null
             val pending = store.limitsOrNull()?.singleOrNull { it.profileId == target.profileId && it.field == field }
             if (durationMillis == null) {
                 if (pending != null && !(store.forget(target.profileId, field) && TemporarySpeedMode.sync(context)))
-                    return@withContext "The earlier end could not be cancelled."
+                    return@withContext tr("timed_limits.the_earlier_end_could_not_be_cancelled", "The earlier end could not be cancelled.")
                 return@withContext null
             }
             // A second timed change still goes back to the limit from before the first one.
@@ -125,12 +127,14 @@ internal object TimedLimits {
             val earlier = pending?.takeIf { it.binding == target.binding && !it.sent && targetOf(before) == it.set }?.earlier ?: targetOf(before)
             if (ClientBandwidthEditor.representable(reviewed, field, earlier) != null) {
                 store.forget(target.profileId, field)
-                return@withContext "The earlier limit cannot be set again exactly, so no end was set."
+                return@withContext tr("timed_limits.the_earlier_limit_cannot_be_set_again",
+                    "The earlier limit cannot be set again exactly, so no end was set.")
             }
             val timed = Timed(target.profileId, target.binding, field, set, earlier, now + durationMillis)
             when {
-                !store.put(timed) -> "Its end could not be saved, so it stays."
-                !TemporarySpeedMode.sync(context) -> "It goes back only while Chunks is open."
+                !store.put(timed) -> tr("timed_limits.its_end_could_not_be_saved_so", "Its end could not be saved, so it stays.")
+                !TemporarySpeedMode.sync(context) -> tr("timed_limits.it_goes_back_only_while_chunks_is",
+                    "It goes back only while Chunks is open.")
                 else -> null
             }
         }
@@ -139,7 +143,8 @@ internal object TimedLimits {
     suspend fun recordOverall(context: Context, target: TimedSwitchTarget, field: BandwidthField, reviewed: NativeBandwidth, bytes: Long,
                               durationMillis: Long?, observed: NativeBandwidth?): String? = record(context, target, field, reviewed,
         if (bytes > 0) BandwidthTarget.Limit(bytes) else BandwidthTarget.Unlimited, durationMillis,
-        observed?.let { BandwidthEditOutcome.Verified(it) } ?: BandwidthEditOutcome.Uncertain("Not verified"))
+        observed?.let { BandwidthEditOutcome.Verified(it) } ?: BandwidthEditOutcome.Uncertain(tr("timed_limits.not_verified",
+            "Not verified")))
 
     /** Settles one due limit: reads first, sends at most once. True when a change was sent. */
     suspend fun end(context: Context, saved: Timed, now: Long, owner: () -> Boolean, client: TorrentClient): Boolean {
@@ -155,9 +160,10 @@ internal object TimedLimits {
         val shown = targetOf(limitOf(current, saved.field))
         if (saved.sent || shown != saved.set) {
             store.finish(saved, now, when {
-                shown == saved.earlier -> "The earlier limit is back."
-                saved.sent -> "Chunks could not confirm that the earlier limit is back. Check the client."
-                else -> "The limit changed since, so it was left as it is."
+                shown == saved.earlier -> tr("timed_limits.the_earlier_limit_is_back", "The earlier limit is back.")
+                saved.sent -> tr("timed_limits.chunks_could_not_confirm_that_the_earlier",
+                    "Chunks could not confirm that the earlier limit is back. Check the client.")
+                else -> tr("timed_limits.the_limit_changed_since_so_it_was", "The limit changed since, so it was left as it is.")
             })
             return false
         }
@@ -165,7 +171,8 @@ internal object TimedLimits {
         var dispatched = false
         // The last moment before the request, so a stop before it leaves nothing marked sent.
         val boundary = ClientOperationWriteBoundary {
-            if (!store.replace(saved, sent)) throw CancellationException("The end of the limit could not be recorded")
+            if (!store.replace(saved, sent)) throw CancellationException(tr("timed_limits.the_end_of_the_limit_could_not",
+                "The end of the limit could not be recorded"))
             dispatched = true
         }
         val outcome = try {
@@ -174,20 +181,24 @@ internal object TimedLimits {
             if (!dispatched) store.replace(saved, later)
             throw cancel
         } catch (_: Exception) {
-            BandwidthEditOutcome.Uncertain("No confirmed reply")
+            BandwidthEditOutcome.Uncertain(tr("common.no_confirmed_reply", "No confirmed reply"))
         }
         val row = if (dispatched) sent else saved
         when (outcome) {
             is BandwidthEditOutcome.Verified -> {
-                store.finish(row, now, "The earlier limit is back.")
+                store.finish(row, now, tr("timed_limits.the_earlier_limit_is_back", "The earlier limit is back."))
                 TemporarySpeedMode.Store(context).adopt(saved.profileId, saved.binding, current, outcome.observed)
             }
-            is BandwidthEditOutcome.Unchanged -> store.finish(row, now, "The earlier limit is back.")
+            is BandwidthEditOutcome.Unchanged -> store.finish(row, now, tr("timed_limits.the_earlier_limit_is_back",
+                "The earlier limit is back."))
             is BandwidthEditOutcome.ChangedSinceReview -> if (dispatched || outcome.observed != null)
-                store.finish(row, now, "Limits changed since, so they were left as they are.") else store.replace(saved, later)
+                store.finish(row, now, tr("timed_limits.limits_changed_since_so_they_were_left",
+                    "Limits changed since, so they were left as they are.")) else store.replace(saved, later)
             // Refused before sending, although the limit can be set: the client was busy. Try again later.
             is BandwidthEditOutcome.Refused -> if (!dispatched && ClientBandwidthEditor.representable(current, saved.field, saved.earlier) == null)
-                store.replace(saved, later) else store.finish(row, now, "The client refused the earlier limit: ${outcome.reason}")
+                store.replace(saved, later) else store.finish(row, now, tr("timed_limits.the_client_refused_the_earlier_limit",
+                    "The client refused the earlier limit: {reason}",
+                    outcome.reason))
             // The next read settles it.
             is BandwidthEditOutcome.Pending, is BandwidthEditOutcome.Uncertain -> if (!dispatched) store.replace(saved, later)
         }
@@ -199,7 +210,8 @@ internal object TimedLimits {
         override val binding get() = saved.binding
         override fun later(now: Long) { Store(context).replace(saved, saved.copy(nextTryMillis = now + TemporarySpeedMode.RETRY_MS)) }
         override fun gone(now: Long) {
-            Store(context).finish(saved, now, "This client changed or is no longer saved, so its earlier limit was not set.")
+            Store(context).finish(saved, now, tr("timed_limits.this_client_changed_or_is_no_longer",
+                "This client changed or is no longer saved, so its earlier limit was not set."))
         }
         override suspend fun settle(now: Long, owner: () -> Boolean, client: TorrentClient) { end(context, saved, now, owner, client) }
     }
@@ -233,7 +245,7 @@ internal fun TimedLimitStatus(target: TimedSwitchTarget, refresh: Int, rate: (Lo
     }
     val (limits, results) = state ?: return
     val format = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-    fun name(field: BandwidthField) = if (field == BandwidthField.DOWNLOAD) "download limit" else "upload limit"
+    fun name(field: BandwidthField) = if (field == BandwidthField.DOWNLOAD) tr("common.download_limit", "download limit") else tr("common.upload_limit", "upload limit")
     fun change(block: (TimedLimits.Store) -> Unit) {
         scope.launch {
             withContext(Dispatchers.IO) { block(TimedLimits.Store(context)); TemporarySpeedMode.sync(context) }
@@ -241,20 +253,26 @@ internal fun TimedLimitStatus(target: TimedSwitchTarget, refresh: Int, rate: (Lo
         }
     }
     if (limits == null) {
-        Text("Saved timed limits could not be read, so none will end. Clearing them changes no client.")
-        OutlinedButton({ change { it.reset() } }, Modifier.heightIn(min = 48.dp)) { Text("Clear timed limits") }
+        Text(tr("timed_limits.saved_timed_limits_could_not_be_read",
+            "Saved timed limits could not be read, so none will end. Clearing them changes no client."))
+        OutlinedButton({ change { it.reset() } }, Modifier.heightIn(min = 48.dp)) { Text(tr("timed_limits.clear_timed_limits",
+            "Clear timed limits")) }
         return
     }
     // A phone rule shows and ends its own limit.
     limits.filter { !it.lease || it.sent }.forEach { timed ->
-        val earlier = (timed.earlier as? BandwidthTarget.Limit)?.let { rate(it.bytesPerSecond) } ?: "no limit"
-        Text(if (timed.sent) "Setting the earlier ${name(timed.field)}; waiting to confirm it."
-            else "The ${name(timed.field)} goes back to $earlier after ${format.format(Date(timed.endsAtMillis))} if it is unchanged then.")
+        val earlier = (timed.earlier as? BandwidthTarget.Limit)?.let { rate(it.bytesPerSecond) } ?: tr("timed_limits.no_limit", "no limit")
+        Text(if (timed.sent) tr("timed_limits.setting_the_earlier_waiting_to_confirm_it",
+            "Setting the earlier {field}; waiting to confirm it.",
+            name(timed.field))
+            else tr("timed_limits.the_goes_back_to_after_if_it",
+                "The {field} goes back to {earlier} after {formatFormat} if it is unchanged then.",
+                name(timed.field), earlier, format.format(Date(timed.endsAtMillis))))
         if (!timed.sent) OutlinedButton({ change { it.forget(timed.profileId, timed.field) } }, Modifier.heightIn(min = 48.dp)) {
-            Text("Keep this ${name(timed.field)}")
+            Text(tr("timed_limits.keep_this", "Keep this {field}", name(timed.field)))
         }
     }
     results.filter { r -> limits.none { it.field == r.field } }.forEach {
-        Text("Timed ${name(it.field)}, ${format.format(Date(it.atMillis))}: ${it.text}", style = MaterialTheme.typography.bodySmall)
+        Text(tr("timed_limits.timed", "Timed {field}, {formatFormat}: {text}", name(it.field), format.format(Date(it.atMillis)), it.text), style = MaterialTheme.typography.bodySmall)
     }
 }

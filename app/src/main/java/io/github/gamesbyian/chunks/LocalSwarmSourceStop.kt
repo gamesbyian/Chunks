@@ -10,6 +10,8 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** Explicit source Stop only. No read authority, destination Stop or automatic continuation. */
 internal object LocalSwarmSourceStop {
@@ -18,10 +20,14 @@ internal object LocalSwarmSourceStop {
                       val targetFile: LocalTransferFile? = null) {
         override fun toString() = "Local source Stop review"
     }
-    enum class Result(val message: String) {
-        REFUSED("The jobs or matching pieces changed. No source Stop was sent."),
-        UNCERTAIN("Could not confirm the source Stop and saved pieces. Refresh both jobs before continuing."),
-        SAVED("Source stopped and saved. Refresh and search again to check its bytes. Resume the source manually.")
+    enum class Result(private val messageMessage: Message) {
+        REFUSED(message("local_swarm_source_stop.the_jobs_or_matching_pieces_changed_no",
+            "The jobs or matching pieces changed. No source Stop was sent.")),
+        UNCERTAIN(message("local_swarm_source_stop.could_not_confirm_the_source_stop_and",
+            "Could not confirm the source Stop and saved pieces. Refresh both jobs before continuing.")),
+        SAVED(message("local_swarm_source_stop.source_stopped_and_saved_refresh_and_search",
+            "Source stopped and saved. Refresh and search again to check its bytes. Resume the source manually."));
+        val message: String get() = messageMessage.text
     }
 
     private class Inventory(val owner: Owner, val plans: Map<String, StoppedPieceComparison>, val multiple: Boolean)

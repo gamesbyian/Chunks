@@ -4,6 +4,7 @@ import android.content.Context
 import java.math.BigDecimal
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Versioned, Chunks-only storage for Smart Seeding Rules and per-environment
@@ -80,13 +81,16 @@ class SeedingRuleStore(context: Context) {
         fun decode(raw: String): Snapshot {
             val root = JSONObject(raw)
             val version = root.getInt("version")
-            require(version == VERSION) { "Unsupported seeding rules version $version" }
+            require(version == VERSION) { tr("seeding.seeding_rule_store.unsupported_seeding_rules_version",
+                "Unsupported seeding rules version {version}",
+                version) }
             val rules = root.getJSONArray("rules").let { a -> (0 until a.length()).map { rule(a.getJSONObject(it)) } }
-            require(rules.map { it.id }.toSet().size == rules.size) { "Duplicate rule identity" }
+            require(rules.map { it.id }.toSet().size == rules.size) { tr("seeding.seeding_rule_store.duplicate_rule_identity",
+                "Duplicate rule identity") }
             val defaults = root.getJSONObject("defaults").let { o -> o.keys().asSequence().associateWith { policy(o.getJSONObject(it)) } }
             val scheme = root.optString("identityScheme", "")
             require(scheme.isEmpty() || scheme == EXACT_PRINCIPAL_SCHEME) {
-                "Unknown seeding environment identity scheme"
+                tr("seeding.seeding_rule_store.unknown_seeding_environment_identity_scheme", "Unknown seeding environment identity scheme")
             }
             if (scheme.isEmpty()) {
                 // Every legacy v1 server ID is untrustworthy, including IDs that
@@ -130,7 +134,7 @@ class SeedingRuleStore(context: Context) {
             // active, so neither case must make the whole vault unreadable.
             require(oldRules.all { it.ruleId.length in 1..64 } &&
                 oldRules.size <= 2048 && oldDefaults.size <= 2048) {
-                "Invalid archived server binding"
+                tr("seeding.seeding_rule_store.invalid_archived_server_binding", "Invalid archived server binding")
             }
             return Snapshot(rules, defaults, quarantinedRemoteRules = oldRules,
                 quarantinedRemoteDefaults = oldDefaults)
@@ -149,7 +153,7 @@ class SeedingRuleStore(context: Context) {
             val domains = strings(o.getJSONArray("domains"))
             // Domains only: anything that looks like a URL or carries a query never loads.
             require(domains.all { it.isNotBlank() && it.none { c -> c == '/' || c == '?' || c == ':' || c == '@' } }) {
-                "Invalid tracker domain"
+                tr("seeding.seeding_rule_store.invalid_tracker_domain", "Invalid tracker domain")
             }
             return SeedingRule(
                 id = o.getString("id").also { require(it.isNotBlank() && it.length <= 64) },

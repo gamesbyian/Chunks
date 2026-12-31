@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.util.concurrent.Executors
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Process-scoped copies of finished files to Downloads, one at a time, per exact registration. They continue when the
@@ -38,7 +39,8 @@ internal object LocalDownloadsCopyRuns {
               work: (progress: (String) -> Unit, cancelled: () -> Boolean) -> Outcome): Boolean {
         synchronized(this) {
             if (key in tickets) return false
-            running[key] = Run(if (tickets.isEmpty()) doing else "Waiting for another copy")
+            running[key] = Run(if (tickets.isEmpty()) doing else tr("local_downloads_copy_runs.waiting_for_another_copy",
+                "Waiting for another copy"))
             tickets[key] = Ticket(key, doing, stopped, failed, work)
             outcomes.remove(key)
             if (!draining) {

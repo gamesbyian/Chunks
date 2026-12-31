@@ -8,6 +8,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal sealed interface QueueOrderTarget
 internal data class QueuePositionTarget(val position: Int) : QueueOrderTarget
@@ -56,7 +57,7 @@ internal data class ReviewedQueueRoster private constructor(
      */
     private fun comparableWhileRunning(): ReviewedQueueRoster {
         if (allStopped) return this
-        fun Row.settled() = copy(state = if (stopped) "stopped" else "not stopped", completedBytes = null, totalBytes = null)
+        fun Row.settled() = copy(state = if (stopped) "stopped" else tr("rpc.reviewed_queue_roster.not_stopped", "not stopped"), completedBytes = null, totalBytes = null)
         return copy(rows = rows.map { it.settled() }, seeds = seeds.map { it.settled() },
             localSeeds = localSeeds.map { it.copy(state = "", completedBytes = 0) })
     }
@@ -69,12 +70,15 @@ internal data class ReviewedQueueRoster private constructor(
         val row = rows.singleOrNull { it.hash == hash } ?: return null
         return when {
             row.localIdentity?.v2 != null && owner == null ->
-                "Review this transfer under its full identity."
+                tr("rpc.reviewed_queue_roster.review_this_transfer_under_its_full_identity",
+                    "Review this transfer under its full identity.")
             row.nativeGeneration != null && row.nativeGeneration != generation ->
-                "This registration changed. Refresh Transfers before reviewing its order."
+                tr("rpc.reviewed_queue_roster.this_registration_changed_refresh_transfers_before_revie",
+                    "This registration changed. Refresh Transfers before reviewing its order.")
             owner != null && (row.localIdentity != owner.identity || row.place != owner.place ||
                 row.nativeGeneration != owner.token || owner.token != generation) ->
-                "The transfer identity, registration or folder changed. Refresh Transfers."
+                tr("rpc.reviewed_queue_roster.the_transfer_identity_registration_or_folder_changed",
+                    "The transfer identity, registration or folder changed. Refresh Transfers.")
             else -> null
         }
     }
@@ -117,13 +121,15 @@ internal data class ReviewedQueueRoster private constructor(
         const val MAX_ROWS = 512
 
         fun local(owner: Any, jobs: List<LocalRow>): ReviewedQueueRoster {
-            if (jobs.size > MAX_ROWS) throw IOException("This device's queue exceeds the review limit")
+            if (jobs.size > MAX_ROWS) throw IOException(tr("rpc.reviewed_queue_roster.this_devices_queue_exceeds_the_review_limit",
+                "This device's queue exceeds the review limit"))
             val (seeds, ranked) = jobs.partition { it.position == -1 && it.state == "SEEDING" }
             val ordered = ranked.sortedBy(LocalRow::position)
             if (jobs.any { it.identity.legacyLocator() != it.hash || it.generation.isBlank() } ||
                 ordered.indices.any { ordered[it].position != it } ||
                 jobs.map { it.hash }.toSet().size != jobs.size || jobs.map { it.generation }.toSet().size != jobs.size)
-                throw IOException("This device could not confirm the complete native queue order")
+                throw IOException(tr("rpc.reviewed_queue_roster.this_device_could_not_confirm_the_complete",
+                    "This device could not confirm the complete native queue order"))
             return ReviewedQueueRoster(owner, ordered.map { job ->
                 Row(job.hash, 0, job.state, job.stopped, job.place, completedBytes = job.completedBytes,
                     nativeGeneration = job.generation, localIdentity = job.identity)
@@ -134,9 +140,10 @@ internal data class ReviewedQueueRoster private constructor(
             val ids = HashSet<Long>()
             return read(owner, torrents, "queuePosition", 0) { row ->
                 val id = row.exactFileInteger("id")?.takeIf { it > 0 && ids.add(it) }
-                    ?: throw IOException("Invalid or duplicate Transmission job ID")
+                    ?: throw IOException(tr("rpc.reviewed_queue_roster.invalid_or_duplicate_transmission_job_id",
+                        "Invalid or duplicate Transmission job ID"))
                 val status = row.exactFileInteger("status")?.takeIf { it in 0..6 }
-                    ?: throw IOException("Unknown Transmission job state")
+                    ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_transmission_job_state", "Unknown Transmission job state"))
                 Row(row.exactQueueHash("hashString"), id, status.toString(), status == 0L,
                     row.exactFilePath("downloadDir"))
             }.comparableWhileRunning()
@@ -148,7 +155,8 @@ internal data class ReviewedQueueRoster private constructor(
 
         /** Keep every seed in equality checks even though only downloads have positions. */
         fun qBittorrentOrder(owner: Any, torrents: JSONArray, legacy: Boolean = false): ReviewedQueueRoster {
-            if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            if (torrents.length() > MAX_ROWS) throw IOException(tr("rpc.reviewed_queue_roster.client_queue_exceeds_review_limit",
+                "Client queue exceeds review limit"))
             val full = QBittorrentReportedIdentity.roster(torrents)
             val mode = if (legacy) QBittorrentQueueMode.LEGACY_ORDER else QBittorrentQueueMode.ORDER
             val layout = qBittorrentLayout(torrents, full, mode)
@@ -164,41 +172,47 @@ internal data class ReviewedQueueRoster private constructor(
         private fun qBittorrentLayout(
             torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>, mode: QBittorrentQueueMode
         ): QBittorrentLayout {
-            if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            if (torrents.length() > MAX_ROWS) throw IOException(tr("rpc.reviewed_queue_roster.client_queue_exceeds_review_limit",
+                "Client queue exceeds review limit"))
             val ordered = arrayOfNulls<Row>(torrents.length())
             val seeds = mutableListOf<Row>()
             for (index in 0 until torrents.length()) {
-                val row = torrents.optJSONObject(index) ?: throw IOException("Invalid client queue row")
+                val row = torrents.optJSONObject(index) ?: throw IOException(tr("rpc.reviewed_queue_roster.invalid_client_queue_row",
+                    "Invalid client queue row"))
                 val registration = qBittorrentRow(row, full)
-                val position = row.exactFileInteger("priority") ?: throw IOException("Incomplete client queue order")
+                val position = row.exactFileInteger("priority") ?: throw IOException(tr("rpc.reviewed_queue_roster.incomplete_client_queue_order",
+                    "Incomplete client queue order"))
                 val seed = if (mode == QBittorrentQueueMode.ADMISSION) registration.state.endsWith("UP") else position == 0L
                 if (seed) {
                     val total = row.exactFileInteger("total_size")
                     if (position != 0L || total == null || row.exactFileInteger("amount_left") != 0L ||
                         registration.completedBytes != total || exactProgressFraction(row.opt("progress")) != 1.0)
-                        throw IOException("Unconfirmed qBittorrent seed")
+                        throw IOException(tr("rpc.reviewed_queue_roster.unconfirmed_qbittorrent_seed", "Unconfirmed qBittorrent seed"))
                     val legacy = mode == QBittorrentQueueMode.LEGACY_ORDER
                     val stopped = registration.state == if (legacy) "pausedUP" else "stoppedUP"
                     if (total <= 0L || legacy && stopped && row.opt("force_start") != false)
-                        throw IOException("Unconfirmed qBittorrent seed")
+                        throw IOException(tr("rpc.reviewed_queue_roster.unconfirmed_qbittorrent_seed", "Unconfirmed qBittorrent seed"))
                     seeds += registration.copy(totalBytes = total, stopped = stopped)
                 } else {
                     if (position !in 1L..ordered.size.toLong() || registration.state == "stoppedUP")
-                        throw IOException("Incomplete client queue order")
+                        throw IOException(tr("rpc.reviewed_queue_roster.incomplete_client_queue_order", "Incomplete client queue order"))
                     val slot = position.toInt() - 1
-                    if (ordered[slot] != null) throw IOException("Ambiguous client queue position")
+                    if (ordered[slot] != null) throw IOException(tr("rpc.reviewed_queue_roster.ambiguous_client_queue_position",
+                        "Ambiguous client queue position"))
                     val model = if (mode == QBittorrentQueueMode.LEGACY_ORDER) {
                         val paused = registration.state == "pausedDL"
                         if (registration.state == "pausedUP" || registration.state.startsWith("stopped") ||
                             paused && row.opt("force_start") != false)
-                            throw IOException("Unexpected qBittorrent 4.6.3 download state")
+                            throw IOException(tr("rpc.reviewed_queue_roster.unexpected_qbittorrent_4_6_3_download_state",
+                                "Unexpected qBittorrent 4.6.3 download state"))
                         registration.copy(stopped = paused)
                     } else registration
                     ordered[slot] = model
                 }
             }
             val downloads = List(ordered.size - seeds.size) { index ->
-                ordered[index] ?: throw IOException("Incomplete client queue order")
+                ordered[index] ?: throw IOException(tr("rpc.reviewed_queue_roster.incomplete_client_queue_order",
+                    "Incomplete client queue order"))
             }
             return QBittorrentLayout(downloads, seeds)
         }
@@ -209,52 +223,62 @@ internal data class ReviewedQueueRoster private constructor(
             val registration = full[hash]
             // TorrentID is a truncated v2 digest for hybrid/v2 rows. Require explicit v1 proof or both whole digests.
             if (registration == null && (row.opt("infohash_v1") != hash || row.opt("infohash_v2") != ""))
-                throw IOException("Queue contains a transfer without an exact v1 identity")
+                throw IOException(tr("rpc.reviewed_queue_roster.queue_contains_a_transfer_without_an_exact",
+                    "Queue contains a transfer without an exact v1 identity"))
             val added = row.exactFileInteger("added_on")?.takeIf { it > 0 }
-                ?: throw IOException("Unknown qBittorrent registration time")
+                ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_qbittorrent_registration_time",
+                    "Unknown qBittorrent registration time"))
             val state = row.exactFilePath("state")
             val stagedPath = row.opt("download_path") as? String
-                ?: throw IOException("Unknown qBittorrent staging path")
+                ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_qbittorrent_staging_path", "Unknown qBittorrent staging path"))
             val completed = row.exactFileInteger("completed")?.takeIf { it >= 0 }
-                ?: throw IOException("Unknown qBittorrent completed bytes")
+                ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_qbittorrent_completed_bytes",
+                    "Unknown qBittorrent completed bytes"))
             return Row(hash, added, state, state == "stoppedDL" || state == "stoppedUP",
                 row.exactFilePath("save_path"), stagedPath, completed,
                 nativeGeneration = registration?.queueOwner?.token, localIdentity = registration?.identity)
         }
 
         fun deluge(owner: Any, torrents: JSONObject): ReviewedQueueRoster {
-            if (torrents.length() > MAX_ROWS) throw IOException("Deluge queue exceeds review limit")
+            if (torrents.length() > MAX_ROWS) throw IOException(tr("rpc.reviewed_queue_roster.deluge_queue_exceeds_review_limit",
+                "Deluge queue exceeds review limit"))
             val ordered = arrayOfNulls<Row>(torrents.length())
             val seeds = mutableListOf<Row>()
             for (reported in torrents.keys()) {
                 val hash = ClientHashes.requireHash(reported)
-                if (hash != reported) throw IOException("Invalid Deluge queue identifier")
-                val row = torrents.opt(reported) as? JSONObject ?: throw IOException("Unknown Deluge queue row")
+                if (hash != reported) throw IOException(tr("rpc.reviewed_queue_roster.invalid_deluge_queue_identifier",
+                    "Invalid Deluge queue identifier"))
+                val row = torrents.opt(reported) as? JSONObject ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_deluge_queue_row",
+                    "Unknown Deluge queue row"))
                 val position = row.exactFileInteger("queue")?.takeIf { it in -1L until ordered.size.toLong() }
-                    ?.toInt() ?: throw IOException("Incomplete Deluge queue order")
+                    ?.toInt() ?: throw IOException(tr("rpc.reviewed_queue_roster.incomplete_deluge_queue_order",
+                        "Incomplete Deluge queue order"))
                 val added = row.exactFileInteger("time_added")?.takeIf { it > 0 }
-                    ?: throw IOException("Unknown Deluge registration time")
+                    ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_deluge_registration_time",
+                        "Unknown Deluge registration time"))
                 val state = row.exactFilePath("state")
                 // A magnet without its metadata has no size yet, running or stopped. It keeps its place in the order.
                 val size = row.exactFileInteger("total_size")?.takeIf { it >= 0 }
-                    ?: throw IOException("Deluge metadata size is unavailable")
+                    ?: throw IOException(tr("rpc.reviewed_queue_roster.deluge_metadata_size_is_unavailable",
+                        "Deluge metadata size is unavailable"))
                 val completed = row.exactFileInteger("total_done")?.takeIf { it in 0..size }
-                    ?: throw IOException("Unknown Deluge completed bytes")
+                    ?: throw IOException(tr("rpc.reviewed_queue_roster.unknown_deluge_completed_bytes", "Unknown Deluge completed bytes"))
                 val registration = Row(hash, added, state, state == "Paused",
                     row.exactFilePath("download_location"), completedBytes = completed, totalBytes = size)
                 if (position == -1) {
                     // Seeding with some files skipped is finished without being a complete seed.
                     if (size == 0L || row.opt("is_finished") != true || row.opt("is_seed") != (completed == size))
-                        throw IOException("Unconfirmed Deluge seed")
+                        throw IOException(tr("rpc.reviewed_queue_roster.unconfirmed_deluge_seed", "Unconfirmed Deluge seed"))
                     seeds += registration
                 } else {
                     if (ordered[position] != null || row.opt("is_seed") != false || row.opt("is_finished") != false)
-                        throw IOException("Ambiguous Deluge download position")
+                        throw IOException(tr("rpc.reviewed_queue_roster.ambiguous_deluge_download_position",
+                            "Ambiguous Deluge download position"))
                     ordered[position] = registration
                 }
             }
             val downloads = ordered.take(ordered.size - seeds.size).map {
-                it ?: throw IOException("Incomplete Deluge queue order")
+                it ?: throw IOException(tr("rpc.reviewed_queue_roster.incomplete_deluge_queue_order", "Incomplete Deluge queue order"))
             }
             return ReviewedQueueRoster(owner, downloads, seeds = seeds.sortedBy(Row::hash)).comparableWhileRunning()
         }
@@ -264,22 +288,25 @@ internal data class ReviewedQueueRoster private constructor(
                 ?.let { it.btih == hash && it.btmh == null } == true
 
         private fun JSONObject.exactQueueHash(field: String): String = ClientHashes.requireHash(
-            opt(field) as? String ?: throw IOException("Invalid queue hash"))
+            opt(field) as? String ?: throw IOException(tr("rpc.reviewed_queue_roster.invalid_queue_hash", "Invalid queue hash")))
 
         private fun read(
             owner: Any, torrents: JSONArray, positionField: String, positionBase: Int, decode: (JSONObject) -> Row
         ): ReviewedQueueRoster {
-            if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            if (torrents.length() > MAX_ROWS) throw IOException(tr("rpc.reviewed_queue_roster.client_queue_exceeds_review_limit",
+                "Client queue exceeds review limit"))
             val ordered = arrayOfNulls<Row>(torrents.length())
             val hashes = HashSet<String>()
             for (i in 0 until torrents.length()) {
-                val source = torrents.optJSONObject(i) ?: throw IOException("Invalid client queue row")
+                val source = torrents.optJSONObject(i) ?: throw IOException(tr("rpc.reviewed_queue_roster.invalid_client_queue_row",
+                    "Invalid client queue row"))
                 val position = source.exactFileInteger(positionField)
                     ?.takeIf { it >= positionBase && it < positionBase + ordered.size }
-                    ?.toInt()?.minus(positionBase) ?: throw IOException("Incomplete client queue order")
+                    ?.toInt()?.minus(positionBase) ?: throw IOException(tr("rpc.reviewed_queue_roster.incomplete_client_queue_order",
+                        "Incomplete client queue order"))
                 val row = decode(source)
                 if (ordered[position] != null || !hashes.add(row.hash))
-                    throw IOException("Ambiguous client queue identity")
+                    throw IOException(tr("rpc.reviewed_queue_roster.ambiguous_client_queue_identity", "Ambiguous client queue identity"))
                 ordered[position] = row
             }
             return ReviewedQueueRoster(owner, ordered.map { requireNotNull(it) })
@@ -299,13 +326,16 @@ internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
 ): ClientOperationOutcome {
     val exact = ClientHashes.requireHash(hash)
     val expected = reviewed.move(exact, direction, local)
-        ?: return ClientOperationOutcome.Refused(exact, "This transfer cannot move that way in the reviewed queue")
+        ?: return ClientOperationOutcome.Refused(exact, tr("rpc.reviewed_queue_roster.this_transfer_cannot_move_that_way_in",
+            "This transfer cannot move that way in the reviewed queue"))
     val boundary = currentCoroutineContext()[ClientOperationWriteBoundary]
-        ?: return ClientOperationOutcome.Refused(exact, "Queue moves need an authorized journal")
+        ?: return ClientOperationOutcome.Refused(exact, tr("rpc.reviewed_queue_roster.queue_moves_need_an_authorized_journal",
+            "Queue moves need an authorized journal"))
     var dispatched = false
     return try {
         if (queueRoster() != reviewed)
-            return ClientOperationOutcome.Refused(exact, "The queue changed. Review it again")
+            return ClientOperationOutcome.Refused(exact, tr("rpc.reviewed_queue_roster.the_queue_changed_review_it_again",
+                "The queue changed. Review it again"))
         write(exact) {
             if (!dispatched) {
                 boundary.beforeWrite()
@@ -320,11 +350,14 @@ internal suspend fun ReviewedQueueClient.moveReviewedStoppedQueue(
             // concurrent change is visible, even if a later read might happen to look expected.
             if (observed != reviewed) break
         }
-        ClientOperationOutcome.Pending(exact, null, "the complete queue did not match the reviewed order")
+        ClientOperationOutcome.Pending(exact, null, tr("rpc.reviewed_queue_roster.the_complete_queue_did_not_match_the",
+            "the complete queue did not match the reviewed order"))
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (_: Exception) {
-        if (dispatched) ClientOperationOutcome.Uncertain(exact, "queue order could not be verified")
-        else ClientOperationOutcome.Refused(exact, "Could not verify the reviewed queue")
+        if (dispatched) ClientOperationOutcome.Uncertain(exact, tr("rpc.reviewed_queue_roster.queue_order_could_not_be_verified",
+            "queue order could not be verified"))
+        else ClientOperationOutcome.Refused(exact, tr("rpc.reviewed_queue_roster.could_not_verify_the_reviewed_queue",
+            "Could not verify the reviewed queue"))
     }
 }

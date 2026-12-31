@@ -6,6 +6,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Policy for a user-typed "Use image URL". The local must never be turned into a probe of the
@@ -20,13 +21,19 @@ object UserImageUrlPolicy {
 
     fun check(raw: String): Check {
         val text = raw.trim()
-        if (text.length > 2_000) return Check.Refused("Link is too long")
-        val uri = runCatching { URI(text) }.getOrNull() ?: return Check.Refused("Not a valid link")
-        if (!"https".equals(uri.scheme, ignoreCase = true)) return Check.Refused("Only https:// image links are supported")
-        if (uri.rawUserInfo != null) return Check.Refused("Links with credentials are not allowed")
-        if (uri.port != -1 && uri.port != 443) return Check.Refused("Only the standard HTTPS port is allowed")
-        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return Check.Refused("Link has no host")
-        if (!isPublicHostName(host)) return Check.Refused("Local or private addresses are not allowed")
+        if (text.length > 2_000) return Check.Refused(tr("artwork.user_image_url_policy.link_is_too_long", "Link is too long"))
+        val uri = runCatching { URI(text) }.getOrNull() ?: return Check.Refused(tr("artwork.user_image_url_policy.not_a_valid_link",
+            "Not a valid link"))
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return Check.Refused(tr("artwork.user_image_url_policy.only_https_image_links_are_supported",
+            "Only https:// image links are supported"))
+        if (uri.rawUserInfo != null) return Check.Refused(tr("artwork.user_image_url_policy.links_with_credentials_are_not_allowed",
+            "Links with credentials are not allowed"))
+        if (uri.port != -1 && uri.port != 443) return Check.Refused(tr("artwork.user_image_url_policy.only_the_standard_https_port_is_allowed",
+            "Only the standard HTTPS port is allowed"))
+        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return Check.Refused(tr("artwork.user_image_url_policy.link_has_no_host",
+            "Link has no host"))
+        if (!isPublicHostName(host)) return Check.Refused(tr("common.local_or_private_addresses_are_not_allowed",
+            "Local or private addresses are not allowed"))
         return Check.Ok(uri.toString())
     }
 

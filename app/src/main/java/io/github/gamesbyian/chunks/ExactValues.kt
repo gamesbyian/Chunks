@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O195: text that shows a rounded size, rate, ratio or time carries the exact values behind it.
@@ -23,7 +24,8 @@ internal class ExactValueList {
     val lines = ArrayList<ExactValue>()
     /** Under 1 KiB the shown text is already exact. */
     fun bytes(label: String, value: Long?) { if (value != null && value >= 1024) lines += ExactValue(label, "$value", "bytes") }
-    fun rate(label: String, value: Long?) { if (value != null && value >= 1024) lines += ExactValue(label, "$value", "bytes per second") }
+    fun rate(label: String, value: Long?) { if (value != null && value >= 1024) lines += ExactValue(label, "$value", tr("exact_values.bytes_per_second",
+        "bytes per second")) }
     fun time(label: String, epochMillis: Long?) { if (epochMillis != null) lines += ExactValue(label, Instant.ofEpochMilli(epochMillis).toString()) }
     fun ratio(label: String, thousandths: Long?) { if (thousandths != null && thousandths >= 0) lines += ExactValue(label,
         java.math.BigDecimal.valueOf(thousandths, 3).toPlainString()) }

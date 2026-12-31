@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O162: a magnet with the addresses a client reports for one job, for clients that export no .torrent. Only a list that
@@ -83,11 +84,15 @@ internal fun ReportedAddressShareSection(
         line = null
         try {
             share = withContext(Dispatchers.IO) { ReportedAddressShare.read(client, hash, name) }
-            if (share == null) line = "$clientLabel lists no trackers or web seeds that Chunks can review here."
+            if (share == null) line = tr("reported_address_share.lists_no_trackers_or_web_seeds_that",
+                "{clientLabel} lists no trackers or web seeds that Chunks can review here.",
+                clientLabel)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            line = "The addresses could not be read: ${RemoteProtocolConnect.explain(failure)}"
+            line = tr("reported_address_share.the_addresses_could_not_be_read",
+                "The addresses could not be read: {failure}",
+                RemoteProtocolConnect.explain(failure))
         } finally { busy = false }
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -96,7 +101,7 @@ internal fun ReportedAddressShareSection(
             approved = shareApproval(copyOwner)
             request++
         }, enabled = enabled && !busy, modifier = button.testTag("$tag.review_addresses")) {
-            Text("Review trackers to share")
+            Text(tr("reported_address_share.review_trackers_to_share", "Review trackers to share"))
         }
         val exact = share
         if (enabled && exact != null && approved?.invoke() == true) key(exact, copyOwner.generation) {

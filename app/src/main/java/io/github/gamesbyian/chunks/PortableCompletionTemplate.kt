@@ -9,11 +9,12 @@ import io.github.gamesbyian.chunks.LocalCompletionWatches.Rule
 import io.github.gamesbyian.chunks.rpc.ExactRpcJson
 import io.github.gamesbyian.chunks.rpc.exactWireInteger
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** No template ID, rule name, active state, selection, delivery target or authorization. */
 internal object PortableCompletionTemplate {
-    private const val FORMAT = "chunks-completion-template-v1"
-    private const val ERROR_FORMAT = "chunks-download-error-template-v1"
+    const val FORMAT = "chunks-completion-template-v1"
+    const val ERROR_FORMAT = "chunks-download-error-template-v1"
     const val LIMIT = 1024
 
     fun encode(rule: Rule): String = document(rule).toString(2)
@@ -77,14 +78,17 @@ internal fun PasteCompletionTemplate(enabled: Boolean, review: (Rule) -> Unit) {
         open = !open
         input = ""
         invalid = false
-    }) { Text(if (open) "Cancel template import" else "Import download template") }
+    }) { Text(if (open) tr("portable_completion_template.cancel_template_import", "Cancel template import") else tr("portable_completion_template.import_download_template",
+        "Import download template")) }
     if (!open) return
-    Text("Paste a template from Chunks. Review and test it before saving. Import never enables a rule.")
+    Text(tr("portable_completion_template.paste_a_template_from_chunks_review_and",
+        "Paste a template from Chunks. Review and test it before saving. Import never enables a rule."))
     OutlinedTextField(input, { input = it.take(PortableCompletionTemplate.LIMIT + 1); invalid = false },
-        enabled = enabled, maxLines = 6, isError = invalid, label = { Text("Template text") })
-    if (invalid) Text("Invalid or unsupported template. Paste the complete export without changes.")
+        enabled = enabled, maxLines = 6, isError = invalid, label = { Text(tr("portable_completion_template.template_text", "Template text")) })
+    if (invalid) Text(tr("portable_completion_template.invalid_or_unsupported_template_paste_the_complete",
+        "Invalid or unsupported template. Paste the complete export without changes."))
     OutlinedButton(enabled = enabled && input.isNotBlank(), modifier = button, onClick = {
         val candidate = PortableCompletionTemplate.decode(input)
         if (candidate == null) invalid = true else review(candidate)
-    }) { Text("Review imported template") }
+    }) { Text(tr("portable_completion_template.review_imported_template", "Review imported template")) }
 }

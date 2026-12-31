@@ -2,6 +2,9 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.isBidiFormattingOrLineSeparator
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Equality covers all observed jobs, including those outside the visible preview. */
 internal sealed interface QueueLimitActivity {
@@ -11,11 +14,12 @@ internal sealed interface QueueLimitActivity {
 /** Client-wide preference review only. A WebUI locator is never authority to mutate a job. */
 @ConsistentCopyVisibility
 internal data class QBittorrentQueueActivity private constructor(private val rows: List<Row>) : QueueLimitActivity {
-    private enum class Group(val label: String, val field: QueueField?) {
-        DOWNLOAD("Downloading", QueueField.DOWNLOADS), SEED("Seeding", QueueField.SEEDS),
-        WAIT_DOWNLOAD("Waiting to download", QueueField.DOWNLOADS), WAIT_SEED("Waiting to seed", QueueField.SEEDS),
-        CHECK("Checking", QueueField.CHECKING), METADATA("Fetching metadata", QueueField.DOWNLOADS),
-        STOPPED("Stopped", null), OTHER("Other or unknown", null)
+    private enum class Group(private val labelMessage: Message, val field: QueueField?) {
+        DOWNLOAD(message("common.downloading", "Downloading"), QueueField.DOWNLOADS), SEED(message("common.seeding", "Seeding"), QueueField.SEEDS),
+        WAIT_DOWNLOAD(message("common.waiting_to_download", "Waiting to download"), QueueField.DOWNLOADS), WAIT_SEED(message("common.waiting_to_seed", "Waiting to seed"), QueueField.SEEDS),
+        CHECK(message("common.checking_2", "Checking"), QueueField.CHECKING), METADATA(message("common.fetching_metadata", "Fetching metadata"), QueueField.DOWNLOADS),
+        STOPPED(message("common.stopped_2", "Stopped"), null), OTHER(message("rpc.queue_limit_activity.other_or_unknown", "Other or unknown"), null);
+        val label: String get() = labelMessage.text
     }
 
     private data class Row(val locator: String, val added: Long, val state: String, val forced: Boolean,
@@ -69,23 +73,32 @@ internal data class QBittorrentQueueActivity private constructor(private val row
             }
         }
         return buildList {
-            add("Observed on qBittorrent · ${rows.size} transfers")
+            add(tr("rpc.queue_limit_activity.observed_on_qbittorrent_transfers",
+                "Observed on qBittorrent · {rowsCount} transfers",
+                rows.size))
             for (group in Group.entries) {
                 val count = counts[group.ordinal]
                 if (count > 0 || group == Group.DOWNLOAD || group == Group.SEED || group == Group.CHECK)
                     add("${group.label} · $count")
             }
-            add("Forced across these groups · $forced")
-            add("These are reported states, including stalled jobs. Forced and slow transfers may not count against slots.")
+            add(tr("rpc.queue_limit_activity.forced_across_these_groups", "Forced across these groups · {forced}", forced))
+            add(tr("rpc.queue_limit_activity.these_are_reported_states_including_stalled_jobs",
+                "These are reported states, including stalled jobs. Forced and slow transfers may not count against slots."))
             when {
                 field.thresholdKey != null && reviewed.exemptSlow == false ->
-                    add("Saved for later. Slow transfers still count until the exemption is enabled.")
-                field == QueueField.CHECKING -> add("Changing check concurrency may change how many files are verified at once.")
-                !enabled -> add("With queueing off, download, seed and overall limits do not restrict activity.")
-                else -> add("Download and seed limits apply alongside the overall limit. qBittorrent decides which jobs wait or resume.")
+                    add(tr("rpc.queue_limit_activity.saved_for_later_slow_transfers_still_count",
+                        "Saved for later. Slow transfers still count until the exemption is enabled."))
+                field == QueueField.CHECKING -> add(tr("rpc.queue_limit_activity.changing_check_concurrency_may_change_how_many",
+                    "Changing check concurrency may change how many files are verified at once."))
+                !enabled -> add(tr("rpc.queue_limit_activity.with_queueing_off_download_seed_and_overall",
+                    "With queueing off, download, seed and overall limits do not restrict activity."))
+                else -> add(tr("rpc.queue_limit_activity.download_and_seed_limits_apply_alongside_the",
+                    "Download and seed limits apply alongside the overall limit. qBittorrent decides which jobs wait or resume."))
             }
             examples.forEach { add("${it.group.label}${if (it.forced) " (forced)" else ""} · ${it.name}") }
-            if (relevant > 8) add("Showing 8 of $relevant related transfers.")
+            if (relevant > 8) add(tr("rpc.queue_limit_activity.showing_8_of_related_transfers",
+                "Showing 8 of {relevant} related transfers.",
+                relevant))
         }
     }
 
@@ -104,7 +117,7 @@ internal data class QBittorrentQueueActivity private constructor(private val row
                 val name = (job.opt("name") as? String)?.takeIf { text ->
                     text.length in 1..2048 && text.none { it.isISOControl() ||
                         it.isBidiFormattingOrLineSeparator() }
-                } ?: "Job name unavailable"
+                } ?: tr("common.job_name_unavailable", "Job name unavailable")
                 Row(locator, requireNotNull(job.exactFileInteger("added_on")?.takeIf { it > 0 }),
                     state, forced || state.startsWith("forced"), requireNotNull(job.exactFileInteger("priority")), name)
             }

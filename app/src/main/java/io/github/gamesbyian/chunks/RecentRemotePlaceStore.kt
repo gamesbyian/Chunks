@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import java.security.MessageDigest
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Only locations of *verified successful custom Adds*, never guessed or failed
@@ -76,7 +77,7 @@ internal class RecentRemotePlaceStore(
      * Return false on persistence failure; no optimistic phantom recent.
      */
     fun recordVerifiedCustom(scope: String, parent: String, authorized: () -> Boolean = { true }): Boolean = synchronized(lock) {
-        require(validParent(parent)) { "Invalid remote parent Place" }
+        require(validParent(parent)) { tr("recent_remote_place_store.invalid_remote_parent_place", "Invalid remote parent Place") }
         if (!authorized()) return false
         val prefKey = key(scope)
         try {
@@ -122,7 +123,8 @@ internal class RecentRemotePlaceStore(
     }
 
     private fun key(scope: String): String {
-        require(scope.isNotBlank() && scope.length <= 8192) { "Invalid remote profile scope" }
+        require(scope.isNotBlank() && scope.length <= 8192) { tr("recent_remote_place_store.invalid_remote_profile_scope",
+            "Invalid remote profile scope") }
         val bytes = MessageDigest.getInstance("SHA-256")
             .digest(scope.toByteArray(Charsets.UTF_8))
         return "scope_" + bytes.toHexString()

@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O074 / F13.03: "VPN required" for this device's engine. While it is on, the engine uses only the addresses of
@@ -77,9 +78,12 @@ internal object LocalVpnRequiredSettings {
     /** Saved first, so the device is never left unrequired by a failed engine change; the engine holds on failure. */
     fun require(engine: LocalRequiredRouteAccess?, journal: LocalVpnRequiredJournal, proxySaved: Boolean,
                 observed: LocalRequiredRoute): Result {
-        if (proxySaved) return Result.Refused("Stop using the peer proxy first: VPN required and a peer proxy are not combined.")
-        if (!journal.write(true)) return Result.Refused("The setting could not be saved, so nothing was changed.")
-        if (engine == null) return Result.Applied("Saved. Transfers here will use only a VPN from the start.")
+        if (proxySaved) return Result.Refused(tr("local_vpn_required_settings.stop_using_the_peer_proxy_first_vpn",
+            "Stop using the peer proxy first: VPN required and a peer proxy are not combined."))
+        if (!journal.write(true)) return Result.Refused(tr("local_vpn_required_settings.the_setting_could_not_be_saved_so",
+            "The setting could not be saved, so nothing was changed."))
+        if (engine == null) return Result.Applied(tr("local_vpn_required_settings.saved_transfers_here_will_use_only_a",
+            "Saved. Transfers here will use only a VPN from the start."))
         engine.set(observed)
         return Result.Applied(describeEngine(engine.current()))
     }
@@ -87,12 +91,15 @@ internal object LocalVpnRequiredSettings {
     /** Off is applied to the engine first and saved only after readback, so a failed change stays required. */
     fun stop(engine: LocalRequiredRouteAccess?, journal: LocalVpnRequiredJournal): Result {
         if (engine != null && engine.current() != null && !engine.set(null))
-            return Result.Refused("The engine did not confirm, so VPN required stays on.")
+            return Result.Refused(tr("local_vpn_required_settings.the_engine_did_not_confirm_so_vpn",
+                "The engine did not confirm, so VPN required stays on."))
         if (!journal.write(false)) {
             engine?.let { it.set(LocalRequiredRoute.HELD) }
-            return Result.Refused("The change could not be saved, so VPN required stays on and transfers are held.")
+            return Result.Refused(tr("local_vpn_required_settings.the_change_could_not_be_saved_so",
+                "The change could not be saved, so VPN required stays on and transfers are held."))
         }
-        return Result.Applied("VPN required is off. Transfers here use whichever network Android chooses.")
+        return Result.Applied(tr("local_vpn_required_settings.vpn_required_is_off_transfers_here_use",
+            "VPN required is off. Transfers here use whichever network Android chooses."))
     }
 
     /** Applies a newly observed route to a running engine while the setting is on; true when nothing was needed. */
@@ -107,15 +114,22 @@ internal object LocalVpnRequiredSettings {
 
     /** What the engine reports now, never more than that. */
     fun describeEngine(route: LocalRequiredRoute?): String = when {
-        route == null -> "VPN required is off. Transfers here use whichever network Android chooses."
-        route.held -> "Holding: Android does not report a VPN as Chunks' network, so no transfer here connects."
-        else -> "Peers, trackers and web seeds use only the VPN's address ${address(route)}, as the engine reports."
+        route == null -> tr("local_vpn_required_settings.vpn_required_is_off_transfers_here_use",
+            "VPN required is off. Transfers here use whichever network Android chooses.")
+        route.held -> tr("local_vpn_required_settings.holding_android_does_not_report_a_vpn",
+            "Holding: Android does not report a VPN as Chunks' network, so no transfer here connects.")
+        else -> tr("local_vpn_required_settings.peers_trackers_and_web_seeds_use_only",
+            "Peers, trackers and web seeds use only the VPN's address {address}, as the engine reports.",
+            address(route))
     }
 
     fun describeSaved(required: Boolean?): String = when (required) {
-        null -> "The saved setting cannot be read, so transfers here are treated as VPN required."
-        true -> "On: transfers here connect only through a VPN, and wait when there is none."
-        false -> "Off: transfers here use whichever network Android chooses."
+        null -> tr("local_vpn_required_settings.the_saved_setting_cannot_be_read_so",
+            "The saved setting cannot be read, so transfers here are treated as VPN required.")
+        true -> tr("local_vpn_required_settings.on_transfers_here_connect_only_through_a",
+            "On: transfers here connect only through a VPN, and wait when there is none.")
+        false -> tr("local_vpn_required_settings.off_transfers_here_use_whichever_network_android",
+            "Off: transfers here use whichever network Android chooses.")
     }
 }
 
@@ -206,7 +220,8 @@ internal fun LocalVpnRequiredOptions(portFactory: (Context) -> LocalVpnRequiredP
             val result = withContext(Dispatchers.IO) {
                 try { work() }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { LocalVpnRequiredSettings.Result.Refused("The setting could not be confirmed.") }
+                catch (_: Exception) { LocalVpnRequiredSettings.Result.Refused(tr("local_vpn_required_settings.the_setting_could_not_be_confirmed",
+                    "The setting could not be confirmed.")) }
             }
             message = when (result) {
                 is LocalVpnRequiredSettings.Result.Applied -> result.message
@@ -217,13 +232,14 @@ internal fun LocalVpnRequiredOptions(portFactory: (Context) -> LocalVpnRequiredP
         }
     }
     Column(Modifier.fillMaxWidth().testTag(VPN_REQUIRED_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("VPN required", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Optional. While on, this device's peer, tracker and web seed connections use only the address of the VPN " +
-            "Android reports as Chunks' network. When there is none, or Chunks is excluded from it, every transfer here " +
-            "waits instead of using another network. Incoming peers are accepted only on the VPN's address, and local " +
-            "discovery and port mapping stay off. Chunks cannot check the VPN's own route beyond this device. Not covered: " +
-            "downloading .torrent files or links you add, Discover feeds and indexers, artwork lookups, remote clients " +
-            "media managers, the local network tracker and completion webhooks. Chunks disables the tracker while VPN required is on.",
+        Text(tr("common.vpn_required", "VPN required"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(tr("local_vpn_required_settings.optional_while_on_this_devices_peer_tracker",
+            "Optional. While on, this device's peer, tracker and web seed connections use only the address of the VPN Android reports " +
+            "as Chunks' network. When there is none, or Chunks is excluded from it, every transfer here waits instead of using " +
+            "another network. Incoming peers are accepted only on the VPN's address, and local discovery and port mapping stay off. " +
+            "Chunks cannot check the VPN's own route beyond this device. Not covered: downloading .torrent files or links you add, " +
+            "Discover feeds and indexers, artwork lookups, remote clients media managers, the local network tracker and completion " +
+            "webhooks. Chunks disables the tracker while VPN required is on."),
             style = MaterialTheme.typography.bodySmall)
         if (loaded) {
             Text(LocalVpnRequiredSettings.describeSaved(saved), style = MaterialTheme.typography.bodyMedium,
@@ -232,11 +248,13 @@ internal fun LocalVpnRequiredOptions(portFactory: (Context) -> LocalVpnRequiredP
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             if (loaded && saved == false) Button(onClick = { run { port.require() } }, enabled = !busy,
-                modifier = place.testTag("$VPN_REQUIRED_TAG.require")) { Text("Require a VPN") }
+                modifier = place.testTag("$VPN_REQUIRED_TAG.require")) { Text(tr("local_vpn_required_settings.require_a_vpn",
+                    "Require a VPN")) }
             if (loaded && saved != false) OutlinedButton(onClick = { run { port.stop() } }, enabled = !busy,
-                modifier = place.testTag("$VPN_REQUIRED_TAG.stop")) { Text("Stop requiring a VPN") }
+                modifier = place.testTag("$VPN_REQUIRED_TAG.stop")) { Text(tr("local_vpn_required_settings.stop_requiring_a_vpn",
+                    "Stop requiring a VPN")) }
         }
-        if (busy) Text("Working…", style = MaterialTheme.typography.bodySmall)
+        if (busy) Text(tr("common.working", "Working…"), style = MaterialTheme.typography.bodySmall)
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$VPN_REQUIRED_TAG.message")) }
     }

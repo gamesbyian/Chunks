@@ -16,17 +16,18 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun completionRuleCheck(rules: List<LocalCompletionWatches.ActiveReview>,
                                  sample: DeviceTransferConditions): String = rules.joinToString("\n\n") { review ->
     val checks = review.rule.checks(sample, review.selectedBytes)
     val result = when (review.rule.evaluate(checks)) {
-        true -> "would pass"
-        false -> "would be blocked"
-        null -> "unknown, would be blocked"
+        true -> tr("completion_rule_check.would_pass", "would pass")
+        false -> tr("completion_rule_check.would_be_blocked", "would be blocked")
+        null -> tr("completion_rule_check.unknown_would_be_blocked", "unknown, would be blocked")
     }
     val facts = review.rule.conditionReport(checks).drop(1)
-    val group = if (checks.isEmpty()) "No extra conditions" else review.rule.match.label
+    val group = if (checks.isEmpty()) tr("common.no_extra_conditions", "No extra conditions") else review.rule.match.label
     (listOf("Rule ${review.id} · $result", group) + facts).joinToString("\n")
 }
 
@@ -57,12 +58,13 @@ internal fun CompletionRuleCheck(active: List<LocalCompletionWatches.Entry>) {
                     if (current()) report = completionRuleCheck(rules, snapshot)
                 } finally { reading = false }
             }
-        }) { Text(if (reading) "Checking device conditions…" else "Test all active rules") }
+        }) { Text(if (reading) tr("completion_rule_check.checking_device_conditions", "Checking device conditions…") else tr("completion_rule_check.test_all_active_rules", "Test all active rules")) }
         report?.let {
-            Text("At last test, assuming selected files finish verification. No notifications or deliveries sent.")
+            Text(tr("completion_rule_check.at_last_test_assuming_selected_files_finish",
+                "At last test, assuming selected files finish verification. No notifications or deliveries sent."))
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             OutlinedButton(onClick = { report = null }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Dismiss test results")
+                Text(tr("completion_rule_check.dismiss_test_results", "Dismiss test results"))
             }
         }
     }
@@ -90,14 +92,17 @@ internal fun CompareCompletionDraft(active: LocalCompletionWatches.Rule, draft: 
                     if (current()) {
                         fun describe(rule: LocalCompletionWatches.Rule) =
                             rule.conditionReport(rule.checks(sample, selectedBytes)).joinToString("\n")
-                        report = "Active rule\n" + describe(active) + "\n\nProposed changes\n" + describe(draft)
+                        report = tr("completion_rule_check.active_rule_proposed_changes",
+                            "Active rule\n{active}\n\nProposed changes\n{draft}",
+                            describe(active), describe(draft))
                     }
                 } finally { reading = false }
             }
         }
-    }) { Text(if (reading) "Checking conditions…" else "Compare with active rule") }
+    }) { Text(if (reading) tr("completion_rule_check.checking_conditions", "Checking conditions…") else tr("completion_rule_check.compare_with_active_rule", "Compare with active rule")) }
     report?.let {
-        Text("Same device reading for both rules. No changes applied or notifications sent.")
+        Text(tr("completion_rule_check.same_device_reading_for_both_rules_no",
+            "Same device reading for both rules. No changes applied or notifications sent."))
         Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

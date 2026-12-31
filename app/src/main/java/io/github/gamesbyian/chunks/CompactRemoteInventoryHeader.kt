@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Compact read-only header for a single authenticated server. The first
@@ -43,8 +44,10 @@ internal fun CompactRemoteInventoryHeader(
     /** Wall-clock time of the last successful list read, if any. */
     observedAtEpochMillis: Long? = null
 ) {
-    val countText = "$loadedCount " + if (loadedCount == 1) "transfer" else "transfers"
-    val viewText = if (view == "main") "" else " · $view view"
+    val countText = tr("compact_remote_inventory_header.transfer",
+        "{loadedCount} {loadedCount, plural, one {transfer} other {transfers}}",
+        loadedCount)
+    val viewText = if (view == "main") "" else tr("compact_remote_inventory_header.view", " · {view} view", view)
     // Only an out-of-date list needs its age; keep the clock ticking so
     // "2 min ago" does not silently stay "just now".
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -68,7 +71,7 @@ internal fun CompactRemoteInventoryHeader(
                     modifier = Modifier.semantics { heading() })
                 OutlinedButton(onClick = onAllEnvironments,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("All clients…")
+                    Text(tr("compact_remote_inventory_header.all_clients", "All clients…"))
                 }
             }
         } else {
@@ -81,7 +84,7 @@ internal fun CompactRemoteInventoryHeader(
                     modifier = Modifier.weight(1f).semantics { heading() })
                 OutlinedButton(onClick = onAllEnvironments,
                     modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("All clients…")
+                    Text(tr("compact_remote_inventory_header.all_clients", "All clients…"))
                 }
             }
         }
@@ -95,8 +98,10 @@ internal fun CompactRemoteInventoryHeader(
 internal fun remoteFreshnessText(
     stale: Boolean, loading: Boolean, observedAtEpochMillis: Long?, nowEpochMillis: Long
 ): String = when {
-    stale && observedAtEpochMillis == null -> " · last known, not yet read"
-    stale -> " · last known, " + observedAgeText(nowEpochMillis - observedAtEpochMillis!!)
+    stale && observedAtEpochMillis == null -> tr("compact_remote_inventory_header.last_known_not_yet_read", " · last known, not yet read")
+    stale -> tr("compact_remote_inventory_header.last_known",
+        " · last known, {observedAgeText}",
+        observedAgeText(nowEpochMillis - observedAtEpochMillis!!))
     loading -> " · refreshing"
     else -> ""
 }
@@ -104,10 +109,10 @@ internal fun remoteFreshnessText(
 internal fun observedAgeText(ageMillis: Long): String {
     val minutes = (ageMillis.coerceAtLeast(0) / 60_000)
     return when {
-        minutes < 1 -> "read just now"
-        minutes < 60 -> "read $minutes min ago"
-        minutes < 48 * 60 -> "read ${minutes / 60} h ago"
-        else -> "read ${minutes / (24 * 60)} days ago"
+        minutes < 1 -> tr("compact_remote_inventory_header.read_just_now", "read just now")
+        minutes < 60 -> tr("compact_remote_inventory_header.read_min_ago", "read {minutes} min ago", minutes)
+        minutes < 48 * 60 -> tr("compact_remote_inventory_header.read_h_ago", "read {minutes} h ago", minutes / 60)
+        else -> tr("compact_remote_inventory_header.read_days_ago", "read {minutes} days ago", minutes / (24 * 60))
     }
 }
 
@@ -117,7 +122,7 @@ internal fun CompactChunksHeader() {
     // The heading face at its own proportions, about four fifths of its usual size.
     val word = MaterialTheme.typography.headlineMedium.copy(fontSize = 21.sp, lineHeight = 26.sp)
     DisplayTextScale { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Chunks", style = word, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+        Text(tr("compact_remote_inventory_header.chunks", "Chunks"), style = word, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
             modifier = Modifier.semantics { heading() })
         Text(".", style = word, color = ChunksColors.Pink)
     } }

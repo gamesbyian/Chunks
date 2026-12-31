@@ -22,10 +22,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Dark stays the default, so an update never changes an existing appearance. */
-internal enum class AppTheme(val label: String) {
-    SYSTEM("Follow system"), DARK("Dark"), LIGHT("Light");
+internal enum class AppTheme(private val labelMessage: Message) {
+    SYSTEM(message("app_theme_preference.follow_system", "Follow system")), DARK(message("app_theme_preference.dark", "Dark")), LIGHT(message("app_theme_preference.light", "Light"));
+    val label: String get() = labelMessage.text
 
     fun light(systemDark: Boolean): Boolean = this == LIGHT || (this == SYSTEM && !systemDark)
 }
@@ -73,7 +77,7 @@ internal fun AppThemeOptions(modifier: Modifier = Modifier) {
                 }, label = { Text(theme.label) }, modifier = Modifier.heightIn(min = 48.dp))
             }
         }
-        if (failed) Text("Could not save this theme.", color = MaterialTheme.colorScheme.error,
+        if (failed) Text(tr("app_theme_preference.could_not_save_this_theme", "Could not save this theme."), color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Client-neutral projection of an Add ticket for the user-facing receipt.
  *
@@ -35,7 +37,7 @@ internal object UniversalAddDisplayProjector {
         registrationFromThisSubmission: Boolean = false,
         knownNoWrite: Boolean = false
     ): UniversalAddDisplay? {
-        val client = clientLabel.trim().ifEmpty { "this client" }
+        val client = clientLabel.trim().ifEmpty { tr("common.this_client", "this client") }
         // Coordinator evidence always outranks a presentation-only busy flag.
         // In particular, Local's busy flag can describe another mutation after
         // Add was verified. Never regress that receipt to "Adding" or manufacture
@@ -54,29 +56,43 @@ internal object UniversalAddDisplayProjector {
             UniversalAddCoordinator.Phase.EMPTY, UniversalAddCoordinator.Phase.AUTHORIZED -> return null
         }
         val title = when (stage) {
-            UniversalAddDisplayStage.SUBMITTING -> "Adding to $client"
-            UniversalAddDisplayStage.REGISTERED_CHECKING -> "Added to $client"
-            UniversalAddDisplayStage.VERIFIED -> "Added to $client"
-            UniversalAddDisplayStage.SESSION_CONFIRMED -> "Found on $client"
-            UniversalAddDisplayStage.START_UNVERIFIED -> "Start not confirmed on $client"
-            UniversalAddDisplayStage.UNCONFIRMED -> "Couldn't confirm Add on $client"
-            UniversalAddDisplayStage.NO_NEW_ADD -> "Nothing added to $client"
+            UniversalAddDisplayStage.SUBMITTING -> tr("model.universal_add_display.adding_to", "Adding to {client}", client)
+            UniversalAddDisplayStage.REGISTERED_CHECKING -> tr("model.universal_add_display.added_to", "Added to {client}", client)
+            UniversalAddDisplayStage.VERIFIED -> tr("model.universal_add_display.added_to", "Added to {client}", client)
+            UniversalAddDisplayStage.SESSION_CONFIRMED -> tr("model.universal_add_display.found_on", "Found on {client}", client)
+            UniversalAddDisplayStage.START_UNVERIFIED -> tr("model.universal_add_display.start_not_confirmed_on",
+                "Start not confirmed on {client}",
+                client)
+            UniversalAddDisplayStage.UNCONFIRMED -> tr("model.universal_add_display.couldnt_confirm_add_on",
+                "Couldn't confirm Add on {client}",
+                client)
+            UniversalAddDisplayStage.NO_NEW_ADD -> tr("model.universal_add_display.nothing_added_to", "Nothing added to {client}", client)
         }
         val explanation = when (stage) {
             UniversalAddDisplayStage.SUBMITTING ->
-                "Sending the transfer and checking the result. Don't tap Add again."
+                tr("model.universal_add_display.sending_the_transfer_and_checking_the_result",
+                    "Sending the transfer and checking the result. Don't tap Add again.")
             UniversalAddDisplayStage.REGISTERED_CHECKING ->
-                "The transfer is on this client. Checking its folder and Start setting."
+                tr("model.universal_add_display.the_transfer_is_on_this_client_checking",
+                    "The transfer is on this client. Checking its folder and Start setting.")
             UniversalAddDisplayStage.VERIFIED ->
-                "The transfer is in the chosen folder, with your Start setting confirmed. Downloading depends on available peers."
+                tr("model.universal_add_display.the_transfer_is_in_the_chosen_folder",
+                    "The transfer is in the chosen folder, with your Start setting confirmed. Downloading depends on available peers.")
             UniversalAddDisplayStage.SESSION_CONFIRMED ->
-                "This transfer and its settings are present. Chunks couldn't tell whether this attempt added it, so it wasn't sent again."
+                tr("model.universal_add_display.this_transfer_and_its_settings_are_present",
+                    "This transfer and its settings are present. Chunks couldn't tell whether this attempt added it, so it wasn't " +
+                    "sent again.")
             UniversalAddDisplayStage.START_UNVERIFIED ->
-                "The transfer is in the chosen folder, but Chunks couldn't confirm whether it started. Add and Start weren't repeated."
+                tr("model.universal_add_display.the_transfer_is_in_the_chosen_folder_2",
+                    "The transfer is in the chosen folder, but Chunks couldn't confirm whether it started. Add and Start weren't " +
+                    "repeated.")
             UniversalAddDisplayStage.UNCONFIRMED ->
-                "Chunks couldn't tell whether the transfer was added. Check this client's transfers before trying again. Chunks won't retry automatically."
+                tr("model.universal_add_display.chunks_couldnt_tell_whether_the_transfer_was",
+                    "Chunks couldn't tell whether the transfer was added. Check this client's transfers before trying again. Chunks " +
+                    "won't retry automatically.")
             UniversalAddDisplayStage.NO_NEW_ADD ->
-                "Chunks didn't send a new transfer. Check the message below before trying again."
+                tr("model.universal_add_display.chunks_didnt_send_a_new_transfer_check",
+                    "Chunks didn't send a new transfer. Check the message below before trying again.")
         }
         return UniversalAddDisplay(
             stage = stage,

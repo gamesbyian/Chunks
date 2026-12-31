@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** First qualified platform adapter only; generic ZIP/SAF tree writes remain disabled. */
 @Composable
@@ -49,12 +50,19 @@ internal fun LocalZipExtractionPanel(
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Extract", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            Text(tr("local_zip_extraction_panel.extract", "Extract"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() })
             if (!eligible && !multiEligible) {
-                Text("Up to ${LocalMultiZipMediaStoreExport.MAX_FILES} verified files, 1 GiB in total, can be saved from a ZIP here. To check a ZIP inside this ZIP, use Inspect nested ZIPs in the review.")
+                Text(tr("local_zip_extraction_panel.up_to_verified_files_1_gib_in",
+                    "Up to {maxFILES} verified files, 1 GiB in total, can be saved from a ZIP here. To check a ZIP inside this ZIP, " +
+                    "use Inspect nested ZIPs in the review.",
+                    LocalMultiZipMediaStoreExport.MAX_FILES))
             } else if (multiEligible) {
-                Text("Save this ZIP's ${review.inventory?.fileCount} verified files as NEW documents in Downloads/Chunks Exports. They share one folder there, and each gets a unique name. If a later file fails, earlier verified files stay and the uncertain one must be reviewed. The original ZIP is kept and nothing is replaced.")
+                Text(tr("local_zip_extraction_panel.save_this_zips_verified_files_as_new",
+                    "Save this ZIP's {fileCount} verified files as NEW documents in Downloads/Chunks Exports. They share one folder " +
+                    "there, and each gets a unique name. If a later file fails, earlier verified files stay and the uncertain one " +
+                    "must be reviewed. The original ZIP is kept and nothing is replaced.",
+                    review.inventory?.fileCount))
                 ZipCopyNames(review)
                 Button(
                     onClick = {
@@ -65,7 +73,9 @@ internal fun LocalZipExtractionPanel(
                                 catch (_: Exception) {
                                     LocalMultiZipMediaStoreExport.Result(
                                         LocalMultiZipMediaStoreExport.State.NEEDS_ATTENTION,
-                                        "The batch result is uncertain. Check Downloads and saved operation records. No automatic cleanup was attempted.")
+                                        tr("local_zip_extraction_panel.the_batch_result_is_uncertain_check_downloads",
+                                            "The batch result is uncertain. Check Downloads and saved operation records. No automatic " +
+                                            "cleanup was attempted."))
                                 }
                             }
                             multiOutcome = result
@@ -75,21 +85,28 @@ internal fun LocalZipExtractionPanel(
                     },
                     enabled = !running && multiOutcome == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { GlyphLabel(R.drawable.chunks_glyph_archive, if (running) "Checking ZIP and saving…" else "Extract new files to Downloads") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_archive, if (running) tr("local_zip_extraction_panel.checking_zip_and_saving",
+                    "Checking ZIP and saving…") else tr("local_zip_extraction_panel.extract_new_files_to_downloads",
+                    "Extract new files to Downloads")) }
                 multiOutcome?.let { result ->
-                    Text(result.message + " Verified files: " + result.published.size +
-                        ". Not confirmed: " + result.remaining + ".",
+                    Text(tr("common.verified_files_not_confirmed",
+                        "{resultMessage} Verified files: {publishedCount}. Not confirmed: {remaining}.",
+                        result.message, result.published.size, result.remaining),
                         color = if (result.state == LocalMultiZipMediaStoreExport.State.EXPORTED)
                             MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     result.published.take(NAMES_SHOWN).forEach {
-                        Text("Created: " + it.publishedName,
+                        Text(tr("common.created", "Created: {publishedName}", it.publishedName),
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    if (result.published.size > NAMES_SHOWN) Text("${result.published.size - NAMES_SHOWN} more created. See the Downloads export receipts in Options.")
+                    if (result.published.size > NAMES_SHOWN) Text(tr("common.more_created_see_the_downloads_export_receipts",
+                        "{publishedCount} more created. See the Downloads export receipts in Options.",
+                        result.published.size - NAMES_SHOWN))
                 }
             } else {
-                Text("Save this ZIP's single file as a NEW document in Downloads/Chunks Exports. Chunks gives it a unique name, keeps the original ZIP, and never replaces an existing file.")
+                Text(tr("local_zip_extraction_panel.save_this_zips_single_file_as_a",
+                    "Save this ZIP's single file as a NEW document in Downloads/Chunks Exports. Chunks gives it a unique name, keeps " +
+                    "the original ZIP, and never replaces an existing file."))
                 ZipCopyNames(review)
                 Button(
                     onClick = {
@@ -100,7 +117,8 @@ internal fun LocalZipExtractionPanel(
                                 catch (_: Exception) {
                                     LocalSingleZipMediaStoreExport.Result(
                                         LocalSingleZipMediaStoreExport.State.NEEDS_ATTENTION,
-                                        "Could not confirm the export. No automatic retry or cleanup was attempted.")
+                                        tr("local_zip_extraction_panel.could_not_confirm_the_export_no_automatic",
+                                            "Could not confirm the export. No automatic retry or cleanup was attempted."))
                                 }
                             }
                             outcome = result
@@ -110,9 +128,11 @@ internal fun LocalZipExtractionPanel(
                     },
                     enabled = !running && outcome == null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { GlyphLabel(R.drawable.chunks_glyph_archive, if (running) "Extracting and verifying…" else "Extract new file to Downloads") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_archive, if (running) tr("local_zip_extraction_panel.extracting_and_verifying",
+                    "Extracting and verifying…") else tr("local_zip_extraction_panel.extract_new_file_to_downloads",
+                    "Extract new file to Downloads")) }
                 outcome?.let { result ->
-                    Text(result.message + (result.publishedName?.let { " Name: " + it } ?: ""),
+                    Text(result.message + (result.publishedName?.let { tr("common.name_2", " Name: {value}", it) } ?: ""),
                         color = if (result.state == LocalSingleZipMediaStoreExport.State.EXPORTED)
                             MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -133,7 +153,9 @@ private fun ZipCopyNames(review: LocalZipReview) {
         LocalDownloadsCopyNames.planPaths(names.filter { it !in folders }).filter { (path, name) -> path != name }.toList()
     }
     changed.take(NAMES_SHOWN).forEach { (path, name) -> Text("$path → $name", style = MaterialTheme.typography.bodySmall) }
-    if (changed.size > NAMES_SHOWN) Text("${changed.size - NAMES_SHOWN} more change names in the same way.")
+    if (changed.size > NAMES_SHOWN) Text(tr("local_zip_extraction_panel.more_change_names_in_the_same_way",
+        "{changedCount} more change names in the same way.",
+        changed.size - NAMES_SHOWN))
 }
 
 /** Report earlier file operations without touching their destination. */
@@ -146,18 +168,21 @@ internal fun LocalZipInterruptedExtractions() {
         val state = withContext(Dispatchers.IO) {
             val legacy = try { LegacyFileOperationJournals.unresolvedCount(context) } catch (_: Exception) { 0 }
             val pending = try { LocalSingleZipMediaStoreExport.unfinishedPublications(context) }
-                catch (_: Exception) { listOf("An earlier Downloads export could not be checked safely.") }
+                catch (_: Exception) { listOf(tr("local_zip_extraction_panel.an_earlier_downloads_export_could_not_be",
+                    "An earlier Downloads export could not be checked safely.")) }
             val batches = try {
                 io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal
                     .unfinishedDescriptions(context)
             } catch (_: Exception) {
-                listOf("An earlier ZIP batch record could not be checked safely.")
+                listOf(tr("local_zip_extraction_panel.an_earlier_zip_batch_record_could_not",
+                    "An earlier ZIP batch record could not be checked safely."))
             }
             val libraryBatches = try {
                 io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(
                     context, io.github.gamesbyian.chunks.storage.OwnedMediaStoreZipBatchJournal.Kind.LIBRARY)
             } catch (_: Exception) {
-                listOf("An earlier library copy batch record could not be checked safely.")
+                listOf(tr("local_zip_extraction_panel.an_earlier_library_copy_batch_record_could",
+                    "An earlier library copy batch record could not be checked safely."))
             }
             legacy to (pending + batches + libraryBatches)
         }
@@ -167,7 +192,7 @@ internal fun LocalZipInterruptedExtractions() {
     if (legacyCount == 0 && downloads.isEmpty()) return
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Earlier file operations need review", style = MaterialTheme.typography.titleMedium,
+            Text(tr("local_zip_extraction_panel.earlier_file_operations_need_review", "Earlier file operations need review"), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
             repeat(legacyCount) { Text(LegacyFileOperationJournals.notice) }
             downloads.distinct().forEach { Text(it) }

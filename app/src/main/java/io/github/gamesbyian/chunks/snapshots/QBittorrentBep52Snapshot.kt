@@ -7,9 +7,10 @@ import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun io.github.gamesbyian.chunks.model.TorrentIdentity.snapshotLabel() =
-    (v1?.let { "v1 $it · " } ?: "") + "v2 ${requireNotNull(v2)}"
+    tr("snapshots.q_bittorrent_bep52_snapshot.v2", "{v1}v2 {requireNotNull}", (v1?.let { "v1 $it · " } ?: ""), requireNotNull(v2))
 
 /** Use the native locator only to fetch bytes. The archive key is the entire v2 digest. */
 internal suspend fun captureQBittorrentBep52(

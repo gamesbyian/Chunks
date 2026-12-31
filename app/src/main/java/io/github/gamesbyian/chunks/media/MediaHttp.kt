@@ -11,6 +11,7 @@ import java.net.URI
 import java.net.URL
 import java.net.UnknownHostException
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 data class MediaHttpResponse(val status: Int, val headers: Map<String, String>, val body: ByteArray, val finalUrl: String) {
     fun header(name: String): String? = headers[name.lowercase(Locale.ROOT)]
@@ -86,31 +87,39 @@ class UrlConnectionMediaHttp(
         request(url, hosts, headers, maxBytes, null)
 
     private fun request(url: String, hosts: MediaHostPolicy, headers: Map<String, String>, maxBytes: Int, post: ByteArray?): MediaHttpResponse {
-        if (post != null && post.size > 64 * 1024) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Request too large")
+        if (post != null && post.size > 64 * 1024) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, tr("media.media_http.request_too_large",
+            "Request too large"))
         val initial = try { URI(url).host } catch (_: Exception) { null }
-            ?: throw MediaHttpException(MediaHttpFailure.IO, "Malformed media host")
+            ?: throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.malformed_media_host", "Malformed media host"))
         val group = mediaRoute(initial, artwork)
         val lease = group.lease()
         val route = try { lease.route() } catch (_: IOException) {
-            throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route unavailable")
+            throw MediaHttpException(MediaHttpFailure.OFFLINE, tr("media.media_http.media_route_unavailable", "Media route unavailable"))
         }
         val proxyClient = if (route == null) null else PinnedTorrentLinkTransport(routeLease = lease)
         fun checkRequestCurrent() {
-            if (!hosts.currentlyAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Media request is no longer authorized")
-            if (!lease.current()) throw MediaHttpException(MediaHttpFailure.OFFLINE, "Media route changed")
+            if (!hosts.currentlyAllowed()) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.media_request_is_no_longer_authorized",
+                "Media request is no longer authorized"))
+            if (!lease.current()) throw MediaHttpException(MediaHttpFailure.OFFLINE, tr("media.media_http.media_route_changed",
+                "Media route changed"))
         }
         var current = url
         repeat(4) {
-            val uri = try { URI(current) } catch (e: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Malformed URL") }
-            if (!"https".equals(uri.scheme, ignoreCase = true)) throw MediaHttpException(MediaHttpFailure.NOT_HTTPS, "Only HTTPS is allowed")
-            val host = uri.host ?: throw MediaHttpException(MediaHttpFailure.IO, "Missing host")
-            if (mediaRoute(host, artwork) != group || !hosts.allows(host)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider")
-            if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Unexpected port or credentials")
+            val uri = try { URI(current) } catch (e: Exception) { throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.malformed_url",
+                "Malformed URL")) }
+            if (!"https".equals(uri.scheme, ignoreCase = true)) throw MediaHttpException(MediaHttpFailure.NOT_HTTPS, tr("media.media_http.only_https_is_allowed",
+                "Only HTTPS is allowed"))
+            val host = uri.host ?: throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.missing_host", "Missing host"))
+            if (mediaRoute(host, artwork) != group || !hosts.allows(host)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.host_not_permitted_for_this_provider",
+                "Host not permitted for this provider"))
+            if (uri.userInfo != null || (uri.port != -1 && uri.port != 443)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.unexpected_port_or_credentials",
+                "Unexpected port or credentials"))
             checkRequestCurrent()
             if (route != null && proxyClient != null) {
                 val response = try {
                     val pins = route.resolve(host)
-                    if (!pins.all(hosts::allowsPeer)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host blocked")
+                    if (!pins.all(hosts::allowsPeer)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.host_blocked",
+                        "Host blocked"))
                     val requestHeaders = mapOf("User-Agent" to userAgent, "Accept" to "*/*", "Accept-Encoding" to "identity") + headers
                     val timeout = maxOf(connectTimeoutMs, readTimeoutMs)
                     fun authorized() = lease.current() && hosts.currentlyAllowed() && pins.all(hosts::allowsPeer)
@@ -119,8 +128,10 @@ class UrlConnectionMediaHttp(
                     hop.use {
                         checkRequestCurrent()
                         if (it.status in 300..399) {
-                            if (post != null) throw MediaHttpException(MediaHttpFailure.IO, "Unexpected redirect")
-                            val next = it.header("Location") ?: throw IOException("Missing location")
+                            if (post != null) throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.unexpected_redirect",
+                                "Unexpected redirect"))
+                            val next = it.header("Location") ?: throw IOException(tr("media.media_http.missing_location",
+                                "Missing location"))
                             current = uri.resolve(next).toString()
                             return@repeat
                         }
@@ -128,7 +139,8 @@ class UrlConnectionMediaHttp(
                             it::header, it::body, ::checkRequestCurrent)
                     }
                 } catch (failure: MediaHttpException) { throw failure }
-                  catch (_: Exception) { throw MediaHttpException(MediaHttpFailure.IO, "Media proxy unavailable") }
+                  catch (_: Exception) { throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.media_proxy_unavailable",
+                      "Media proxy unavailable")) }
                 return response
             }
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
@@ -155,24 +167,27 @@ class UrlConnectionMediaHttp(
                 checkRequestCurrent()
                 if (post != null) conn.outputStream.use { it.write(post) }
                 val status = try { conn.responseCode } catch (e: UnknownHostException) {
-                    throw MediaHttpException(MediaHttpFailure.OFFLINE, "Network unavailable")
-                } catch (e: SocketTimeoutException) { throw MediaHttpException(MediaHttpFailure.TIMEOUT, "Timed out") }
+                    throw MediaHttpException(MediaHttpFailure.OFFLINE, tr("media.media_http.network_unavailable", "Network unavailable"))
+                } catch (e: SocketTimeoutException) { throw MediaHttpException(MediaHttpFailure.TIMEOUT, tr("common.timed_out", "Timed out")) }
                 checkRequestCurrent()
-                if (status in 300..399 && post != null) throw MediaHttpException(MediaHttpFailure.IO, "Unexpected redirect")
+                if (status in 300..399 && post != null) throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.unexpected_redirect",
+                    "Unexpected redirect"))
                 if (status in 300..399) {
-                    val location = conn.getHeaderField("Location") ?: throw MediaHttpException(MediaHttpFailure.IO, "Redirect without location")
+                    val location = conn.getHeaderField("Location") ?: throw MediaHttpException(MediaHttpFailure.IO, tr("media.media_http.redirect_without_location",
+                        "Redirect without location"))
                     current = uri.resolve(location).toString()
                     return@repeat
                 }
                 return completeMediaResponse(status, current, conn.contentLengthLong, maxBytes,
                     conn::getHeaderField, conn::getInputStream, ::checkRequestCurrent)
             } catch (e: MediaHttpException) { throw e
-            } catch (e: SocketTimeoutException) { throw MediaHttpException(MediaHttpFailure.TIMEOUT, "Timed out")
-            } catch (e: UnknownHostException) { throw MediaHttpException(MediaHttpFailure.OFFLINE, "Network unavailable")
-            } catch (e: IOException) { throw MediaHttpException(MediaHttpFailure.IO, "Network error")
+            } catch (e: SocketTimeoutException) { throw MediaHttpException(MediaHttpFailure.TIMEOUT, tr("common.timed_out", "Timed out"))
+            } catch (e: UnknownHostException) { throw MediaHttpException(MediaHttpFailure.OFFLINE, tr("media.media_http.network_unavailable",
+                "Network unavailable"))
+            } catch (e: IOException) { throw MediaHttpException(MediaHttpFailure.IO, tr("common.network_error", "Network error"))
             } finally { conn.disconnect() }
         }
-        throw MediaHttpException(MediaHttpFailure.TOO_MANY_REDIRECTS, "Too many redirects")
+        throw MediaHttpException(MediaHttpFailure.TOO_MANY_REDIRECTS, tr("media.media_http.too_many_redirects", "Too many redirects"))
     }
 }
 
@@ -196,7 +211,7 @@ internal fun completeMediaResponse(
 }
 
 internal fun checkMediaBodyLength(length: Long, maxBytes: Int) {
-    if (length > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, "Response too large")
+    if (length > maxBytes) throw MediaHttpException(MediaHttpFailure.TOO_LARGE, tr("common.response_too_large", "Response too large"))
 }
 
 /** Reads one transport-owned body, including responses without a Content-Length. */
@@ -221,7 +236,7 @@ internal fun readMediaBody(
             checkCurrent()
             return output.toByteArray()
         }
-        if (count == 0) throw IOException("Media response stalled")
+        if (count == 0) throw IOException(tr("media.media_http.media_response_stalled", "Media response stalled"))
         checkMediaBodyLength(output.size().toLong() + count, maxBytes)
         output.write(buffer, 0, count)
     }
@@ -235,12 +250,14 @@ internal class PeerCheckingSocketFactory(private val delegate: javax.net.ssl.SSL
                                          private val policy: MediaHostPolicy) : javax.net.ssl.SSLSocketFactory() {
     private fun <T : java.net.Socket> checked(s: T): T {
         val peer = s.inetAddress
-        if (peer != null && !policy.allowsPeer(peer)) { runCatching { s.close() }; throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider") }
+        if (peer != null && !policy.allowsPeer(peer)) { runCatching { s.close() }; throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.host_not_permitted_for_this_provider",
+            "Host not permitted for this provider")) }
         return s
     }
     private fun checkLayered(plain: java.net.Socket) {
         val peer = plain.inetAddress
-        if (peer != null && !policy.allowsPeer(peer)) { runCatching { plain.close() }; throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider") }
+        if (peer != null && !policy.allowsPeer(peer)) { runCatching { plain.close() }; throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.host_not_permitted_for_this_provider",
+            "Host not permitted for this provider")) }
     }
     override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
     override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
@@ -260,7 +277,8 @@ internal class PeerCheckingSocketFactory(private val delegate: javax.net.ssl.SSL
 internal class PeerCheckingSocket(private val inner: javax.net.ssl.SSLSocket, private val policy: MediaHostPolicy) : javax.net.ssl.SSLSocket() {
     override fun connect(endpoint: java.net.SocketAddress?, timeout: Int) {
         val a = (endpoint as? java.net.InetSocketAddress)?.address
-        if (a == null || !policy.allowsPeer(a)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, "Host not permitted for this provider")
+        if (a == null || !policy.allowsPeer(a)) throw MediaHttpException(MediaHttpFailure.BLOCKED_HOST, tr("media.media_http.host_not_permitted_for_this_provider",
+            "Host not permitted for this provider"))
         inner.connect(endpoint, timeout)
     }
     override fun connect(endpoint: java.net.SocketAddress?) = connect(endpoint, 0)

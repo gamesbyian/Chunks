@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.gamesbyian.chunks.model.SpeedSample
 import java.util.UUID
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Opt-in, exact owner+hash samples. Stores only time, nullable rates and an anonymous observation interval. */
 internal class TransferSpeedHistoryStore(
@@ -39,21 +40,24 @@ internal class TransferSpeedHistoryStore(
 
     fun edit(scope: String, hash: String, expected: UUID?, action: Edit,
              authorize: () -> Boolean): History? = synchronized(lock) {
-        check(authorize()) { "Speed history owner is unavailable" }
+        check(authorize()) { tr("transfer_speed_history_store.speed_history_owner_is_unavailable", "Speed history owner is unavailable") }
         val key = transferObservationHistoryKey(scope, hash)
         val now = clock()
         val slotsUsed = prune(now)
         val before = read(key)
-        check(before?.generation == expected) { "Speed history changed after review" }
+        check(before?.generation == expected) { tr("transfer_speed_history_store.speed_history_changed_after_review",
+            "Speed history changed after review") }
         val next = when (action) {
             Edit.ENABLE -> {
-                check(before == null && slotsUsed < MAX_HISTORIES) { "Speed history slots are full" }
+                check(before == null && slotsUsed < MAX_HISTORIES) { tr("transfer_speed_history_store.speed_history_slots_are_full",
+                    "Speed history slots are full") }
                 History(UUID.randomUUID(), now, null, emptyList())
             }
             Edit.CLEAR -> History(UUID.randomUUID(), maxOf(now, requireNotNull(before).enabledAfter), null, emptyList())
             Edit.DISABLE -> { check(before != null); null }
         }
-        check(authorize()) { "Speed history owner changed before the edit" }
+        check(authorize()) { tr("transfer_speed_history_store.speed_history_owner_changed_before_the_edit",
+            "Speed history owner changed before the edit") }
         write(key, next)
         return next
     }
@@ -78,7 +82,8 @@ internal class TransferSpeedHistoryStore(
     }
 
     private fun read(key: String): History? {
-        check(key !in unconfirmed) { "A previous speed history write is unconfirmed" }
+        check(key !in unconfirmed) { tr("transfer_speed_history_store.a_previous_speed_history_write_is_unconfirmed",
+            "A previous speed history write is unconfirmed") }
         return decode(prefs.getString(key, null))
     }
 
@@ -109,7 +114,8 @@ internal class TransferSpeedHistoryStore(
             val row = rows.getJSONArray(index)
             check(row.length() == 4)
             val at = checkNotNull(nonnegative(row, 0))
-            val gap = row.get(3) as? Boolean ?: error("Invalid speed observation history gap")
+            val gap = row.get(3) as? Boolean ?: error(tr("transfer_speed_history_store.invalid_speed_observation_history_gap",
+                "Invalid speed observation history gap"))
             check(at > enabledAfter)
             SpeedSample(at, nonnegative(row, 1), nonnegative(row, 2), gap)
         }
@@ -122,11 +128,11 @@ internal class TransferSpeedHistoryStore(
         is Int -> value.toLong().also { check(it >= 0) }
         is Long -> value.also { check(it >= 0) }
         jsonNull -> null
-        else -> error("Invalid saved speed observation")
+        else -> error(tr("transfer_speed_history_store.invalid_saved_speed_observation", "Invalid saved speed observation"))
     }
 
     private fun exactUuid(value: Any): UUID {
-        val text = value as? String ?: error("Invalid history identity")
+        val text = value as? String ?: error(tr("transfer_speed_history_store.invalid_history_identity", "Invalid history identity"))
         return UUID.fromString(text).also { check(it.toString() == text) }
     }
 

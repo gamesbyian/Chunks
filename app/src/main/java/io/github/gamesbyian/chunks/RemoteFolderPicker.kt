@@ -44,6 +44,7 @@ import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A verified-root-bounded trail; never derive a clickable parent from raw server text. */
 internal data class RemoteFolderCrumb(val path: String, val label: String)
@@ -51,7 +52,7 @@ internal data class RemoteFolderCrumb(val path: String, val label: String)
 internal fun remoteFolderBreadcrumbs(root: String?, current: String?): List<RemoteFolderCrumb> {
     if (root == null || current == null ||
         !RuTorrentDirectoryListing.contains(root, current)) return emptyList()
-    val result = mutableListOf(RemoteFolderCrumb(root, "Root"))
+    val result = mutableListOf(RemoteFolderCrumb(root, tr("remote_folder_picker.root", "Root")))
     var walked = root
     val remaining = current.removePrefix(root).trimStart('/')
     if (remaining.isNotEmpty()) for (segment in remaining.split('/')) {
@@ -78,13 +79,15 @@ internal fun remoteManualEntrySeed(
 /** A plain read-only observation after an uncertain folder write; no success attribution. */
 internal fun remoteFolderReadbackMessage(outcome: RemoteFolderReadback): String = when (outcome) {
     RemoteFolderReadback.VERIFIED_DIRECTORY ->
-        "Folder found and confirmed. You can select it."
+        tr("remote_folder_picker.folder_found_and_confirmed_you_can_select", "Folder found and confirmed. You can select it.")
     RemoteFolderReadback.NOT_PRESENT ->
-        "The folder wasn't found. Chunks won't try to create it again."
+        tr("remote_folder_picker.the_folder_wasnt_found_chunks_wont_try", "The folder wasn't found. Chunks won't try to create it again.")
     RemoteFolderReadback.INCONSISTENT ->
-        "Chunks couldn't confirm this is a folder. It won't try to create it again."
+        tr("remote_folder_picker.chunks_couldnt_confirm_this_is_a_folder",
+            "Chunks couldn't confirm this is a folder. It won't try to create it again.")
     RemoteFolderReadback.CANNOT_VERIFY ->
-        "Chunks couldn't confirm this folder exists. It won't try to create it again."
+        tr("remote_folder_picker.chunks_couldnt_confirm_this_folder_exists_it",
+            "Chunks couldn't confirm this folder exists. It won't try to create it again.")
 }
 
 /**
@@ -165,11 +168,12 @@ internal fun RemoteFolderPicker(
             color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text((if (savedDefaultMode) "Default folder · " else "Save to · ") + connectionName,
+                Text((if (savedDefaultMode) tr("remote_folder_picker.default_folder", "Default folder · ") else tr("remote_folder_picker.save_to", "Save to · ")) + connectionName,
                     style = MaterialTheme.typography.titleLarge)
                 SelectTextAction()
                 if (manualMode) {
-                    Text("Enter a folder path. Chunks will check it when you add the transfer.",
+                    Text(tr("remote_folder_picker.enter_a_folder_path_chunks_will_check",
+                        "Enter a folder path. Chunks will check it when you add the transfer."),
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = manualPath,
@@ -179,7 +183,7 @@ internal fun RemoteFolderPicker(
                                 manualPathEdited = true
                             }
                         },
-                        label = { Text("Remote folder path") },
+                        label = { Text(tr("remote_folder_picker.remote_folder_path", "Remote folder path")) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = false,
                         maxLines = 3
@@ -187,7 +191,7 @@ internal fun RemoteFolderPicker(
                 } else {
                     val path = currentPage?.path
                     if (path == null) {
-                        Text(current ?: "Checking remote folders…", style = MaterialTheme.typography.bodySmall)
+                        Text(current ?: tr("remote_folder_picker.checking_remote_folders", "Checking remote folders…"), style = MaterialTheme.typography.bodySmall)
                     } else {
                         val clipboard = rememberInformationClipboard(remote to currentPage, sensitive = true) {
                             !manualMode && !creating && !reconciling && (result as? RemoteDirectoryLookup.Ready)?.page === currentPage
@@ -196,7 +200,7 @@ internal fun RemoteFolderPicker(
                             Text(path, style = MaterialTheme.typography.bodySmall)
                         }
                         TextButton(onClick = { clipboard.copy(path) }, enabled = !creating && !reconciling,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy folder path") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.copy_folder_path", "Copy folder path")) }
                     }
                     val crumbs = remoteFolderBreadcrumbs(root, currentPage?.path)
                     if (crumbs.isNotEmpty()) {
@@ -222,8 +226,8 @@ internal fun RemoteFolderPicker(
                                     enabled = !last && !creating && !reconciling,
                                     modifier = Modifier.heightIn(min = 48.dp).semantics {
                                         contentDescription = if (last)
-                                            "Current folder " + crumb.label
-                                        else "Open breadcrumb " + crumb.label
+                                            tr("remote_folder_picker.current_folder", "Current folder {crumbLabel}", crumb.label)
+                                        else tr("remote_folder_picker.open_breadcrumb", "Open breadcrumb {crumbLabel}", crumb.label)
                                     }
                                 ) {
                                     Text((if (index == 0) "" else "› ") + crumb.label)
@@ -232,24 +236,28 @@ internal fun RemoteFolderPicker(
                         }
                     }
                     when (val state = result) {
-                        null -> Text("Loading remote folders…")
+                        null -> Text(tr("remote_folder_picker.loading_remote_folders", "Loading remote folders…"))
                         is RemoteDirectoryLookup.Unavailable -> {
                             val message = when (state.reason) {
                                 RemoteDirectoryLookup.Reason.UNSUPPORTED ->
-                                    "This remote client doesn't support folder browsing in Chunks."
+                                    tr("remote_folder_picker.this_remote_client_doesnt_support_folder_browsing",
+                                        "This remote client doesn't support folder browsing in Chunks.")
                                 RemoteDirectoryLookup.Reason.AUTHENTICATION ->
-                                    "The remote client won't allow folder browsing. Check your access settings."
+                                    tr("remote_folder_picker.the_remote_client_wont_allow_folder_browsing",
+                                        "The remote client won't allow folder browsing. Check your access settings.")
                                 RemoteDirectoryLookup.Reason.OUTSIDE_SCOPE ->
-                                    "The remote client opened a different folder. Nothing was selected."
+                                    tr("remote_folder_picker.the_remote_client_opened_a_different_folder",
+                                        "The remote client opened a different folder. Nothing was selected.")
                                 RemoteDirectoryLookup.Reason.INVALID_RESPONSE ->
-                                    "The remote client sent a folder list Chunks couldn't read."
+                                    tr("remote_folder_picker.the_remote_client_sent_a_folder_list",
+                                        "The remote client sent a folder list Chunks couldn't read.")
                                 RemoteDirectoryLookup.Reason.CONNECTION ->
-                                    "Cannot list remote folders right now."
+                                    tr("remote_folder_picker.cannot_list_remote_folders_right_now", "Cannot list remote folders right now.")
                             }
                             Text(message, color = MaterialTheme.colorScheme.error)
                         }
                         is RemoteDirectoryLookup.Ready -> {
-                            if (state.page.folders.isEmpty()) Text("No subfolders here")
+                            if (state.page.folders.isEmpty()) Text(tr("remote_folder_picker.no_subfolders_here", "No subfolders here"))
                         }
                     }
                     LazyColumn(Modifier.weight(1f),
@@ -264,7 +272,7 @@ internal fun RemoteFolderPicker(
                                 },
                                 enabled = !creating && !reconciling,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("↑ Parent folder") }
+                            ) { Text(tr("remote_folder_picker.parent_folder", "↑ Parent folder")) }
                         }
                         items(currentPage?.folders.orEmpty(), key = { it }) { folder ->
                             OutlinedButton(
@@ -278,7 +286,7 @@ internal fun RemoteFolderPicker(
                                 },
                                 enabled = !creating && !reconciling, shape = MouldedButtonShape("folder.$folder", 12.dp),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .semantics { contentDescription = "Open folder " + folder }
+                                    .semantics { contentDescription = tr("remote_folder_picker.open_folder", "Open folder {folder}", folder) }
                             ) { Image(painter = painterResource(R.drawable.chunks_ic_folder_yellow),
                                 contentDescription = null, modifier = Modifier.size(24.dp))
                             Text(folder, Modifier.weight(1f).padding(horizontal = 10.dp))
@@ -315,9 +323,11 @@ internal fun RemoteFolderPicker(
                             enabled = !creating && !reconciling,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 .semantics {
-                                    contentDescription = "Check uncertain folder, read-only"
+                                    contentDescription = tr("remote_folder_picker.check_uncertain_folder_read_only",
+                                        "Check uncertain folder, read-only")
                                 }
-                        ) { Text(if (reconciling) "Checking folder…" else "Check folder (read-only)") }
+                        ) { Text(if (reconciling) tr("common.checking_folder", "Checking folder…") else tr("remote_folder_picker.check_folder_read_only",
+                            "Check folder (read-only)")) }
                     }
                     if (visibleCreateCapability is RemoteFolderCreateCapability.Ready &&
                         currentPage != null) {
@@ -329,28 +339,31 @@ internal fun RemoteFolderPicker(
                             },
                             enabled = !creating && !reconciling,
                             modifier = Modifier.heightIn(min = 48.dp)
-                        ) { Text("New folder") }
+                        ) { Text(tr("remote_folder_picker.new_folder", "New folder")) }
                         if (showNewFolder) {
-                            Text("Create folder in " + currentPage.path,
+                            Text(tr("remote_folder_picker.create_folder_in", "Create folder in {path}", currentPage.path),
                                 style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(
                                 value = newFolderName,
                                 onValueChange = { if (!creating) newFolderName = it },
-                                label = { Text("Folder name") },
+                                label = { Text(tr("common.folder_name", "Folder name")) },
                                 enabled = !creating,
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true
                             )
                             if (newFolderName.isNotBlank() &&
                                 RuTorrentFileManager.validLeaf(newFolderName)) {
-                                Text("New location: " + currentPage.path.trimEnd('/') + "/" + newFolderName,
+                                Text(tr("remote_folder_picker.new_location",
+                                    "New location: {trimEnd}/{newFolderName}",
+                                    currentPage.path.trimEnd('/'), newFolderName),
                                     style = MaterialTheme.typography.bodySmall)
                             }
                             Row(Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ResponsiveActionGroup(maxColumns = 2) { place ->
                                     TextButton(onClick = { showNewFolder = false },
-                                        enabled = !creating, modifier = place) { Text("Cancel folder") }
+                                        enabled = !creating, modifier = place) { Text(tr("remote_folder_picker.cancel_folder",
+                                            "Cancel folder")) }
                                     Button(
                                         onClick = {
                                             val rootForCreate = root
@@ -373,17 +386,23 @@ internal fun RemoteFolderPicker(
                                                                 result = null
                                                                 current = outcome.path
                                                                 revision++
-                                                                createStatus = "Folder created and verified."
+                                                                createStatus = tr("remote_folder_picker.folder_created_and_verified",
+                                                                    "Folder created and verified.")
                                                                 uncertainPath = null
                                                             }
                                                             RemoteFolderCreateOutcome.AlreadyExists ->
-                                                                createStatus = "That folder already exists. Choose it from the list."
+                                                                createStatus = tr("remote_folder_picker.that_folder_already_exists_choose_it_from",
+                                                                    "That folder already exists. Choose it from the list.")
                                                             RemoteFolderCreateOutcome.Refused ->
-                                                                createStatus = "The remote client refused to create the folder. Nothing was confirmed."
+                                                                createStatus = tr("remote_folder_picker.the_remote_client_refused_to_create_the",
+                                                                    "The remote client refused to create the folder. Nothing was " +
+                                                                    "confirmed.")
                                                             RemoteFolderCreateOutcome.Uncertain -> {
                                                                 uncertainPath = parentForCreate.trimEnd('/') + "/" + nameForCreate
                                                                 showNewFolder = false
-                                                                createStatus = "Chunks couldn't confirm whether the folder was created. Check the folder list. Chunks won't try again automatically."
+                                                                createStatus = tr("remote_folder_picker.chunks_couldnt_confirm_whether_the_folder_was",
+                                                                    "Chunks couldn't confirm whether the folder was created. Check " +
+                                                                    "the folder list. Chunks won't try again automatically.")
                                                                 revision++
                                                             }
                                                         }
@@ -394,7 +413,8 @@ internal fun RemoteFolderPicker(
                                         enabled = !creating && !reconciling &&
                                             RuTorrentFileManager.validLeaf(newFolderName) &&
                                             (currentPage.path.trimEnd('/') + "/" + newFolderName) != uncertainPath,
-                                        modifier = place) { Text(if (creating) "Creating…" else "Create folder") }
+                                        modifier = place) { Text(if (creating) tr("remote_folder_picker.creating", "Creating…") else tr("remote_folder_picker.create_folder",
+                                            "Create folder")) }
                                 }
                             }
                         }
@@ -406,21 +426,27 @@ internal fun RemoteFolderPicker(
                             is RemoteFolderCreateCapability.Unavailable ->
                                 remoteFolderCreateUnavailableText(unavailable.reason)
                             else -> if (observedRoot == null)
-                                "Chunks needs to confirm the remote client's download folder first."
-                            else "Checking whether this folder allows a new folder…"
+                                tr("remote_folder_picker.chunks_needs_to_confirm_the_remote_clients",
+                                    "Chunks needs to confirm the remote client's download folder first.")
+                            else tr("remote_folder_picker.checking_whether_this_folder_allows_a_new",
+                                "Checking whether this folder allows a new folder…")
                         }
                         TextButton(onClick = {}, enabled = false,
                             modifier = Modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.REMOTE_FOLDER_NEW_DISABLED)
-                                .semantics { contentDescription = "New folder, unavailable here. $reason" }
-                        ) { Text("New folder") }
+                                .semantics { contentDescription = tr("remote_folder_picker.new_folder_unavailable_here",
+                                    "New folder, unavailable here. {reason}",
+                                    reason) }
+                        ) { Text(tr("remote_folder_picker.new_folder", "New folder")) }
                         Text(reason + (if (visibleCreateCapability is RemoteFolderCreateCapability.Unavailable)
-                            " Browsing and manual paths remain available." else ""),
+                            tr("remote_folder_picker.browsing_and_manual_paths_remain_available",
+                                " Browsing and manual paths remain available.") else ""),
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (currentPage != null && !manualMode) {
                         // Rename is deliberately not offered: no typed, tenant-safe rename with
                         // independent readback is verified, and live transfers may use the folder.
-                        Text("Renaming remote folders isn't available in Chunks.",
+                        Text(tr("remote_folder_picker.renaming_remote_folders_isnt_available_in_chunks",
+                            "Renaming remote folders isn't available in Chunks."),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag(ChunksSemantics.REMOTE_FOLDER_RENAME_UNAVAILABLE))
                     }
@@ -436,17 +462,18 @@ internal fun RemoteFolderPicker(
                         },
                         enabled = !creating && !reconciling,
                         modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text(if (manualMode) "Browse" else "Enter path") }
+                    ) { Text(if (manualMode) tr("remote_folder_picker.browse", "Browse") else tr("remote_folder_picker.enter_path", "Enter path")) }
                     TextButton(onClick = { revision++ },
                         enabled = !manualMode && !creating && !reconciling,
                         modifier = Modifier.heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Refresh folder listing, read-only" }
-                    ) { Text("Refresh folders") }
+                            .semantics { contentDescription = tr("remote_folder_picker.refresh_folder_listing_read_only",
+                                "Refresh folder listing, read-only") }
+                    ) { Text(tr("remote_folder_picker.refresh_folders", "Refresh folders")) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onDismiss, enabled = !creating && !reconciling,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Cancel") }
+                    ) { Text(tr("common.cancel", "Cancel")) }
                     Button(
                         onClick = {
                             if (manualMode) onChoose(manualPath)
@@ -455,7 +482,9 @@ internal fun RemoteFolderPicker(
                         enabled = !creating && !reconciling &&
                             (if (manualMode) manualValid else currentPage != null),
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text(if (savedDefaultMode) "Set as remote default" else if (manualMode) "Use this path" else "Use this folder") }
+                    ) { Text(if (savedDefaultMode) tr("remote_folder_picker.set_as_remote_default", "Set as remote default") else if (manualMode) tr("remote_folder_picker.use_this_path",
+                        "Use this path") else tr("common.use_this_folder",
+                        "Use this folder")) }
                 }
             }
         }
@@ -465,13 +494,16 @@ internal fun RemoteFolderPicker(
 /** Why New folder is disabled in the current directory; creation stays capability-gated. */
 internal fun remoteFolderCreateUnavailableText(reason: RemoteFolderCreateCapability.Reason): String = when (reason) {
     RemoteFolderCreateCapability.Reason.NOT_INSTALLED ->
-        "This remote client doesn't support creating folders through Chunks."
+        tr("remote_folder_picker.this_remote_client_doesnt_support_creating_folders",
+            "This remote client doesn't support creating folders through Chunks.")
     RemoteFolderCreateCapability.Reason.ACCESS_DENIED ->
-        "The remote client won't allow Chunks to create folders."
+        tr("remote_folder_picker.the_remote_client_wont_allow_chunks_to", "The remote client won't allow Chunks to create folders.")
     RemoteFolderCreateCapability.Reason.ROOT_MISMATCH ->
-        "Chunks can't confirm access to this download folder."
+        tr("remote_folder_picker.chunks_cant_confirm_access_to_this_download", "Chunks can't confirm access to this download folder.")
     RemoteFolderCreateCapability.Reason.INCOMPLETE_PARENT ->
-        "Chunks can't confirm this folder is safe for creating new folders. Try a folder inside it."
+        tr("remote_folder_picker.chunks_cant_confirm_this_folder_is_safe",
+            "Chunks can't confirm this folder is safe for creating new folders. Try a folder inside it.")
     RemoteFolderCreateCapability.Reason.CANNOT_VERIFY ->
-        "Chunks couldn't confirm that this remote client can create folders."
+        tr("remote_folder_picker.chunks_couldnt_confirm_that_this_remote_client",
+            "Chunks couldn't confirm that this remote client can create folders.")
 }

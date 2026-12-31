@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The person's own Sonarr and Radarr: the category each watches on the torrent client, and the address and sealed
@@ -125,7 +126,9 @@ internal fun ManagerCategoryChoices(client: TorrentClientKind, text: String, ena
         }
     }
     choices.firstOrNull { text.trim() == it.second }?.let { (kind, _) ->
-        Text("${kind.title} can import this by itself if it watches this client and recognises the name.",
+        Text(tr("media_manager_setups.can_import_this_by_itself_if_it",
+            "{kindTitle} can import this by itself if it watches this client and recognises the name.",
+            kind.title),
             style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -154,15 +157,22 @@ internal fun MediaManagerSetupDialog(kind: MediaManagerKind, existing: MediaMana
         val store = MediaManagerSetups(context)
         suspend fun store(base: String?, secret: String?) =
             if (withContext(Dispatchers.IO) { store.save(kind, MediaManagerSetups.Setup(base, category), secret) }) null
-            else "This could not be stored securely on this device, so nothing was changed."
+            else tr("media_manager_setups.this_could_not_be_stored_securely_on",
+                "This could not be stored securely on this device, so nothing was changed.")
         if (address.isBlank()) return store(null, null)
         if (keep) return store(existing?.address, null)
-        val base = normalServiceBase(address) ?: return MediaManagerCheckResult.Refused.ADDRESS.message(kind) + " Nothing was saved."
+        val base = normalServiceBase(address) ?: return tr("media_manager_setups.nothing_was_saved",
+            "{addressMessage} Nothing was saved.",
+            MediaManagerCheckResult.Refused.ADDRESS.message(kind))
         val checked = try { check(base, typed) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
         return when (checked) {
             is MediaManagerCheckResult.Checked -> store(base, typed.trim())
-            is MediaManagerCheckResult.Refused -> checked.message(kind) + " Nothing was saved."
-            else -> "$name did not confirm this key. Nothing was saved."
+            is MediaManagerCheckResult.Refused -> tr("common.nothing_was_saved",
+                "{checkedMessage} Nothing was saved.",
+                checked.message(kind))
+            else -> tr("media_manager_setups.did_not_confirm_this_key_nothing_was",
+                "{name} did not confirm this key. Nothing was saved.",
+                name)
         }
     }
 
@@ -177,39 +187,57 @@ internal fun MediaManagerSetupDialog(kind: MediaManagerKind, existing: MediaMana
     }
     val dismiss = { job?.cancel(); key = ""; close() }
 
-    ReviewableAlertDialog(onDismissRequest = dismiss, title = { Text(if (existing == null) "Set up $name" else "Change $name") },
+    ReviewableAlertDialog(onDismissRequest = dismiss, title = { Text(if (existing == null) tr("media_manager_setups.set_up",
+        "Set up {name}",
+        name) else tr("media_manager_setups.change",
+        "Change {name}",
+        name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$name imports finished downloads by itself from the category it watches on your torrent client.")
+                Text(tr("media_manager_setups.imports_finished_downloads_by_itself_from_the",
+                    "{name} imports finished downloads by itself from the category it watches on your torrent client.",
+                    name))
                 OutlinedTextField(category, { category = it; message = "" }, singleLine = true, enabled = job == null, isError = problem != null,
-                    label = { Text("Category $name watches (optional)") },
-                    supportingText = { Text(problem ?: "Copy it from Settings, Download Clients in $name. Add then offers it with one tap.") },
+                    label = { Text(tr("media_manager_setups.category_watches_optional", "Category {name} watches (optional)", name)) },
+                    supportingText = { Text(problem ?: tr("media_manager_setups.copy_it_from_settings_download_clients_in",
+                        "Copy it from Settings, Download Clients in {name}. Add then offers it with one tap.",
+                        name)) },
                     modifier = Modifier.fillMaxWidth().testTag("$MANAGER_SETUP_TAG.category"))
-                Text("It is the category on qBittorrent and the label on Deluge or rTorrent. On Transmission $name goes by folder, so it is not offered there.",
+                Text(tr("media_manager_setups.it_is_the_category_on_qbittorrent_and",
+                    "It is the category on qBittorrent and the label on Deluge or rTorrent. On Transmission {name} goes by folder, so " +
+                    "it is not offered there.",
+                    name),
                     style = MaterialTheme.typography.bodySmall)
-                Text("Import by hand (optional)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                Text("For downloads outside that category. This adds an import button to finished transfers.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("media_manager_setups.import_by_hand_optional", "Import by hand (optional)"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+                Text(tr("media_manager_setups.for_downloads_outside_that_category_this_adds",
+                    "For downloads outside that category. This adds an import button to finished transfers."), style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; key = ""; message = "" } }, singleLine = true, enabled = job == null,
-                    label = { Text("$name HTTPS address") }, modifier = Modifier.fillMaxWidth().testTag("$MANAGER_SETUP_TAG.address"),
+                    label = { Text(tr("common.https_address", "{name} HTTPS address", name)) }, modifier = Modifier.fillMaxWidth().testTag("$MANAGER_SETUP_TAG.address"),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
-                SecurePasswordInput(key, { if (it.length <= 128) { key = it; message = "" } }, label = "$name API key", enabled = job == null)
-                Text(if (keeps) "A key is saved. Leave this empty to keep it." else "The key is checked with $name, then stored encrypted on this device and never shown.",
+                SecurePasswordInput(key, { if (it.length <= 128) { key = it; message = "" } }, label = tr("common.api_key",
+                    "{name} API key",
+                    name), enabled = job == null)
+                Text(if (keeps) tr("media_manager_setups.a_key_is_saved_leave_this_empty", "A key is saved. Leave this empty to keep it.") else tr("media_manager_setups.the_key_is_checked_with_then_stored",
+                    "The key is checked with {name}, then stored encrypted on this device and never shown.",
+                    name),
                     style = MaterialTheme.typography.bodySmall)
-                if (job != null) Text("Checking $name…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (job != null) Text(tr("media_manager_setups.checking", "Checking {name}…", name), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (existing != null) TextButton(enabled = job == null, modifier = Modifier.heightIn(min = 48.dp), onClick = { run {
-                    if (withContext(Dispatchers.IO) { MediaManagerSetups(context).forget(kind) }) null else "$name could not be forgotten." } }) {
-                    Text("Forget $name") }
+                    if (withContext(Dispatchers.IO) { MediaManagerSetups(context).forget(kind) }) null else tr("media_manager_setups.could_not_be_forgotten",
+                        "{name} could not be forgotten.",
+                        name) } }) {
+                    Text(tr("media_manager_setups.forget", "Forget {name}", name)) }
             }
         },
         confirmButton = { TextButton(enabled = ready, onClick = {
             val at = address; val typed = key; val label = AddClientLabel.chosen(category); val keep = keeps
             key = ""
             run { saved(at, typed, label, keep) }
-        }) { Text(if (address.isBlank() || keeps) "Save" else "Check and save") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+        }) { Text(if (address.isBlank() || keeps) tr("common.save", "Save") else tr("common.check_and_save", "Check and save")) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(tr("common.cancel", "Cancel")) } })
 }
 
 internal const val MANAGER_SETUP_TAG = "chunks.media_manager.setup"

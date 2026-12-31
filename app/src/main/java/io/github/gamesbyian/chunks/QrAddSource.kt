@@ -15,6 +15,8 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 internal sealed interface QrAddSource {
     data class Link(val value: String) : QrAddSource {
@@ -120,8 +122,9 @@ internal object QrAddDecoder {
     }
 }
 
-internal enum class PublicQr(val label: String) {
-    ATOM("Atom feed"), RELEASE("release");
+internal enum class PublicQr(private val labelMessage: Message) {
+    ATOM(message("qr_add_source.atom_feed", "Atom feed")), RELEASE(message("qr_add_source.release", "release"));
+    val label: String get() = labelMessage.text
 
     fun preview(source: QrAddSource): QrAddSource = when (source) {
         is QrAddSource.Link -> {

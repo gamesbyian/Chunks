@@ -17,57 +17,61 @@ import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlin.coroutines.CoroutineContext
 import io.github.gamesbyian.chunks.rpc.recorded
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Durable command names, their fixed history descriptions and owned readback scope. */
 internal enum class ProtocolOperationKind(
-    val label: String,
+    private val labelMessage: Message,
     val action: TransferActionKind,
     private val identity: Identity = Identity.STANDARD,
     /** One client queue requires unresolved moves to block later queue moves. */
     val queueOrder: Boolean = false,
     private val local: LocalCheck = LocalCheck.NONE
 ) {
-    ARIA_PAYLOAD_START("Start payload", TransferActionKind.START, identity = Identity.ARIA_MAGNET),
-    ARIA_PAYLOAD_STOP("Stop payload", TransferActionKind.STOP, identity = Identity.ARIA_MAGNET),
-    ARIA_MAGNET_LIMIT("Magnet transfer limit", TransferActionKind.LIMIT, identity = Identity.ARIA_MAGNET),
-    ARIA_METADATA_STOP("Pause metadata", TransferActionKind.STOP, identity = Identity.ARIA_MAGNET),
-    ARIA_METADATA("Fetch metadata", TransferActionKind.METADATA, identity = Identity.ARIA_MAGNET),
-    ARIA_SELECTION("Magnet file selection", TransferActionKind.FILE_PRIORITY, identity = Identity.ARIA_MAGNET),
-    QBITTORRENT_CAP("Upload limit", TransferActionKind.LIMIT, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_DOWNLOAD_CAP("Download limit", TransferActionKind.LIMIT, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_RECOVERY("Check existing data", TransferActionKind.RECHECK, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_METADATA_STOP("Stop metadata lookup", TransferActionKind.STOP, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_RENAME("Rename files", TransferActionKind.RENAME_FILE, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_MOVE("Move files", TransferActionKind.MOVE_FILES, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_PIECE_ORDER("Piece order", TransferActionKind.OPTION, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_PRIORITY("File priority", TransferActionKind.FILE_PRIORITY, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_START("Start", TransferActionKind.START, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_STOP("Stop", TransferActionKind.STOP, identity = Identity.REPORTED_QBITTORRENT),
-    QBITTORRENT_QUEUE_ORDER("Change queue order", TransferActionKind.QUEUE, identity = Identity.REPORTED_QBITTORRENT, queueOrder = true),
-    START("Start", TransferActionKind.START, local = LocalCheck.QUEUE),
-    STOP("Stop", TransferActionKind.STOP, local = LocalCheck.QUEUE),
-    RECHECK("Recheck", TransferActionKind.RECHECK),
-    FILE_PRIORITIES("File priorities", TransferActionKind.FILE_PRIORITY, local = LocalCheck.QUEUE),
-    SET_LOCATION("Change folder", TransferActionKind.LOCATION),
-    MOVE_FILES("Move files", TransferActionKind.MOVE_FILES),
-    RENAME_FILES("Rename files", TransferActionKind.RENAME_FILE),
-    REMOVE("Remove", TransferActionKind.REMOVE, local = LocalCheck.QUEUE),
-    REMOVE_DATA("Remove and delete files", TransferActionKind.REMOVE_DATA, local = LocalCheck.QUEUE),
-    COPY_TARGET("Copy job", TransferActionKind.COPY_JOB),
-    RETIRE_SOURCE("Finish move", TransferActionKind.RETIRE_SOURCE),
-    FINISH_IN_ORDER("Finish in Order", TransferActionKind.FINISH_IN_ORDER),
-    SMART_SEEDING("Smart Seeding", TransferActionKind.SMART_SEEDING),
-    STALL_RECOVERY("Stall watch", TransferActionKind.OPTION),
-    QUEUE_ORDER("Change queue order", TransferActionKind.QUEUE, queueOrder = true, local = LocalCheck.QUEUE),
-    RETURN_TO_QUEUE("Return to queue", TransferActionKind.QUEUE, local = LocalCheck.QUEUE),
-    TRANSFER_LIMIT("Transfer limit", TransferActionKind.LIMIT),
-    TRANSFER_SEQUENTIAL("Sequential download", TransferActionKind.OPTION),
-    BIGLY_SEQUENTIAL("Sequential download", TransferActionKind.OPTION),
-    FIRST_LAST_PRIORITY("First and last piece priority", TransferActionKind.FILE_PRIORITY),
-    FULL_COPY_TARGET("Copy job", TransferActionKind.COPY_JOB, identity = Identity.FULL_JOB),
-    FULL_RETIRE_SOURCE("Finish move", TransferActionKind.RETIRE_SOURCE, identity = Identity.FULL_JOB),
-    FULL_REMOVE_JOB("Remove job", TransferActionKind.REMOVE, identity = Identity.FULL_JOB, local = LocalCheck.DETAILS),
-    FULL_REMOVE_DATA("Remove and delete files", TransferActionKind.REMOVE_DATA, identity = Identity.FULL_JOB, local = LocalCheck.DETAILS);
+    ARIA_PAYLOAD_START(message("protocol_operation_receipt_owner.start_payload", "Start payload"), TransferActionKind.START, identity = Identity.ARIA_MAGNET),
+    ARIA_PAYLOAD_STOP(message("common.stop_payload", "Stop payload"), TransferActionKind.STOP, identity = Identity.ARIA_MAGNET),
+    ARIA_MAGNET_LIMIT(message("protocol_operation_receipt_owner.magnet_transfer_limit", "Magnet transfer limit"), TransferActionKind.LIMIT, identity = Identity.ARIA_MAGNET),
+    ARIA_METADATA_STOP(message("protocol_operation_receipt_owner.pause_metadata", "Pause metadata"), TransferActionKind.STOP, identity = Identity.ARIA_MAGNET),
+    ARIA_METADATA(message("common.fetch_metadata", "Fetch metadata"), TransferActionKind.METADATA, identity = Identity.ARIA_MAGNET),
+    ARIA_SELECTION(message("protocol_operation_receipt_owner.magnet_file_selection", "Magnet file selection"), TransferActionKind.FILE_PRIORITY, identity = Identity.ARIA_MAGNET),
+    QBITTORRENT_CAP(message("common.upload_limit_2", "Upload limit"), TransferActionKind.LIMIT, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_DOWNLOAD_CAP(message("common.download_limit_2", "Download limit"), TransferActionKind.LIMIT, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_RECOVERY(message("protocol_operation_receipt_owner.check_existing_data", "Check existing data"), TransferActionKind.RECHECK, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_METADATA_STOP(message("protocol_operation_receipt_owner.stop_metadata_lookup", "Stop metadata lookup"), TransferActionKind.STOP, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_RENAME(message("protocol_operation_receipt_owner.rename_files", "Rename files"), TransferActionKind.RENAME_FILE, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_MOVE(message("common.move_files", "Move files"), TransferActionKind.MOVE_FILES, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_PIECE_ORDER(message("protocol_operation_receipt_owner.piece_order", "Piece order"), TransferActionKind.OPTION, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_PRIORITY(message("protocol_operation_receipt_owner.file_priority", "File priority"), TransferActionKind.FILE_PRIORITY, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_START(message("common.start", "Start"), TransferActionKind.START, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_STOP(message("common.stop", "Stop"), TransferActionKind.STOP, identity = Identity.REPORTED_QBITTORRENT),
+    QBITTORRENT_QUEUE_ORDER(message("common.change_queue_order", "Change queue order"), TransferActionKind.QUEUE, identity = Identity.REPORTED_QBITTORRENT, queueOrder = true),
+    START(message("common.start", "Start"), TransferActionKind.START, local = LocalCheck.QUEUE),
+    STOP(message("common.stop", "Stop"), TransferActionKind.STOP, local = LocalCheck.QUEUE),
+    RECHECK(message("common.recheck", "Recheck"), TransferActionKind.RECHECK),
+    FILE_PRIORITIES(message("common.file_priorities", "File priorities"), TransferActionKind.FILE_PRIORITY, local = LocalCheck.QUEUE),
+    SET_LOCATION(message("common.change_folder", "Change folder"), TransferActionKind.LOCATION),
+    MOVE_FILES(message("common.move_files", "Move files"), TransferActionKind.MOVE_FILES),
+    RENAME_FILES(message("protocol_operation_receipt_owner.rename_files", "Rename files"), TransferActionKind.RENAME_FILE),
+    REMOVE(message("common.remove", "Remove"), TransferActionKind.REMOVE, local = LocalCheck.QUEUE),
+    REMOVE_DATA(message("common.remove_and_delete_files", "Remove and delete files"), TransferActionKind.REMOVE_DATA, local = LocalCheck.QUEUE),
+    COPY_TARGET(message("common.copy_job", "Copy job"), TransferActionKind.COPY_JOB),
+    RETIRE_SOURCE(message("common.finish_move", "Finish move"), TransferActionKind.RETIRE_SOURCE),
+    FINISH_IN_ORDER(message("common.finish_in_order_2", "Finish in Order"), TransferActionKind.FINISH_IN_ORDER),
+    SMART_SEEDING(message("common.smart_seeding", "Smart Seeding"), TransferActionKind.SMART_SEEDING),
+    STALL_RECOVERY(message("protocol_operation_receipt_owner.stall_watch", "Stall watch"), TransferActionKind.OPTION),
+    QUEUE_ORDER(message("common.change_queue_order", "Change queue order"), TransferActionKind.QUEUE, queueOrder = true, local = LocalCheck.QUEUE),
+    RETURN_TO_QUEUE(message("common.return_to_queue", "Return to queue"), TransferActionKind.QUEUE, local = LocalCheck.QUEUE),
+    TRANSFER_LIMIT(message("common.transfer_limit", "Transfer limit"), TransferActionKind.LIMIT),
+    TRANSFER_SEQUENTIAL(message("common.sequential_download_2", "Sequential download"), TransferActionKind.OPTION),
+    BIGLY_SEQUENTIAL(message("common.sequential_download_2", "Sequential download"), TransferActionKind.OPTION),
+    FIRST_LAST_PRIORITY(message("common.first_and_last_piece_priority", "First and last piece priority"), TransferActionKind.FILE_PRIORITY),
+    FULL_COPY_TARGET(message("common.copy_job", "Copy job"), TransferActionKind.COPY_JOB, identity = Identity.FULL_JOB),
+    FULL_RETIRE_SOURCE(message("common.finish_move", "Finish move"), TransferActionKind.RETIRE_SOURCE, identity = Identity.FULL_JOB),
+    FULL_REMOVE_JOB(message("common.remove_job", "Remove job"), TransferActionKind.REMOVE, identity = Identity.FULL_JOB, local = LocalCheck.DETAILS),
+    FULL_REMOVE_DATA(message("common.remove_and_delete_files", "Remove and delete files"), TransferActionKind.REMOVE_DATA, identity = Identity.FULL_JOB, local = LocalCheck.DETAILS);
+    val label: String get() = labelMessage.text
 
     private enum class Identity { STANDARD, ARIA_MAGNET, REPORTED_QBITTORRENT, FULL_JOB }
     private enum class LocalCheck { NONE, QUEUE, DETAILS }
@@ -112,17 +116,33 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             val action = ticket.kind.label
             if (clearancePending) return "$action. $RECEIPT_SAVE_FAILURE"
             return when (phase) {
-                Phase.POLICY_RUNNING -> "$action is checking this transfer."
-                Phase.PREFLIGHT -> "$action: checking the client before a request."
-                Phase.POSSIBLE_WRITE -> "$action: request in progress."
-                Phase.UNKNOWN -> "$action: the previous request may have reached this client. Its result is unknown."
-                Phase.ACK_PENDING -> "$action: acknowledged, but the requested effect was not confirmed."
-                Phase.REGISTRATION_ABSENT -> "Transfer removed. Downloaded-file deletion was requested but could not be independently verified. Check the files on the remote client."
+                Phase.POLICY_RUNNING -> tr("protocol_operation_receipt_owner.is_checking_this_transfer",
+                    "{action} is checking this transfer.",
+                    action)
+                Phase.PREFLIGHT -> tr("protocol_operation_receipt_owner.checking_the_client_before_a_request",
+                    "{action}: checking the client before a request.",
+                    action)
+                Phase.POSSIBLE_WRITE -> tr("protocol_operation_receipt_owner.request_in_progress", "{action}: request in progress.", action)
+                Phase.UNKNOWN -> tr("protocol_operation_receipt_owner.the_previous_request_may_have_reached_this",
+                    "{action}: the previous request may have reached this client. Its result is unknown.",
+                    action)
+                Phase.ACK_PENDING -> tr("protocol_operation_receipt_owner.acknowledged_but_the_requested_effect_was_not",
+                    "{action}: acknowledged, but the requested effect was not confirmed.",
+                    action)
+                Phase.REGISTRATION_ABSENT -> tr("protocol_operation_receipt_owner.transfer_removed_downloaded_file_deletion_was_requested",
+                    "Transfer removed. Downloaded-file deletion was requested but could not be independently verified. Check the " +
+                    "files on the remote client.")
                 Phase.RECONCILED_PRESENT, Phase.RECONCILED_ABSENT -> {
-                    val registration = if (phase == Phase.RECONCILED_PRESENT) "still registered" else "not registered"
+                    val registration = if (phase == Phase.RECONCILED_PRESENT) tr("protocol_operation_receipt_owner.still_registered",
+                        "still registered") else tr("protocol_operation_receipt_owner.not_registered",
+                        "not registered")
                     val payload = if (ticket.kind.action == TransferActionKind.REMOVE_DATA)
-                        " Downloaded-file deletion is still not independently verified." else ""
-                    "$action: read-only check found the transfer $registration. Earlier effects may remain unverified. Nothing was retried.$payload"
+                        tr("protocol_operation_receipt_owner.downloaded_file_deletion_is_still_not_independently",
+                            " Downloaded-file deletion is still not independently verified.") else ""
+                    tr("protocol_operation_receipt_owner.read_only_check_found_the_transfer_earlier",
+                        "{action}: read-only check found the transfer {registration}. Earlier effects may remain unverified. Nothing " +
+                        "was retried.{payload}",
+                        action, registration, payload)
                 }
             }
         }
@@ -209,7 +229,7 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
                 val phase = when (val saved = Phase.valueOf(item.phase)) {
                     Phase.POSSIBLE_WRITE -> Phase.UNKNOWN
                     Phase.UNKNOWN, Phase.ACK_PENDING, Phase.REGISTRATION_ABSENT -> saved
-                    else -> error("Unexpected receipt phase")
+                    else -> error(tr("protocol_operation_receipt_owner.unexpected_receipt_phase", "Unexpected receipt phase"))
                 }
                 Triple(key, kind, phase)
             }
@@ -284,7 +304,8 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
     fun writeContext(
         ticket: Ticket,
         current: () -> Boolean,
-        refusal: String = "The selected connection changed; nothing was written",
+        refusal: String = tr("common.the_selected_connection_changed_nothing_was_written",
+            "The selected connection changed; nothing was written"),
         admitted: () -> Unit = {}
     ): CoroutineContext = RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary {
         if (!current() || !possibleWrite(ticket)) throw ClientRefusedException(refusal)

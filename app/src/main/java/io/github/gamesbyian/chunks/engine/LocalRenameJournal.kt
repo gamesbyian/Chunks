@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.Base64
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Durable intent for one in-flight Local rename of one or more files, kept in app-private engine state.
@@ -46,7 +47,7 @@ internal class LocalRenameJournal(private val directory: File) {
     /** Read one complete intent, or null when it is absent or unreadable. */
     fun read(key: String): Intent? = try {
         val bytes = PrivateStateFileReader.read(file(key), MAX_BYTES.toLong())
-            ?: throw java.io.IOException("Rename intent is not readable")
+            ?: throw java.io.IOException(tr("engine.local_rename_journal.rename_intent_is_not_readable", "Rename intent is not readable"))
         require(bytes.last() == '\n'.code.toByte())
         val lines = bytes.toString(Charsets.UTF_8).split('\n')
         val version = lines.first()

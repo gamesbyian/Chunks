@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * C1 Select text for any screen or dialog. It lists the text the window has
@@ -99,7 +100,7 @@ internal fun SelectTextAction(modifier: Modifier = Modifier) {
     TextButton(
         onClick = { open = read() },
         modifier = modifier.heightIn(min = 48.dp).testTag(SELECT_TEXT_ACTION)
-    ) { Text("Select text", style = MaterialTheme.typography.labelMedium) }
+    ) { Text(tr("common.select_text", "Select text"), style = MaterialTheme.typography.labelMedium) }
 
     open?.let { items ->
         ScreenTextReview(items, stillShown = { wanted ->
@@ -132,12 +133,13 @@ private fun ScreenTextReview(
     AlertDialog(
         onDismissRequest = onDone,
         modifier = Modifier.testTag(SELECT_TEXT_REVIEW),
-        title = { Text("Select text", Modifier.semantics { heading() }) },
+        title = { Text(tr("common.select_text", "Select text"), Modifier.semantics { heading() }) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (items.isEmpty()) Text("There is no text to select here.")
-                if (stale) Text("This screen has changed. Close and choose Select text again.",
+                if (items.isEmpty()) Text(tr("select_screen_text.there_is_no_text_to_select_here", "There is no text to select here."))
+                if (stale) Text(tr("select_screen_text.this_screen_has_changed_close_and_choose",
+                    "This screen has changed. Close and choose Select text again."),
                     color = MaterialTheme.colorScheme.error)
                 SelectableInformation(selectionClipboard) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -148,9 +150,9 @@ private fun ScreenTextReview(
                                     TextButton(
                                         onClick = { copy(listOf(item)) },
                                         modifier = Modifier.heightIn(min = 48.dp).semantics {
-                                            contentDescription = "Copy " + item.text.take(80)
+                                            contentDescription = tr("select_screen_text.copy", "Copy {itemText}", item.text.take(80))
                                         }
-                                    ) { Text("Copy") }
+                                    ) { Text(tr("common.copy", "Copy")) }
                                 }
                             }
                             HorizontalDivider()
@@ -159,9 +161,9 @@ private fun ScreenTextReview(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+        confirmButton = { TextButton(onClick = onDone) { Text(tr("common.done", "Done")) } },
         dismissButton = {
-            if (items.isNotEmpty()) TextButton(onClick = { copy(items) }) { Text("Copy all") }
+            if (items.isNotEmpty()) TextButton(onClick = { copy(items) }) { Text(tr("select_screen_text.copy_all", "Copy all")) }
         }
     )
 }

@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Keep only public topics and file indices. Native indices include gaps for hidden pad files. */
 internal data class LocalWantedMagnet private constructor(val link: String, val wanted: Int, val total: Int) {
@@ -88,8 +89,10 @@ internal fun LocalWantedMagnetReview(reviewed: LocalVerifiedInfohashes, provider
                     else {
                         preview = fresh
                         message = when {
-                            fresh == null -> "Choose a subset of files in a public transfer. Up to 256 ranges can be shared."
-                            copy != null -> "File selection changed. Review it again before sharing."
+                            fresh == null -> tr("local_wanted_magnet.choose_a_subset_of_files_in_a",
+                                "Choose a subset of files in a public transfer. Up to 256 ranges can be shared.")
+                            copy != null -> tr("local_wanted_magnet.file_selection_changed_review_it_again_before",
+                                "File selection changed. Review it again before sharing.")
                             else -> null
                         }
                     }
@@ -98,24 +101,32 @@ internal fun LocalWantedMagnetReview(reviewed: LocalVerifiedInfohashes, provider
                 throw cancel
             } catch (_: Exception) {
                 preview = null
-                message = "Could not confirm the file selection."
+                message = tr("local_wanted_magnet.could_not_confirm_the_file_selection", "Could not confirm the file selection.")
             } finally { busy = false }
         }
     }
-    OutlinedButton({ check(null) }, touch, enabled = !busy) { Text("Review magnet for wanted files") }
+    OutlinedButton({ check(null) }, touch, enabled = !busy) { Text(tr("local_wanted_magnet.review_magnet_for_wanted_files",
+        "Review magnet for wanted files")) }
     message?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     preview?.let { shown ->
-        Text("Wanted files · ${shown.wanted} of ${shown.total}. File numbers start at zero and include padding positions.")
-        Text("BEP 53 selection · ${shown.link.substringAfter("&so=")}")
-        Text("This link contains no names or trackers. Anyone with it can discover the entire torrent. Some clients ignore file selections.")
-        OutlinedButton({ check(shown) }, touch, enabled = !busy) { Text("Copy selective magnet") }
+        Text(tr("local_wanted_magnet.wanted_files_of_file_numbers_start_at",
+            "Wanted files · {wanted} of {total}. File numbers start at zero and include padding positions.",
+            shown.wanted, shown.total))
+        Text(tr("local_wanted_magnet.bep_53_selection", "BEP 53 selection · {substringAfter}", shown.link.substringAfter("&so=")))
+        Text(tr("local_wanted_magnet.this_link_contains_no_names_or_trackers",
+            "This link contains no names or trackers. Anyone with it can discover the entire torrent. Some clients ignore file " +
+            "selections."))
+        OutlinedButton({ check(shown) }, touch, enabled = !busy) { Text(tr("local_wanted_magnet.copy_selective_magnet",
+            "Copy selective magnet")) }
         if (shown.link.length <= 1024) {
             OutlinedButton({
                 if (code != null) code = null else check(shown, showQr = true)
             }, touch, enabled = !busy && session != null) {
-                Text(if (code == null) "Show selective magnet QR code" else "Hide selective magnet QR code")
+                Text(if (code == null) tr("local_wanted_magnet.show_selective_magnet_qr_code", "Show selective magnet QR code") else tr("local_wanted_magnet.hide_selective_magnet_qr_code",
+                    "Hide selective magnet QR code"))
             }
-            if (allowed()) code?.let { io.github.gamesbyian.chunks.create.ShareCode(it, "Selective magnet QR code") }
-        } else Text("This selection is too long for a QR code.")
+            if (allowed()) code?.let { io.github.gamesbyian.chunks.create.ShareCode(it, tr("local_wanted_magnet.selective_magnet_qr_code",
+                "Selective magnet QR code")) }
+        } else Text(tr("local_wanted_magnet.this_selection_is_too_long_for_a", "This selection is too long for a QR code."))
     }
 }

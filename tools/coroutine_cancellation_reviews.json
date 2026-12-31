@@ -154,7 +154,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipArchiveReview.kt",
   "kind": "broad-catch",
-  "fingerprint": "9ec30a0c26e28d6f2044c602",
+  "fingerprint": "685e5f563d4c12fa753eddff",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalZipDocumentInspector.inspect(context, uri) is a plain fun."
@@ -162,7 +162,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "41e544d0011e0cbcb4fcb8f4",
+  "fingerprint": "214ae6c761f24606b6a2cd80",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalMultiZipMediaStoreExport.extractNew is a plain blocking fun."
@@ -170,7 +170,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "76f029354a80ba028a53c491",
+  "fingerprint": "8c7c93ec0824f91633bf69cf",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalSingleZipMediaStoreExport.extractNew is a plain blocking fun."
@@ -178,7 +178,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "98aeeda89dda9379aed09c3c",
+  "fingerprint": "3ba844047142c72a689b2e0f",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalSingleZipMediaStoreExport.unfinishedPublications is a plain fun."
@@ -186,7 +186,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "cf0e3a3cace9879a9634ae5e",
+  "fingerprint": "3c4f7326c4dafd6c1bd84a3c",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "OwnedMediaStoreZipBatchJournal.unfinishedDescriptions is a plain fun."
@@ -194,7 +194,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt",
   "kind": "broad-catch",
-  "fingerprint": "dbae70ab75ef59a40070251f",
+  "fingerprint": "9abe5d964163626f50afc68e",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "OwnedMediaStoreZipBatchJournal.unfinishedDescriptions(context, Kind.LIBRARY) is a plain fun."
@@ -274,7 +274,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/UniversalAddSubmission.kt",
   "kind": "broad-catch",
-  "fingerprint": "2b3e16a6a4ad2eb9ddc990d9",
+  "fingerprint": "be4b0cef560118e9b850b738",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "freeze is a non-suspend (Ticket) -> UniversalAddExecutor<R> parameter."
@@ -370,7 +370,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/TransmissionClient.kt",
   "kind": "broad-catch",
-  "fingerprint": "05191061f8b28bae73644f9a",
+  "fingerprint": "07c694c69e390b5c057f4953",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "The try chooses strict numeric parsing for the already-received JSON and parses it synchronously. The suspending wire exchange is outside this catch."
@@ -386,7 +386,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/TransmissionReadOnlyRpc.kt",
   "kind": "broad-catch",
-  "fingerprint": "d8ccf18217a4a3b4139f0e61",
+  "fingerprint": "c11c5527a50c73b5f80c271a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "JSONObject(response.body) only."
@@ -442,7 +442,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddExecution.kt",
   "kind": "broad-catch",
-  "fingerprint": "8631276b59d74a813d01f58a",
+  "fingerprint": "ef00d59e0fb1902a88593e07",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Body is the synchronous bounded metainfo review of the frozen bytes; no suspension point inside the try. Any parse failure is a refusal before the engine is entered."
@@ -474,7 +474,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
   "kind": "broad-catch",
-  "fingerprint": "ec426437e78fa85f9099fdfc",
+  "fingerprint": "41074cd9d05a5332900893e9",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Cancellation is caught first and rethrown. Before the shared file and folder dispatch guard admits the exact source, filter and requested Start consent, withdraw only an unsent claim. After admission retain uncertainty for read-only reconciliation."
@@ -498,7 +498,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
   "kind": "broad-catch",
-  "fingerprint": "a51fcdee420ca90fbfca7b92",
+  "fingerprint": "7ed5656ae2a8d0e0ff2fd2c3",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding handler settles the record (uncertain once sent, withdrawn before) and rethrows cancellation. Other failures after dispatch are recorded as uncertain and never resent."
@@ -538,7 +538,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
   "kind": "broad-catch",
-  "fingerprint": "212cc624e7d2e888ed1d456c",
+  "fingerprint": "c693ad5adc34a34eba43ea3b",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The shared editor compares the saved preset with one fresh observation. The switch back rethrows cancellation after deferring an unsent operation. A recorded send remains read-only for later settlement."
@@ -554,7 +554,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt",
   "kind": "broad-catch",
-  "fingerprint": "c44482ff0912d25d8c2fdb0a",
+  "fingerprint": "f84c3121f53bbc1b38c472ad",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The Plex scan rethrows every CancellationException after settling the record: uncertain once dispatched, withdrawn when nothing was sent. Other failures before dispatch withdraw the record; after dispatch they read as uncertain and are never resent."
@@ -586,7 +586,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/create/RemoteCreateSeed.kt",
   "kind": "broad-catch",
-  "fingerprint": "2fb7c9af709a238aa62a0648",
+  "fingerprint": "85a4fe1c76883a5265871161",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "CancellationException is caught first and ensureActive rethrows the caller's own cancellation. Only the write-owner fence ending this run becomes a result: refused before Add, review needed after it. Nothing is resent."
@@ -602,7 +602,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
   "kind": "broad-catch",
-  "fingerprint": "b38b4217dc448ca28efc3b0f",
+  "fingerprint": "cd2d9398092aa5c0fc8b4d01",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation. A revoked write owner ends only this batch with a reported stop; the receipt keeps a possibly sent removal unresolved. The broad catch records other failures as uncertain."
@@ -618,7 +618,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt",
   "kind": "broad-catch",
-  "fingerprint": "0686765cfc6fe0ddd3ae6899",
+  "fingerprint": "f0d82d7d4e32aa5656606a7f",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler calls ensureActive, which rethrows parent cancellation; a possibly sent removal keeps its receipt. The inner handler rethrows cancellation outright."
@@ -634,7 +634,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/TimedLimits.kt",
   "kind": "broad-catch",
-  "fingerprint": "de1df325b509e99e013a1de0",
+  "fingerprint": "8447209e8d4594c58bdb4871",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Setting the earlier limit rethrows every CancellationException after restoring the unsent row for a later try; only a write recorded at the boundary stays marked sent."
@@ -714,7 +714,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/FileActions.kt",
   "kind": "broad-catch",
-  "fingerprint": "03b52ceeacc60755bb418e71",
+  "fingerprint": "ea38d6c7df0189d6ba7ddd65",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Context.startActivity only; no suspension point. A failure falls back to the checked content address or is shown."
@@ -722,7 +722,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/FileActions.kt",
   "kind": "broad-catch",
-  "fingerprint": "6645a46842ee63073c4b6550",
+  "fingerprint": "13902450dd3857f117208573",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Context.startActivity only; no suspension point. A failure revokes the just issued grant and is shown."

@@ -1,17 +1,20 @@
 package io.github.gamesbyian.chunks.snapshots
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** Portable priorities are exact choices. Unknown or lossy native values omit the whole layout. */
 internal object SnapshotFilePriorities {
     const val MAX_FILES = 1_024
     const val MAX_TOTAL_FILES = 16_384
 
-    enum class Level(val wire: Char, val local: Int, val rTorrent: Int?, val label: String) {
-        SKIP('s', 0, 0, "Skip"),
-        LOW('l', 1, null, "Low"),
-        NORMAL('n', 4, 1, "Normal"),
-        HIGH('h', 7, 2, "High")
+    enum class Level(val wire: Char, val local: Int, val rTorrent: Int?, private val labelMessage: Message) {
+        SKIP('s', 0, 0, message("common.skip", "Skip")),
+        LOW('l', 1, null, message("common.low", "Low")),
+        NORMAL('n', 4, 1, message("common.normal", "Normal")),
+        HIGH('h', 7, 2, message("common.high", "High"));
+        val label: String get() = labelMessage.text
     }
 
     data class File(val index: Int, val path: String, val sizeBytes: Long)

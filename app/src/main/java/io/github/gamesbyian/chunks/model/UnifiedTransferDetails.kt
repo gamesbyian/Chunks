@@ -1,17 +1,29 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Read-only identity-bound detail evidence. It deliberately has no command callbacks,
  * no cached global "current server", and no implied permission to execute a mutation.
  */
-enum class TransferDetailReadState(val explanation: String) {
-    ENVIRONMENT_MISSING("This client is no longer in the observed list."),
-    LOCKED("This client is locked. Transfer details are hidden."),
-    OFFLINE("This client is offline. Its transfer state cannot be verified."),
-    STALE("The last transfer observation is out of date. Refresh the owning client."),
-    INCOMPLETE("The owning client's inventory is incomplete or unconfirmed."),
-    NOT_IN_CURRENT_LIST("This transfer was not found in the latest complete list. No removal is inferred."),
-    CURRENT("Transfer found in a complete, current observation of its owning client.")
+enum class TransferDetailReadState(private val explanationMessage: Message) {
+    ENVIRONMENT_MISSING(message("model.unified_transfer_details.this_client_is_no_longer_in_the",
+        "This client is no longer in the observed list.")),
+    LOCKED(message("model.unified_transfer_details.this_client_is_locked_transfer_details_are",
+        "This client is locked. Transfer details are hidden.")),
+    OFFLINE(message("model.unified_transfer_details.this_client_is_offline_its_transfer_state",
+        "This client is offline. Its transfer state cannot be verified.")),
+    STALE(message("model.unified_transfer_details.the_last_transfer_observation_is_out_of",
+        "The last transfer observation is out of date. Refresh the owning client.")),
+    INCOMPLETE(message("model.unified_transfer_details.the_owning_clients_inventory_is_incomplete_or",
+        "The owning client's inventory is incomplete or unconfirmed.")),
+    NOT_IN_CURRENT_LIST(message("model.unified_transfer_details.this_transfer_was_not_found_in_the",
+        "This transfer was not found in the latest complete list. No removal is inferred.")),
+    CURRENT(message("model.unified_transfer_details.transfer_found_in_a_complete_current_observation",
+        "Transfer found in a complete, current observation of its owning client."));
+    val explanation: String get() = explanationMessage.text
 }
 
 data class TransferDetailOperation(
@@ -46,9 +58,10 @@ object UnifiedTransferDetails {
         capability: EnvironmentCapabilitySnapshot?,
         nowEpochMillis: Long
     ): UnifiedTransferDetail {
-        require(nowEpochMillis >= 0L) { "Observation time cannot be negative" }
+        require(nowEpochMillis >= 0L) { tr("model.unified_transfer_details.observation_time_cannot_be_negative",
+            "Observation time cannot be negative") }
         require(sources.map { it.environment }.toSet().size == sources.size) {
-            "Cannot resolve duplicate client inventories"
+            tr("model.unified_transfer_details.cannot_resolve_duplicate_client_inventories", "Cannot resolve duplicate client inventories")
         }
 
         val source = sources.firstOrNull { it.environment == key.environment }
@@ -92,20 +105,27 @@ object UnifiedTransferDetails {
                     evidence == CapabilityEvidence.ADVERTISED)
             val explanation = when {
                 state != TransferDetailReadState.CURRENT ->
-                    "Unavailable: " + state.explanation
+                    tr("model.unified_transfer_details.unavailable", "Unavailable: {explanation}", state.explanation)
                 !capabilityFresh ->
-                    "Capability has not been checked recently for this exact client."
+                    tr("model.unified_transfer_details.capability_has_not_been_checked_recently_for",
+                        "Capability has not been checked recently for this exact client.")
                 wrongProvenance ->
-                    "Capability evidence belongs to the wrong engine type; check this client again."
+                    tr("model.unified_transfer_details.capability_evidence_belongs_to_the_wrong_engine",
+                        "Capability evidence belongs to the wrong engine type; check this client again.")
                 evidence == CapabilityEvidence.BUILT_IN ->
-                    "Built into the local device engine. Any change still needs an observed result."
+                    tr("model.unified_transfer_details.built_into_the_local_device_engine_any",
+                        "Built into the local device engine. Any change still needs an observed result.")
                 evidence == CapabilityEvidence.ADVERTISED ->
-                    "Advertised by " + matching!!.source + ". Authorization and command results remain unverified."
+                    tr("model.unified_transfer_details.advertised_by_authorization_and_command_results_remain",
+                        "Advertised by {source}. Authorization and command results remain unverified.",
+                        matching!!.source)
                 evidence == CapabilityEvidence.MISSING ->
-                    "Not advertised by " + matching!!.source + "."
+                    tr("model.unified_transfer_details.not_advertised_by", "Not advertised by {source}.", matching!!.source)
                 evidence == CapabilityEvidence.NOT_APPLICABLE ->
-                    "This operation does not apply to this client."
-                else -> "Capability unknown. Check this client before offering an action."
+                    tr("model.unified_transfer_details.this_operation_does_not_apply_to_this",
+                        "This operation does not apply to this client.")
+                else -> tr("model.unified_transfer_details.capability_unknown_check_this_client_before_offering",
+                    "Capability unknown. Check this client before offering an action.")
             }
             TransferDetailOperation(operation, evidence, ready, explanation)
         }

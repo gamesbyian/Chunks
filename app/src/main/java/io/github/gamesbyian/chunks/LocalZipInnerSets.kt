@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.model.SplitZip
 import java.io.File
 import java.io.InputStream
 import java.io.SequenceInputStream
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * RAR, 7z and split ZIP archives held by a transfer's ZIP, each one file or a complete run of volumes in one folder.
@@ -67,7 +68,8 @@ internal object LocalZipInnerSets {
     /** The isolated one-attempt workers of the transfer's own archives, behind the same private output stage. */
     class AndroidDecoder(private val context: Context) : Decoder {
         override fun unavailable(kind: Kind) =
-            if (kind == Kind.RAR && !LocalRarAndroidWorker.packaged(context)) "This build does not include the RAR worker." else null
+            if (kind == Kind.RAR && !LocalRarAndroidWorker.packaged(context)) tr("local_zip_inner_sets.this_build_does_not_include_the_rar",
+                "This build does not include the RAR worker.") else null
 
         override fun review(set: Set, volumes: List<Copy>, password: CharArray?, budget: Long,
                             cancelled: () -> Boolean): List<LocalArchiveOutputManifest.Member>? = if (set.kind != Kind.SEVEN_ZIP) null
@@ -79,9 +81,11 @@ internal object LocalZipInnerSets {
             if (set.kind == Kind.ZIP) return extractSplit(volumes, password, budget,
                 LocalZipTransferExtraction.innerStage(context, cancelled), cancelled, consume)
             if (LocalArchiveOutputStage.busy)
-                throw LocalZipTransferExtraction.Refusal("Another archive is being extracted. Try again when it finishes.", temporary = true)
+                throw LocalZipTransferExtraction.Refusal(tr("local_zip_inner_sets.another_archive_is_being_extracted_try_again",
+                    "Another archive is being extracted. Try again when it finishes."), temporary = true)
             val room = LocalArchiveSpace.outputBudget(context.cacheDir)
-                ?: throw LocalZipTransferExtraction.Refusal("There is too little free space to open the archives inside it.", temporary = true)
+                ?: throw LocalZipTransferExtraction.Refusal(tr("common.there_is_too_little_free_space_to",
+                    "There is too little free space to open the archives inside it."), temporary = true)
             val secret = if (set.kind == Kind.RAR) rarPassword(password) else null
             return try {
                 lend(volumes) { lent ->
@@ -119,7 +123,8 @@ internal object LocalZipInnerSets {
             val members = LocalZipTransferExtraction.decodeAll(whole.file, password, cancelled = cancelled)
                 .map { LocalArchiveOutputManifest.Member(it.path, it.size, it.sha256) }
             val size = members.sumOf { it.size }
-            if (size > budget) throw LocalZipTransferExtraction.Refusal("The archives inside it hold too many files or bytes to review together.")
+            if (size > budget) throw LocalZipTransferExtraction.Refusal(tr("common.the_archives_inside_it_hold_too_many",
+                "The archives inside it hold too many files or bytes to review together."))
             LocalZipTransferExtraction.withFiles(whole.file, password) { files ->
                 if (files.map { it.name } != members.map { it.path }) null
                 else SequenceInputStream(object : java.util.Enumeration<InputStream> {

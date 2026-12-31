@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Advisory-only projection for one reviewed local .torrent Add.
  *
@@ -23,15 +25,21 @@ data class LocalAddStoragePreflight(
         fun checkLimit(name: String, limit: Long?, used: Long?, percent: Int?) {
             if (limit == null || limit <= 0 || percent == null || percent !in 1..99) return
             val threshold = LocalCapInput.thresholdBytes(limit, percent)
-            val label = "$name warning at $percent% ($threshold bytes)"
+            val label = tr("model.local_add_storage_preflight.warning_at_bytes",
+                "{name} warning at {percent}% ({threshold} bytes)",
+                name, percent, threshold)
             when {
-                used == null || used < 0 || additional < 0 -> add("$label · cannot estimate usage")
-                used >= threshold -> add("$label · already reached")
-                additional >= threshold - used -> add("$label · would be reached if $payload needs new space")
+                used == null || used < 0 || additional < 0 -> add(tr("model.local_add_storage_preflight.cannot_estimate_usage",
+                    "{label} · cannot estimate usage",
+                    label))
+                used >= threshold -> add(tr("model.local_add_storage_preflight.already_reached", "{label} · already reached", label))
+                additional >= threshold - used -> add(tr("model.local_add_storage_preflight.would_be_reached_if_needs_new_space",
+                    "{label} · would be reached if {payload} needs new space",
+                    label, payload))
             }
         }
-        checkLimit("Folder", folderCapBytes, existingLogicalBytes, folderPercent)
-        volumeLimit?.let { checkLimit("Volume", it.limit, it.allocated, it.percent) }
+        checkLimit(tr("common.folder", "Folder"), folderCapBytes, existingLogicalBytes, folderPercent)
+        volumeLimit?.let { checkLimit(tr("common.volume", "Volume"), it.limit, it.allocated, it.percent) }
     }
 
     data class VolumeProjection(val limit: Long, val allocated: Long?, val percent: Int? = null) {

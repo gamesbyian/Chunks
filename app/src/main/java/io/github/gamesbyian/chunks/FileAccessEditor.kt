@@ -45,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The saved ways to one client's files, and what the last test of them said. */
 internal class FileAccessState {
@@ -118,13 +119,14 @@ internal fun FileAccessEditor(
                 for (open in candidates) {
                     if (!liveLease()) {
                         val refused = MappingCheck.Refused(MappingCheck.Reason.FOLDER_UNAVAILABLE)
-                        return "Not saved. ${RemotePathMapper.explain(refused)}" to null
+                        return notSaved(RemotePathMapper.explain(refused)) to null
                     }
                     val candidate = open() ?: continue
                     when (val check = RemotePathMapper.check(root, providerTree ?: treeFactory(context, tree), candidate.torrent, candidate.metainfo,
                         registered = candidate.registered, files = candidate.files, current = { liveLease() })) {
                         is MappingCheck.Verified -> return if (keep(candidate, check)) null to (candidate to check)
-                            else "The pieces matched, but the folder could not be saved." to null
+                            else tr("file_access_editor.the_pieces_matched_but_the_folder_could",
+                                "The pieces matched, but the folder could not be saved.") to null
                         is MappingCheck.Refused -> {
                             if (providerTree == null && check.reason == MappingCheck.Reason.SIGN_IN) KeptServerSignIns.refused(context, tree)
                             why = why ?: RemotePathMapper.explain(check)
@@ -136,7 +138,7 @@ internal fun FileAccessEditor(
                         }
                     }
                 }
-                val reason = why?.let { "Not saved. $it" }
+                val reason = why?.let { notSaved(it) }
                     ?: RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.NO_METAINFO))
                 return reason to null
             }
@@ -149,49 +151,63 @@ internal fun FileAccessEditor(
         access.busy = true; access.status = null
         scope.launch {
             try { action() } catch (cancel: CancellationException) { throw cancel
-            } catch (error: Exception) { access.status = "$failed$clientLabel could not be read: ${RemoteProtocolConnect.explain(error)}"
+            } catch (error: Exception) { access.status = tr("file_access_editor.could_not_be_read",
+                "{failed}{clientLabel} could not be read: {error}",
+                failed, clientLabel, RemoteProtocolConnect.explain(error))
             } finally { access.busy = false }
         }
     }
 
     if (access.rules is RemotePathRuleStore.Read.Unreadable) {
-        Text("Saved folders for $clientLabel could not be read, so none is used.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("file_access_editor.saved_folders_for_could_not_be_read",
+            "Saved folders for {clientLabel} could not be read, so none is used.",
+            clientLabel), style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = {
             scope.launch { withContext(Dispatchers.IO) { store.remove(clientId, "") }; access.generation++ }
-        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear saved folders") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("file_access_editor.clear_saved_folders", "Clear saved folders")) }
     }
     saved.forEach { rule ->
         key(rule) {
             val server = serverRouteLabel(rule.treeUri)
-            Text(if (server == null) "$clientLabel's ${rule.remoteRoot} is a folder on this device, checked with ${rule.proof.pieces} pieces."
-                else "$clientLabel's ${rule.remoteRoot} is read over ${serverRouteKind(rule.treeUri).let { if (it == "Web address") "the web" else it }} " +
-                    "from $server, checked with ${rule.proof.pieces} pieces.", style = MaterialTheme.typography.bodySmall)
+            Text(if (server == null) tr("file_access_editor.s_is_a_folder_on_this_device",
+                "{clientLabel}'s {remoteRoot} is a folder on this device, checked with {pieces} pieces.",
+                clientLabel, rule.remoteRoot, rule.proof.pieces)
+                else tr("file_access_editor.s_is_read_over_from_checked_with",
+                    "{clientLabel}'s {remoteRoot} is read over {serverRouteKind} from {server}, checked with {pieces} pieces.",
+                    clientLabel, rule.remoteRoot, serverRouteKind(rule.treeUri).let { if (it == tr("file_access_editor.web_address",
+                    "Web address")) tr("file_access_editor.the_web",
+                    "the web") else it }, server, rule.proof.pieces), style = MaterialTheme.typography.bodySmall)
             if (server != null) ServerRouteSignIn(rule.treeUri, enabled, ready)
             ResponsiveActionGroup(maxColumns = 3) { cell ->
                 if (testable) OutlinedButton(onClick = {
                     work("") {
                         val (why, ok) = test(rule.remoteRoot, rule.treeUri) { _, _ -> true }
-                        access.status = if (ok != null) "It works. ${ok.second.pieces} pieces of a finished transfer match."
-                            else why?.removePrefix("Not saved. ")
+                        access.status = if (ok != null) tr("file_access_editor.it_works_pieces_of_a_finished_transfer",
+                            "It works. {pieces} pieces of a finished transfer match.",
+                            ok.second.pieces)
+                            else if (why == null) null else why.removePrefix(notSaved(""))
                     }
-                }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.retest")) { Text("Test") }
+                }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.retest")) { Text(tr("file_access_editor.test", "Test")) }
                 OutlinedButton(onClick = {
                     draft.editing = rule; draft.remoteRoot = rule.remoteRoot
                     draft.tree = if (server == null) Uri.parse(rule.treeUri) else null
                     draft.expanded = true
-                }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.edit")) { Text("Edit") }
+                }, enabled = enabled, modifier = cell.testTag("$REMOTE_PATHS_TAG.edit")) { Text(tr("common.edit", "Edit")) }
                 OutlinedButton(onClick = {
                     scope.launch {
                         if (!withContext(Dispatchers.IO) { store.remove(clientId, rule) }) {
-                            access.status = "This route changed. Check its current settings."
+                            access.status = tr("file_access_editor.this_route_changed_check_its_current_settings",
+                                "This route changed. Check its current settings.")
                             access.generation++
                             return@launch
                         }
                         release(rule.treeUri)
                         if (draft.editing == rule) draft.clear()
-                        changed(); access.status = "${rule.remoteRoot} is no longer mapped."; access.generation++
+                        changed(); access.status = tr("file_access_editor.is_no_longer_mapped",
+                            "{remoteRoot} is no longer mapped.",
+                            rule.remoteRoot); access.generation++
                     }
-                }, modifier = cell.testTag("$REMOTE_PATHS_TAG.remove")) { Text("Remove") }
+                }, modifier = cell.testTag("$REMOTE_PATHS_TAG.remove")) { Text(tr("common.remove", "Remove")) }
             }
         }
     }
@@ -213,10 +229,11 @@ internal fun FileAccessEditor(
             TransferPrivacyPolicyStore.revision == policy
         if (root == null) { access.status = RemotePathMapper.explain(MappingCheck.Refused(MappingCheck.Reason.BAD_ROOT)); return abandon() }
         if (saved.any { it != editing && !compatibleFileAccessRoutes(it, root, tree) }) {
-            access.status = "Use the exact saved root with a different connection method, or choose a separate folder."; return abandon()
+            access.status = tr("file_access_editor.use_the_exact_saved_root_with_a",
+                "Use the exact saved root with a different connection method, or choose a separate folder."); return abandon()
         }
         val keep = keepPassword && !password.isNullOrEmpty()
-        work("Not saved. ") {
+        work(tr("file_access_editor.not_saved", "Not saved. ")) {
             try {
                 var stored: RemotePathRule? = null
                 val (why, ok) = test(root, tree) { candidate, check ->
@@ -243,8 +260,10 @@ internal fun FileAccessEditor(
                     draft.expanded = false; draft.editing = null
                     verified(rule, ok.first, ok.second); access.generation++
                     if (authorized()) ready()
-                    "Saved. $root on $clientLabel is this folder; ${ok.second.pieces} pieces match." +
-                        if (remembered) "" else " The sign-in could only be kept for this session."
+                    tr("file_access_editor.saved_on_is_this_folder_pieces_match",
+                        "Saved. {root} on {clientLabel} is this folder; {pieces} pieces match.{remembered, select, yes {} other { The " +
+                        "sign-in could only be kept for this session.}}",
+                        root, clientLabel, ok.second.pieces, remembered)
                 }
             } finally {
                 if (isServerRoute(tree)) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
@@ -330,11 +349,13 @@ internal fun FileAccessEditor(
                 }
                 val proofResult = result?.second
                 if (!authorized()) {
-                    access.status = "File access authorization ended. Open File access again."
+                    access.status = tr("file_access_editor.file_access_authorization_ended_open_file_access",
+                        "File access authorization ended. Open File access again.")
                     return@launch
                 }
                 if (proofResult == null) {
-                    access.status = result?.first ?: "The file access check timed out. Try again or use Manual setup."
+                    access.status = result?.first ?: tr("file_access_editor.the_file_access_check_timed_out_try",
+                        "The file access check timed out. Try again or use Manual setup.")
                     if (signInRefused) separate = true
                     return@launch
                 }
@@ -344,7 +365,8 @@ internal fun FileAccessEditor(
                         check.files.firstOrNull()?.let { reader.requiresSignIn(candidate.folder, it.node, ::authorized) } == true
                     }
                     if (!protected || !authorized()) {
-                        access.status = "Feral downloads must require a sign-in before Chunks can save this route."
+                        access.status = tr("file_access_editor.feral_downloads_must_require_a_sign_in",
+                            "Feral downloads must require a sign-in before Chunks can save this route.")
                         return@launch
                     }
                 }
@@ -377,7 +399,8 @@ internal fun FileAccessEditor(
                     }
                 }
                 if (!stored || !authorized() || !WebFolderReadRoutes.signedIn(route)) {
-                    access.status = "The saved client or its file access changed. Open File access again."
+                    access.status = tr("file_access_editor.the_saved_client_or_its_file_access",
+                        "The saved client or its file access changed. Open File access again.")
                     return@launch
                 }
                 inputPassword = ""
@@ -387,13 +410,15 @@ internal fun FileAccessEditor(
                 if (!authorized()) return@launch
                 finished = true
                 access.generation++
-                access.status = "File access verified and saved." +
-                    if (keep && !passwordKept) " The sign-in is available for this session." else ""
+                access.status = tr("file_access_editor.file_access_verified_and_saved_the_sign",
+                    "File access verified and saved.{keep, select, yes { The sign-in is available for this session.} other {}}",
+                    keep && !passwordKept)
                 ready()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                access.status = "The saved client or its file access could not be checked. Try Manual setup."
+                access.status = tr("file_access_editor.the_saved_client_or_its_file_access_2",
+                    "The saved client or its file access could not be checked. Try Manual setup.")
             } finally {
                 val staged = stagedRule
                 if (!finished && staged != null) withContext(NonCancellable + Dispatchers.IO) {
@@ -420,32 +445,36 @@ internal fun FileAccessEditor(
     val shownDiscovery = loaded && !draft.expanded && proposed != null &&
         saved.all { compatibleFileAccessRoutes(it, proposed.root, proposed.folder.encode()) }
     if (shownDiscovery && proposed != null) {
-        Text("${proposed.provider.name} file access", style = MaterialTheme.typography.titleSmall)
+        Text(tr("file_access_editor.file_access", "{providerName} file access", proposed.provider.name), style = MaterialTheme.typography.titleSmall)
         val canReuse = proposed.sameLoginOrigin && !credentials?.password.isNullOrEmpty()
         if (canReuse && !separate) {
             OutlinedButton(onClick = { credentials?.password?.let { discover(proposed, it) } }, enabled = enabled,
-                modifier = button) { Text("Verify using saved sign-in") }
+                modifier = button) { Text(tr("file_access_editor.verify_using_saved_sign_in", "Verify using saved sign-in")) }
         }
         if (!canReuse || separate) {
             val privateLinks = proposed.requiresProtectedLinks
             var account by remember(proposed.folder) { mutableStateOf(proposed.folder.user) }
-            Text(if (privateLinks) "Use the sign-in for your protected Feral downloads folder."
+            Text(if (privateLinks) tr("file_access_editor.use_the_sign_in_for_your_protected",
+                "Use the sign-in for your protected Feral downloads folder.")
                 else proposed.provider.files?.guidance.orEmpty(), style = MaterialTheme.typography.bodySmall)
             if (privateLinks) OutlinedTextField(account, { if (it.length <= 128) account = it }, enabled = enabled,
-                label = { Text("File access account") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            SecurePasswordInput(inputPassword, { inputPassword = it }, label = "File access password", enabled = enabled)
+                label = { Text(tr("file_access_editor.file_access_account", "File access account")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            SecurePasswordInput(inputPassword, { inputPassword = it }, label = tr("file_access_editor.file_access_password",
+                "File access password"), enabled = enabled)
             val folder = if (!privateLinks) proposed.folder
                 else (WebFolder.review(proposed.folder.base, account) as? WebFolder.Review.Folder)?.folder
                     ?.takeIf { it.user.isNotEmpty() }
             OutlinedButton(onClick = { folder?.let { discover(proposed.copy(folder = it), inputPassword) } },
-                enabled = enabled && inputPassword.isNotEmpty() && folder != null, modifier = button) { Text("Verify file access") }
-        } else TextButton(onClick = { separate = true }, enabled = enabled) { Text("Use a different password") }
+                enabled = enabled && inputPassword.isNotEmpty() && folder != null, modifier = button) { Text(tr("file_access_editor.verify_file_access",
+                    "Verify file access")) }
+        } else TextButton(onClick = { separate = true }, enabled = enabled) { Text(tr("file_access_editor.use_a_different_password",
+            "Use a different password")) }
         KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
-        if (savingDiscovery) Text("Saving verified file access…", style = MaterialTheme.typography.bodySmall)
-        else if (access.busy) TextButton(onClick = { discoveryJob?.cancel() }) { Text("Cancel check") }
-        else TextButton(onClick = ::start, enabled = current) { Text("Manual setup") }
+        if (savingDiscovery) Text(tr("file_access_editor.saving_verified_file_access", "Saving verified file access…"), style = MaterialTheme.typography.bodySmall)
+        else if (access.busy) TextButton(onClick = { discoveryJob?.cancel() }) { Text(tr("common.cancel_check", "Cancel check")) }
+        else TextButton(onClick = ::start, enabled = current) { Text(tr("file_access_editor.manual_setup", "Manual setup")) }
     } else if (noSaved && !inspected && !draft.expanded) {
-        Text("Checking file access options…", style = MaterialTheme.typography.bodySmall)
+        Text(tr("file_access_editor.checking_file_access_options", "Checking file access options…"), style = MaterialTheme.typography.bodySmall)
     } else if (!draft.expanded) {
         credentials?.let { SeedboxFileAccess.provider(it.endpoint)?.files?.guidance }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
@@ -453,11 +482,14 @@ internal fun FileAccessEditor(
     }
 
     if (!draft.expanded && !shownDiscovery && (!noSaved || inspected)) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
-        Text(if (saved.isEmpty()) "Set up file access…" else "Add a file access route…")
+        Text(if (saved.isEmpty()) tr("file_access_editor.set_up_file_access", "Set up file access…") else tr("file_access_editor.add_a_file_access_route", "Add a file access route…"))
     } else if (draft.expanded) key(draft.editing) {
         val editing = draft.editing
-        if (editing != null) Text("Changing how ${editing.remoteRoot} is reached.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text("Downloads folder on the client") }, singleLine = true,
+        if (editing != null) Text(tr("file_access_editor.changing_how_is_reached",
+            "Changing how {remoteRoot} is reached.",
+            editing.remoteRoot), style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(draft.remoteRoot, { draft.remoteRoot = it }, label = { Text(tr("file_access_editor.downloads_folder_on_the_client",
+            "Downloads folder on the client")) }, singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.root"))
         val named = enabled && draft.remoteRoot.isNotBlank()
         val route = editing?.treeUri.orEmpty()
@@ -466,7 +498,7 @@ internal fun FileAccessEditor(
         var others by remember { mutableStateOf((editing != null && web == null) || draft.tree != null) }
         if (editing == null || web != null || !others) WebFolderReadSetup(named, web?.base.orEmpty(), web?.user.orEmpty(), clientLabel, credentials, ::testAndSave)
         KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
-        DisclosureHeading("Other connection methods", others, Modifier.testTag("$REMOTE_PATHS_TAG.others")) { others = !others }
+        DisclosureHeading(tr("file_access_editor.other_connection_methods", "Other connection methods"), others, Modifier.testTag("$REMOTE_PATHS_TAG.others")) { others = !others }
         if (others) {
             val sftp = credentials?.let { SeedboxFileAccess.sftp(it, draft.remoteRoot) }
             SftpReadSetup(draft.remoteRoot, enabled, SftpReadRoutes.place(route), suggested = sftp, test = ::testAndSave)
@@ -474,17 +506,20 @@ internal fun FileAccessEditor(
             val suggestedDav = credentials?.let(SeedboxFileAccess::webDav)
             WebDavReadSetup(named, dav?.folder ?: suggestedDav?.first.orEmpty(),
                 dav?.user ?: suggestedDav?.second.orEmpty(), ::testAndSave)
-            Text("Folder on this device", style = MaterialTheme.typography.titleSmall)
+            Text(tr("common.folder_on_this_device", "Folder on this device"), style = MaterialTheme.typography.titleSmall)
             ResponsiveActionGroup(maxColumns = 2) { cell ->
                 OutlinedButton(onClick = folderPicker.choose, enabled = !access.busy, modifier = cell.testTag("$REMOTE_PATHS_TAG.choose")) {
-                    Text(if (draft.tree == null) "Choose folder" else "Change folder")
+                    Text(if (draft.tree == null) tr("file_access_editor.choose_folder", "Choose folder") else tr("common.change_folder", "Change folder"))
                 }
                 OutlinedButton(onClick = { draft.tree?.let { testAndSave(it.toString(), null) } }, enabled = named && draft.tree != null,
-                    modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) { Text("Test & save") }
+                    modifier = cell.testTag("$REMOTE_PATHS_TAG.test")) { Text(tr("common.test_save", "Test & save")) }
             }
         }
-        Text("Saved only after $proof's pieces match there. Chunks only reads.", style = MaterialTheme.typography.bodySmall)
-        if (!begin || saved.isNotEmpty()) TextButton(onClick = { if (editing != null) draft.clear() else draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        Text(tr("file_access_editor.saved_only_after_s_pieces_match_there",
+            "Saved only after {proof}'s pieces match there. Chunks only reads.",
+            proof), style = MaterialTheme.typography.bodySmall)
+        if (!begin || saved.isNotEmpty()) TextButton(onClick = { if (editing != null) draft.clear() else draft.expanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel",
+            "Cancel")) }
     }
 }
 
@@ -503,8 +538,9 @@ internal fun sameServer(login: RemoteCredentials, folder: WebFolder): Boolean = 
 
 /** The name of a client without its kind, account or address. */
 internal fun shortClientName(label: String): String = label.substringAfterLast(" · ").let { name ->
-    if ("://" !in name) name else try { java.net.URI(name.substringAfterLast(" @ ").trim()).host } catch (_: Exception) { null } ?: "this client"
-}.trim().ifEmpty { "this client" }
+    if ("://" !in name) name else try { java.net.URI(name.substringAfterLast(" @ ").trim()).host } catch (_: Exception) { null } ?: tr("common.this_client",
+        "this client")
+}.trim().ifEmpty { tr("common.this_client", "this client") }
 
 /** The folder above this transfer that most of the client's transfers are in, or this transfer's own. */
 internal suspend fun downloadsRoot(client: TorrentClient, hash: String, transfer: suspend (String) -> ClientTorrent?): String? {
@@ -569,7 +605,9 @@ internal class FileAccessClient(
             if (here.size == TRIES) here.removeAt(here.lastIndex)
             here.add(index, row)
         }
-        if (here.isEmpty()) return@withContext FileProofs.None("Nothing on $label has finished in $root yet. Files are checked against a finished transfer first.")
+        if (here.isEmpty()) return@withContext FileProofs.None(tr("file_access_editor.nothing_on_has_finished_in_yet_files",
+            "Nothing on {label} has finished in {root} yet. Files are checked against a finished transfer first.",
+            label, root))
         // Only open the next exact transfer when the previous candidate could not prove the folder.
         FileProofs.Some(here.map { listed -> suspend { readProof(listed.hash) } })
     }
@@ -601,29 +639,36 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
     FileAccessRules(access, profileId, store)
     val rules = access.saved
     val summary = when {
-        access.rules is RemotePathRuleStore.Read.Unreadable -> "Saved folders could not be read"
-        rules.isEmpty() -> "Not set up · open, stream and save files"
-        else -> rules.map { rule -> if (!isServerRoute(rule.treeUri)) "Folder on this device" else
-            serverRouteKind(rule.treeUri) + if (serverSignedIn(rule.treeUri)) "" else " · sign-in needed" }.distinct().joinToString(", ")
+        access.rules is RemotePathRuleStore.Read.Unreadable -> tr("file_access_editor.saved_folders_could_not_be_read",
+            "Saved folders could not be read")
+        rules.isEmpty() -> tr("file_access_editor.not_set_up_open_stream_and_save", "Not set up · open, stream and save files")
+        else -> rules.map { rule -> if (!isServerRoute(rule.treeUri)) tr("common.folder_on_this_device", "Folder on this device") else
+            serverRouteKind(rule.treeUri) + if (serverSignedIn(rule.treeUri)) "" else tr("file_access_editor.sign_in_needed",
+                " · sign-in needed") }.distinct().joinToString(", ")
     }
     // A kept password is not a missing one.
     LaunchedEffect(rules) { withContext(Dispatchers.IO) { rules.forEach { KeptServerSignIns.resume(context, it.treeUri) } } }
-    ClientSettingsSection("File access", summary, open, toggle) {
+    ClientSettingsSection(tr("common.file_access", "File access"), summary, open, toggle) {
         val found by produceState<Result<FileAccessClient?>?>(null, profileId) {
             value = withContext(Dispatchers.IO) { runCatching { saved(context, profileId) } }
         }
         val client = found?.getOrNull()
         when {
-            found == null -> Text("Reading this client…", style = MaterialTheme.typography.bodySmall)
-            found?.isFailure == true -> Text("This client's saved login could not be read.", style = MaterialTheme.typography.bodySmall)
-            client == null -> Text("This client does not give Chunks the original torrents, which files are checked with, so its files cannot be opened from here.",
+            found == null -> Text(tr("file_access_editor.reading_this_client", "Reading this client…"), style = MaterialTheme.typography.bodySmall)
+            found?.isFailure == true -> Text(tr("file_access_editor.this_clients_saved_login_could_not_be",
+                "This client's saved login could not be read."), style = MaterialTheme.typography.bodySmall)
+            client == null -> Text(tr("file_access_editor.this_client_does_not_give_chunks_the",
+                "This client does not give Chunks the original torrents, which files are checked with, so its files cannot be opened " +
+                "from here."),
                 style = MaterialTheme.typography.bodySmall)
             else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Separate from the client's login: a second way in, only to read files. Then open, stream or save them from a transfer's Files.",
+                Text(tr("file_access_editor.separate_from_the_clients_login_a_second",
+                    "Separate from the client's login: a second way in, only to read files. Then open, stream or save them from a " +
+                    "transfer's Files."),
                     style = MaterialTheme.typography.bodySmall)
                 val picker = key(profileId) { rememberRemotePathFolderPicker() }
                 FileAccessEditor(profileId, client.label, open, access, store, treeFactory, System::currentTimeMillis, picker,
-                    "a finished transfer", client::usualFolder, client::proofCandidates, testable = true,
+                    tr("file_access_editor.a_finished_transfer", "a finished transfer"), client::usualFolder, client::proofCandidates, testable = true,
                     login = { savedLogin(context, profileId) }, discoveryAllowed = { credentials ->
                         val exact = client.profile?.takeIf { it.credentials == credentials && it.lastVerifiedAtMillis > 0 }
                         val privacyScope = when (exact?.backend) {
@@ -642,6 +687,8 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
 }
 
 @Composable
-internal fun FileAccessStatus(access: FileAccessState) = (if (access.busy) "Checking…" else access.status)?.let {
+internal fun FileAccessStatus(access: FileAccessState) = (if (access.busy) tr("common.checking", "Checking…") else access.status)?.let {
     Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$REMOTE_PATHS_TAG.status"), style = MaterialTheme.typography.bodySmall)
 }
+
+private fun notSaved(reason: String) = tr("file_access_editor.not_saved_2", "Not saved. {reason}", reason)

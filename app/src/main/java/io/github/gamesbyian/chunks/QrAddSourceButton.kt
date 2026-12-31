@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun QrAddSourceButton(
@@ -62,14 +63,16 @@ internal fun QrAddSourceButton(
         request = null
         reading = false
         result = null
-        message = if (publicQr != null) "Review changed. Choose the image again." else "The Add draft changed. Choose the QR code again to use it here."
+        message = if (publicQr != null) tr("qr_add_source_button.review_changed_choose_the_image_again",
+            "Review changed. Choose the image again.") else tr("qr_add_source_button.the_add_draft_changed_choose_the_qr",
+            "The Add draft changed. Choose the QR code again to use it here.")
     }
 
     fun readImage(read: suspend () -> QrAddSource) {
         val ticket = request ?: return
         if (!open || !reading) return
         if (!stillEnabled || !ticket()) return sourceChanged()
-        message = "Reading image…"
+        message = tr("qr_add_source_button.reading_image", "Reading image…")
         imageRead?.cancel()
         imageRead = scope.launch {
             if (request !== ticket) return@launch
@@ -118,14 +121,18 @@ internal fun QrAddSourceButton(
 
     OutlinedButton(enabled = enabled, onClick = { open = true }, contentPadding = CompactButtonPadding,
         modifier = modifier.heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_QR)) {
-        GlyphLabel(R.drawable.chunks_glyph_scan, if (publicQr != null) "Read ${publicQr.label} QR code" else "Use a QR code")
+        GlyphLabel(R.drawable.chunks_glyph_scan, if (publicQr != null) tr("qr_add_source_button.read_qr_code",
+            "Read {publicQrLabel} QR code",
+            publicQr.label) else tr("qr_add_source_button.use_a_qr_code",
+            "Use a QR code"))
     }
     if (!open) return
     val link = result as? QrAddSource.Link
     val browser = result as? QrAddSource.BrowserDefinition
     ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text(if (publicQr != null) "Public ${publicQr.label} QR code" else "Torrent QR code") },
+        title = { Text(if (publicQr != null) tr("qr_add_source_button.public_qr_code", "Public {publicQrLabel} QR code", publicQr.label) else tr("qr_add_source_button.torrent_qr_code",
+            "Torrent QR code")) },
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
@@ -133,15 +140,25 @@ internal fun QrAddSourceButton(
             ) {
                 Text(
                     text = message ?: when (result) {
-                        null -> "Choose an image or take a photo of one QR code."
+                        null -> tr("qr_add_source_button.choose_an_image_or_take_a_photo",
+                            "Choose an image or take a photo of one QR code.")
                         is QrAddSource.BrowserDefinition -> if (onBrowserDefinition == null)
-                            "Clear the current source before using a browser definition."
-                        else "Public browser definition. Compare the V1 hash with the sender before adding. Local needs native peers."
-                        is QrAddSource.Link -> if (publicQr != null) "Review this address before fetching. No request has been sent." else "A torrent link is ready to review."
-                        QrAddSource.UnreadableImage -> "This image could not be read. Try a smaller image."
-                        QrAddSource.NoCode -> "No QR code was found."
-                        QrAddSource.MultipleCodes -> "This image contains more than one QR code."
-                        QrAddSource.UnsupportedLink -> if (publicQr != null) "Choose a public HTTPS ${publicQr.label} address without sign-in or query parameters." else "The QR code must contain a supported magnet or HTTPS torrent link."
+                            tr("qr_add_source_button.clear_the_current_source_before_using_a",
+                                "Clear the current source before using a browser definition.")
+                        else tr("qr_add_source_button.public_browser_definition_compare_the_v1_hash",
+                            "Public browser definition. Compare the V1 hash with the sender before adding. Local needs native peers.")
+                        is QrAddSource.Link -> if (publicQr != null) tr("qr_add_source_button.review_this_address_before_fetching_no_request",
+                            "Review this address before fetching. No request has been sent.") else tr("qr_add_source_button.a_torrent_link_is_ready_to_review",
+                            "A torrent link is ready to review.")
+                        QrAddSource.UnreadableImage -> tr("qr_add_source_button.this_image_could_not_be_read_try",
+                            "This image could not be read. Try a smaller image.")
+                        QrAddSource.NoCode -> tr("qr_add_source_button.no_qr_code_was_found", "No QR code was found.")
+                        QrAddSource.MultipleCodes -> tr("qr_add_source_button.this_image_contains_more_than_one_qr",
+                            "This image contains more than one QR code.")
+                        QrAddSource.UnsupportedLink -> if (publicQr != null) tr("qr_add_source_button.choose_a_public_https_address_without_sign",
+                            "Choose a public HTTPS {publicQrLabel} address without sign-in or query parameters.",
+                            publicQr.label) else tr("qr_add_source_button.the_qr_code_must_contain_a_supported",
+                            "The QR code must contain a supported magnet or HTTPS torrent link.")
                     },
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
@@ -149,15 +166,17 @@ internal fun QrAddSourceButton(
                 if (browser != null && onBrowserDefinition != null) Text(browser.draft.preview.expectedHash)
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(
-                        onClick = { requestImage({ pick.launch("image/*") }, "No image picker is available.") },
+                        onClick = { requestImage({ pick.launch("image/*") }, tr("qr_add_source_button.no_image_picker_is_available",
+                            "No image picker is available.")) },
                         enabled = enabled && !reading,
                         modifier = place
-                    ) { Text("Choose image") }
+                    ) { Text(tr("qr_add_source_button.choose_image", "Choose image")) }
                     OutlinedButton(
-                        onClick = { requestImage({ camera.launch(null) }, "No camera app is available.") },
+                        onClick = { requestImage({ camera.launch(null) }, tr("qr_add_source_button.no_camera_app_is_available",
+                            "No camera app is available.")) },
                         enabled = enabled && !reading,
                         modifier = place
-                    ) { Text("Take photo") }
+                    ) { Text(tr("qr_add_source_button.take_photo", "Take photo")) }
                 }
             }
         },
@@ -169,7 +188,7 @@ internal fun QrAddSourceButton(
                         dismiss()
                     } else sourceChanged()
                 }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("Review definition in Add") }
+            ) { Text(tr("qr_add_source_button.review_definition_in_add", "Review definition in Add")) }
             if (link != null) TextButton(
                 onClick = {
                     if (result === link && stillEnabled && request?.invoke() == true) {
@@ -179,10 +198,10 @@ internal fun QrAddSourceButton(
                 },
                 enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text(if (publicQr != null) "Use address for review" else "Use link in Add") }
+            ) { Text(if (publicQr != null) tr("qr_add_source_button.use_address_for_review", "Use address for review") else tr("qr_add_source_button.use_link_in_add", "Use link in Add")) }
         },
         dismissButton = {
-            TextButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") }
+            TextButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.close", "Close")) }
         }
     )
 }

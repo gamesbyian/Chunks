@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.fileLabelLeaf
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Local, title-free counts for settings (TRANSFER-ARTWORK "diagnostic counts ... without telemetry
@@ -18,12 +19,13 @@ data class MediaDiagnostics(
             MediaAssignmentState.COULDNT_IDENTIFY, MediaAssignmentState.CATEGORY_ART_BY_USER)
             .mapNotNull { s -> byState[s]?.takeIf { it > 0 }?.let { "${s.label.lowercase(Locale.ROOT)} $it" } }
         val providers = byProvider.entries.sortedByDescending { it.value }.joinToString(", ") { "${providerName(it.key)} ${it.value}" }
-        if (states.isEmpty() && userImages == 0) return "No transfers identified yet"
+        if (states.isEmpty() && userImages == 0) return tr("media.media_diagnostics.no_transfers_identified_yet",
+            "No transfers identified yet")
         return listOfNotNull(
             states.joinToString(" · ").replaceFirstChar { it.titlecase(Locale.ROOT) }.ifEmpty { null },
-            providers.takeIf { it.isNotEmpty() }?.let { "Matches by source: $it" },
-            listOfNotNull(userImages.takeIf { it > 0 }?.let { "Your images: $it" },
-                corrections.takeIf { it > 0 }?.let { "Corrections: $it" }).joinToString(" · ").ifEmpty { null }
+            providers.takeIf { it.isNotEmpty() }?.let { tr("media.media_diagnostics.matches_by_source", "Matches by source: {value}", it) },
+            listOfNotNull(userImages.takeIf { it > 0 }?.let { tr("media.media_diagnostics.your_images", "Your images: {value}", it) },
+                corrections.takeIf { it > 0 }?.let { tr("media.media_diagnostics.corrections", "Corrections: {value}", it) }).joinToString(" · ").ifEmpty { null }
         ).joinToString("\n")
     }
 

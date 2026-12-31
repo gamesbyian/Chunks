@@ -31,13 +31,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun TransferAnnotationsSection(scope: String, hash: String, owner: DetailCopyOwner, token: String?) =
     key(scope, hash, owner.generation, token) {
         var open by remember { mutableStateOf(false) }
         OutlinedButton(onClick = { if (owner.current()) open = !open }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (open) "Hide private annotations" else "Private annotations…")
+            Text(if (open) tr("transfer_annotations_section.hide_private_annotations", "Hide private annotations") else tr("transfer_annotations_section.private_annotations", "Private annotations…"))
         }
         if (open) TransferAnnotationEditor(scope, hash, owner, token)
     }
@@ -111,7 +112,8 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
     }
 
     fun save(shown: List<TransferAnnotation>, proposed: List<TransferAnnotation>) {
-        perform("The annotation change could not be confirmed. Review the current saved values.") {
+        perform(tr("transfer_annotations_section.the_annotation_change_could_not_be_confirmed",
+            "The annotation change could not be confirmed. Review the current saved values.")) {
             try {
                 val (status, observed) = withContext(Dispatchers.IO) {
                     store.saveAnnotations(scope, hash, shown, proposed, ::current)
@@ -133,14 +135,15 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
         val observed = saved
         when {
             unavailable -> {
-                Text("Saved annotations are unavailable.")
-                AnnotationAction("Reload annotations", !busy) { reload++ }
+                Text(tr("transfer_annotations_section.saved_annotations_are_unavailable", "Saved annotations are unavailable."))
+                AnnotationAction(tr("transfer_annotations_section.reload_annotations", "Reload annotations"), !busy) { reload++ }
             }
-            observed == null -> Text("Reading saved annotations…")
+            observed == null -> Text(tr("transfer_annotations_section.reading_saved_annotations", "Reading saved annotations…"))
             observed.writeUnverified -> {
-                Text("The annotation change is awaiting verification.")
-                AnnotationAction("Confirm observed annotations", !busy) { save(observed.values, observed.values) }
-                AnnotationAction("Reload annotations", !busy) { reload++ }
+                Text(tr("transfer_annotations_section.the_annotation_change_is_awaiting_verification",
+                    "The annotation change is awaiting verification."))
+                AnnotationAction(tr("transfer_annotations_section.confirm_observed_annotations", "Confirm observed annotations"), !busy) { save(observed.values, observed.values) }
+                AnnotationAction(tr("transfer_annotations_section.reload_annotations", "Reload annotations"), !busy) { reload++ }
             }
             else -> {
                 val shown = observed.values
@@ -152,12 +155,14 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                         val next = shown.toMutableList()
                         if (editing.index == null) next.add(candidate) else next[editing.index] = candidate
                         if (TransferAnnotation.accepts(next)) save(shown, next)
-                        else notice = "Use a different annotation name."
+                        else notice = tr("transfer_annotations_section.use_a_different_annotation_name", "Use a different annotation name.")
                     }
                     removeIndex != null -> {
-                        Text("Remove ${shown[removeIndex].name} from the saved annotations?")
+                        Text(tr("transfer_annotations_section.remove_from_the_saved_annotations",
+                            "Remove {shownName} from the saved annotations?",
+                            shown[removeIndex].name))
                         LocalTransferConfirmationActions(
-                            confirmLabel = "Remove annotation", cancelLabel = "Cancel", enabled = !busy,
+                            confirmLabel = tr("transfer_annotations_section.remove_annotation", "Remove annotation"), cancelLabel = tr("common.cancel", "Cancel"), enabled = !busy,
                             onConfirm = { save(shown, shown.filterIndexed { index, _ -> index != removeIndex }) },
                             onCancel = { removal = null }
                         )
@@ -167,23 +172,26 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                             current() && TransferNotesStore.exportRevision.value == export.second && review == export
                         }
                         SelectableInformation(clipboard) { Text(export.first) }
-                        AnnotationAction("Copy annotation JSON", !busy) { clipboard.copy(export.first) }
-                        AnnotationAction("Choose app to share annotations", !busy) {
-                            perform("The annotations or permission changed. Review them again.") {
+                        AnnotationAction(tr("transfer_annotations_section.copy_annotation_json", "Copy annotation JSON"), !busy) { clipboard.copy(export.first) }
+                        AnnotationAction(tr("transfer_annotations_section.choose_app_to_share_annotations",
+                            "Choose app to share annotations"), !busy) {
+                            perform(tr("transfer_annotations_section.the_annotations_or_permission_changed_review_them",
+                                "The annotations or permission changed. Review them again.")) {
                                 fun sameReview() = store.annotationReviewStillCurrent(scope, hash, shown, export.second)
                                 shareReviewedPrivateDocument(context, "transfer-annotations.json",
                                     { export.first.takeIf { sameReview() }?.toByteArray(Charsets.UTF_8) },
                                     reviewStillCurrent = ::sameReview,
                                     mayHandoff = { current() && TransferNotesStore.exportRevision.value == export.second }) { uri ->
-                                    OwnedDiagnosticShare.openChooser(context, uri, "application/json", "transfer annotations")
+                                    OwnedDiagnosticShare.openChooser(context, uri, "application/json", tr("transfer_annotations_section.transfer_annotations",
+                                        "transfer annotations"))
                                 }
                             }
                         }
-                        AnnotationAction("Done reviewing export", !busy) { review = null }
+                        AnnotationAction(tr("transfer_annotations_section.done_reviewing_export", "Done reviewing export"), !busy) { review = null }
                     }
                     else -> {
                         if (shown.isEmpty()) {
-                            Text("No private annotations")
+                            Text(tr("transfer_annotations_section.no_private_annotations", "No private annotations"))
                             if (!busy && scope == TransferCollectionStore.LOCAL_ENGINE_SCOPE && !token.isNullOrBlank()) {
                                 EarlierLocalRecordReview(hash, token, owner, "annotations", store::earlierAnnotations,
                                     store::copyEarlierAnnotations, { reload++ }) { earlier ->
@@ -195,19 +203,23 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                             Text(row.name, style = MaterialTheme.typography.titleSmall)
                             Text("${row.type.label} · ${row.displayValue}")
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AnnotationAction("Edit ${row.name}", !busy) {
+                                AnnotationAction(tr("transfer_annotations_section.edit", "Edit {rowName}", row.name), !busy) {
                                     draft = AnnotationDraft(index, row.name, row.type, row.value)
                                 }
-                                AnnotationAction("Remove ${row.name}…", !busy) { removal = index }
+                                AnnotationAction(tr("transfer_annotations_section.remove", "Remove {rowName}…", row.name), !busy) { removal = index }
                             }
                         }
-                        if (shown.size < TransferAnnotation.MAX_ROWS) AnnotationAction("Add annotation", !busy) {
+                        if (shown.size < TransferAnnotation.MAX_ROWS) AnnotationAction(tr("transfer_annotations_section.add_annotation",
+                            "Add annotation"), !busy) {
                             draft = AnnotationDraft()
                         }
-                        AnnotationAction(if (allowed) "Turn off annotation export for this client"
-                            else "Allow annotation export for this client", !busy) {
+                        AnnotationAction(if (allowed) tr("transfer_annotations_section.turn_off_annotation_export_for_this_client",
+                            "Turn off annotation export for this client")
+                            else tr("transfer_annotations_section.allow_annotation_export_for_this_client",
+                                "Allow annotation export for this client"), !busy) {
                             val requested = !allowed
-                            perform("Annotation export permission could not be confirmed.") {
+                            perform(tr("transfer_annotations_section.annotation_export_permission_could_not_be_confirmed",
+                                "Annotation export permission could not be confirmed.")) {
                                 val verified = withContext(Dispatchers.IO) {
                                     current() && store.setAnnotationExportAllowed(scope, requested)
                                 }
@@ -215,8 +227,10 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
                                 verified
                             }
                         }
-                        if (allowed && shown.isNotEmpty()) AnnotationAction("Review annotation export…", !busy) {
-                            perform("The saved annotations or export permission changed.") {
+                        if (allowed && shown.isNotEmpty()) AnnotationAction(tr("transfer_annotations_section.review_annotation_export",
+                            "Review annotation export…"), !busy) {
+                            perform(tr("transfer_annotations_section.the_saved_annotations_or_export_permission_changed",
+                                "The saved annotations or export permission changed.")) {
                                 val confirmed = withContext(Dispatchers.IO) { store.reviewedAnnotations(scope, hash, shown) }
                                 if (!current() || confirmed == null) false
                                 else { review = confirmed; true }
@@ -236,7 +250,7 @@ private fun AnnotationFields(
     save: (TransferAnnotation) -> Unit
 ) {
     OutlinedTextField(draft.name, { if (it.length <= TransferAnnotation.MAX_NAME) edit(draft.copy(name = it)) },
-        label = { Text("Annotation name") }, singleLine = true, enabled = enabled, modifier = Modifier.fillMaxWidth())
+        label = { Text(tr("transfer_annotations_section.annotation_name", "Annotation name")) }, singleLine = true, enabled = enabled, modifier = Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AnnotationType.entries.forEach { type ->
             FilterChip(selected = type == draft.type, onClick = {
@@ -247,16 +261,17 @@ private fun AnnotationFields(
     if (draft.type == AnnotationType.FLAG) {
         FilterChip(selected = draft.value == "true", onClick = {
             edit(draft.copy(value = (draft.value != "true").toString()))
-        }, enabled = enabled, label = { Text(if (draft.value == "true") "Yes" else "No") },
+        }, enabled = enabled, label = { Text(if (draft.value == "true") tr("common.yes", "Yes") else tr("common.no", "No")) },
             modifier = Modifier.heightIn(min = 48.dp))
     } else OutlinedTextField(draft.value,
         { if (it.length <= TransferAnnotation.MAX_VALUE) edit(draft.copy(value = it)) },
-        label = { Text(if (draft.type == AnnotationType.DATE) "Date (YYYY-MM-DD)" else "Annotation value") },
+        label = { Text(if (draft.type == AnnotationType.DATE) tr("transfer_annotations_section.date_yyyy_mm_dd", "Date (YYYY-MM-DD)") else tr("transfer_annotations_section.annotation_value",
+            "Annotation value")) },
         singleLine = true, enabled = enabled, modifier = Modifier.fillMaxWidth()
     )
     val candidate = TransferAnnotation.draft(draft.name, draft.type, draft.value)
-    AnnotationAction("Save annotation", enabled && candidate != null) { candidate?.let(save) }
-    AnnotationAction("Cancel edit", enabled, onCancel)
+    AnnotationAction(tr("transfer_annotations_section.save_annotation", "Save annotation"), enabled && candidate != null) { candidate?.let(save) }
+    AnnotationAction(tr("common.cancel_edit", "Cancel edit"), enabled, onCancel)
 }
 
 @Composable

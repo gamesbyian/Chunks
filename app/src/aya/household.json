@@ -1,0 +1,40 @@
+{
+  "format": "chunks-settings-file",
+  "version": 1,
+  "parts": {
+    "clients": {
+      "format": "chunks-setup",
+      "version": 1,
+      "profiles": [
+        {"client": "qbittorrent", "label": "Home server", "address": "https://torrents.example.org/qbittorrent/"},
+        {"client": "rtorrent", "label": "Seedbox", "address": "https://box.example.net/rutorrent/"},
+        {"client": "aria2", "label": "Desk", "address": "https://desk.example.org:6801/jsonrpc"}
+      ]
+    },
+    "signInHelp": [
+      {"client": "rtorrent", "name": "Seedbox", "field": "password",
+        "text": "In the seedbox control panel, on the page for ruTorrent. It can differ from the login of the control panel."},
+      {"client": "aria2", "name": "Desk", "field": "rpcSecret",
+        "text": "The value after rpc-secret in aria2.conf on the desk computer.",
+        "source": "https://aria2.github.io/manual/en/html/aria2c.html", "appliesTo": "aria2 1.37"}
+    ],
+    "devicePreferences": "Chunks device preferences v1\nspeed.localUpload=1048576\nconditions.requireUnmetered=on\ndownloads.lowSpaceGuard=on",
+    "seedingRules": {
+      "format": "chunks-seeding-rules-v1",
+      "rules": [
+        {"name": "Linux images", "template": {
+          "format": "chunks-seeding-template-v1", "domains": ["tracker.example.org"], "privateOnly": null,
+          "policy": {"ratio": "2", "minSeconds": 86400, "maxSeconds": null, "uploadBytes": null, "uploadUnit": null, "combine": "ANY"}}}
+      ]
+    },
+    "routingRules": [
+      {"kind": "MOVIE", "minimumConfidence": 80, "conditions": [{"type": "MIN_SIZE", "value": "4294967296"}],
+        "sendTo": {"type": "qbittorrent", "name": "Home server"}},
+      {"kind": "BOOK", "minimumConfidence": 70, "conditions": [], "sendTo": null}
+    ],
+    "completionTemplates": [
+      {"format": "chunks-completion-template-v1", "match": "ALL", "charging": true, "wifi": true, "unmetered": false,
+        "minimumBattery": 0, "offerDeliveryReview": false}
+    ]
+  }
+}

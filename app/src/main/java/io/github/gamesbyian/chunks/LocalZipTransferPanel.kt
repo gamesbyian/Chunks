@@ -28,6 +28,7 @@ import io.github.gamesbyian.chunks.model.Units
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import io.github.gamesbyian.chunks.l10n.tr
 
 
 /** ZIP files of one exact Local transfer; review and save run off the main thread on request. */
@@ -57,7 +58,7 @@ internal fun LocalZipTransferPanel(infoHash: String, engine: () -> LocalDetailsP
                     }
                 }
             }
-        }) { Text(if (open) "Hide ZIP archive review" else "Review ZIP archives…") }
+        }) { Text(if (open) tr("local_zip_transfer_panel.hide_zip_archive_review", "Hide ZIP archive review") else tr("common.review_zip_archives", "Review ZIP archives…")) }
         val current = review
         if (open) LocalZipTransferBody(current, busy, index, { index = it }, working, { working = it }, engine) {
             open && review === current
@@ -74,26 +75,29 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
     val file = current?.zips?.getOrNull(index) ?: split?.files?.first()
     val count = splits.size + (current?.zips?.size ?: 0)
     when {
-        current == null -> Text(if (loading) "Reading the transfer inventory…" else "Could not confirm this transfer's file inventory.",
+        current == null -> Text(if (loading) tr("common.reading_the_transfer_inventory", "Reading the transfer inventory…") else tr("local_zip_transfer_panel.could_not_confirm_this_transfers_file_inventory",
+            "Could not confirm this transfer's file inventory."),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        file == null -> Text("No ZIP archives in this transfer.", style = MaterialTheme.typography.bodySmall)
+        file == null -> Text(tr("local_zip_transfer_panel.no_zip_archives_in_this_transfer", "No ZIP archives in this transfer."), style = MaterialTheme.typography.bodySmall)
         else -> {
             androidx.compose.runtime.key(current, file) { LocalZipArchiveCard(split?.review ?: current, file, engine, onWorking, authorized) }
             androidx.compose.runtime.key(current) {
                 LocalArchiveAutomaticApproval(current.hash, current.place, current.token, current.full, engine,
-                    "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
-                        "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switches there. Other files stay available here.")
+                    tr("local_zip_transfer_panel.automatic_extraction_saves_the_supported_files_at",
+                        "Automatic extraction saves the supported files at the top level of each complete ZIP, under their exact " +
+                        "names, when Auto-extract archives is on. Opening archives inside a ZIP has its own switches there. Other " +
+                        "files stay available here."))
             }
             if (split == null) LocalZipPack.review(current, file)?.let { pack ->
                 androidx.compose.runtime.key(pack.root) { LocalZipPackChoice(checkNotNull(pack.root), !working, engine, onWorking, authorized) }
             }
             if (count > 1) {
-                Text("ZIP ${index + 1} of $count", style = MaterialTheme.typography.bodySmall)
+                Text(tr("local_zip_transfer_panel.zip_of", "ZIP {index} of {count}", index + 1, count), style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !working && index > 0, onClick = { select(index - 1) },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous ZIP") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_zip_transfer_panel.previous_zip", "Previous ZIP")) }
                     OutlinedButton(enabled = !working && index < count - 1, onClick = { select(index + 1) },
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Next ZIP") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_zip_transfer_panel.next_zip", "Next ZIP")) }
                 }
             }
         }
@@ -105,10 +109,13 @@ private fun LocalZipTransferBody(current: LocalZipTransferExtraction.Review?, lo
 private fun LocalZipPackChoice(pack: LocalArchiveRoot, enabled: Boolean, engine: () -> LocalDetailsPort?, onWorking: (Boolean) -> Unit,
                                authorized: () -> Boolean) {
     var open by remember { mutableStateOf(false) }
-    Text("Some releases spread one RAR, 7z or split ZIP archive over several ZIP files. This folder has ${pack.files.size} ZIP files.",
+    Text(tr("local_zip_transfer_panel.some_releases_spread_one_rar_7z_or",
+        "Some releases spread one RAR, 7z or split ZIP archive over several ZIP files. This folder has {filesCount} ZIP files.",
+        pack.files.size),
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.pack"),
-        onClick = { open = !open }) { Text(if (open) "Close these ZIPs" else "Open them as one archive…") }
+        onClick = { open = !open }) { Text(if (open) tr("local_zip_transfer_panel.close_these_zips", "Close these ZIPs") else tr("local_zip_transfer_panel.open_them_as_one_archive",
+            "Open them as one archive…")) }
     if (open) LocalZipArchiveCard(pack.review, pack.files.first(), engine, onWorking) { open && authorized() }
 }
 
@@ -119,9 +126,10 @@ internal fun LocalArchivesInside(root: LocalArchiveRoot, contents: List<LocalArc
     var open by remember(root) { mutableStateOf(false) }
     var working by remember(root) { mutableStateOf(false) }
     if (!open && !LocalZipInnerSets.holds(contents.map { it.path to it.size })) return
-    Text("This archive holds other archives.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("local_zip_transfer_panel.this_archive_holds_other_archives", "This archive holds other archives."), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = enabled && !working, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.archive.inside"),
-        onClick = { open = !open }) { Text(if (open) "Close the archives inside" else "Open the archives inside…") }
+        onClick = { open = !open }) { Text(if (open) tr("local_zip_transfer_panel.close_the_archives_inside", "Close the archives inside") else tr("local_zip_transfer_panel.open_the_archives_inside",
+            "Open the archives inside…")) }
     if (open) androidx.compose.runtime.key(root) {
         LocalZipArchiveCard(root.review, root.files.first(), engine, { working = it }) { open && authorized() }
     }
@@ -145,20 +153,27 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
             (it.encrypted || it.members.any { member -> member.locked || member.inner?.password == true }) }
     if (root == null) {
         Text(file.path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
-        Text(Units.bytes(file.sizeBytes) + if (review.ready(file)) " · verified complete"
-            else " · needs a wanted, completely verified file up to 64 GiB", style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.exactValues { bytes("Size", file.sizeBytes) })
+        Text(Units.bytes(file.sizeBytes) + if (review.ready(file)) tr("local_zip_transfer_panel.verified_complete", " · verified complete")
+            else tr("local_zip_transfer_panel.needs_a_wanted_completely_verified_file_up",
+                " · needs a wanted, completely verified file up to 64 GiB"), style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), file.sizeBytes) })
     } else if (root is LocalArchiveRoot.SplitZip) {
         Text(root.files.last().path, style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("chunks.local.zip.selected-archive"))
         val bytes = root.files.sumOf { it.sizeBytes }
-        Text("One ZIP in ${root.files.size} volumes · ${Units.bytes(bytes)}" + if (root.ready()) " · verified complete. Chunks joins them in one " +
-            "private copy to read them. The volumes are not changed." else " · every volume must be wanted and completely verified first, up to 64 GiB in all",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { bytes("Size", bytes) })
-    } else if (root is LocalArchiveRoot.ZipPack) Text(if (root.ready()) "The volumes are copied out of the ZIPs privately and " +
-        "opened together, along with up to two levels of archives inside. Other files in the ZIPs are not listed here."
-        else "Every ZIP in this folder must be complete and verified first.", style = MaterialTheme.typography.bodySmall)
-    else Text("The whole archive is decoded again, privately, along with up to two levels of archives inside it. " +
-        "One password is tried for all of them.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_zip_transfer_panel.one_zip_in_volumes_verified_complete_chunks",
+            "One ZIP in {filesCount} volumes · {bytes}{ready, select, yes { · verified complete. Chunks joins them in one private " +
+            "copy to read them. The volumes are not changed.} other { · every volume must be wanted and completely verified first, up " +
+            "to 64 GiB in all}}",
+            root.files.size, Units.bytes(bytes), root.ready()),
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), bytes) })
+    } else if (root is LocalArchiveRoot.ZipPack) Text(if (root.ready()) tr("local_zip_transfer_panel.the_volumes_are_copied_out_of_the",
+        "The volumes are copied out of the ZIPs privately and opened together, along with up to two levels of archives inside. Other " +
+        "files in the ZIPs are not listed here.")
+        else tr("local_zip_transfer_panel.every_zip_in_this_folder_must_be",
+            "Every ZIP in this folder must be complete and verified first."), style = MaterialTheme.typography.bodySmall)
+    else Text(tr("local_zip_transfer_panel.the_whole_archive_is_decoded_again_privately",
+        "The whole archive is decoded again, privately, along with up to two levels of archives inside it. One password is tried for " +
+        "all of them."), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = !running && review.ready(file), modifier = Modifier.heightIn(min = 48.dp), onClick = {
         working(true)
         checking = true
@@ -169,10 +184,12 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
             try {
                 inspection = runInterruptible(Dispatchers.IO) {
                     engine()?.inspectZip(context, review, file, secret, authorized)
-                } ?: LocalZipTransferExtraction.Inspection.Refused("This transfer is no longer available.")
+                } ?: LocalZipTransferExtraction.Inspection.Refused(tr("common.this_transfer_is_no_longer_available",
+                    "This transfer is no longer available."))
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                inspection = LocalZipTransferExtraction.Inspection.Refused("The archive could not be reviewed.")
+                inspection = LocalZipTransferExtraction.Inspection.Refused(tr("local_zip_transfer_panel.the_archive_could_not_be_reviewed",
+                    "The archive could not be reviewed."))
             } finally {
                 secret.fill('\u0000')
                 working(false)
@@ -180,16 +197,21 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
             }
         }
     }) { Text(when {
-        checking -> if (root == null) "Checking every file in the ZIP…" else "Checking every file, inside and out…"
-        root == null -> "Review files inside this ZIP"
-        else -> "Review files at every level"
+        checking -> if (root == null) tr("local_zip_transfer_panel.checking_every_file_in_the_zip", "Checking every file in the ZIP…") else tr("local_zip_transfer_panel.checking_every_file_inside_and_out",
+            "Checking every file, inside and out…")
+        root == null -> tr("local_zip_transfer_panel.review_files_inside_this_zip", "Review files inside this ZIP")
+        else -> tr("local_zip_transfer_panel.review_files_at_every_level", "Review files at every level")
     }) }
-    if (asksPassword) LocalZipPassword(password, running, if (root == null) "ZIP password" else "Archive password if needed") { password = it }
+    if (asksPassword) LocalZipPassword(password, running, if (root == null) tr("local_zip_transfer_panel.zip_password", "ZIP password") else tr("common.archive_password_if_needed",
+        "Archive password if needed")) { password = it }
     when (val checked = inspection) {
         null -> Unit
         is LocalZipTransferExtraction.Inspection.NeedsPassword ->
-            Text(if (checked.refused) "That password is wrong, or a file failed its integrity check. Nothing was saved. Enter the password again, then review the ZIP."
-                else "This ZIP has files protected by a password. Enter it, then review the ZIP again.",
+            Text(if (checked.refused) tr("local_zip_transfer_panel.that_password_is_wrong_or_a_file",
+                "That password is wrong, or a file failed its integrity check. Nothing was saved. Enter the password again, then " +
+                "review the ZIP.")
+                else tr("local_zip_transfer_panel.this_zip_has_files_protected_by_a",
+                    "This ZIP has files protected by a password. Enter it, then review the ZIP again."),
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         is LocalZipTransferExtraction.Inspection.Refused ->
             Text(checked.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -201,7 +223,8 @@ private fun LocalZipArchiveCard(review: LocalZipTransferExtraction.Review, file:
                 try {
                     outcome = runInterruptible(Dispatchers.IO) {
                         engine()?.saveZipMembers(context, review, checked, chosen, secret, authorized)
-                    } ?: LocalZipTransferExtraction.Outcome.Refused("This transfer is no longer available.")
+                    } ?: LocalZipTransferExtraction.Outcome.Refused(tr("common.this_transfer_is_no_longer_available",
+                        "This transfer is no longer available."))
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     outcome = LocalZipTransferExtraction.Outcome.Uncertain
@@ -231,11 +254,12 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
     val level = if (root == null) 0 else 1
     // Everything the button saves is all there is: nothing else is unsupported, unopened or left inside an inner archive.
     val everything = LocalZipTransferExtraction.outputs(verified.members) { true } == supported
-    Text("${members.size} file" + (if (members.size == 1) "" else "s") + " checked against their sizes and " +
-        (if (verified.encrypted) "integrity codes, " else "CRCs, ") +
-        Units.bytes(members.filter { it.archives.size == level }.sumOf { it.size }) + " in total" +
-        (if (members.any { it.archives.size > level }) ", not counting what inner archives unpack to." else ".") + " Saving creates new files in Downloads/Chunks Exports " +
-        "under each file's own name; folders inside the archive are not recreated and the archive is kept.",
+    Text(tr("local_zip_transfer_panel.file_checked_against_their_sizes_and_integrity",
+        "{membersCount} file{membersCount, plural, one {} other {s}} checked against their sizes and {encrypted, select, yes " +
+        "{integrity codes, } other {CRCs, }}{sumOf} in total{any, select, yes {, not counting what inner archives unpack to.} other " +
+        "{.}} Saving creates new files in Downloads/Chunks Exports under each file's own name; folders inside the archive are not " +
+        "recreated and the archive is kept.",
+        members.size, verified.encrypted, Units.bytes(members.filter { it.archives.size == level }.sumOf { it.size }), members.any { it.archives.size > level }),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     if (supported.isNotEmpty()) {
         val forecast by androidx.compose.runtime.produceState<String?>(null, verified, outcome) {
@@ -243,23 +267,32 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
             value = LocalZipTransferExtraction.forecast(root?.files?.sumOf { it.sizeBytes } ?: verified.file.sizeBytes, supported.sumOf { it.size }, room,
                 LocalZipTransferExtraction.innerStaging(verified.members, supported) + (root?.copiedBytes ?: 0L))
         }
-        Text(forecast ?: "Checking Downloads space…", style = MaterialTheme.typography.bodySmall)
+        Text(forecast ?: tr("local_zip_transfer_panel.checking_downloads_space", "Checking Downloads space…"), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.local.zip.save-all"),
             onClick = { save(supported.map { it.key }.toSet()) }) {
-            Text(if (everything) "Extract all ${supported.size} files"
-                else "Extract all supported files · ${supported.size} of ${members.size}")
+            Text(if (everything) tr("local_zip_transfer_panel.extract_all_files", "Extract all {supportedCount} files", supported.size)
+                else tr("local_zip_transfer_panel.extract_all_supported_files_of",
+                    "Extract all supported files · {supportedCount} of {membersCount}",
+                    supported.size, members.size))
         }
-    } else Text("None of these files is a supported document, video or subtitle.")
+    } else Text(tr("local_zip_transfer_panel.none_of_these_files_is_a_supported",
+        "None of these files is a supported document, video or subtitle."))
     var shown by remember(verified) { mutableIntStateOf(ARCHIVE_FILES_SHOWN) }
     members.take(shown).forEachIndexed { position, member ->
         Text((member.archives.drop(level) + member.path).joinToString(" › ") + " · " + Units.bytes(member.size), style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.exactValues { bytes("Size", member.size) })
+            modifier = Modifier.exactValues { bytes(tr("common.size", "Size"), member.size) })
         member.inner?.let { Text(zipInsideText(it), style = MaterialTheme.typography.bodySmall) }
-        member.partOf?.let { Text("Another volume of ${it.substringAfterLast('/')}.", style = MaterialTheme.typography.bodySmall) }
+        member.partOf?.let { Text(tr("local_zip_transfer_panel.another_volume_of",
+            "Another volume of {substringAfterLast}.",
+            it.substringAfterLast('/')), style = MaterialTheme.typography.bodySmall) }
         if (member.supported) {
-            if (member.requestedName != member.name) Text("Saved as ${member.requestedName}; commas become underscores.")
+            if (member.requestedName != member.name) Text(tr("local_zip_transfer_panel.saved_as_commas_become_underscores",
+                "Saved as {requestedName}; commas become underscores.",
+                member.requestedName))
             OutlinedButton(enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
-                onClick = { save(setOf(member.key)) }) { Text("Extract now · file ${position + 1} · ${member.requestedName}") }
+                onClick = { save(setOf(member.key)) }) { Text(tr("local_zip_transfer_panel.extract_now_file",
+                    "Extract now · file {position} · {requestedName}",
+                    position + 1, member.requestedName)) }
         }
     }
     MoreArchiveFiles(shown, members.size) { shown += ARCHIVE_FILES_SHOWN }
@@ -268,36 +301,61 @@ private fun LocalZipMembers(verified: LocalZipTransferExtraction.Inspection.Veri
 
 internal fun zipInsideText(inner: LocalZipTransferExtraction.Inner): String {
     val set = inner.set
-    val kind = if (set == null) "A ZIP" else "A ${set.kind.label} archive" +
-        if (set.volumes.size > 1) " in ${set.volumes.size} volumes" else ""
+    val kind = if (set == null) tr("local_zip_transfer_panel.a_zip", "A ZIP") else tr("local_zip_transfer_panel.a_archive",
+        "A {kindLabel} archive{detail}",
+        set.kind.label, if (set.volumes.size > 1) tr("local_zip_transfer_panel.in_volumes", " in {volumesCount} volumes", set.volumes.size) else "")
     return when {
-        set == null && inner.password -> "A ZIP protected by a password. Enter it above and review again to see its files."
-        inner.problem != null -> "$kind inside this one. ${inner.problem}" +
-            if (inner.password) " Enter its password above and review again to try it." else ""
-        else -> "$kind inside this one · ${inner.files} file${if (inner.files == 1) "" else "s"}, listed next."
+        set == null && inner.password -> tr("local_zip_transfer_panel.a_zip_protected_by_a_password_enter",
+            "A ZIP protected by a password. Enter it above and review again to see its files.")
+        inner.problem != null -> tr("local_zip_transfer_panel.inside_this_one_enter_its_password_above",
+            "{kind} inside this one. {problem}{password, select, yes { Enter its password above and review again to try it.} other " +
+            "{}}",
+            kind, inner.problem, inner.password)
+        else -> tr("local_zip_transfer_panel.inside_this_one_file_listed_next",
+            "{kind} inside this one · {files} file{files, plural, one {} other {s}}, listed next.",
+            kind, inner.files)
     }
 }
 
 internal fun zipOutcomeText(outcome: LocalZipTransferExtraction.Outcome): String = when (outcome) {
-    is LocalZipTransferExtraction.Outcome.Refused -> outcome.reason + " Nothing new was saved."
+    is LocalZipTransferExtraction.Outcome.Refused -> tr("local_zip_transfer_panel.nothing_new_was_saved",
+        "{reason} Nothing new was saved.",
+        outcome.reason)
     LocalZipTransferExtraction.Outcome.Uncertain ->
-        "Saving stopped unexpectedly. Review Downloads/Chunks Exports; Chunks did not retry or remove anything."
+        tr("local_zip_transfer_panel.saving_stopped_unexpectedly_review_downloads_chunks_expo",
+            "Saving stopped unexpectedly. Review Downloads/Chunks Exports; Chunks did not retry or remove anything.")
     is LocalZipTransferExtraction.Outcome.NeedsAttention -> buildList {
-        if (outcome.saved > 0) add("${outcome.saved} new file(s) saved and verified.")
-        if (outcome.previously > 0) add("${outcome.previously} already saved earlier.")
-        if (outcome.unverified > 0) add("${outcome.unverified} earlier save(s) are unconfirmed and were not repeated.")
-        add("A save is uncertain: review Downloads/Chunks Exports. Chunks did not retry or remove anything.")
+        if (outcome.saved > 0) add(tr("local_zip_transfer_panel.new_file_s_saved_and_verified",
+            "{saved} new file(s) saved and verified.",
+            outcome.saved))
+        if (outcome.previously > 0) add(tr("local_zip_transfer_panel.already_saved_earlier",
+            "{previously} already saved earlier.",
+            outcome.previously))
+        if (outcome.unverified > 0) add(tr("local_zip_transfer_panel.earlier_save_s_are_unconfirmed_and_were",
+            "{unverified} earlier save(s) are unconfirmed and were not repeated.",
+            outcome.unverified))
+        add(tr("local_zip_transfer_panel.a_save_is_uncertain_review_downloads_chunks",
+            "A save is uncertain: review Downloads/Chunks Exports. Chunks did not retry or remove anything."))
         val left = outcome.requested - outcome.saved - outcome.previously - outcome.unverified - 1
-        if (left > 0) add("$left more file(s) were not attempted.")
+        if (left > 0) add(tr("local_zip_transfer_panel.more_file_s_were_not_attempted", "{left} more file(s) were not attempted.", left))
     }.joinToString(" ")
     is LocalZipTransferExtraction.Outcome.Saved -> buildList {
-        if (outcome.saved > 0) add("${outcome.saved} new file(s) saved and verified in Downloads/Chunks Exports.")
-        if (outcome.previously > 0) add("${outcome.previously} already saved earlier.")
-        if (outcome.unverified > 0) add("${outcome.unverified} earlier save(s) are unconfirmed and were not repeated; review Downloads/Chunks Exports.")
+        if (outcome.saved > 0) add(tr("local_zip_transfer_panel.new_file_s_saved_and_verified_in",
+            "{saved} new file(s) saved and verified in Downloads/Chunks Exports.",
+            outcome.saved))
+        if (outcome.previously > 0) add(tr("local_zip_transfer_panel.already_saved_earlier",
+            "{previously} already saved earlier.",
+            outcome.previously))
+        if (outcome.unverified > 0) add(tr("local_zip_transfer_panel.earlier_save_s_are_unconfirmed_and_were_2",
+            "{unverified} earlier save(s) are unconfirmed and were not repeated; review Downloads/Chunks Exports.",
+            outcome.unverified))
         val stopped = outcome.requested - outcome.saved - outcome.previously - outcome.unverified
-        if (stopped > 0) add("Stopped before $stopped file(s) because saving was cancelled or the ZIP changed.")
-        add(if (outcome.wholeArchive) "Every file in this ZIP is saved and verified; the ZIP was kept and can be checked for deletion below."
-            else "The ZIP was kept.")
+        if (stopped > 0) add(tr("local_zip_transfer_panel.stopped_before_file_s_because_saving_was",
+            "Stopped before {stopped} file(s) because saving was cancelled or the ZIP changed.",
+            stopped))
+        add(if (outcome.wholeArchive) tr("local_zip_transfer_panel.every_file_in_this_zip_is_saved",
+            "Every file in this ZIP is saved and verified; the ZIP was kept and can be checked for deletion below.")
+            else tr("local_zip_transfer_panel.the_zip_was_kept", "The ZIP was kept."))
     }.joinToString(" ")
 }
 
@@ -321,7 +379,8 @@ internal fun LocalArchiveAutomaticApproval(
     }
     val current = consent ?: return
     Text(explanation, style = MaterialTheme.typography.bodySmall)
-    ArchiveSwitch("Allow automatic extraction for this transfer", current.allowed, !busy && (supported || current.allowed)) { next ->
+    ArchiveSwitch(tr("local_zip_transfer_panel.allow_automatic_extraction_for_this_transfer",
+        "Allow automatic extraction for this transfer"), current.allowed, !busy && (supported || current.allowed)) { next ->
         busy = true
         failed = false
         scope.launch {
@@ -341,11 +400,16 @@ internal fun LocalArchiveAutomaticApproval(
     }
     val rule = current.rule
     Text(when {
-        rule == null -> "Review automatic extraction again after the Local engine restarts or this transfer is added again."
-        current.excluded -> "Turned off for this transfer. Your rule for ${archiveRuleTitle(rule)} still covers others."
-        else -> "Allowed by your rule for ${archiveRuleTitle(rule)}, also after a restart. Turning this off affects only this transfer."
+        rule == null -> tr("local_zip_transfer_panel.review_automatic_extraction_again_after_the_local",
+            "Review automatic extraction again after the Local engine restarts or this transfer is added again.")
+        current.excluded -> tr("local_zip_transfer_panel.turned_off_for_this_transfer_your_rule",
+            "Turned off for this transfer. Your rule for {archiveRuleTitle} still covers others.",
+            archiveRuleTitle(rule))
+        else -> tr("local_zip_transfer_panel.allowed_by_your_rule_for_also_after",
+            "Allowed by your rule for {archiveRuleTitle}, also after a restart. Turning this off affects only this transfer.",
+            archiveRuleTitle(rule))
     }, style = MaterialTheme.typography.bodySmall)
-    if (failed) Text("Could not confirm the extraction approval.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    if (failed) Text(tr("local_zip_transfer_panel.could_not_confirm_the_extraction_approval", "Could not confirm the extraction approval."), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 /** The private-record owner of this exact registration, or null when it is unresolved or has changed. */

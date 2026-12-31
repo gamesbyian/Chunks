@@ -15,6 +15,7 @@ import java.io.InputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Where a blocklist came from, kept with it so the person can see exactly what is applied (F04.12). */
 internal data class LocalBlocklistProvenance(
@@ -78,7 +79,7 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
                 val provenance = JSONObject(input.readUTF()).provenance()
                 Saved(requireNotNull(LocalPeerBlocklist.readBody(input)), provenance)
             }
-            else -> error("Invalid saved blocklist state")
+            else -> error(tr("local_peer_blocklists.invalid_saved_blocklist_state", "Invalid saved blocklist state"))
         }
     }
 
@@ -173,7 +174,8 @@ internal object LocalPeerBlocklists {
     }
 
     private fun useNow(engine: LocalTorrentEngine?, store: LocalBlocklistJournal, review: Review.Ready): Result {
-        if (!store.save(review.list, review.provenance)) return Result.Refused("The blocklist could not be saved, so nothing was blocked.")
+        if (!store.save(review.list, review.provenance)) return Result.Refused(tr("local_peer_blocklists.the_blocklist_could_not_be_saved_so",
+            "The blocklist could not be saved, so nothing was blocked."))
         return if (engine != null && engine.setPeerBlocklist(review.list)) Result.Applied else Result.SavedNotConfirmed
     }
 
@@ -184,7 +186,8 @@ internal object LocalPeerBlocklists {
         }
 
     private fun removeNow(engine: LocalTorrentEngine?, store: LocalBlocklistJournal): Result {
-        if (!store.clear()) return Result.Refused("The change could not be saved, so the blocklist is still in use.")
+        if (!store.clear()) return Result.Refused(tr("local_peer_blocklists.the_change_could_not_be_saved_so",
+            "The change could not be saved, so the blocklist is still in use."))
         return if (engine != null && engine.setPeerBlocklist(null)) Result.Applied else Result.SavedNotConfirmed
     }
 

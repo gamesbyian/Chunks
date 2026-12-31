@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.defaultTorrentLinkRoute
 import io.github.gamesbyian.chunks.readCompleteBody
 import io.github.gamesbyian.chunks.storage.sha256
 import java.net.InetAddress
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Anonymous readback only. Never send the local feed, its digest or saved sign-ins. */
 internal class HostedAtom(
@@ -23,10 +24,10 @@ internal class HostedAtom(
         fun chronology(): String? {
             if (selected == null || published == null || selected == published) return null
             return when {
-                selected.date < published.date -> "Public timestamp is later"
-                selected.date > published.date -> "Public timestamp is earlier"
+                selected.date < published.date -> tr("create.hosted_atom.public_timestamp_is_later", "Public timestamp is later")
+                selected.date > published.date -> tr("create.hosted_atom.public_timestamp_is_earlier", "Public timestamp is earlier")
                 selected.copy(position = published.position) == published -> null
-                else -> "Text differs at the same timestamp"
+                else -> tr("create.hosted_atom.text_differs_at_the_same_timestamp", "Text differs at the same timestamp")
             }
         }
     }

@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.model.UniversalAddExecutor
 import io.github.gamesbyian.chunks.model.UniversalAddIntent
 import io.github.gamesbyian.chunks.model.UniversalAddObserver
 import io.github.gamesbyian.chunks.model.UniversalAddRun
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The ONE submit step every Universal Add body uses after the explicit Add
@@ -70,7 +71,8 @@ internal object UniversalAddSubmission {
             coordinator.refusedBeforeAnyWrite(ticket)
             return RunResult.Refused(decision.copy(ticket = null,
                 refusal = UniversalAddAdmission.Refusal.TICKET,
-                explanation = "The Add could not be prepared. Nothing was sent."))
+                explanation = tr("universal_add_submission.the_add_could_not_be_prepared_nothing",
+                    "The Add could not be prepared. Nothing was sent.")))
         }
         val run = controller.run(coordinator, ticket, executor, followUp, followUpSchedule)
             ?: return RunResult.ClientBusy(ticket)
@@ -103,7 +105,8 @@ internal object UniversalAddSubmission {
             coordinator.refusedBeforeAnyWrite(ticket)
             return Result.Refused(decision.copy(ticket = null,
                 refusal = UniversalAddAdmission.Refusal.TICKET,
-                explanation = "The Add could not be prepared. Nothing was sent."))
+                explanation = tr("universal_add_submission.the_add_could_not_be_prepared_nothing",
+                    "The Add could not be prepared. Nothing was sent.")))
         }
         val launched = controller.launch(coordinator, ticket, executor,
             onInterrupted = onInterrupted, onFinished = onFinished,

@@ -21,6 +21,7 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun LanSeedTracker.Invitation.qrModules(): BitMatrix =
     QRCodeWriter().encode(magnet, BarcodeFormat.QR_CODE, 0, 0)
@@ -28,8 +29,9 @@ internal fun LanSeedTracker.Invitation.qrModules(): BitMatrix =
 @Composable
 internal fun LanInvitationQr(invitation: LanSeedTracker.Invitation, authorized: () -> Boolean) {
     ReviewedQr(invitation.magnet, "invitation", authorized, { invitation.qrModules() },
-        description = "Temporary tracker invitation QR code") {
-        Text("Anyone who scans this code can copy the invitation. Use a compatible torrent app on the same network.")
+        description = tr("create.lan_invitation_qr.temporary_tracker_invitation_qr_code", "Temporary tracker invitation QR code")) {
+        Text(tr("create.lan_invitation_qr.anyone_who_scans_this_code_can_copy",
+            "Anyone who scans this code can copy the invitation. Use a compatible torrent app on the same network."))
     }
 }
 
@@ -41,11 +43,11 @@ internal fun publicLinkModules(url: String): BitMatrix? {
 @Composable
 internal fun CheckedLinkQr(url: String, label: String, current: () -> Boolean) {
     if (url.length > 1024) {
-        Text("This URL is too long for a QR code. Use the copy option instead.")
+        Text(tr("create.lan_invitation_qr.this_url_is_too_long_for_a", "This URL is too long for a QR code. Use the copy option instead."))
         return
     }
     ReviewedQr(url, label, current, ::publicLinkModules) {
-        Text("Anyone who scans this code can open the public URL.")
+        Text(tr("create.lan_invitation_qr.anyone_who_scans_this_code_can_open", "Anyone who scans this code can open the public URL."))
         Text(url)
     }
 }
@@ -58,18 +60,22 @@ internal fun peerCodeModules(code: String): BitMatrix? {
 @Composable
 internal fun BrowserDefinitionQr(code: String, current: () -> Boolean) {
     if (code.length > 1024) {
-        Text("This definition is too long for a QR code. Copy the code or share the definition file.")
+        Text(tr("create.lan_invitation_qr.this_definition_is_too_long_for_a",
+            "This definition is too long for a QR code. Copy the code or share the definition file."))
         return
     }
-    ReviewedQr(code, "browser peer", current, ::peerCodeModules) {
-        Text("Choose Use a QR code in an empty Local Add, or open the screenshot on the browser peer page. " +
-            "Anyone who scans can copy this definition. Share the WSS address separately.")
+    ReviewedQr(code, tr("create.lan_invitation_qr.browser_peer", "browser peer"), current, ::peerCodeModules) {
+        Text(tr("create.lan_invitation_qr.choose_use_a_qr_code_in_an",
+            "Choose Use a QR code in an empty Local Add, or open the screenshot on the browser peer page. Anyone who scans can copy " +
+            "this definition. Share the WSS address separately."))
     }
 }
 
 @Composable
 private fun ReviewedQr(valueToEncode: String, label: String, current: () -> Boolean,
-                       encode: (String) -> BitMatrix?, description: String = "$label QR code",
+                       encode: (String) -> BitMatrix?, description: String = tr("create.lan_invitation_qr.qr_code",
+                           "{label} QR code",
+                           label),
                        explanation: @Composable () -> Unit) {
     var shown by remember(valueToEncode) { mutableStateOf(false) }
     val authorized by rememberUpdatedState(current)
@@ -78,7 +84,7 @@ private fun ReviewedQr(valueToEncode: String, label: String, current: () -> Bool
     }
     OutlinedButton(onClick = { shown = !shown && authorized() },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (shown) "Hide $label QR code" else "Show $label QR code")
+        Text(if (shown) tr("create.lan_invitation_qr.hide_qr_code", "Hide {label} QR code", label) else tr("create.lan_invitation_qr.show_qr_code", "Show {label} QR code", label))
     }
     if (!shown) return
     explanation()

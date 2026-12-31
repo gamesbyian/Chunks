@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.RemoteEndpointHints
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The view's account boundary is frozen from credentials that actually passed
@@ -36,7 +37,7 @@ internal object RemoteVerifiedUiIdentity {
                 }
             }
         }
-        return "Endpoint: $endpoint\nAccount: \"$account\""
+        return tr("remote_verified_ui_identity.endpoint_account", "Endpoint: {endpoint}\nAccount: \"{account}\"", endpoint, account)
     }
 
     /**

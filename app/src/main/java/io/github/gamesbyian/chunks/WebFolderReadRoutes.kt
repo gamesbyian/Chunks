@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The web address under which a server shows one of its folders, such as a seedbox's download folder. [base] ends in a
@@ -49,7 +50,8 @@ internal data class WebFolder(val base: String, val user: String, val keyed: Boo
 
     /** Each name is one path segment, so no name can lead out of [base] or be read as anything but a name. */
     fun address(path: List<String>): URI {
-        if (!path.all { RemotePaths.safeSegment(it) && '/' !in it }) throw MappedTree.Refused("A file or folder name cannot be used in a web address.")
+        if (!path.all { RemotePaths.safeSegment(it) && '/' !in it }) throw MappedTree.Refused(tr("web_folder_read_routes.a_file_or_folder_name_cannot_be",
+            "A file or folder name cannot be used in a web address."))
         return URI(base + path.joinToString("/", transform = ::encodedSegment))
     }
 
@@ -72,25 +74,34 @@ internal data class WebFolder(val base: String, val user: String, val keyed: Boo
 
         fun review(address: String, user: String): Review {
             fun no(why: String) = Review.Refused(why)
-            val uri = try { URI(address.trim().replace(" ", "%20")) } catch (_: Exception) { return no("This is not a web address. Open the folder in a browser and copy its address.") }
-            if (uri.scheme.equals("http", ignoreCase = true)) return no("Use the folder's https address. Over plain http, others on the way could read the files and the sign-in.")
+            val uri = try { URI(address.trim().replace(" ", "%20")) } catch (_: Exception) { return no(tr("web_folder_read_routes.this_is_not_a_web_address_open",
+                "This is not a web address. Open the folder in a browser and copy its address.")) }
+            if (uri.scheme.equals("http", ignoreCase = true)) return no(tr("web_folder_read_routes.use_the_folders_https_address_over_plain",
+                "Use the folder's https address. Over plain http, others on the way could read the files and the sign-in."))
             val path = URI(uri.rawPath.orEmpty()).toASCIIString().let { if (it.endsWith('/')) it else "$it/" }
             if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank() || uri.port == 0 || uri.port > 65535 || path.length > 1024)
-                return no("This is not a web address. Open the folder in a browser and copy its address.")
-            if (uri.rawUserInfo != null) return no("Leave the account and password out of the address. They have their own fields.")
+                return no(tr("web_folder_read_routes.this_is_not_a_web_address_open",
+                    "This is not a web address. Open the folder in a browser and copy its address."))
+            if (uri.rawUserInfo != null) return no(tr("web_folder_read_routes.leave_the_account_and_password_out_of",
+                "Leave the account and password out of the address. They have their own fields."))
             val names = path.trim('/').split('/')
             if ("//" in path || names.any { it == "." || it == ".." } || uri.path.any { it.isISOControl() || it == '\\' || it == '\uFFFD' } ||
                 Regex("%(2f|5c|2e)", RegexOption.IGNORE_CASE).containsMatchIn(path) || Regex("%[0-9A-Fa-f]{2}").containsMatchIn(uri.path))
-                return no("This address does not name one exact folder.")
+                return no(tr("web_folder_read_routes.this_address_does_not_name_one_exact", "This address does not name one exact folder."))
             val query = uri.rawQuery.orEmpty().split('&', ';').filter { it.isNotEmpty() }
             val kept = query.filter { it.substringBefore('=').lowercase(Locale.ROOT) !in LISTING }
             if (kept.any { it.substringBefore('=').lowercase(Locale.ROOT) in NAMES_FOLDER } || Regex("[.](php|cgi|aspx?|jsp)$", RegexOption.IGNORE_CASE).containsMatchIn(names.last()))
-                return no("This is a page that lists files, not the folder's own address. Files must be reachable at the folder's address followed by their name.")
+                return no(tr("web_folder_read_routes.this_is_a_page_that_lists_files",
+                    "This is a page that lists files, not the folder's own address. Files must be reachable at the folder's address " +
+                    "followed by their name."))
             val account = user.trim()
-            if (account.length > 128 || ':' in account || account.any(Char::isISOControl)) return no("This account name cannot be used.")
-            if (kept.isNotEmpty() && account.isNotEmpty()) return no("Use either the access key in the address or an account, not both.")
+            if (account.length > 128 || ':' in account || account.any(Char::isISOControl)) return no(tr("web_folder_read_routes.this_account_name_cannot_be_used",
+                "This account name cannot be used."))
+            if (kept.isNotEmpty() && account.isNotEmpty()) return no(tr("web_folder_read_routes.use_either_the_access_key_in_the",
+                "Use either the access key in the address or an account, not both."))
             val access = kept.joinToString("&").takeIf { it.isNotEmpty() }
-            if (access != null && access.length > 512) return no("The access key in this address is too long.")
+            if (access != null && access.length > 512) return no(tr("web_folder_read_routes.the_access_key_in_this_address_is",
+                "The access key in this address is too long."))
             val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
             return Review.Folder(WebFolder("https://${uri.host.lowercase(Locale.ROOT)}$port$path", account, access != null), access)
         }
@@ -108,10 +119,11 @@ internal class WebFolderReader(
         val plain = folder.address(path)
         // The access key is added only here, to a request for this folder's own server.
         val uri = if (folder.keyed) URI("$plain?$secret") else plain
-        if (!current()) throw IOException("The sign-in ended")
+        if (!current()) throw IOException(tr("common.the_sign_in_ended", "The sign-in ended"))
         val pinned = route.resolve(uri.host)
         if (!current() || pinned.isEmpty() || !HomeServices.admits(uri, pinned, HomeServices.Use.WEBDAV))
-            throw MappedTree.Refused("The web server's address could not be used from here.")
+            throw MappedTree.Refused(tr("web_folder_read_routes.the_web_servers_address_could_not_be",
+                "The web server's address could not be used from here."))
         val headers = buildMap {
             if (folder.user.isNotEmpty()) put("Authorization",
                 "Basic " + Base64.encodeToString("${folder.user}:$secret".toByteArray(), Base64.NO_WRAP))
@@ -122,8 +134,10 @@ internal class WebFolderReader(
         try {
             when (response.status) {
                 401 -> throw WebDavDelivery.SignInRefused()
-                403 -> throw MappedTree.Refused("The web server does not let this account read the file.")
-                in 300..399 -> throw MappedTree.Refused("The web server sent Chunks to another address. Chunks does not follow it. Use the folder's final address.")
+                403 -> throw MappedTree.Refused(tr("web_folder_read_routes.the_web_server_does_not_let_this",
+                    "The web server does not let this account read the file."))
+                in 300..399 -> throw MappedTree.Refused(tr("web_folder_read_routes.the_web_server_sent_chunks_to_another",
+                    "The web server sent Chunks to another address. Chunks does not follow it. Use the folder's final address."))
             }
         } catch (refused: IOException) {
             response.close()
@@ -150,11 +164,16 @@ internal class WebFolderReader(
             when (response.status) {
                 404, 410 -> null
                 206 -> range?.let { Regex("bytes 0-0/([0-9]{1,18})").matchEntire(it) }?.groupValues?.get(1)?.toLong()
-                    ?: throw MappedTree.Refused("The web server did not say how large the file is.")
-                416 -> if (range == "bytes */0") 0 else throw MappedTree.Refused("The web server did not return the file (416).")
-                200 -> throw MappedTree.Refused("This web server sends whole files only, so files cannot be opened or streamed from it. " +
-                    "SFTP or WebDAV may work, or download the file with a browser.")
-                else -> throw MappedTree.Refused("The web server did not return the file (${response.status}).")
+                    ?: throw MappedTree.Refused(tr("web_folder_read_routes.the_web_server_did_not_say_how",
+                        "The web server did not say how large the file is."))
+                416 -> if (range == "bytes */0") 0 else throw MappedTree.Refused(tr("web_folder_read_routes.the_web_server_did_not_return_the",
+                    "The web server did not return the file (416)."))
+                200 -> throw MappedTree.Refused(tr("web_folder_read_routes.this_web_server_sends_whole_files_only",
+                    "This web server sends whole files only, so files cannot be opened or streamed from it. SFTP or WebDAV may work, " +
+                    "or download the file with a browser."))
+                else -> throw MappedTree.Refused(tr("web_folder_read_routes.the_web_server_did_not_return_the_2",
+                    "The web server did not return the file ({status}).",
+                    response.status))
             }
         }
 
@@ -187,7 +206,7 @@ internal class WebFolderTree(private val folder: WebFolder, private val secret: 
 
     override fun root() = if (current()) node(emptyList(), folder.base.trimEnd('/').substringAfterLast('/'), true, null) else null
     override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing =
-        throw IOException("A web folder is not listed")
+        throw IOException(tr("web_folder_read_routes.a_web_folder_is_not_listed", "A web folder is not listed"))
     override fun exact(folder: MappedTree.Node, name: String, leaf: Boolean): MappedTree.Node? {
         val path = path(folder) + name
         if (!leaf) return node(path, name, true, null)
@@ -242,8 +261,10 @@ internal object WebFolderReadRoutes {
     private object SignedOut : MappedTree {
         override val listed get() = false
         override fun root(): MappedTree.Node? = null
-        override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing = throw IOException("Sign in first")
-        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException("Sign in first")
+        override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit): MappedTree.Listing = throw IOException(tr("common.sign_in_first",
+            "Sign in first"))
+        override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream = throw IOException(tr("common.sign_in_first",
+            "Sign in first"))
     }
 }
 
@@ -296,26 +317,34 @@ internal fun WebFolderReadSetup(enabled: Boolean, address: String, account: Stri
     val ready = review as? WebFolder.Review.Folder
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedTextField(folder, { if (it.length <= 2000) { password = ""; own = false; folder = it } }, enabled = enabled, singleLine = true,
-            label = { Text("Web address of that folder") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.folder"))
-        if (folder.isBlank()) Text("Open the folder in a browser and copy the address, such as https://seedbox.example/downloads/. " +
-            "It is not the client's own address.", style = MaterialTheme.typography.bodySmall)
+            label = { Text(tr("web_folder_read_routes.web_address_of_that_folder", "Web address of that folder")) }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.folder"))
+        if (folder.isBlank()) Text(tr("web_folder_read_routes.open_the_folder_in_a_browser_and",
+            "Open the folder in a browser and copy the address, such as https://seedbox.example/downloads/. It is not the client's " +
+            "own address."), style = MaterialTheme.typography.bodySmall)
         HomeServiceAccess(folder, HomeServices.Use.WEBDAV, enabled)
         (review as? WebFolder.Review.Refused)?.let { Text(it.why, style = MaterialTheme.typography.bodySmall) }
-        if (offered != null) FilterChip(own, { own = !own; password = "" }, { Text("Use $client's sign-in for this folder") }, enabled = enabled,
+        if (offered != null) FilterChip(own, { own = !own; password = "" }, { Text(tr("web_folder_read_routes.use_s_sign_in_for_this_folder",
+            "Use {client}'s sign-in for this folder",
+            client)) }, enabled = enabled,
             modifier = Modifier.testTag("$REMOTE_PATHS_TAG.web.own"))
-        if (clientLogin != null) Text("Chunks signs in as ${clientLogin.username} at this folder's address, to read files only.", style = MaterialTheme.typography.bodySmall)
+        if (clientLogin != null) Text(tr("web_folder_read_routes.chunks_signs_in_as_at_this_folders",
+            "Chunks signs in as {username} at this folder's address, to read files only.",
+            clientLogin.username), style = MaterialTheme.typography.bodySmall)
         else if (ready?.access == null) {
             OutlinedTextField(user, { if (it.length <= 128) { password = ""; user = it } }, enabled = enabled, singleLine = true,
-                label = { Text("Account, if it asks for one") }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.user"))
-            if (user.isNotBlank()) SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = "Password", enabled = enabled,
+                label = { Text(tr("web_folder_read_routes.account_if_it_asks_for_one", "Account, if it asks for one")) }, modifier = Modifier.fillMaxWidth().testTag("$REMOTE_PATHS_TAG.web.user"))
+            if (user.isNotBlank()) SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = tr("common.password",
+                "Password"), enabled = enabled,
                 modifier = Modifier.testTag("$REMOTE_PATHS_TAG.web.password"))
-        } else Text("This address has an access key. Chunks treats it as a password and never shows or shares it.", style = MaterialTheme.typography.bodySmall)
+        } else Text(tr("web_folder_read_routes.this_address_has_an_access_key_chunks",
+            "This address has an access key. Chunks treats it as a password and never shows or shares it."), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = {
             val secret = ready?.access ?: clientLogin?.password ?: password
             ready?.folder?.encode()?.let { if (WebFolderReadRoutes.signIn(it, secret)) test(it, secret) }
             password = ""
         }, enabled = enabled && ready != null && (!ready.folder.needsSecret || ready.access != null || clientLogin != null || password.isNotEmpty()),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.web.test")) { Text("Test & save") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.web.test")) { Text(tr("common.test_save",
+                "Test & save")) }
     }
 }
 
@@ -324,10 +353,13 @@ internal fun WebFolderReadSetup(enabled: Boolean, address: String, account: Stri
 internal fun KeepPasswordChoice(keep: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
     val context = LocalContext.current
     if (remember(context) { RememberedRemoteLogin(context).rememberingEnabled() })
-        FilterChip(keep, { change(!keep) }, { Text("Keep the password on this device") }, enabled = enabled,
+        FilterChip(keep, { change(!keep) }, { Text(tr("web_folder_read_routes.keep_the_password_on_this_device",
+            "Keep the password on this device")) }, enabled = enabled,
             modifier = Modifier.testTag("$REMOTE_PATHS_TAG.keep"))
-    Text(if (keep) "It is encrypted here, so files open without signing in again. Sign out or remove the folder to erase it."
-        else "The password stays in memory until you sign out or Chunks closes.", style = MaterialTheme.typography.bodySmall)
+    Text(if (keep) tr("web_folder_read_routes.it_is_encrypted_here_so_files_open",
+        "It is encrypted here, so files open without signing in again. Sign out or remove the folder to erase it.")
+        else tr("web_folder_read_routes.the_password_stays_in_memory_until_you",
+            "The password stays in memory until you sign out or Chunks closes."), style = MaterialTheme.typography.bodySmall)
 }
 
 /** Sign in to, or out of, the server that one saved folder is read from. Nothing is asked for a server that needs no account. */
@@ -348,17 +380,19 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, signedIn: () -> 
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     if (open) {
-        if (kept) Text("The password for $label is kept on this device, encrypted.", style = MaterialTheme.typography.bodySmall)
+        if (kept) Text(tr("web_folder_read_routes.the_password_for_is_kept_on_this",
+            "The password for {label} is kept on this device, encrypted.",
+            label), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = {
             scope.launch(Dispatchers.IO) { signOutServerRoute(route); KeptServerSignIns.forget(context, route) }
-        }, modifier = button) { Text("Sign out of $label") }
+        }, modifier = button) { Text(tr("web_folder_read_routes.sign_out_of", "Sign out of {label}", label)) }
         return
     }
     SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = when {
-        web?.keyed == true -> "Access key (the part after ? in the address)"
-        web != null -> "Password"
-        SftpReadRoutes.isSftp(route) -> "SFTP password"
-        else -> "WebDAV password"
+        web?.keyed == true -> tr("web_folder_read_routes.access_key_the_part_after_in_the", "Access key (the part after ? in the address)")
+        web != null -> tr("common.password", "Password")
+        SftpReadRoutes.isSftp(route) -> tr("common.sftp_password", "SFTP password")
+        else -> tr("common.webdav_password", "WebDAV password")
     }, enabled = enabled, modifier = Modifier.testTag("$REMOTE_PATHS_TAG.signin.password"))
     KeepPasswordChoice(keep, enabled) { keep = it }
     OutlinedButton(onClick = {
@@ -368,5 +402,7 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, signedIn: () -> 
             if (keep) scope.launch(Dispatchers.IO) { KeptServerSignIns.keep(context, route, secret) }
             signedIn()
         }
-    }, enabled = enabled && password.isNotEmpty(), modifier = button) { Text("Sign in to $label") }
+    }, enabled = enabled && password.isNotEmpty(), modifier = button) { Text(tr("web_folder_read_routes.sign_in_to",
+        "Sign in to {label}",
+        label)) }
 }

@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.model.RarVolumeCandidates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O054 entry point beside Remove from this device: lists the transfer's complete archive sets, each
@@ -32,7 +33,8 @@ internal fun LocalRemoveArchiveCleanup(infoHash: String, locked: Boolean, engine
     var found by remember(infoHash) { mutableStateOf<List<LocalArchiveSourceCleanup.Origin>?>(null) }
     val origins = found
     if (origins == null) {
-        Text("Archives that were already extracted can be deleted on their own, keeping this transfer and its other files.",
+        Text(tr("local_remove_archive_cleanup.archives_that_were_already_extracted_can_be",
+            "Archives that were already extracted can be deleted on their own, keeping this transfer and its other files."),
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(
             onClick = {
@@ -48,9 +50,11 @@ internal fun LocalRemoveArchiveCleanup(infoHash: String, locked: Boolean, engine
             },
             enabled = !locked && !reading,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { Text(if (reading) "Finding archives…" else "Find archives to delete after extraction") }
+        ) { Text(if (reading) tr("local_remove_archive_cleanup.finding_archives", "Finding archives…") else tr("local_remove_archive_cleanup.find_archives_to_delete_after_extraction",
+            "Find archives to delete after extraction")) }
     } else if (origins.isEmpty()) {
-        Text("This transfer has no complete archive set that can be checked for deletion after extraction.",
+        Text(tr("local_remove_archive_cleanup.this_transfer_has_no_complete_archive_set",
+            "This transfer has no complete archive set that can be checked for deletion after extraction."),
             style = MaterialTheme.typography.bodySmall)
     } else {
         origins.forEach { origin ->
@@ -85,9 +89,15 @@ internal fun cleanupOrigins(context: android.content.Context, port: LocalDetails
 }
 
 internal fun cleanupOriginLabel(origin: LocalArchiveSourceCleanup.Origin): String = when (origin) {
-    is LocalArchiveSourceCleanup.Origin.Rar -> "RAR · " + origin.candidate.volumes.first().file.path
-    is LocalArchiveSourceCleanup.Origin.Zip -> "ZIP · " + origin.file.path
-    is LocalArchiveSourceCleanup.Origin.SplitZip -> "Split ZIP · " + origin.root.files.last().path
-    is LocalArchiveSourceCleanup.Origin.SevenZip -> "7z · " + origin.group.files.first().path
-    is LocalArchiveSourceCleanup.Origin.Interrupted -> "Unfinished deletion · " + origin.record.volumes.first().path
+    is LocalArchiveSourceCleanup.Origin.Rar -> tr("local_remove_archive_cleanup.rar",
+        "RAR · {path}",
+        origin.candidate.volumes.first().file.path)
+    is LocalArchiveSourceCleanup.Origin.Zip -> tr("local_remove_archive_cleanup.zip", "ZIP · {path}", origin.file.path)
+    is LocalArchiveSourceCleanup.Origin.SplitZip -> tr("local_remove_archive_cleanup.split_zip",
+        "Split ZIP · {path}",
+        origin.root.files.last().path)
+    is LocalArchiveSourceCleanup.Origin.SevenZip -> tr("local_remove_archive_cleanup.7z", "7z · {path}", origin.group.files.first().path)
+    is LocalArchiveSourceCleanup.Origin.Interrupted -> tr("local_remove_archive_cleanup.unfinished_deletion",
+        "Unfinished deletion · {path}",
+        origin.record.volumes.first().path)
 }

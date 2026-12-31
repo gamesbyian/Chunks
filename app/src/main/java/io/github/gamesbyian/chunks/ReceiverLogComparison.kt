@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.LocalCompletionHistoryStore.Receipt
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Exact matches only. A receiver log is user input, never a delivery acknowledgment. */
 internal class ReceiverLogComparison(
@@ -11,10 +12,14 @@ internal class ReceiverLogComparison(
         val line = matchedLines[receipt]
         val different = changed[receipt]
         return when {
-            line != null && different != null -> "Matches line $line. Another body differs on line $different."
-            line != null -> "Matches line $line of the pasted log."
-            different != null -> "Same event ID on line $different, but the body differs."
-            receipt in absent -> "Event ID absent from the pasted log."
+            line != null && different != null -> tr("receiver_log_comparison.matches_line_another_body_differs_on_line",
+                "Matches line {line}. Another body differs on line {different}.",
+                line, different)
+            line != null -> tr("receiver_log_comparison.matches_line_of_the_pasted_log", "Matches line {line} of the pasted log.", line)
+            different != null -> tr("receiver_log_comparison.same_event_id_on_line_but_the",
+                "Same event ID on line {different}, but the body differs.",
+                different)
+            receipt in absent -> tr("receiver_log_comparison.event_id_absent_from_the_pasted_log", "Event ID absent from the pasted log.")
             else -> null
         }
     }

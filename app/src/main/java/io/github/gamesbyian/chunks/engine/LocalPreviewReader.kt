@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F09.02: one exact transfer's piece layout for a seek-driven preview of one wanted file. Each piece hash comes
@@ -161,12 +162,14 @@ internal class LocalPreviewReader(
 
     @Synchronized
     fun read(offset: Long, length: Int, waitMs: Long, cancelled: () -> Boolean = { false }): Read {
-        if (closed) return Read.Unavailable("The preview was closed.")
-        if (length !in 1..MAX_READ_BYTES) return Read.Unavailable("Invalid read length.")
+        if (closed) return Read.Unavailable(tr("engine.local_preview_reader.the_preview_was_closed", "The preview was closed."))
+        if (length !in 1..MAX_READ_BYTES) return Read.Unavailable(tr("engine.local_preview_reader.invalid_read_length",
+            "Invalid read length."))
         val source = port.source() ?: return Read.Unavailable(UNAVAILABLE)
         if (offset >= source.file.sizeBytes) return Read.Bytes(ByteArray(0))
         val wanted = minOf(length.toLong(), source.file.sizeBytes - offset)
-        val range = source.pieces(offset, wanted) ?: return Read.Unavailable("Invalid read range.")
+        val range = source.pieces(offset, wanted) ?: return Read.Unavailable(tr("engine.local_preview_reader.invalid_read_range",
+            "Invalid read range."))
         // Say so at once rather than wait: these bytes can be checked only once the neighbouring file is selected.
         if (range.any(source::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)
         val filePieces = source.filePieces ?: return Read.Unavailable(UNAVAILABLE)
@@ -175,7 +178,8 @@ internal class LocalPreviewReader(
         val needed = range.toList()
         val deadline = clock() + waitMs
         while (true) {
-            if (cancelled() || closed) return Read.Unavailable("The preview was closed.")
+            if (cancelled() || closed) return Read.Unavailable(tr("engine.local_preview_reader.the_preview_was_closed",
+                "The preview was closed."))
             val missing = port.demand(source.token, needed, ahead) ?: return Read.Unavailable(UNAVAILABLE)
             if (missing.isNotEmpty()) {
                 if (clock() >= deadline) return Read.Buffering(missing.size)
@@ -190,7 +194,8 @@ internal class LocalPreviewReader(
                 if (range.any(current::sharesSkippedFile)) return Read.Unavailable(SHARED_WITH_SKIPPED)
                 return Read.Bytes(out)
             }
-            if (clock() >= deadline) return Read.Unavailable("Part of this file could not be verified against the torrent.")
+            if (clock() >= deadline) return Read.Unavailable(tr("engine.local_preview_reader.part_of_this_file_could_not_be",
+                "Part of this file could not be verified against the torrent."))
             sleep(POLL_MS)
         }
     }
@@ -330,9 +335,11 @@ internal class LocalPreviewReader(
         private const val CACHED_PIECES = 2
         private const val CACHED_BLOCKS = 4
         private const val PROVEN_PIECES = 32
-        const val UNAVAILABLE = "Preview is available only while this transfer runs with this file selected."
-        const val SHARED_WITH_SKIPPED = "This part of the file shares a piece with a file you skipped, so Chunks " +
-            "cannot check it. Select the neighbouring file to preview this part."
+        val UNAVAILABLE: String get() = tr("engine.local_preview_reader.preview_is_available_only_while_this_transfer",
+            "Preview is available only while this transfer runs with this file selected.")
+        val SHARED_WITH_SKIPPED: String get() = tr("engine.local_preview_reader.this_part_of_the_file_shares_a",
+            "This part of the file shares a piece with a file you skipped, so Chunks cannot check it. Select the neighbouring file to " +
+            "preview this part.")
 
         fun sha1Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(bytes).toHexString()
     }

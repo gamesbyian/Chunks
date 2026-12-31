@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TransmissionReadOnlyRpc
 import java.io.IOException
 import kotlinx.coroutines.withTimeout
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One typed, read-only client access point for typed remote protocols.
@@ -69,7 +70,7 @@ internal class RemoteProtocolReadOnlyClient(
      */
     suspend fun inspect(configuration: Configuration): VerifiedRead {
         require(configuration.backend != RemoteBackendKind.RTORRENT) {
-            "Use existing rTorrent adapter"
+            tr("model.remote_protocol_read_only_client.use_existing_rtorrent_adapter", "Use existing rTorrent adapter")
         }
         val identity = RemoteBackendIdentity.of(
             configuration.backend,
@@ -84,42 +85,51 @@ internal class RemoteProtocolReadOnlyClient(
         val (rows, version) = when (configuration.backend) {
             RemoteBackendKind.ARIA2 -> {
                 val snapshot = (result as? ProtocolResponse.Aria2)?.value
-                    ?: throw IOException("aria2 response belonged to another protocol")
-                if (snapshot.version != Aria2Rpc.VERSION) throw IOException("Unexpected aria2 version")
+                    ?: throw IOException(tr("model.remote_protocol_read_only_client.aria2_response_belonged_to_another_protocol",
+                        "aria2 response belonged to another protocol"))
+                if (snapshot.version != Aria2Rpc.VERSION) throw IOException(tr("model.remote_protocol_read_only_client.unexpected_aria2_version",
+                    "Unexpected aria2 version"))
                 RemoteProtocolObservations.aria2(identity, snapshot) to snapshot.version
             }
             RemoteBackendKind.TRANSMISSION -> {
                 val snapshot = (result as? ProtocolResponse.Transmission)?.value
-                    ?: throw IOException("Transmission response belonged to another protocol")
+                    ?: throw IOException(tr("model.remote_protocol_read_only_client.transmission_response_belonged_to_another_protocol",
+                        "Transmission response belonged to another protocol"))
                 if (!snapshot.challengedAuthentication) {
-                    throw IOException("Transmission read did not authenticate this exact account")
+                    throw IOException(tr("model.remote_protocol_read_only_client.transmission_read_did_not_authenticate_this_exact",
+                        "Transmission read did not authenticate this exact account"))
                 }
                 RemoteProtocolObservations.transmission(identity, snapshot) to snapshot.version
             }
             RemoteBackendKind.QBITTORRENT -> {
                 val snapshot = (result as? ProtocolResponse.QBittorrent)?.value
-                    ?: throw IOException("qBittorrent response belonged to another protocol")
+                    ?: throw IOException(tr("model.remote_protocol_read_only_client.qbittorrent_response_belonged_to_another_protocol",
+                        "qBittorrent response belonged to another protocol"))
                 RemoteProtocolObservations.qbittorrent(identity, snapshot) to snapshot.applicationVersion
             }
             RemoteBackendKind.DELUGE -> {
                 val snapshot = (result as? ProtocolResponse.Deluge)?.value
-                    ?: throw IOException("Deluge response belonged to another protocol")
+                    ?: throw IOException(tr("model.remote_protocol_read_only_client.deluge_response_belonged_to_another_protocol",
+                        "Deluge response belonged to another protocol"))
                 if (snapshot.selectedDaemonId != configuration.delugeDaemonHostId) {
-                    throw IOException("Deluge read belonged to a different daemon")
+                    throw IOException(tr("model.remote_protocol_read_only_client.deluge_read_belonged_to_a_different_daemon",
+                        "Deluge read belonged to a different daemon"))
                 }
                 RemoteProtocolObservations.deluge(identity, snapshot) to snapshot.daemonVersion
             }
             RemoteBackendKind.BIGLYBT -> {
                 val snapshot = (result as? ProtocolResponse.Bigly)?.value
-                    ?: throw IOException("Unexpected BiglyBT read")
+                    ?: throw IOException(tr("model.remote_protocol_read_only_client.unexpected_biglybt_read", "Unexpected BiglyBT read"))
                 if (snapshot.engineVersion != BiglyBtRpc.ENGINE_VERSION || snapshot.webUiVersion != BiglyBtRpc.WEBUI_VERSION)
-                    throw IOException("Unsupported BiglyBT session")
+                    throw IOException(tr("model.remote_protocol_read_only_client.unsupported_biglybt_session",
+                        "Unsupported BiglyBT session"))
                 RemoteProtocolObservations.bigly(identity, snapshot) to snapshot.engineVersion
             }
-            RemoteBackendKind.RTORRENT -> error("Already rejected")
+            RemoteBackendKind.RTORRENT -> error(tr("model.remote_protocol_read_only_client.already_rejected", "Already rejected"))
         }
         val observedAt = now().also {
-            if (it <= 0) throw IOException("Invalid client read timestamp")
+            if (it <= 0) throw IOException(tr("model.remote_protocol_read_only_client.invalid_client_read_timestamp",
+                "Invalid client read timestamp"))
         }
         return VerifiedRead(
             backend = configuration.backend,
@@ -168,7 +178,7 @@ internal class RemoteProtocolReadOnlyClient(
                     val snapshot = rpc.transfers()
                     ProtocolResponse.Bigly(snapshot, rpc.Reports(snapshot))
                 }
-                RemoteBackendKind.RTORRENT -> error("Unsupported here")
+                RemoteBackendKind.RTORRENT -> error(tr("model.remote_protocol_read_only_client.unsupported_here", "Unsupported here"))
             }
     }
 }

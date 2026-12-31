@@ -57,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One connected client. [admitted] reads its saved transfer lock; [current] is the check that stays with every write. */
 internal class RemoteSeedTarget(val clientId: String, val label: String, val admitted: () -> Boolean, val current: () -> Boolean,
@@ -142,18 +143,32 @@ internal object RemoteCreateSeedRuns {
 
 internal fun describe(run: RemoteCreateSeedRuns.Run): String = when (val outcome = run.outcome) {
     null -> when (run.step) {
-        RemoteCreateSeed.Step.UPLOADING -> "Uploading ${run.count} of ${run.created.totalBytes} bytes to ${run.account}. It continues when you leave this screen. " +
-            "A dropped connection is tried again."
-        RemoteCreateSeed.Step.ADDING -> "Adding the torrent to ${run.label}, stopped."
-        RemoteCreateSeed.Step.CHECKING -> "${run.label} is checking every piece: ${run.count} of ${run.created.totalBytes} bytes."
-        RemoteCreateSeed.Step.STARTING -> "Every piece matched. Starting on ${run.label}."
+        RemoteCreateSeed.Step.UPLOADING -> tr("create.remote_create_seed_panel.uploading_of_bytes_to_it_continues_when",
+            "Uploading {runCount} of {totalBytes} bytes to {account}. It continues when you leave this screen. A dropped connection " +
+            "is tried again.",
+            run.count, run.created.totalBytes, run.account)
+        RemoteCreateSeed.Step.ADDING -> tr("create.remote_create_seed_panel.adding_the_torrent_to_stopped",
+            "Adding the torrent to {runLabel}, stopped.",
+            run.label)
+        RemoteCreateSeed.Step.CHECKING -> tr("create.remote_create_seed_panel.is_checking_every_piece_of_bytes",
+            "{runLabel} is checking every piece: {runCount} of {totalBytes} bytes.",
+            run.label, run.count, run.created.totalBytes)
+        RemoteCreateSeed.Step.STARTING -> tr("create.remote_create_seed_panel.every_piece_matched_starting_on",
+            "Every piece matched. Starting on {runLabel}.",
+            run.label)
     }
-    is RemoteCreateSeed.Outcome.Started -> "${run.label} matched every piece and " +
-        (if (outcome.seeding) "reports it is seeding" else "queued it to seed") + " from ${outcome.folder}. " +
-        "Peers reaching it has not been checked."
-    is RemoteCreateSeed.Outcome.Refused -> outcome.reason.trimEnd('.') + ". The torrent was not added." +
-        (outcome.leftover?.let { " Some uploaded files may remain in $it." } ?: "")
-    is RemoteCreateSeed.Outcome.Review -> outcome.reason + " Check it in Transfers on ${run.label}. The files are in ${outcome.folder}."
+    is RemoteCreateSeed.Outcome.Started -> tr("create.remote_create_seed_panel.matched_every_piece_and_reports_it_is",
+        "{runLabel} matched every piece and {seeding, select, yes {reports it is seeding} other {queued it to seed}} from {folder}. " +
+        "Peers reaching it has not been checked.",
+        run.label, outcome.seeding, outcome.folder)
+    is RemoteCreateSeed.Outcome.Refused -> tr("create.remote_create_seed_panel.the_torrent_was_not_added",
+        "{trimEnd}. The torrent was not added.{leftover}",
+        outcome.reason.trimEnd('.'), (outcome.leftover?.let { tr("create.remote_create_seed_panel.some_uploaded_files_may_remain_in",
+            " Some uploaded files may remain in {value}.",
+            it) } ?: ""))
+    is RemoteCreateSeed.Outcome.Review -> tr("create.remote_create_seed_panel.check_it_in_transfers_on_the_files",
+        "{reason} Check it in Transfers on {runLabel}. The files are in {folder}.",
+        outcome.reason, run.label, outcome.folder)
 }
 
 @Composable
@@ -167,12 +182,13 @@ internal fun RemoteCreateSeedPanel(created: TorrentMetainfoBuilder.Created, requ
         if (run != null) {
             Text(describe(run), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             val stoppable = run.outcome == null && run.step == RemoteCreateSeed.Step.UPLOADING
-            if (stoppable) OutlinedButton(onClick = { run.stopped = true }, modifier = button) { Text("Stop the upload") }
+            if (stoppable) OutlinedButton(onClick = { run.stopped = true }, modifier = button) { Text(tr("create.remote_create_seed_panel.stop_the_upload",
+                "Stop the upload")) }
         }
         if (run?.outcome is RemoteCreateSeed.Outcome.Started) key(run) { RemoteSeedCheck(run) }
         val finished = run == null || run.outcome is RemoteCreateSeed.Outcome.Refused
         if (finished && !open) OutlinedButton(onClick = { open = true }, modifier = button.testTag(CREATE_REMOTE_SEED_TAG)) {
-            Text("Seed from a connected client…")
+            Text(tr("create.remote_create_seed_panel.seed_from_a_connected_client", "Seed from a connected client…"))
         }
         if (finished && open) RemoteSeedChoices(created, request, targets, current) { open = false }
     }
@@ -195,10 +211,15 @@ private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: 
     val rows = choices
     when {
         refusal != null -> Text(refusal)
-        rows == null -> Text("Reading saved server folders…")
-        rows.isEmpty() -> Text((if (created.infoHashV2 == null) "No connected client has an SFTP or WebDAV folder yet. "
-            else "A v2 or hybrid torrent needs qBittorrent ${QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT} with an SFTP or WebDAV folder. ") + "Open one of its finished transfers, then " +
-            "Files on this device, and set up SFTP or WebDAV. You can also do this in the client's settings, under File access.")
+        rows == null -> Text(tr("create.remote_create_seed_panel.reading_saved_server_folders", "Reading saved server folders…"))
+        rows.isEmpty() -> Text((if (created.infoHashV2 == null) tr("create.remote_create_seed_panel.no_connected_client_has_an_sftp_or",
+            "No connected client has an SFTP or WebDAV folder yet. ")
+            else tr("create.remote_create_seed_panel.a_v2_or_hybrid_torrent_needs_qbittorrent",
+                "A v2 or hybrid torrent needs qBittorrent {fullIDENTITYVERSIONSTEXT} with an SFTP or WebDAV folder. ",
+                QBittorrentClient.FULL_IDENTITY_VERSIONS_TEXT)) + tr("create.remote_create_seed_panel.open_one_of_its_finished_transfers_then",
+                "Open one of its finished transfers, then ") +
+            tr("create.remote_create_seed_panel.files_on_this_device_and_set_up",
+                "Files on this device, and set up SFTP or WebDAV. You can also do this in the client's settings, under File access."))
         else -> rows.forEach { (target, rule) ->
             key(target.clientId, rule.remoteRoot) {
                 RemoteSeedChoice(created, target, rule) {
@@ -207,7 +228,7 @@ private fun RemoteSeedChoices(created: TorrentMetainfoBuilder.Created, request: 
             }
         }
     }
-    OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+    OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.not_now", "Not now")) }
 }
 
 @Composable
@@ -217,11 +238,13 @@ private fun RemoteSeedChoice(created: TorrentMetainfoBuilder.Created, target: Re
     Text("${target.label} · ${rule.remoteRoot}", style = MaterialTheme.typography.titleSmall)
     ServerRouteSignIn(rule.treeUri, enabled = true)
     if (!serverSignedIn(rule.treeUri)) return
-    Text("Chunks uploads ${created.totalBytes} bytes to a new folder there as $account. It adds the torrent stopped, " +
-        "${target.label} checks every piece, and only a complete result starts seeding. Nothing already on the server is " +
-        "replaced. Trackers and peers will see that client's address.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("create.remote_create_seed_panel.chunks_uploads_bytes_to_a_new_folder",
+        "Chunks uploads {totalBytes} bytes to a new folder there as {account}. It adds the torrent stopped, {targetLabel} checks " +
+        "every piece, and only a complete result starts seeding. Nothing already on the server is replaced. Trackers and peers will " +
+        "see that client's address.",
+        created.totalBytes, account, target.label), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = start, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text("Upload, verify and seed on ${target.label}")
+        Text(tr("create.remote_create_seed_panel.upload_verify_and_seed_on", "Upload, verify and seed on {targetLabel}", target.label))
     }
 }
 
@@ -236,11 +259,14 @@ private fun RemoteSeedCheck(run: RemoteCreateSeedRuns.Run) {
         scope.launch {
             said = try { withContext(Dispatchers.IO) { askSeed(run.created, run.target) } }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { "${run.label} did not report where it takes peers." }
+                catch (_: Exception) { tr("create.remote_create_seed_panel.did_not_report_where_it_takes_peers",
+                    "{runLabel} did not report where it takes peers.",
+                    run.label) }
             busy = false
         }
     }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CREATE_REMOTE_SEED_TAG.check")) {
-        Text(if (busy) "Asking ${run.label}…" else "Check the seed from this device")
+        Text(if (busy) tr("create.remote_create_seed_panel.asking", "Asking {runLabel}…", run.label) else tr("create.remote_create_seed_panel.check_the_seed_from_this_device",
+            "Check the seed from this device"))
     }
     said?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
@@ -250,20 +276,33 @@ internal suspend fun askSeed(created: TorrentMetainfoBuilder.Created, target: Re
                              resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): String {
     // A pure v2 swarm meets under the first 20 bytes of its hash (BEP 52).
     val hash = (created as? TorrentMetainfoBuilder.Result)?.infoHashV1 ?: requireNotNull(created.infoHashV2).take(40)
-    if (!target.current()) return "This client changed. Open it in Transfers instead."
-    val source = target.peer(created) ?: return "${target.label} did not report where it takes peers."
-    if (!target.current()) return "This client changed. Open it in Transfers instead."
-    if (source.isPrivate) return "This torrent is private, so only its tracker may introduce peers."
-    if (!source.isActive) return "${target.label} is not running this torrent now."
-    if (source.listenPort !in 1L..65_535L) return "${target.label} did not report where it takes peers."
+    if (!target.current()) return tr("common.this_client_changed_open_it_in_transfers",
+        "This client changed. Open it in Transfers instead.")
+    val source = target.peer(created) ?: return tr("create.remote_create_seed_panel.did_not_report_where_it_takes_peers_2",
+        "{targetLabel} did not report where it takes peers.",
+        target.label)
+    if (!target.current()) return tr("common.this_client_changed_open_it_in_transfers",
+        "This client changed. Open it in Transfers instead.")
+    if (source.isPrivate) return tr("create.remote_create_seed_panel.this_torrent_is_private_so_only_its",
+        "This torrent is private, so only its tracker may introduce peers.")
+    if (!source.isActive) return tr("create.remote_create_seed_panel.is_not_running_this_torrent_now",
+        "{targetLabel} is not running this torrent now.",
+        target.label)
+    if (source.listenPort !in 1L..65_535L) return tr("create.remote_create_seed_panel.did_not_report_where_it_takes_peers_2",
+        "{targetLabel} did not report where it takes peers.",
+        target.label)
     return when (val at = RemotePeerAddress.resolve(source, resolve, null)) {
         is RemotePeerAddress.Refused ->
-            if (at.addressProblem) "Chunks could not find an address for ${target.label}." else at.reason
+            if (at.addressProblem) tr("create.remote_create_seed_panel.chunks_could_not_find_an_address_for",
+                "Chunks could not find an address for {targetLabel}.",
+                target.label) else at.reason
         is RemotePeerAddress.At -> {
             val port = source.listenPort.toInt()
-            if (!target.current()) return "This client changed. Open it in Transfers instead."
+            if (!target.current()) return tr("common.this_client_changed_open_it_in_transfers",
+                "This client changed. Open it in Transfers instead.")
             val answer = SeedHandshake.ask(at.address, port, hash.lowercase(), created.pieceCount)
-            if (!target.current()) return "This client changed. Open it in Transfers instead."
+            if (!target.current()) return tr("common.this_client_changed_open_it_in_transfers",
+                "This client changed. Open it in Transfers instead.")
             SeedHandshake.describe(answer, target.label, "${at.literal}:$port")
         }
     }

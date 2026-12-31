@@ -7,6 +7,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
 import java.nio.channels.Channels
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Asks one BitTorrent client, at its own peer port, whether it serves one exact torrent, as any peer would (BEP 3).
@@ -61,12 +62,22 @@ internal object SeedHandshake {
     }
 
     fun describe(answer: Answer, client: String, at: String) = when (answer) {
-        Answer.WHOLE -> "$client answered this device at $at and offers every piece of this torrent. Peers elsewhere may still " +
-            "be blocked by a firewall this device is not behind."
-        Answer.PARTIAL -> "$client answered at $at, but does not offer every piece yet."
-        Answer.SERVES -> "$client answered at $at for this torrent, but did not list its pieces."
-        Answer.OTHER -> "Something else answered at $at. It is not serving this torrent."
-        Answer.NONE -> "$client did not answer at $at. Its peer port may be closed, or it may accept only encrypted peers."
+        Answer.WHOLE -> tr("create.seed_handshake.answered_this_device_at_and_offers_every",
+            "{client} answered this device at {at} and offers every piece of this torrent. Peers elsewhere may still be blocked by a " +
+            "firewall this device is not behind.",
+            client, at)
+        Answer.PARTIAL -> tr("create.seed_handshake.answered_at_but_does_not_offer_every",
+            "{client} answered at {at}, but does not offer every piece yet.",
+            client, at)
+        Answer.SERVES -> tr("create.seed_handshake.answered_at_for_this_torrent_but_did",
+            "{client} answered at {at} for this torrent, but did not list its pieces.",
+            client, at)
+        Answer.OTHER -> tr("create.seed_handshake.something_else_answered_at_it_is_not",
+            "Something else answered at {at}. It is not serving this torrent.",
+            at)
+        Answer.NONE -> tr("create.seed_handshake.did_not_answer_at_its_peer_port",
+            "{client} did not answer at {at}. Its peer port may be closed, or it may accept only encrypted peers.",
+            client, at)
     }
 
     private val PROTOCOL = byteArrayOf(19) + "BitTorrent protocol".toByteArray(Charsets.US_ASCII)

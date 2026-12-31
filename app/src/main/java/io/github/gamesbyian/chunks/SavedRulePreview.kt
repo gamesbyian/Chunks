@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private class RuleFallback {
     var same = 0
@@ -56,30 +57,40 @@ internal fun savedRuleCoverage(
                     SeedingResolution.Source.DEFAULT -> fallback.unmatched++
                     SeedingResolution.Source.RULE ->
                         if (next.policy == result.policy) fallback.same++ else fallback.changed++
-                    SeedingResolution.Source.OVERRIDE -> error("Preview has no assignments")
+                    SeedingResolution.Source.OVERRIDE -> error(tr("saved_rule_preview.preview_has_no_assignments",
+                        "Preview has no assignments"))
                 }
             }
-            SeedingResolution.Source.OVERRIDE -> error("Preview has no assignments")
+            SeedingResolution.Source.OVERRIDE -> error(tr("saved_rule_preview.preview_has_no_assignments", "Preview has no assignments"))
         }
     }
     return buildList {
-        add("Checked ${snapshot.transfers.size} of ${snapshot.listed} transfers · First matches in saved order")
+        add(tr("saved_rule_preview.checked_of_transfers_first_matches_in_saved",
+            "Checked {transfersCount} of {listed} transfers · First matches in saved order",
+            snapshot.transfers.size, snapshot.listed))
         rules.forEachIndexed { index, rule ->
             if (rule.appliesTo(env.id)) add("${index + 1}. ${rule.name} · ${wins[rule.id] ?: 0}")
         }
-        add("No match · $unmatched · Unknown · $unknown")
-        if (unknown > 0) add("Missing tracker information · $missingTrackers · Missing private flag · ${unknown - missingTrackers}")
-        add("Transfers also matching different limits · $conflicts")
+        add(tr("saved_rule_preview.no_match_unknown", "No match · {unmatched} · Unknown · {unknown}", unmatched, unknown))
+        if (unknown > 0) add(tr("saved_rule_preview.missing_tracker_information_missing_private_flag",
+            "Missing tracker information · {missingTrackers} · Missing private flag · {unknown}",
+            missingTrackers, unknown - missingTrackers))
+        add(tr("saved_rule_preview.transfers_also_matching_different_limits",
+            "Transfers also matching different limits · {conflicts}",
+            conflicts))
         if (fallbacks.isNotEmpty()) {
-            add("If you removed one rule at a time, its first matches would change as follows")
+            add(tr("saved_rule_preview.if_you_removed_one_rule_at_a",
+                "If you removed one rule at a time, its first matches would change as follows"))
             rules.forEachIndexed { index, rule ->
                 fallbacks[rule.id]?.let {
-                    add("Without rule ${index + 1} · Another rule with the same limits · ${it.same} · " +
-                        "Different limits · ${it.changed} · No match · ${it.unmatched} · Unknown · ${it.unknown}")
+                    add(tr("saved_rule_preview.without_rule_another_rule_with_the_same",
+                        "Without rule {index} · Another rule with the same limits · {same} · Different limits · {changed} · No match " +
+                        "· {unmatched} · Unknown · {unknown}",
+                        index + 1, it.same, it.changed, it.unmatched, it.unknown))
                 }
             }
         }
-        add("Preview only. No limits were applied.")
+        add(tr("saved_rule_preview.preview_only_no_limits_were_applied", "Preview only. No limits were applied."))
     }
 }
 
@@ -87,7 +98,7 @@ internal fun savedRuleCoverage(
 internal fun SavedRulePreview(env: SeedingEnvironment, rules: List<SeedingRule>, source: SeedingDryRunSource) {
     if (!env.previewOnly || rules.none { it.appliesTo(env.id) }) return
     if (!source.checkable(env.id)) {
-        Text("Connect to ${env.label} to check saved rules.")
+        Text(tr("saved_rule_preview.connect_to_to_check_saved_rules", "Connect to {envLabel} to check saved rules.", env.label))
         return
     }
     key(env, rules, source, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.visibilityRevision) {
@@ -109,12 +120,15 @@ internal fun SavedRulePreview(env: SeedingEnvironment, rules: List<SeedingRule>,
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    report = "Could not check current transfers. Nothing was changed."
+                    report = tr("saved_rule_preview.could_not_check_current_transfers_nothing_was",
+                        "Could not check current transfers. Nothing was changed.")
                 } finally {
                     busy = false
                 }
             }
-        }) { Text(if (busy) "Checking saved rules…" else "Check saved rules on ${env.label}") }
+        }) { Text(if (busy) tr("common.checking_saved_rules", "Checking saved rules…") else tr("saved_rule_preview.check_saved_rules_on",
+            "Check saved rules on {envLabel}",
+            env.label)) }
         if (report.isNotEmpty()) Text(report, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }

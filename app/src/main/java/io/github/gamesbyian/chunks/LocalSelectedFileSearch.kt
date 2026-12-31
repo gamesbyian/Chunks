@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Read selected documents only. No filename or document ID can determine a match. */
 internal object LocalSelectedFileSearch {
@@ -137,18 +138,25 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
                 }
                 if (permitted.current() && fence.isCurrent(revision)) {
                     report = found
-                    message = if (found == null) "Could not complete the search. Check the transfer and choose fewer distinct files."
-                    else "Checked ${found.checked} file combinations. Matches in this folder · ${found.matches.count { !it.copyIn }}. " +
-                        "Matches elsewhere that can be copied in · ${found.matches.count { it.copyIn }}."
+                    message = if (found == null) tr("local_selected_file_search.could_not_complete_the_search_check_the",
+                        "Could not complete the search. Check the transfer and choose fewer distinct files.")
+                    else tr("local_selected_file_search.checked_file_combinations_matches_in_this_folder",
+                        "Checked {checked} file combinations. Matches in this folder · {matchesCount}. Matches elsewhere that can be " +
+                        "copied in · {matchesCount2}.",
+                        found.checked, found.matches.count { !it.copyIn }, found.matches.count { it.copyIn })
                 }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { message = "The selected documents could not be verified." }
+            catch (_: Exception) { message = tr("local_selected_file_search.the_selected_documents_could_not_be_verified",
+                "The selected documents could not be verified.") }
             finally { work = null }
         }
         work?.start()
     }
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. The files can be in different folders. Up to 32 file combinations are checked, and large files take a while. Review unique matches together or confirm individual files.")
+    Text(tr("local_selected_file_search.choose_up_to_8_local_documents_for",
+        "Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. The files can be in different " +
+        "folders. Up to 32 file combinations are checked, and large files take a while. Review unique matches together or confirm " +
+        "individual files."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton({
             if (permitted.current() && !fence.blocksMutations()) {
@@ -158,11 +166,12 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
                 try { picker.launch(arrayOf("*/*")) }
                 catch (_: android.content.ActivityNotFoundException) {
                     pending = null
-                    message = "No document picker is available."
+                    message = tr("common.no_document_picker_is_available", "No document picker is available.")
                 }
             }
-        }, place, enabled = enabled && pending == null && work == null) { Text("Find matches in selected files…") }
-        if (work != null) OutlinedButton({ work?.cancel() }, place) { Text("Cancel file search") }
+        }, place, enabled = enabled && pending == null && work == null) { Text(tr("local_selected_file_search.find_matches_in_selected_files",
+            "Find matches in selected files…")) }
+        if (work != null) OutlinedButton({ work?.cancel() }, place) { Text(tr("common.cancel_file_search", "Cancel file search")) }
     }
     if (message.isNotEmpty()) Text(message)
     val found = report ?: return
@@ -174,13 +183,18 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
             message = ""
             choose(together)
         }
-    }, touch, enabled = enabled) { Text("Review ${together.size} matches together") }
+    }, touch, enabled = enabled) { Text(tr("local_selected_file_search.review_matches_together",
+        "Review {togetherCount} matches together",
+        together.size)) }
     if (together == null && matches.any { it.review.window.siblings.isNotEmpty() })
-        Text("Shared pieces need a unique match for every neighbour. Select all changed files together or check with sibling documents.")
+        Text(tr("local_selected_file_search.shared_pieces_need_a_unique_match_for",
+            "Shared pieces need a unique match for every neighbour. Select all changed files together or check with sibling " +
+            "documents."))
     for (offer in matches) {
         if (offer.review.window.siblings.isNotEmpty()) continue
         val ambiguous = matches.count { it.relative == offer.relative || it.review.window.index == offer.review.window.index } > 1
-        if (ambiguous) Text("Multiple matches. Review the intended file and path.")
+        if (ambiguous) Text(tr("local_selected_file_search.multiple_matches_review_the_intended_file_and",
+            "Multiple matches. Review the intended file and path."))
         OutlinedButton({
             if (permitted.current() && !fence.blocksMutations()) {
                 report = null
@@ -188,8 +202,12 @@ internal fun LocalSelectedFileSearchPanel(owner: LocalFolderOwner, access: Detai
                 choose(listOf(offer))
             }
         }, touch, enabled = enabled) {
-            Text(if (offer.copyIn) "Review a copy for ${offer.review.window.path} · ${offer.review.window.length} bytes"
-                else "Review ${offer.review.window.path} → ${offer.relative} · ${offer.review.window.length} bytes")
+            Text(if (offer.copyIn) tr("local_selected_file_search.review_a_copy_for_bytes",
+                "Review a copy for {path} · {windowLength} bytes",
+                offer.review.window.path, offer.review.window.length)
+                else tr("local_selected_file_search.review_bytes",
+                    "Review {path} → {relative} · {windowLength} bytes",
+                    offer.review.window.path, offer.relative, offer.review.window.length))
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A genuine empty inventory, with no connected or saved remote environment.
@@ -40,13 +41,13 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
             // The mascots stand on the panel that holds the words, as on the brand boards.
             if (!large) WelcomeMascots()
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Welcome to Chunks", style = MaterialTheme.typography.headlineSmall,
+                Text(tr("no_transfers_welcome.welcome_to_chunks", "Welcome to Chunks"), style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.testTag(ChunksSemantics.WELCOME_HEADING).semantics { heading() })
-                Text("Start a download on this device, or connect a remote BitTorrent client. " +
-                    "You can use Chunks with either, or both.",
+                Text(tr("no_transfers_welcome.start_a_download_on_this_device_or",
+                    "Start a download on this device, or connect a remote BitTorrent client. You can use Chunks with either, or both."),
                     style = MaterialTheme.typography.bodyMedium)
                 val add: @Composable (Modifier) -> Unit = { each ->
-                    ActionTile("Add a torrent", ChunksColors.PurpleLight, onAdd,
+                    ActionTile(tr("common.add_a_torrent", "Add a torrent"), ChunksColors.PurpleLight, onAdd,
                         each.testTag(ChunksSemantics.WELCOME_ADD),
                         icon = R.drawable.chunks_glyph_add, stacked = false)
                 }
@@ -54,7 +55,7 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
                     OutlinedButton(onClick = open, contentPadding = CompactButtonPadding,
                         shape = MouldedButtonShape("welcome.connections", ChunksMoulds.Tile.corner),
                         modifier = each.heightIn(min = 56.dp).testTag(ChunksSemantics.WELCOME_CONNECTIONS)) {
-                        GlyphLabel(R.drawable.chunks_glyph_connections, "Connections")
+                        GlyphLabel(R.drawable.chunks_glyph_connections, tr("common.connections", "Connections"))
                     }
                 } }
                 if (large) { add(Modifier.fillMaxWidth()); connect?.invoke(Modifier.fillMaxWidth()) }

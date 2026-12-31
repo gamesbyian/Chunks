@@ -33,18 +33,22 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O014: one change of a transfer's own label on its client: a fresh equal read, one write, then a read that must show it. */
 internal object RemoteLabels {
     suspend fun change(client: TorrentClient, environment: String?, hash: String, shown: ClientLabelField, label: String,
                        on: Boolean, waitMs: Long = 500, ownerCurrent: (() -> Boolean)? = null): RemotePeerBans.Result {
         val fresh = read(client, hash, shown.word)
-            ?: return RemotePeerBans.Result.Refused("The labels could not be read, so nothing was changed.")
+            ?: return RemotePeerBans.Result.Refused(tr("remote_labels.the_labels_could_not_be_read_so",
+                "The labels could not be read, so nothing was changed."))
         if (fresh.single != shown.single || fresh.values.toSet() != shown.values.toSet())
-            return RemotePeerBans.Result.Refused("The labels changed since they were shown. Check them again; nothing was changed.")
+            return RemotePeerBans.Result.Refused(tr("remote_labels.the_labels_changed_since_they_were_shown",
+                "The labels changed since they were shown. Check them again; nothing was changed."))
         fresh.locked?.let { return RemotePeerBans.Result.Refused(it) }
         if (on) ClientLabelText.problem(fresh, label)?.let { return RemotePeerBans.Result.Refused(it) }
-        if (on == (label in fresh.values)) return RemotePeerBans.Result.Refused("It is already set that way. Nothing was changed.")
+        if (on == (label in fresh.values)) return RemotePeerBans.Result.Refused(tr("remote_labels.it_is_already_set_that_way_nothing",
+            "It is already set that way. Nothing was changed."))
         return ReviewedRemoteMetadataEdit.send(
             environment, hash, TransferActionKind.LABELS, ownerCurrent,
             fresh.values.toSet(), fresh.with(label, on).toSet(), waitMs,
@@ -82,21 +86,27 @@ internal fun RemoteDetailsLabels(hash: String, clientLabel: String, environment:
         fields = withContext(Dispatchers.IO) {
             try { client.labels(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { failed = true; null }
         }
-        if (fields == null) message = if (failed) "The labels could not be read from $clientLabel." else "$clientLabel does not report labels."
+        if (fields == null) message = if (failed) tr("remote_labels.the_labels_could_not_be_read_from",
+            "The labels could not be read from {clientLabel}.",
+            clientLabel) else tr("remote_labels.does_not_report_labels",
+            "{clientLabel} does not report labels.",
+            clientLabel)
         busy = false
     }
     fun change(field: ClientLabelField, label: String, on: Boolean) {
         busy = true
         scope.launch {
             val result = withContext(Dispatchers.IO) { RemoteLabels.change(client, environment, hash, field, label, on, ownerCurrent = { owner() }) }
-            message = RemotePeerBans.describe(result, clientLabel, "$clientLabel now shows the ${field.word} as you set it.")
+            message = RemotePeerBans.describe(result, clientLabel, tr("remote_labels.now_shows_the_as_you_set_it",
+                "{clientLabel} now shows the {word} as you set it.",
+                clientLabel, field.word))
             request++
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { message = null; request++ }, enabled = current && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(LABELS_TAG)) {
-            Text(if (fields == null) "Show labels on $clientLabel" else "Show labels again")
+            Text(if (fields == null) tr("remote_labels.show_labels_on", "Show labels on {clientLabel}", clientLabel) else tr("remote_labels.show_labels_again", "Show labels again"))
         }
         fields?.forEach { LabelField(it, clientLabel, current && !busy) { label, on -> change(it, label, on) } }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
@@ -112,7 +122,11 @@ private fun LabelField(field: ClientLabelField, clientLabel: String, enabled: Bo
     var all by remember(field) { mutableStateOf(false) }
     val editable = enabled && field.locked == null
     val button = Modifier.heightIn(min = 48.dp)
-    Text(if (field.values.isEmpty()) "This transfer has no $noun on $clientLabel." else "Tap a selected $noun to take it off.",
+    Text(if (field.values.isEmpty()) tr("remote_labels.this_transfer_has_no_on",
+        "This transfer has no {noun} on {clientLabel}.",
+        noun, clientLabel) else tr("remote_labels.tap_a_selected_to_take_it_off",
+        "Tap a selected {noun} to take it off.",
+        noun),
         style = MaterialTheme.typography.bodyMedium)
     field.locked?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     val others = field.known.filter { it !in field.values }
@@ -124,17 +138,19 @@ private fun LabelField(field: ClientLabelField, clientLabel: String, enabled: Bo
         }
     }
     if (shown.size < field.values.size + others.size) OutlinedButton(onClick = { all = true }, modifier = button) {
-        Text("Show ${others.size - MAX_LABELS_SHOWN} more")
+        Text(tr("remote_labels.show_more", "Show {othersCount} more", others.size - MAX_LABELS_SHOWN))
     }
     val label = typed.trim()
     val problem = if (label.isEmpty()) null else ClientLabelText.problem(field, label)
     OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true, enabled = editable, isError = problem != null,
-        label = { Text("New $noun") }, modifier = Modifier.fillMaxWidth().testTag("$LABELS_TAG.new.$noun"))
+        label = { Text(tr("remote_labels.new", "New {noun}", noun)) }, modifier = Modifier.fillMaxWidth().testTag("$LABELS_TAG.new.$noun"))
     if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall)
     else if (label.isNotEmpty() && field.creates(label))
-        Text("$clientLabel gets this new $noun first, without a folder or rules.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("remote_labels.gets_this_new_first_without_a_folder",
+            "{clientLabel} gets this new {noun} first, without a folder or rules.",
+            clientLabel, noun), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { change(label, true) }, enabled = editable && label.isNotEmpty() && problem == null, modifier = button) {
-        Text(if (field.single) "Set $noun" else "Add $noun")
+        Text(if (field.single) tr("remote_labels.set", "Set {noun}", noun) else tr("common.add_2", "Add {noun}", noun))
     }
 }
 

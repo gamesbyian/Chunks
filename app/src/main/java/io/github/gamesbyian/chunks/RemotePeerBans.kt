@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F04.11 on a remote client: add, drop, ban or unban one exact peer address. A peer counts as added or dropped only
@@ -59,14 +60,19 @@ internal object RemotePeerBans {
         recorded(client, ClientSettingRecord.WHOLE_CLIENT, TransferActionKind.PEER_BAN) { sent -> banNow(client, address, sent) }
 
     private suspend fun banNow(client: TorrentClient, address: String, sent: () -> Unit): Result {
-        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact IP address can be banned.")
-        if (!client.supportsPeerBans) return Result.Refused("This remote client cannot ban peers from Chunks.")
-        val lost = write(sent) { client.banPeerAddress(exact) } ?: return Result.Refused("The remote client refused the ban.")
+        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused(tr("remote_peer_bans.only_one_exact_ip_address_can_be",
+            "Only one exact IP address can be banned."))
+        if (!client.supportsPeerBans) return Result.Refused(tr("remote_peer_bans.this_remote_client_cannot_ban_peers_from",
+            "This remote client cannot ban peers from Chunks."))
+        val lost = write(sent) { client.banPeerAddress(exact) } ?: return Result.Refused(tr("remote_peer_bans.the_remote_client_refused_the_ban",
+            "The remote client refused the ban."))
         val after = read(client) ?: return Result.Uncertain
         return when {
             exact in after -> Result.Verified
             lost -> Result.Uncertain
-            else -> Result.NotConfirmed("The remote client answered, but its banned list does not include $exact.")
+            else -> Result.NotConfirmed(tr("remote_peer_bans.the_remote_client_answered_but_its_banned",
+                "The remote client answered, but its banned list does not include {exact}.",
+                exact))
         }
     }
 
@@ -75,18 +81,26 @@ internal object RemotePeerBans {
         recorded(client, ClientSettingRecord.WHOLE_CLIENT, TransferActionKind.PEER_BAN) { sent -> unbanNow(client, address, beforeWrite, sent) }
 
     private suspend fun unbanNow(client: TorrentClient, address: String, beforeWrite: () -> Unit, sent: () -> Unit): Result {
-        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Only one exact IP address can be unbanned.")
-        if (!client.supportsPeerBans) return Result.Refused("This remote client cannot change bans from Chunks.")
-        val before = read(client) ?: return Result.Refused("The banned list could not be read, so nothing was changed.")
+        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused(tr("remote_peer_bans.only_one_exact_ip_address_can_be_2",
+            "Only one exact IP address can be unbanned."))
+        if (!client.supportsPeerBans) return Result.Refused(tr("remote_peer_bans.this_remote_client_cannot_change_bans_from",
+            "This remote client cannot change bans from Chunks."))
+        val before = read(client) ?: return Result.Refused(tr("remote_peer_bans.the_banned_list_could_not_be_read",
+            "The banned list could not be read, so nothing was changed."))
         if (exact !in before) return Result.Verified
-        val lost = run { beforeWrite(); write(sent) { client.unbanPeerAddress(exact) } } ?: return Result.Refused("The remote client refused the change.")
+        val lost = run { beforeWrite(); write(sent) { client.unbanPeerAddress(exact) } } ?: return Result.Refused(tr("common.the_remote_client_refused_the_change",
+            "The remote client refused the change."))
         val after = read(client) ?: return Result.Uncertain
         val othersLost = (before - exact) - after
         return when {
             exact in after && lost -> Result.Uncertain
-            exact in after -> Result.NotConfirmed("The remote client answered, but $exact is still banned.")
-            othersLost.isNotEmpty() -> Result.NotConfirmed("$exact is no longer banned, but ${othersLost.size} other " +
-                (if (othersLost.size == 1) "ban" else "bans") + " also disappeared from the list. Check the remote client.")
+            exact in after -> Result.NotConfirmed(tr("remote_peer_bans.the_remote_client_answered_but_is_still",
+                "The remote client answered, but {exact} is still banned.",
+                exact))
+            othersLost.isNotEmpty() -> Result.NotConfirmed(tr("remote_peer_bans.is_no_longer_banned_but_other_ban",
+                "{exact} is no longer banned, but {othersLostCount} other {othersLostCount, plural, one {ban} other {bans}} also " +
+                "disappeared from the list. Check the remote client.",
+                exact, othersLost.size))
             else -> Result.Verified
         }
     }
@@ -96,36 +110,48 @@ internal object RemotePeerBans {
         recorded(client, hash, TransferActionKind.PEERS) { sent -> addNow(client, hash, address, port, waitMs, sent) }
 
     private suspend fun addNow(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long, sent: () -> Unit): Result {
-        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused("Enter one exact IP address and port.")
-        if (port !in 1..65535) return Result.Refused("Enter one exact IP address and port.")
-        if (!client.supportsPeerAdd) return Result.Refused("This remote client does not take peers from Chunks.")
+        val exact = LocalPeerAddress.canonical(address) ?: return Result.Refused(tr("remote_peer_bans.enter_one_exact_ip_address_and_port",
+            "Enter one exact IP address and port."))
+        if (port !in 1..65535) return Result.Refused(tr("remote_peer_bans.enter_one_exact_ip_address_and_port",
+            "Enter one exact IP address and port."))
+        if (!client.supportsPeerAdd) return Result.Refused(tr("remote_peer_bans.this_remote_client_does_not_take_peers",
+            "This remote client does not take peers from Chunks."))
         when (try { client.privateTorrent(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }) {
-            true -> return Result.Refused("This torrent is private, so its peers may come only from its own tracker.")
-            null -> return Result.Refused("The remote client did not say whether this torrent is private, so nothing was sent.")
+            true -> return Result.Refused(tr("common.this_torrent_is_private_so_its_peers",
+                "This torrent is private, so its peers may come only from its own tracker."))
+            null -> return Result.Refused(tr("remote_peer_bans.the_remote_client_did_not_say_whether",
+                "The remote client did not say whether this torrent is private, so nothing was sent."))
             false -> Unit
         }
         if (connected(client, hash, exact, port) == true) return Result.Verified
-        val lost = write(sent) { client.addPeer(hash, exact, port) } ?: return Result.Refused("The remote client refused the peer.")
+        val lost = write(sent) { client.addPeer(hash, exact, port) } ?: return Result.Refused(tr("remote_peer_bans.the_remote_client_refused_the_peer",
+            "The remote client refused the peer."))
         repeat(8) {
             delay(waitMs)
             if (connected(client, hash, exact, port) == true) return Result.Verified
         }
-        return if (lost) Result.Uncertain else Result.NotConfirmed("The remote client took the address, but $exact has not " +
-            "connected yet. The peer may be offline, unreachable or not have this torrent.")
+        return if (lost) Result.Uncertain else Result.NotConfirmed(tr("remote_peer_bans.the_remote_client_took_the_address_but",
+            "The remote client took the address, but {exact} has not connected yet. The peer may be offline, unreachable or not have " +
+            "this torrent.",
+            exact))
     }
 
     suspend fun drop(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long = 500): Result =
         recorded(client, hash, TransferActionKind.PEERS) { sent -> dropNow(client, hash, address, port, waitMs, sent) }
 
     private suspend fun dropNow(client: TorrentClient, hash: String, address: String, port: Int, waitMs: Long, sent: () -> Unit): Result {
-        if (!client.supportsPeerDrop) return Result.Refused("This remote client cannot disconnect one peer.")
+        if (!client.supportsPeerDrop) return Result.Refused(tr("remote_peer_bans.this_remote_client_cannot_disconnect_one_peer",
+            "This remote client cannot disconnect one peer."))
         val lost = write(sent) { client.dropPeer(hash, address, port) }
-            ?: return Result.Refused("The remote client did not disconnect that peer. It may have left already.")
+            ?: return Result.Refused(tr("remote_peer_bans.the_remote_client_did_not_disconnect_that",
+                "The remote client did not disconnect that peer. It may have left already."))
         repeat(6) {
             if (connected(client, hash, address, port) == false) return Result.Verified
             delay(waitMs)
         }
-        return if (lost) Result.Uncertain else Result.NotConfirmed("The remote client answered, but $address is still connected.")
+        return if (lost) Result.Uncertain else Result.NotConfirmed(tr("remote_peer_bans.the_remote_client_answered_but_is_still_2",
+            "The remote client answered, but {address} is still connected.",
+            address))
     }
 
     /** Null when the list could not be read. */
@@ -170,13 +196,19 @@ internal object RemotePeerBans {
     }
 
     fun describe(result: Result, address: String, clientLabel: String, banning: Boolean): String =
-        describe(result, clientLabel, if (banning) "$clientLabel now bans $address." else "$clientLabel no longer bans $address.")
+        describe(result, clientLabel, if (banning) tr("remote_peer_bans.now_bans",
+            "{clientLabel} now bans {address}.",
+            clientLabel, address) else tr("remote_peer_bans.no_longer_bans",
+            "{clientLabel} no longer bans {address}.",
+            clientLabel, address))
 
     fun describe(result: Result, clientLabel: String, verified: String): String = when (result) {
         Result.Verified -> verified
         is Result.NotConfirmed -> result.reason
-        Result.Uncertain -> "The reply from $clientLabel was lost, so it is not known whether the change was made. " +
-            "Check again before trying anything else."
+        Result.Uncertain -> tr("remote_peer_bans.the_reply_from_was_lost_so_it",
+            "The reply from {clientLabel} was lost, so it is not known whether the change was made. Check again before trying " +
+            "anything else.",
+            clientLabel)
         is Result.Refused -> result.reason
     }
 }
@@ -205,8 +237,12 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
             p to b
         }
         peers = read.first; bans = read.second
-        if (read.first == null) message = "Connected peers could not be read from $clientLabel."
-        else if (read.second == null && client.supportsPeerBans) message = "The banned list could not be read from $clientLabel, so banning is not offered."
+        if (read.first == null) message = tr("remote_peer_bans.connected_peers_could_not_be_read_from",
+            "Connected peers could not be read from {clientLabel}.",
+            clientLabel)
+        else if (read.second == null && client.supportsPeerBans) message = tr("remote_peer_bans.the_banned_list_could_not_be_read_2",
+            "The banned list could not be read from {clientLabel}, so banning is not offered.",
+            clientLabel)
         reading = false
     }
     fun run(change: suspend () -> String) {
@@ -226,76 +262,96 @@ internal fun RemoteDetailsPeers(hash: String, clientLabel: String, current: Bool
     }
     ReadWhenShown(hash, client, ready = current) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PartRead("Connected peers", if (peers == null) "Show connected peers" else "Show connected peers again", current && !reading && !busy, ChunksSemantics.PROTOCOL_PEER_BANS) { message = null; request++ }
-        if (reading) Text("Reading this transfer's peers on $clientLabel…", style = MaterialTheme.typography.bodyMedium)
+        PartRead(tr("common.connected_peers", "Connected peers"), if (peers == null) tr("common.show_connected_peers", "Show connected peers") else tr("common.show_connected_peers_again",
+            "Show connected peers again"), current && !reading && !busy, ChunksSemantics.PROTOCOL_PEER_BANS) { message = null; request++ }
+        if (reading) Text(tr("remote_peer_bans.reading_this_transfers_peers_on",
+            "Reading this transfer's peers on {clientLabel}…",
+            clientLabel), style = MaterialTheme.typography.bodyMedium)
         val shown = peers
         val banned = bans
         if (!reading && shown != null) {
-            Text(if (shown.isEmpty()) "No peers are connected to this transfer on $clientLabel now." else
-                "${shown.size} connected on $clientLabel now. Client names are what each peer reports about itself.",
+            Text(if (shown.isEmpty()) tr("remote_peer_bans.no_peers_are_connected_to_this_transfer",
+                "No peers are connected to this transfer on {clientLabel} now.",
+                clientLabel) else
+                tr("remote_peer_bans.connected_on_now_client_names_are_what",
+                    "{shownCount} connected on {clientLabel} now. Client names are what each peer reports about itself.",
+                    shown.size, clientLabel),
                 style = MaterialTheme.typography.bodyMedium)
             shown.take(MAX_REMOTE_SHOWN).forEach { peer ->
                 val address = peer.address
-                Text("${address ?: "address not readable"} · ${peer.client.ifBlank { "unnamed client" }} · " +
-                    when (peer.incoming) { true -> "it connected to $clientLabel"; false -> "$clientLabel connected to it"
-                        null -> "direction not reported" } +
+                Text("${address ?: tr("remote_peer_bans.address_not_readable", "address not readable")} · ${peer.client.ifBlank { tr("common.unnamed_client", "unnamed client") }} · " +
+                    when (peer.incoming) { true -> tr("remote_peer_bans.it_connected_to", "it connected to {clientLabel}", clientLabel); false -> tr("remote_peer_bans.connected_to_it",
+                        "{clientLabel} connected to it",
+                        clientLabel)
+                        null -> tr("remote_peer_bans.direction_not_reported", "direction not reported") } +
                     " · ↓ ${remoteRate(peer.downBytesPerSecond)} ↑ ${remoteRate(peer.upBytesPerSecond)}",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.row"))
                 if (address != null && banned != null && address !in banned)
                     OutlinedButton(onClick = { confirm = address; message = null }, enabled = current && !busy,
                         modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.ban")) {
-                        Text("Ban $address…")
+                        Text(tr("remote_peer_bans.ban", "Ban {address}…", address))
                     }
                 val port = peer.port
                 if (address != null && port != null && client.supportsPeerDrop) RemotePeerDrop(address, port, clientLabel, current && !busy) {
                     run { RemotePeerBans.describe(RemotePeerBans.drop(client, hash, address, port), clientLabel,
-                        "$clientLabel disconnected $address from this transfer.") }
+                        tr("remote_peer_bans.disconnected_from_this_transfer",
+                            "{clientLabel} disconnected {address} from this transfer.",
+                            clientLabel, address)) }
                 }
                 if (address != null && confirm == address) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Ban $address on $clientLabel? $clientLabel will disconnect it and refuse this exact address " +
-                        "for every transfer it runs, until it is unbanned. Other addresses, including others on the same " +
-                        "network, are not affected.", style = MaterialTheme.typography.bodyMedium,
+                    Text(tr("remote_peer_bans.ban_on_will_disconnect_it_and_refuse",
+                        "Ban {address} on {clientLabel}? {clientLabel} will disconnect it and refuse this exact address for every " +
+                        "transfer it runs, until it is unbanned. Other addresses, including others on the same network, are not " +
+                        "affected.",
+                        address, clientLabel), style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.semantics { heading() })
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { change(address, banning = true) }, enabled = current && !busy,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.confirm")) {
-                            Text(if (ends?.target == null) "Ban on $clientLabel" else "Until I unban it")
+                            Text(if (ends?.target == null) tr("remote_peer_bans.ban_on", "Ban on {clientLabel}", clientLabel) else tr("remote_peer_bans.until_i_unban_it",
+                                "Until I unban it"))
                         }
                         ends?.target?.let { target -> TimedBanChoices(current && !busy) { span ->
                             run { withContext(Dispatchers.IO) { TimedPeerBans.ban(context, client, target, address, span, clientLabel) } }
                         } }
                         OutlinedButton(onClick = { confirm = null }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Cancel")
+                            Text(tr("common.cancel", "Cancel"))
                         }
                     }
                 }
             }
-            if (shown.size > MAX_REMOTE_SHOWN) Text("and ${shown.size - MAX_REMOTE_SHOWN} more", style = MaterialTheme.typography.bodySmall)
+            if (shown.size > MAX_REMOTE_SHOWN) Text(tr("remote_peer_bans.and_more", "and {shownCount} more", shown.size - MAX_REMOTE_SHOWN), style = MaterialTheme.typography.bodySmall)
         }
         if (!reading && banned != null && banned.isNotEmpty()) {
-            Text("Banned on $clientLabel (${banned.size})", style = MaterialTheme.typography.titleSmall,
+            Text(tr("remote_peer_bans.banned_on", "Banned on {clientLabel} ({bannedCount})", clientLabel, banned.size), style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() })
             banned.sorted().take(MAX_REMOTE_SHOWN).forEach { address ->
                 Text(address, style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { change(address, banning = false) }, enabled = current && !busy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.unban")) {
-                    Text("Unban $address")
+                    Text(tr("remote_peer_bans.unban", "Unban {address}", address))
                 }
                 ends?.let { TimedBanEnd(it, address, current && !busy) { target ->
-                    run { if (keepBanned(context, target, address)) "$address stays banned on $clientLabel until you unban it."
-                        else "The end of this ban could not be removed." }
+                    run { if (keepBanned(context, target, address)) tr("remote_peer_bans.stays_banned_on_until_you_unban_it",
+                        "{address} stays banned on {clientLabel} until you unban it.",
+                        address, clientLabel)
+                        else tr("remote_peer_bans.the_end_of_this_ban_could_not", "The end of this ban could not be removed.") }
                 } }
             }
-            if (banned.size > MAX_REMOTE_SHOWN) Text("and ${banned.size - MAX_REMOTE_SHOWN} more, managed on $clientLabel",
+            if (banned.size > MAX_REMOTE_SHOWN) Text(tr("remote_peer_bans.and_more_managed_on",
+                "and {bannedCount} more, managed on {clientLabel}",
+                banned.size - MAX_REMOTE_SHOWN, clientLabel),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!reading) ends?.let { state -> TimedBanNotes(state) { run {
             withContext(Dispatchers.IO) { TimedPeerBans.Store(context).reset(); TemporarySpeedMode.sync(context) }
-            "The saved ends were cleared. No ban was changed."
+            tr("remote_peer_bans.the_saved_ends_were_cleared_no_ban", "The saved ends were cleared. No ban was changed.")
         } } }
         if (!reading && shown != null && client.supportsPeerAdd) ExactPeerAdd(clientLabel, ChunksSemantics.PROTOCOL_PEER_BANS, current && !busy) { address, port ->
             run { RemotePeerBans.describe(RemotePeerBans.add(client, hash, address, port), clientLabel,
-                "$clientLabel is connected to $address for this transfer.") }
+                tr("remote_peer_bans.is_connected_to_for_this_transfer",
+                    "{clientLabel} is connected to {address} for this transfer.",
+                    clientLabel, address)) }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.message")) }
@@ -327,7 +383,8 @@ private fun TimedBanChoices(enabled: Boolean, ban: (Long) -> Unit) {
         OutlinedButton(onClick = { ban(span) }, enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.timed")) { Text(label) }
     }
-    Text("Chunks lifts a timed ban itself, while it is open or in a background check Android may delay.",
+    Text(tr("remote_peer_bans.chunks_lifts_a_timed_ban_itself_while",
+        "Chunks lifts a timed ban itself, while it is open or in a background check Android may delay."),
         style = MaterialTheme.typography.bodySmall)
 }
 
@@ -335,18 +392,24 @@ private fun TimedBanChoices(enabled: Boolean, ban: (Long) -> Unit) {
 private fun TimedBanEnd(state: TimedBanState, address: String, enabled: Boolean, keep: (TimedSwitchTarget) -> Unit) {
     val ban = state.ends[address] ?: return
     val target = state.target ?: return
-    Text(if (ban.sent) "Ending this ban; waiting to confirm it." else "Until " + banTime(ban.endsAtMillis),
+    Text(if (ban.sent) tr("remote_peer_bans.ending_this_ban_waiting_to_confirm_it", "Ending this ban; waiting to confirm it.") else tr("remote_peer_bans.until",
+        "Until {banTime}",
+        banTime(ban.endsAtMillis)),
         style = MaterialTheme.typography.bodySmall)
     if (!ban.sent) OutlinedButton(onClick = { keep(target) }, enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.keep")) { Text("Keep $address banned") }
+        modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.keep")) { Text(tr("remote_peer_bans.keep_banned",
+            "Keep {address} banned",
+            address)) }
 }
 
 @Composable
 private fun TimedBanNotes(state: TimedBanState, reset: () -> Unit) {
     if (!state.readable) {
-        Text("Saved ends of timed bans could not be read, so none will be lifted. Clearing them changes no client.",
+        Text(tr("remote_peer_bans.saved_ends_of_timed_bans_could_not",
+            "Saved ends of timed bans could not be read, so none will be lifted. Clearing them changes no client."),
             style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = reset, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear timed bans") }
+        OutlinedButton(onClick = reset, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("remote_peer_bans.clear_timed_bans",
+            "Clear timed bans")) }
     }
     state.results.forEach { Text("${it.address}, ${banTime(it.atMillis)}: ${it.text}", style = MaterialTheme.typography.bodySmall) }
 }
@@ -359,14 +422,16 @@ private fun RemotePeerDrop(address: String, port: Int, clientLabel: String, enab
     var asking by remember(address, port) { mutableStateOf(false) }
     OutlinedButton(onClick = { asking = !asking }, enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.drop")) {
-        Text(if (asking) "Keep $address" else "Disconnect $address…")
+        Text(if (asking) tr("remote_peer_bans.keep", "Keep {address}", address) else tr("remote_peer_bans.disconnect", "Disconnect {address}…", address))
     }
     if (!asking) return
-    Text("Disconnect $address and keep it out of this transfer? Other transfers are not affected. $clientLabel keeps no list " +
-        "of these, so this cannot be undone here. It ends when $clientLabel restarts.", style = MaterialTheme.typography.bodyMedium)
+    Text(tr("remote_peer_bans.disconnect_and_keep_it_out_of_this",
+        "Disconnect {address} and keep it out of this transfer? Other transfers are not affected. {clientLabel} keeps no list of " +
+        "these, so this cannot be undone here. It ends when {clientLabel} restarts.",
+        address, clientLabel), style = MaterialTheme.typography.bodyMedium)
     OutlinedButton(onClick = { asking = false; drop() }, enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp).testTag("${ChunksSemantics.PROTOCOL_PEER_BANS}.dropConfirm")) {
-        Text("Disconnect from this transfer")
+        Text(tr("remote_peer_bans.disconnect_from_this_transfer", "Disconnect from this transfer"))
     }
 }
 
@@ -375,18 +440,21 @@ private fun RemotePeerDrop(address: String, port: Int, clientLabel: String, enab
 internal fun ExactPeerAdd(clientLabel: String, tag: String, enabled: Boolean, add: (String, Int) -> Unit) {
     var text by remember { mutableStateOf("") }
     val exact = LocalPeerAddress.split(text)?.let { (address, port) -> port?.let { address to it } }
-    OutlinedTextField(text, { text = it.take(64) }, label = { Text("Add a peer by IP address and port") }, singleLine = true,
-        supportingText = { Text("For example 203.0.113.9:51413 or [2001:db8::9]:51413. $clientLabel connects to it for this " +
-            "transfer only. Private torrents are refused.") },
+    OutlinedTextField(text, { text = it.take(64) }, label = { Text(tr("remote_peer_bans.add_a_peer_by_ip_address_and",
+        "Add a peer by IP address and port")) }, singleLine = true,
+        supportingText = { Text(tr("remote_peer_bans.for_example_203_0_113_9_51413",
+            "For example 203.0.113.9:51413 or [2001:db8::9]:51413. {clientLabel} connects to it for this transfer only. Private " +
+            "torrents are refused.",
+            clientLabel)) },
         modifier = Modifier.fillMaxWidth().testTag("$tag.address"))
     OutlinedButton(onClick = { exact?.let { add(it.first, it.second) } }, enabled = enabled && exact != null,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.add")) { Text("Add this peer") }
+        modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.add")) { Text(tr("remote_peer_bans.add_this_peer", "Add this peer")) }
 }
 
 private const val MAX_REMOTE_SHOWN = 50
 
 private fun remoteRate(bytesPerSecond: Long): String = when {
-    bytesPerSecond < 1024 -> "$bytesPerSecond B/s"
-    bytesPerSecond < 1024 * 1024 -> "${bytesPerSecond / 1024} KiB/s"
+    bytesPerSecond < 1024 -> tr("remote_peer_bans.b_s", "{bytesPerSecond} B/s", bytesPerSecond)
+    bytesPerSecond < 1024 * 1024 -> tr("remote_peer_bans.kib_s", "{bytesPerSecond} KiB/s", bytesPerSecond / 1024)
     else -> String.format(java.util.Locale.ROOT, "%.1f MiB/s", bytesPerSecond / 1048576.0)
 }

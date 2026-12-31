@@ -26,6 +26,7 @@ import io.github.gamesbyian.chunks.engine.LocalShareModeOutcome
 import io.github.gamesbyian.chunks.engine.LocalShareModeStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun LocalDetailsPort.reviewShareMode(hash: String, expected: UnifiedTransferObservation?) =
     readSeedSetting(hash, expected, ::shareMode)?.takeIf { (row, _) ->
@@ -57,8 +58,8 @@ internal fun LocalDetailsShareMode(
     },
         modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide share mode" else "Share mode (expert)…")
+            .semantics { stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+        Text(if (expanded) tr("local_details_share_mode.hide_share_mode", "Hide share mode") else tr("local_details_share_mode.share_mode_expert", "Share mode (expert)…"))
     }
     if (expanded) ShareModeBody(locked, view?.second, view?.first, change) { refresh++ }
 }
@@ -75,61 +76,80 @@ private fun ShareModeBody(
         Text(shareModeLine(status, reviewed != null), style = MaterialTheme.typography.bodySmall)
         when {
             status == null || reviewed == null -> Unit
-            !reviewed.stopped -> Text("Stop this transfer before changing share mode.")
+            !reviewed.stopped -> Text(tr("local_details_share_mode.stop_this_transfer_before_changing_share_mode",
+                "Stop this transfer before changing share mode."))
             status.recorded -> OutlinedButton(
                 onClick = { change { port -> shareModeFeedback(port.exitShareMode(reviewed)) } },
                 enabled = !locked,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_EXIT)
-            ) { Text("Leave share mode and restore file choices") }
+            ) { Text(tr("local_details_share_mode.leave_share_mode_and_restore_file_choices", "Leave share mode and restore file choices")) }
             status.live -> OutlinedButton(
                 onClick = { change { port -> shareModeFeedback(port.clearShareMode(reviewed)) } },
                 enabled = !locked,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_EXIT)
-            ) { Text("Turn off share mode without restoring choices") }
+            ) { Text(tr("local_details_share_mode.turn_off_share_mode_without_restoring_choices",
+                "Turn off share mode without restoring choices")) }
             !status.live && status.durable -> {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .toggleable(consent, enabled = !locked, role = Role.Checkbox) { consent = it },
                     verticalAlignment = Alignment.CenterVertically) {
                     Checkbox("LocalDetailsShareMode.1", checked = consent, onCheckedChange = null)
-                    Text("I understand this transfer may never finish, and its file choices are set aside until I leave share mode.",
+                    Text(tr("local_details_share_mode.i_understand_this_transfer_may_never_finish",
+                        "I understand this transfer may never finish, and its file choices are set aside until I leave share mode."),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(
                     onClick = { consent = false; change { port -> shareModeFeedback(port.enterShareMode(reviewed)) } },
                     enabled = !locked && consent,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_SHARE_MODE_ENTER)
-                ) { Text("Use share mode") }
+                ) { Text(tr("local_details_share_mode.use_share_mode", "Use share mode")) }
             }
         }
-        OutlinedButton(onClick = refresh, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh share mode") }
+        OutlinedButton(onClick = refresh, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_details_share_mode.refresh_share_mode",
+            "Refresh share mode")) }
     }
 }
 
-internal const val SHARE_MODE_EXPLANATION =
-    "Share mode helps the swarm instead of downloading this torrent for you. libtorrent fetches only pieces it " +
-        "can pass on to other peers, ignores your file choices, and may never finish or keep whole files. It " +
-        "uses upload and download traffic. Chunks records every file choice before entry and restores them when " +
-        "you leave. Stop the transfer before entering or leaving; file choice changes wait until you leave."
+internal val SHARE_MODE_EXPLANATION: String get() =
+    tr("local_details_share_mode.share_mode_helps_the_swarm_instead_of",
+        "Share mode helps the swarm instead of downloading this torrent for you. libtorrent fetches only pieces it can pass on to " +
+        "other peers, ignores your file choices, and may never finish or keep whole files. It uses upload and download traffic. " +
+        "Chunks records every file choice before entry and restores them when you leave. Stop the transfer before entering or " +
+        "leaving; file choice changes wait until you leave.")
 
 internal fun shareModeLine(status: LocalShareModeStatus?, read: Boolean): String = when {
-    !read || status == null -> "Share mode could not be read. The local engine may not be running."
-    status.live && status.recorded -> "Share mode is on. Your original file choices are recorded."
-    status.recorded -> "Leaving share mode was interrupted. Leave it again to restore your recorded file choices."
-    status.live -> "Share mode is on, but Chunks has no record of the earlier file choices. Turning it off keeps " +
-        "every file skipped until you choose files again."
-    !status.durable -> "Share mode is unavailable because file choices cannot be recorded on this device."
-    else -> "Share mode is off."
+    !read || status == null -> tr("local_details_share_mode.share_mode_could_not_be_read_the",
+        "Share mode could not be read. The local engine may not be running.")
+    status.live && status.recorded -> tr("local_details_share_mode.share_mode_is_on_your_original_file",
+        "Share mode is on. Your original file choices are recorded.")
+    status.recorded -> tr("local_details_share_mode.leaving_share_mode_was_interrupted_leave_it",
+        "Leaving share mode was interrupted. Leave it again to restore your recorded file choices.")
+    status.live -> tr("local_details_share_mode.share_mode_is_on_but_chunks_has",
+        "Share mode is on, but Chunks has no record of the earlier file choices. Turning it off keeps every file skipped until you " +
+        "choose files again.")
+    !status.durable -> tr("local_details_share_mode.share_mode_is_unavailable_because_file_choices",
+        "Share mode is unavailable because file choices cannot be recorded on this device.")
+    else -> tr("local_details_share_mode.share_mode_is_off", "Share mode is off.")
 }
 
 internal fun shareModeFeedback(outcome: LocalShareModeOutcome): String = when (outcome) {
-    LocalShareModeOutcome.ENTERED -> "Share mode is on. Start the transfer to share. It may never finish."
-    LocalShareModeOutcome.EXITED -> "Share mode is off and your file choices are restored."
-    LocalShareModeOutcome.CLEARED -> "Share mode is off. No earlier choices were recorded; choose this transfer's files again."
-    LocalShareModeOutcome.NOT_STOPPED -> "Not changed. Stop this transfer first."
-    LocalShareModeOutcome.NOT_FOUND -> "Not changed. This transfer is no longer in the local engine."
-    LocalShareModeOutcome.CHANGED -> "Not changed. This transfer, its folder or its file choices changed. Refresh and review it again."
-    LocalShareModeOutcome.NO_RECORD -> "Not changed. Chunks has no record of this transfer's earlier file choices."
-    LocalShareModeOutcome.UNAVAILABLE -> "Not changed. File choices could not be recorded on this device."
+    LocalShareModeOutcome.ENTERED -> tr("local_details_share_mode.share_mode_is_on_start_the_transfer",
+        "Share mode is on. Start the transfer to share. It may never finish.")
+    LocalShareModeOutcome.EXITED -> tr("local_details_share_mode.share_mode_is_off_and_your_file",
+        "Share mode is off and your file choices are restored.")
+    LocalShareModeOutcome.CLEARED -> tr("local_details_share_mode.share_mode_is_off_no_earlier_choices",
+        "Share mode is off. No earlier choices were recorded; choose this transfer's files again.")
+    LocalShareModeOutcome.NOT_STOPPED -> tr("local_details_share_mode.not_changed_stop_this_transfer_first",
+        "Not changed. Stop this transfer first.")
+    LocalShareModeOutcome.NOT_FOUND -> tr("common.not_changed_this_transfer_is_no_longer",
+        "Not changed. This transfer is no longer in the local engine.")
+    LocalShareModeOutcome.CHANGED -> tr("local_details_share_mode.not_changed_this_transfer_its_folder_or",
+        "Not changed. This transfer, its folder or its file choices changed. Refresh and review it again.")
+    LocalShareModeOutcome.NO_RECORD -> tr("local_details_share_mode.not_changed_chunks_has_no_record_of",
+        "Not changed. Chunks has no record of this transfer's earlier file choices.")
+    LocalShareModeOutcome.UNAVAILABLE -> tr("local_details_share_mode.not_changed_file_choices_could_not_be",
+        "Not changed. File choices could not be recorded on this device.")
     LocalShareModeOutcome.UNCERTAIN ->
-        "Requested, but the result could not be confirmed. Refresh before trying again; your recorded file choices are kept."
+        tr("local_details_share_mode.requested_but_the_result_could_not_be",
+            "Requested, but the result could not be confirmed. Refresh before trying again; your recorded file choices are kept.")
 }

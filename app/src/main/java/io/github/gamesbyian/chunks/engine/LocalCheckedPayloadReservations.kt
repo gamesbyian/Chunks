@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.TreeMap
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Session-local exclusion of *declared backing names* across checked .torrent jobs.
@@ -121,34 +122,40 @@ internal class LocalCheckedPayloadReservations {
     ): Result {
         if (relativePaths.isEmpty() ||
             relativePaths.size > LocalPayloadCollisionSurvey.MAX_NATIVE_PATHS)
-            return Result.Refused("Payload path count is unsupported")
+            return Result.Refused(tr("common.payload_path_count_is_unsupported", "Payload path count is unsupported"))
         val realRoot = try {
             val lexical = root.toPath().toAbsolutePath()
             if (lexical.any { it.toString() == ".." })
-                return Result.Refused("Download root is not directly inspectable")
+                return Result.Refused(tr("engine.local_checked_payload_reservations.download_root_is_not_directly_inspectable",
+                    "Download root is not directly inspectable"))
             if (admission == Admission.REBIND_SOURCE && Files.notExists(lexical, LinkOption.NOFOLLOW_LINKS))
                 lexical.toFile().canonicalFile.toPath()
             else {
                 if (!Files.isDirectory(lexical, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(lexical))
-                    return Result.Refused("Download root is not directly inspectable")
+                    return Result.Refused(tr("engine.local_checked_payload_reservations.download_root_is_not_directly_inspectable",
+                        "Download root is not directly inspectable"))
                 lexical.toRealPath()
             }
         } catch (_: Exception) {
-            return Result.Refused("Download root cannot be resolved")
+            return Result.Refused(tr("engine.local_checked_payload_reservations.download_root_cannot_be_resolved",
+                "Download root cannot be resolved"))
         }
         val paths = LinkedHashSet<String>()
         for (relative in relativePaths) {
-            if (ambiguous(relative)) return Result.Refused("Torrent contains an ambiguous payload path")
+            if (ambiguous(relative)) return Result.Refused(tr("common.torrent_contains_an_ambiguous_payload_path",
+                "Torrent contains an ambiguous payload path"))
             val full = fold(realRoot.resolve(relative).toString().replace(File.separatorChar, '/'))
             if (!paths.add(full))
-                return Result.Refused("Torrent declares aliased backing paths")
+                return Result.Refused(tr("engine.local_checked_payload_reservations.torrent_declares_aliased_backing_paths",
+                    "Torrent declares aliased backing paths"))
         }
         // Folded paths only establish inter-owner conflicts. A distinct real
         // root can have the same folded spelling as the previously claimed root.
         val claim = Reservation(realRoot, paths)
         if (admission == Admission.CONFIRM_REBIND) {
             if (rebindTargets[owner] != claim)
-                return Result.Refused("The native destination does not match the reserved folder")
+                return Result.Refused(tr("engine.local_checked_payload_reservations.the_native_destination_does_not_match_the",
+                    "The native destination does not match the reserved folder"))
             val previous = byOwner.put(owner, claim)
             previous?.foldedPaths?.forEach { path ->
                 if (path !in paths && byPath[path] == owner) byPath.remove(path)
@@ -157,25 +164,31 @@ internal class LocalCheckedPayloadReservations {
             return Result.Reserved
         }
         if (rebindTargets.containsKey(owner))
-            return Result.Refused("This transfer has an unconfirmed folder change")
+            return Result.Refused(tr("engine.local_checked_payload_reservations.this_transfer_has_an_unconfirmed_folder_change",
+                "This transfer has an unconfirmed folder change"))
         if (admission == Admission.REBIND_TARGET) {
             if (!byOwner.containsKey(owner))
-                return Result.Refused("This transfer has no original download path reservation")
+                return Result.Refused(tr("engine.local_checked_payload_reservations.this_transfer_has_no_original_download_path",
+                    "This transfer has no original download path reservation"))
             if (paths.any { conflictsWithReserved(it, exceptOwner = owner) })
-                return Result.Refused("Another checked transfer already reserves these download paths")
+                return Result.Refused(tr("engine.local_checked_payload_reservations.another_checked_transfer_already_reserves_these_download",
+                    "Another checked transfer already reserves these download paths"))
             paths.forEach { byPath[it] = owner }
             rebindTargets[owner] = claim
             return Result.Reserved
         }
         byOwner[owner]?.let { previous ->
             return if (admission != Admission.NEW && previous == claim) Result.Reserved
-            else Result.Refused("This transfer already reserves different download paths")
+            else Result.Refused(tr("engine.local_checked_payload_reservations.this_transfer_already_reserves_different_download_paths",
+                "This transfer already reserves different download paths"))
         }
         if (admission == Admission.EXISTING_ONLY || admission == Admission.REBIND_SOURCE)
-            return Result.Refused("This transfer has no download path reservation")
+            return Result.Refused(tr("engine.local_checked_payload_reservations.this_transfer_has_no_download_path_reservation",
+                "This transfer has no download path reservation"))
         for (path in paths) {
             if (conflictsWithReserved(path))
-                return Result.Refused("Another checked transfer already reserves these download paths")
+                return Result.Refused(tr("engine.local_checked_payload_reservations.another_checked_transfer_already_reserves_these_download",
+                    "Another checked transfer already reserves these download paths"))
         }
         // Commit the whole set only after validating every path; a refused Add
         // never leaves a partial reservation behind.

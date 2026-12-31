@@ -7,13 +7,20 @@ import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.StoppedPieceComparison
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** Stop only. A fresh comparison must acquire its own pinned files and copy approval. */
-internal enum class LocalSwarmHandoff(val message: String) {
-    REFUSED("The selected jobs are no longer eligible. No Stop was sent."),
-    UNCERTAIN("Stop or its saved state could not be confirmed. Refresh before continuing. Nothing was copied."),
-    STOPPED("Destination stopped. Refresh and check the files again before comparing. Nothing was copied."),
-    READY("Destination stopped. The saved pieces match the native check. Refresh to review the selected source. Nothing was copied.")
+internal enum class LocalSwarmHandoff(private val messageMessage: Message) {
+    REFUSED(message("local_swarm_handoff.the_selected_jobs_are_no_longer_eligible",
+        "The selected jobs are no longer eligible. No Stop was sent.")),
+    UNCERTAIN(message("local_swarm_handoff.stop_or_its_saved_state_could_not",
+        "Stop or its saved state could not be confirmed. Refresh before continuing. Nothing was copied.")),
+    STOPPED(message("local_swarm_handoff.destination_stopped_refresh_and_check_the_files",
+        "Destination stopped. Refresh and check the files again before comparing. Nothing was copied.")),
+    READY(message("local_swarm_handoff.destination_stopped_the_saved_pieces_match_the",
+        "Destination stopped. The saved pieces match the native check. Refresh to review the selected source. Nothing was copied."));
+    val message: String get() = messageMessage.text
 }
 
 internal fun LocalTorrentEngine.stopForSwarmReview(

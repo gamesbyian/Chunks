@@ -46,6 +46,7 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: List<CompletionHandoff.Record>,
                           val readable: Boolean, val clients: List<HandoffClient>, val full: Set<String>)
@@ -72,7 +73,7 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
     LaunchedEffect(refresh, client) {
         view = withContext(Dispatchers.IO) {
             val store = CompletionHandoff.Store(context)
-            val saved = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, "This device", CompletionHandoff.DEVICE)) else try {
+            val saved = if (deviceOnly) listOf(HandoffClient(CompletionHandoff.DEVICE, tr("common.this_device_2", "This device"), CompletionHandoff.DEVICE)) else try {
                 RemoteBackgroundMonitor.savedClients(context).map {
                     HandoffClient(it.id, "${it.label} · ${RemoteProtocolLabels.kind(it.backend)}", CompletionHandoff.clientBinding(it),
                         onlyFailedChecks = it.backend == RemoteBackendKind.RTORRENT,
@@ -101,54 +102,76 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
     if (!deviceOnly && client == null && current.readable && current.rules.isEmpty() && current.journal.isEmpty()) return
     var about by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (client == null) Text(if (deviceOnly) "Rules for every download or error" else "Rules of removed clients", style = MaterialTheme.typography.titleSmall)
+        if (client == null) Text(if (deviceOnly) tr("media_completion_handoff_section.rules_for_every_download_or_error",
+            "Rules for every download or error") else tr("media_completion_handoff_section.rules_of_removed_clients",
+            "Rules of removed clients"), style = MaterialTheme.typography.titleSmall)
         if (client != null) {
-            Text(if (current.rules.isEmpty()) "Tell Sonarr, Radarr, Plex or a webhook, get a notification, or add to a Collection."
-                else "Rules run once for each transfer.", style = MaterialTheme.typography.bodySmall)
-            AboutToggle("completion rules", about) { about = !about }
+            Text(if (current.rules.isEmpty()) tr("media_completion_handoff_section.tell_sonarr_radarr_plex_or_a_webhook",
+                "Tell Sonarr, Radarr, Plex or a webhook, get a notification, or add to a Collection.")
+                else tr("media_completion_handoff_section.rules_run_once_for_each_transfer", "Rules run once for each transfer."), style = MaterialTheme.typography.bodySmall)
+            AboutToggle(tr("media_completion_handoff_section.completion_rules", "completion rules"), about) { about = !about }
         }
-        if (deviceOnly || about) Text(if (deviceOnly) "While Chunks is downloading or seeding, each newly finished and verified download on this device " +
-            "can be announced once to a webhook or by a notification, or added to a Collection, also after a restart. Other rules can do the same for transfers that stop with an error. " +
-            "No name, file or address of a download is sent."
-            else "While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to " +
-            "Sonarr or Radarr for one copy-only scan, to Plex for one library scan of that folder, or announced to a webhook. " +
-            "Chunks can also notify you or add them to a Collection, for the whole client or one folder. " +
-            "The seeding files are never moved or deleted.",
+        if (deviceOnly || about) Text(if (deviceOnly) tr("media_completion_handoff_section.while_chunks_is_downloading_or_seeding_each",
+            "While Chunks is downloading or seeding, each newly finished and verified download on this device can be announced once " +
+            "to a webhook or by a notification, or added to a Collection, also after a restart. Other rules can do the same for " +
+            "transfers that stop with an error. No name, file or address of a download is sent.")
+            else tr("media_completion_handoff_section.while_chunks_is_open_a_saved_clients",
+                "While Chunks is open, a saved client's newly completed transfers inside a folder you choose are sent to Sonarr or " +
+                "Radarr for one copy-only scan, to Plex for one library scan of that folder, or announced to a webhook. Chunks can " +
+                "also notify you or add them to a Collection, for the whole client or one folder. The seeding files are never moved " +
+                "or deleted."),
             style = MaterialTheme.typography.bodySmall)
         if (!current.readable) {
-            Text("Chunks cannot read its handoff records, so nothing is sent. Resetting keeps readable rules, which " +
-                "start again from each client as it is.", color = MaterialTheme.colorScheme.error)
-            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).reset() }, "Could not reset.") },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Reset automatic handoff") }
+            Text(tr("media_completion_handoff_section.chunks_cannot_read_its_handoff_records_so",
+                "Chunks cannot read its handoff records, so nothing is sent. Resetting keeps readable rules, which start again from " +
+                "each client as it is."), color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).reset() }, tr("common.could_not_reset", "Could not reset.")) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_completion_handoff_section.reset_automatic_handoff",
+                    "Reset automatic handoff")) }
         }
         current.rules.forEach { rule ->
-            val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: "Removed client"
+            val client = current.clients.firstOrNull { it.id == rule.profileId }?.label ?: tr("media_completion_handoff_section.removed_client",
+                "Removed client")
             Text(rule.kind?.let { "${it.title} · $client · ${rule.clientRoot} → ${rule.managerRoot}" }
-                ?: if (rule.plexSection != null) "Plex scan · $client · ${rule.clientRoot} → ${rule.managerRoot}"
-                else if (rule.here != null) "${rule.hereText()} · $client" + (if (rule.clientRoot.isEmpty()) "" else " · ${rule.clientRoot}") +
-                    if (rule.onError) " · Errors only" else ""
-                else "Webhook ${rule.label} · $client" + (if (rule.device) "" else " · ${rule.clientRoot}") + (if (rule.onError) " · Errors only" else "") +
-                    if (rule.omitTime) " · Time omitted" else " · Includes UTC time")
-            rule.managed?.let { Text("Leaves out the category “$it”, which ${rule.kind?.title} imports by itself.", style = MaterialTheme.typography.bodySmall) }
-            rule.match?.let { Text("Only if: ${it.text()}", style = MaterialTheme.typography.bodySmall) }
-            rule.conditions?.let { Text("Only when: ${it.conditionText()}", style = MaterialTheme.typography.bodySmall) }
-            if (rule.id in current.full) Text("Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space.",
+                ?: if (rule.plexSection != null) tr("media_completion_handoff_section.plex_scan",
+                    "Plex scan · {client} · {clientRoot} → {managerRoot}",
+                    client, rule.clientRoot, rule.managerRoot)
+                else if (rule.here != null) tr("media_completion_handoff_section.errors_only",
+                    "{hereText} · {client}{detail}{onError, select, yes { · Errors only} other {}}",
+                    rule.hereText(), client, (if (rule.clientRoot.isEmpty()) "" else " · ${rule.clientRoot}"), rule.onError)
+                else tr("media_completion_handoff_section.webhook_errors_only_time_omitted",
+                    "Webhook {ruleLabel} · {client}{detail}{onError, select, yes { · Errors only} other {}}{omitTime, select, yes { · " +
+                    "Time omitted} other { · Includes UTC time}}",
+                    rule.label, client, (if (rule.device) "" else " · ${rule.clientRoot}"), rule.onError, rule.omitTime))
+            rule.managed?.let { Text(tr("media_completion_handoff_section.leaves_out_the_category_which_imports_by",
+                "Leaves out the category “{value}”, which {kindTitle} imports by itself.",
+                it, rule.kind?.title), style = MaterialTheme.typography.bodySmall) }
+            rule.match?.let { Text(tr("media_completion_handoff_section.only_if", "Only if: {text}", it.text()), style = MaterialTheme.typography.bodySmall) }
+            rule.conditions?.let { Text(tr("media_completion_handoff_section.only_when", "Only when: {conditionText}", it.conditionText()), style = MaterialTheme.typography.bodySmall) }
+            if (rule.id in current.full) Text(tr("media_completion_handoff_section.handoff_paused_this_rules_duplicate_protection_is",
+                "Handoff paused. This rule’s duplicate protection is full. Clearing receipts will not free space."),
                 color = MaterialTheme.colorScheme.error)
             else rule.lastIssue?.let { Text(retryLine(rule.failures.coerceAtLeast(1), it, rule.nextDueMillis).orEmpty(), color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall) }
             if (current.readable && current.clients.any { it.id == rule.profileId }) OutlinedButton(onClick = { changing = rule },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Change this rule…") }
-            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).remove(rule.id) }, "Could not remove.") },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove this rule") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_completion_handoff_section.change_this_rule",
+                    "Change this rule…")) }
+            OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).remove(rule.id) }, tr("media_completion_handoff_section.could_not_remove",
+                "Could not remove.")) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_completion_handoff_section.remove_this_rule",
+                    "Remove this rule")) }
         }
         if (current.readable && current.clients.isNotEmpty()) OutlinedButton(onClick = { adding = true },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (deviceOnly) "Set up a rule…" else "Set up an automatic rule…") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (deviceOnly) tr("media_completion_handoff_section.set_up_a_rule",
+                "Set up a rule…") else tr("media_completion_handoff_section.set_up_an_automatic_rule",
+                "Set up an automatic rule…")) }
         if (current.journal.isNotEmpty()) {
-            Text("Recent results", style = MaterialTheme.typography.titleSmall)
+            Text(tr("media_completion_handoff_section.recent_results", "Recent results"), style = MaterialTheme.typography.titleSmall)
             HandoffReceipts(current, { view === current }, { view = null; refresh++ })
             OutlinedButton(onClick = { save({ CompletionHandoff.Store(context).clear(includeUnconfirmed = true, device = deviceOnly,
                 rules = if (deviceOnly) null else current.journal.map { it.ruleId }.toSet()) },
-                "Could not clear records.") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear handoff records") }
+                tr("common.could_not_clear_records", "Could not clear records.")) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_completion_handoff_section.clear_handoff_records",
+                    "Clear handoff records")) }
         }
         if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.error,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -159,17 +182,24 @@ internal fun MediaCompletionHandoffSection(deviceOnly: Boolean = false,
     }
 }
 
-private fun CompletionHandoff.Rule.hereText() = if (here == CompletionHandoff.Here.NOTICE) "Notify “$label”" else "Add to Collection “$label”"
+private fun CompletionHandoff.Rule.hereText() = if (here == CompletionHandoff.Here.NOTICE) tr("media_completion_handoff_section.notify",
+    "Notify “{label}”",
+    label) else tr("media_completion_handoff_section.add_to_collection",
+    "Add to Collection “{label}”",
+    label)
 
-private fun CompletionHandoff.Match.text() = listOfNotNull(words?.let { "the name has “$it”" },
-    label?.let { "its category, tag or label is “$it”" }).joinToString(" and ")
+private fun CompletionHandoff.Match.text() = listOfNotNull(words?.let { tr("media_completion_handoff_section.the_name_has",
+    "the name has “{value}”",
+    it) },
+    label?.let { tr("media_completion_handoff_section.its_category_tag_or_label_is", "its category, tag or label is “{value}”", it) }).joinToString(" and ")
 
 /** One choice: a media manager, Plex, something on this device ([here]), or a webhook receiver when it is none of these. */
 private class HandoffAction(val kind: MediaManagerKind?, val plex: Boolean = false, val here: CompletionHandoff.Here? = null) {
-    val title get() = kind?.title ?: if (plex) "Plex" else when (here) {
-        null -> "Webhook"
-        CompletionHandoff.Here.NOTICE -> "Notify on this device"
-        CompletionHandoff.Here.COLLECTION -> "Add to a Collection in Chunks"
+    val title get() = kind?.title ?: if (plex) tr("media_completion_handoff_section.plex", "Plex") else when (here) {
+        null -> tr("media_completion_handoff_section.webhook", "Webhook")
+        CompletionHandoff.Here.NOTICE -> tr("media_completion_handoff_section.notify_on_this_device", "Notify on this device")
+        CompletionHandoff.Here.COLLECTION -> tr("media_completion_handoff_section.add_to_a_collection_in_chunks",
+            "Add to a Collection in Chunks")
     }
     fun of(rule: CompletionHandoff.Rule) = kind == rule.kind && plex == (rule.plexSection != null) && here == rule.here
 }
@@ -241,8 +271,10 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
             message = (when {
                 chosen.here != null -> saveHere(saving, context, chosen.here, client, name, sourceFolder, only, match, onError)
                 editing != null && keep && saving.sameTarget(client, name, sourceFolder, targetFolder) ->
-                    saving.save(editing.copy(omitTime = omit, conditions = only, match = match, managed = left), "", "The change could not be saved.")
-                used == null -> "The saved key cannot be opened. Enter it again."
+                    saving.save(editing.copy(omitTime = omit, conditions = only, match = match, managed = left), "", tr("common.the_change_could_not_be_saved",
+                        "The change could not be saved."))
+                used == null -> tr("media_completion_handoff_section.the_saved_key_cannot_be_opened_enter",
+                    "The saved key cannot be opened. Enter it again.")
                 chosen.kind != null -> saveManager(saving, chosen.kind, client, endpoint, used, sourceFolder, targetFolder, only, match, left)
                 chosen.plex -> savePlex(saving, client, endpoint, used, sourceFolder, targetFolder, only, match)
                 else -> saveWebhook(saving, client, name, endpoint, used, sourceFolder, omit, only, onError, match)
@@ -256,33 +288,51 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
     }
 
     ReviewableAlertDialog(onDismissRequest = { if (!busy) { key = ""; close() } },
-        title = { Text(if (editing != null) "Change this rule" else if (device) "Set up a rule" else "Set up an automatic rule") },
+        title = { Text(if (editing != null) tr("media_completion_handoff_section.change_this_rule_2", "Change this rule") else if (device) tr("media_completion_handoff_section.set_up_a_rule_2",
+            "Set up a rule") else tr("media_completion_handoff_section.set_up_an_automatic_rule_2",
+            "Set up an automatic rule")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (events && editing == null) HandoffEvent(errors, profile.onlyFailedChecks, !busy) { errors = it }
-                Text(if (here != null) "Chunks ${if (here == CompletionHandoff.Here.NOTICE) "posts one notification with the name you give this rule and a count"
-                        else "adds the transfer to the Collection you name, creating it if needed. Remove it later in Details"}. " +
-                        "The transfer itself is not changed, and nothing is sent."
-                    else if (webhook) "Each ${if (errors) "" else "newly completed "}${if (device) (if (errors) "transfer" else "download") + " on this device" else "transfer in the client folder"}" +
-                    "${if (errors) " that stops with an error" else ""} sends one POST with only an event " +
-                    "name, optional time and ID. Transfer details stay on this device. It is never resent. The address is checked now and " +
-                    "must keep resolving to the same addresses. An optional signing secret is stored encrypted."
-                    else if (action.plex) "Each newly completed transfer in the client folder asks Plex to scan only that " +
-                    "transfer's folder, once. The Plex library is the one whose folders contain the folder you give. Plex " +
-                    "reports no scan result. The token is stored encrypted on this device. Plex must be reachable over " +
-                    "HTTPS, such as at its plex.direct address."
-                    else "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, " +
-                    "once each. The API key is stored encrypted on this device. Check both folders name the same place.")
-                if (action.kind != null) Text("${action.title} already imports by itself from the category it watches on a client. Use this rule only for " +
-                    "a client it does not watch, or for transfers outside that category.")
+                Text(if (here != null) tr("media_completion_handoff_section.chunks_posts_one_notification_with_the_name",
+                    "Chunks {here, select, yes {posts one notification with the name you give this rule and a count} other {adds the " +
+                    "transfer to the Collection you name, creating it if needed. Remove it later in Details}}. The transfer itself is " +
+                    "not changed, and nothing is sent.",
+                    here == CompletionHandoff.Here.NOTICE)
+                    else if (webhook) tr("media_completion_handoff_section.each_that_stops_with_an_error_sends",
+                        "Each {errors, select, yes {} other {newly completed }}{detail}{errors, select, yes { that stops with an " +
+                        "error} other {}} sends one POST with only an event name, optional time and ID. Transfer details stay on this " +
+                        "device. It is never resent. The address is checked now and must keep resolving to the same addresses. An " +
+                        "optional signing secret is stored encrypted.",
+                        errors, if (device) tr("media_completion_handoff_section.transfer_on_this_device",
+                        "{errors, select, yes {transfer} other {download}} on this device",
+                        errors) else tr("media_completion_handoff_section.transfer_in_the_client_folder",
+                        "transfer in the client folder"))
+                    else if (action.plex) tr("media_completion_handoff_section.each_newly_completed_transfer_in_the_client",
+                        "Each newly completed transfer in the client folder asks Plex to scan only that transfer's folder, once. The " +
+                        "Plex library is the one whose folders contain the folder you give. Plex reports no scan result. The token is " +
+                        "stored encrypted on this device. Plex must be reachable over HTTPS, such as at its plex.direct address.")
+                    else tr("media_completion_handoff_section.newly_completed_transfers_in_the_client_folder",
+                        "Newly completed transfers in the client folder are sent to the manager for one copy-only scan, once each. " +
+                        "The API key is stored encrypted on this device. Check both folders name the same place."))
+                if (action.kind != null) Text(tr("media_completion_handoff_section.already_imports_by_itself_from_the_category",
+                    "{actionTitle} already imports by itself from the category it watches on a client. Use this rule only for a " +
+                    "client it does not watch, or for transfers outside that category.",
+                    action.title))
                 if (category != null) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox("MediaCompletionHandoffSection.7", leaveOut, { leaveOut = it }, enabled = !busy)
-                    Text("Leave out transfers in the category “$category”")
+                    Text(tr("media_completion_handoff_section.leave_out_transfers_in_the_category",
+                        "Leave out transfers in the category “{category}”",
+                        category))
                 }
-                Text(if (events && errors) "Transfers already failing when you save are left out. One that keeps failing counts " +
-                    "again only after it has worked, and at most once an hour."
-                    else "Transfers already complete when you save are left out.")
-                if (editing != null) Text("Only ${profile.label}. What was already handled or skipped is not handled again.")
+                Text(if (events && errors) tr("media_completion_handoff_section.transfers_already_failing_when_you_save_are",
+                    "Transfers already failing when you save are left out. One that keeps failing counts again only after it has " +
+                    "worked, and at most once an hour.")
+                    else tr("media_completion_handoff_section.transfers_already_complete_when_you_save_are",
+                        "Transfers already complete when you save are left out."))
+                if (editing != null) Text(tr("media_completion_handoff_section.only_what_was_already_handled_or_skipped",
+                    "Only {profileLabel}. What was already handled or skipped is not handled again.",
+                    profile.label))
                 if (editing == null) actions.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(action === option, enabled = !busy, role = Role.RadioButton) { if (action !== option) { key = ""; address = ""; label = ""; action = option } },
@@ -293,25 +343,35 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                 }
                 if (webhook) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox("MediaCompletionHandoffSection.2", omitTime, { omitTime = it }, enabled = !busy)
-                    Text("Omit UTC time from the webhook body")
+                    Text(tr("media_completion_handoff_section.omit_utc_time_from_the_webhook_body", "Omit UTC time from the webhook body"))
                 }
-                if (webhook) OutlinedTextField(label, { if (it.length <= 64) label = it }, label = { Text("Receiver name") },
+                if (webhook) OutlinedTextField(label, { if (it.length <= 64) label = it }, label = { Text(tr("media_completion_handoff_section.receiver_name",
+                    "Receiver name")) },
                     singleLine = true, enabled = !busy)
                 here?.let { OutlinedTextField(label, { if (it.length <= 64) label = it }, singleLine = true, enabled = !busy,
-                    label = { Text(if (it == CompletionHandoff.Here.NOTICE) "Name shown in the notification" else "Collection name") }) }
-                if (here == null) OutlinedTextField(address, { if (it.length <= 2048 && it != address) { key = ""; address = it } }, label = { Text("${action.title} HTTPS address") },
+                    label = { Text(if (it == CompletionHandoff.Here.NOTICE) tr("media_completion_handoff_section.name_shown_in_the_notification",
+                        "Name shown in the notification") else tr("common.collection_name",
+                        "Collection name")) }) }
+                if (here == null) OutlinedTextField(address, { if (it.length <= 2048 && it != address) { key = ""; address = it } }, label = { Text(tr("media_completion_handoff_section.https_address",
+                    "{actionTitle} HTTPS address",
+                    action.title)) },
                     singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 if (here == null) HomeServiceAccess(address,
                     if (webhook) HomeServices.Use.WEBHOOK else HomeServices.Use.MEDIA, enabled = !busy)
                 if (here == null) SecurePasswordInput(key, { if (it.length <= 128) key = it },
-                    label = if (webhook) "Signing secret (optional)" else if (action.plex) "Plex token" else "${action.title} API key", enabled = !busy)
-                if (keeps && here == null) Text("Leave this empty to keep the saved one.", style = MaterialTheme.typography.bodySmall)
+                    label = if (webhook) tr("media_completion_handoff_section.signing_secret_optional", "Signing secret (optional)") else if (action.plex) tr("media_completion_handoff_section.plex_token",
+                        "Plex token") else tr("media_completion_handoff_section.api_key",
+                        "{actionTitle} API key",
+                        action.title), enabled = !busy)
+                if (keeps && here == null) Text(tr("media_completion_handoff_section.leave_this_empty_to_keep_the_saved",
+                    "Leave this empty to keep the saved one."), style = MaterialTheme.typography.bodySmall)
                 if (webhook && key.isBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox("MediaCompletionHandoffSection.3", unsigned, { unsigned = it }, enabled = !busy)
-                    Text("Allow unsigned events for this receiver")
+                    Text(tr("media_completion_handoff_section.allow_unsigned_events_for_this_receiver",
+                        "Allow unsigned events for this receiver"))
                 }
-                if (!device && editing == null) Text("Client", style = MaterialTheme.typography.titleSmall)
+                if (!device && editing == null) Text(tr("common.client", "Client"), style = MaterialTheme.typography.titleSmall)
                 if (!device && editing == null) clients.forEach { option ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(profile === option, enabled = !busy, role = Role.RadioButton) { profile = option },
@@ -321,44 +381,53 @@ private fun HandoffEditor(clients: List<HandoffClient>, editing: CompletionHando
                     }
                 }
                 if (!device) OutlinedTextField(clientRoot, { if (it.length <= 4096) clientRoot = it },
-                    label = { Text(if (here != null) "Only this client folder (optional, starts with /)" else "Folder as the client reports it (starts with /)") }, singleLine = true, enabled = !busy,
+                    label = { Text(if (here != null) tr("media_completion_handoff_section.only_this_client_folder_optional_starts_with",
+                        "Only this client folder (optional, starts with /)") else tr("media_completion_handoff_section.folder_as_the_client_reports_it_starts",
+                        "Folder as the client reports it (starts with /)")) }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 if (!webhook && here == null) OutlinedTextField(managerRoot, { if (it.length <= 4096) managerRoot = it },
-                    label = { Text("Same folder as ${action.title} sees it") }, singleLine = true, enabled = !busy,
+                    label = { Text(tr("media_completion_handoff_section.same_folder_as_sees_it",
+                        "Same folder as {actionTitle} sees it",
+                        action.title)) }, singleLine = true, enabled = !busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 HandoffMatch(words, { words = it }, labelled.takeIf { profile.labels }, { labelled = it }, !busy)
                 HandoffConditions(conditions, !busy) { conditions = it }
-                if (busy) Text("Checking ${action.title}…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (busy) Text(tr("media_completion_handoff_section.checking", "Checking {actionTitle}…", action.title), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         },
-        confirmButton = { TextButton(onClick = ::submit, enabled = ready) { Text(if (here != null) "Save rule" else "Check and save") } },
-        dismissButton = { TextButton(onClick = { key = ""; close() }, enabled = !busy) { Text("Cancel") } })
+        confirmButton = { TextButton(onClick = ::submit, enabled = ready) { Text(if (here != null) tr("common.save_rule", "Save rule") else tr("common.check_and_save",
+            "Check and save")) } },
+        dismissButton = { TextButton(onClick = { key = ""; close() }, enabled = !busy) { Text(tr("common.cancel", "Cancel")) } })
 }
 
 /** Narrows a rule to some transfers. [label] is null for a client that does not report one. */
 @Composable
 private fun HandoffMatch(words: String, setWords: (String) -> Unit, label: String?, setLabel: (String) -> Unit, enabled: Boolean) {
-    Text("Only if", style = MaterialTheme.typography.titleSmall)
+    Text(tr("media_completion_handoff_section.only_if_2", "Only if"), style = MaterialTheme.typography.titleSmall)
     OutlinedTextField(words, { if (it.length <= 100) setWords(it) }, singleLine = true, enabled = enabled,
-        label = { Text("Words in the name (optional)") }, supportingText = { Text("Every word has to be in the name.") })
+        label = { Text(tr("media_completion_handoff_section.words_in_the_name_optional", "Words in the name (optional)")) }, supportingText = { Text(tr("media_completion_handoff_section.every_word_has_to_be_in_the",
+            "Every word has to be in the name.")) })
     if (label != null) OutlinedTextField(label, { if (it.length <= 100) setLabel(it) }, singleLine = true, enabled = enabled,
-        label = { Text("Category, tag or label (optional)") }, supportingText = { Text("Exactly as the client names it.") })
-    if (words.isNotBlank() || !label.isNullOrBlank()) Text("This is checked once, when the transfer finishes or fails. " +
-        "Others are left out for good.", style = MaterialTheme.typography.bodySmall)
+        label = { Text(tr("media_completion_handoff_section.category_tag_or_label_optional", "Category, tag or label (optional)")) }, supportingText = { Text(tr("media_completion_handoff_section.exactly_as_the_client_names_it",
+            "Exactly as the client names it.")) })
+    if (words.isNotBlank() || !label.isNullOrBlank()) Text(tr("media_completion_handoff_section.this_is_checked_once_when_the_transfer",
+        "This is checked once, when the transfer finishes or fails. Others are left out for good."), style = MaterialTheme.typography.bodySmall)
 }
 
 /** What a rule reacts to. */
 @Composable
 private fun HandoffEvent(errors: Boolean, onlyFailedChecks: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
-    Text("When", style = MaterialTheme.typography.titleSmall)
+    Text(tr("media_completion_handoff_section.when", "When"), style = MaterialTheme.typography.titleSmall)
     for (option in listOf(false, true)) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .selectable(errors == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
         verticalAlignment = Alignment.CenterVertically) {
         RadioButton("MediaCompletionHandoffSection.5", errors == option, onClick = null, enabled = enabled, modifier = Modifier.padding(end = 10.dp))
-        Text(if (!option) "A transfer completes" else if (!onlyFailedChecks) "A transfer stops with an error"
-            else "A file check fails (the only error rTorrent lists)")
+        Text(if (!option) tr("media_completion_handoff_section.a_transfer_completes", "A transfer completes") else if (!onlyFailedChecks) tr("media_completion_handoff_section.a_transfer_stops_with_an_error",
+            "A transfer stops with an error")
+            else tr("media_completion_handoff_section.a_file_check_fails_the_only_error",
+                "A file check fails (the only error rTorrent lists)"))
     }
 }
 
@@ -375,9 +444,10 @@ private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boo
             .filter(CompletionHandoff::supported).distinct() }
     }
     val saved = (listOfNotNull(first) + templates).distinct()
-    Text("Only when", style = MaterialTheme.typography.titleSmall)
+    Text(tr("media_completion_handoff_section.only_when_2", "Only when"), style = MaterialTheme.typography.titleSmall)
     if (saved.isEmpty()) {
-        Text("Always. To limit this by size, time, charging, battery or network, first save a download template in Automation.",
+        Text(tr("media_completion_handoff_section.always_to_limit_this_by_size_time",
+            "Always. To limit this by size, time, charging, battery or network, first save a download template in Automation."),
             style = MaterialTheme.typography.bodySmall)
         return
     }
@@ -386,11 +456,12 @@ private fun HandoffConditions(chosen: LocalCompletionWatches.Rule?, enabled: Boo
             .selectable(chosen == option, enabled = enabled, role = Role.RadioButton) { choose(option) },
             verticalAlignment = Alignment.CenterVertically) {
             RadioButton("MediaCompletionHandoffSection.6", chosen == option, onClick = null, modifier = Modifier.padding(end = 10.dp))
-            Text(option?.conditionText() ?: "Always")
+            Text(option?.conditionText() ?: tr("media_completion_handoff_section.always", "Always"))
         }
     }
-    if (chosen != null) Text("The conditions are checked on this device when Chunks sees the event. If they are not met or not " +
-        "known then, that transfer is recorded and never sent.", style = MaterialTheme.typography.bodySmall)
+    if (chosen != null) Text(tr("media_completion_handoff_section.the_conditions_are_checked_on_this_device",
+        "The conditions are checked on this device when Chunks sees the event. If they are not met or not known then, that transfer " +
+        "is recorded and never sent."), style = MaterialTheme.typography.bodySmall)
 }
 
 /** Saves a checked handoff as a new one, or as a change of [editing]. [keep] leaves the sealed key as it is. */
@@ -407,7 +478,8 @@ private class HandoffSaving(private val context: android.content.Context, privat
     suspend fun save(rule: CompletionHandoff.Rule, key: String, failure: String): String? = withContext(Dispatchers.IO) {
         val store = CompletionHandoff.Store(context)
         if (editing == null) failure.takeIf { !store.add(rule, key) }
-        else "This handoff could not be changed. It may have changed meanwhile. The saved one still applies."
+        else tr("media_completion_handoff_section.this_handoff_could_not_be_changed_it",
+            "This handoff could not be changed. It may have changed meanwhile. The saved one still applies.")
             .takeIf { !store.change(editing, rule, key.takeIf { !keep }) }
     }
 }
@@ -420,19 +492,22 @@ private fun hereName(here: CompletionHandoff.Here, label: String): String? =
 private suspend fun saveHere(saving: HandoffSaving, context: android.content.Context, here: CompletionHandoff.Here, profile: HandoffClient,
                              label: String, clientRoot: String, conditions: LocalCompletionWatches.Rule?,
                              match: CompletionHandoff.Match?, onError: Boolean): String? {
-    val name = hereName(here, label) ?: return "Enter a valid name."
+    val name = hereName(here, label) ?: return tr("media_completion_handoff_section.enter_a_valid_name", "Enter a valid name.")
     if (here == CompletionHandoff.Here.NOTICE && !withContext(Dispatchers.IO) { CompletionRuleHere.available(context, onError) })
-        return "Android is not showing these notifications. Allow them in Options, Notifications. Nothing was saved."
+        return tr("media_completion_handoff_section.android_is_not_showing_these_notifications_allow",
+            "Android is not showing these notifications. Allow them in Options, Notifications. Nothing was saved.")
     val root = if (profile.id == CompletionHandoff.DEVICE || clientRoot.isBlank()) "" else MediaManagerImport.normalPath(clientRoot)!!
     return saving.save(CompletionHandoff.Rule(saving.id, profile.id, profile.binding, null, "", root, "", label = name,
-        conditions = conditions, onError = onError, here = here, match = match), "", "The rule could not be saved.")
+        conditions = conditions, onError = onError, here = here, match = match), "", tr("common.the_rule_could_not_be_saved",
+            "The rule could not be saved."))
 }
 
 /** Checks the key against the manager, then seals and saves the rule. Returns a problem, or null when saved. */
 private suspend fun saveManager(saving: HandoffSaving, kind: MediaManagerKind, profile: HandoffClient,
                                 address: String, apiKey: String, clientRoot: String, managerRoot: String,
                                 conditions: LocalCompletionWatches.Rule?, match: CompletionHandoff.Match?, managed: String?): String? {
-    val base = normalServiceBase(address) ?: return "Enter the manager's HTTPS address."
+    val base = normalServiceBase(address) ?: return tr("media_completion_handoff_section.enter_the_managers_https_address",
+        "Enter the manager's HTTPS address.")
     val checked = try { MediaManagerConnectionCheck(kind).read(base, apiKey) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) { null }
@@ -440,10 +515,13 @@ private suspend fun saveManager(saving: HandoffSaving, kind: MediaManagerKind, p
         is MediaManagerCheckResult.Checked -> {
             val rule = CompletionHandoff.Rule(saving.id, profile.id, profile.binding, kind, base,
                 MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, conditions = conditions, match = match, managed = managed)
-            saving.save(rule, apiKey, "The key could not be stored securely on this device, so nothing was saved.")
+            saving.save(rule, apiKey, tr("media_completion_handoff_section.the_key_could_not_be_stored_securely",
+                "The key could not be stored securely on this device, so nothing was saved."))
         }
-        is MediaManagerCheckResult.Refused -> checked.message(kind) + " Nothing was saved."
-        else -> "${kind.title} did not confirm this key. Nothing was saved."
+        is MediaManagerCheckResult.Refused -> tr("common.nothing_was_saved", "{checkedMessage} Nothing was saved.", checked.message(kind))
+        else -> tr("media_completion_handoff_section.did_not_confirm_this_key_nothing_was",
+            "{kindTitle} did not confirm this key. Nothing was saved.",
+            kind.title)
     }
 }
 
@@ -451,31 +529,39 @@ private suspend fun saveManager(saving: HandoffSaving, kind: MediaManagerKind, p
 private suspend fun saveWebhook(saving: HandoffSaving, profile: HandoffClient, label: String, address: String,
                                 secret: String, clientRoot: String, omitTime: Boolean, conditions: LocalCompletionWatches.Rule?,
                                 onError: Boolean, match: CompletionHandoff.Match?): String? {
-    if (secret.length > 128 || secret.any { it.code !in 33..126 }) return "The signing secret must be printable ASCII without spaces."
+    if (secret.length > 128 || secret.any { it.code !in 33..126 }) return tr("media_completion_handoff_section.the_signing_secret_must_be_printable_ascii",
+        "The signing secret must be printable ASCII without spaces.")
     val review = withContext(Dispatchers.IO) { CompletionWebhook().review(label, address.trim()) }
-        ?: return "Use a short name and an HTTPS address without a query. A private address must be allowed first. Nothing was saved."
+        ?: return tr("media_completion_handoff_section.use_a_short_name_and_an_https",
+            "Use a short name and an HTTPS address without a query. A private address must be allowed first. Nothing was saved.")
     val rule = CompletionHandoff.Rule(saving.id, profile.id, profile.binding, null, review.uri.toString(),
         if (profile.id == CompletionHandoff.DEVICE) "" else MediaManagerImport.normalPath(clientRoot)!!, "", label = review.label,
         pins = review.pins.map { it.hostAddress.orEmpty() }, omitTime = omitTime, conditions = conditions, onError = onError, match = match)
-    return saving.save(rule, secret, "The secret could not be stored securely on this device, so nothing was saved.")
+    return saving.save(rule, secret, tr("media_completion_handoff_section.the_secret_could_not_be_stored_securely",
+        "The secret could not be stored securely on this device, so nothing was saved."))
 }
 
 /** Checks the token, finds the one library containing [managerRoot], then seals and saves. Returns a problem, or null. */
 private suspend fun savePlex(saving: HandoffSaving, profile: HandoffClient, address: String, token: String,
                              clientRoot: String, managerRoot: String, conditions: LocalCompletionWatches.Rule?, match: CompletionHandoff.Match?): String? {
-    val base = normalServiceBase(address) ?: return "Enter Plex's HTTPS address."
+    val base = normalServiceBase(address) ?: return tr("media_completion_handoff_section.enter_plexs_https_address",
+        "Enter Plex's HTTPS address.")
     val listed = try { PlexLibraryScan().sections(base, token) } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) { PlexLibraryScan.Sections.Refused(PlexLibraryScan.UNREACHABLE) }
     val sections = when (listed) {
-        is PlexLibraryScan.Sections.Refused -> return listed.reason + " Nothing was saved."
+        is PlexLibraryScan.Sections.Refused -> return tr("media_completion_handoff_section.nothing_was_saved",
+            "{reason} Nothing was saved.",
+            listed.reason)
         is PlexLibraryScan.Sections.Listed -> listed.sections
     }
     val section = PlexLibraryScan.sectionFor(sections, managerRoot)
-        ?: return "No single Plex library contains that folder. Use a folder inside exactly one library. Nothing was saved."
+        ?: return tr("media_completion_handoff_section.no_single_plex_library_contains_that_folder",
+            "No single Plex library contains that folder. Use a folder inside exactly one library. Nothing was saved.")
     val rule = CompletionHandoff.Rule(saving.id, profile.id, profile.binding, null, base,
         MediaManagerImport.normalPath(clientRoot)!!, MediaManagerImport.normalPath(managerRoot)!!, plexSection = section.key, conditions = conditions, match = match)
-    return saving.save(rule, token, "The token could not be stored securely on this device, so nothing was saved.")
+    return saving.save(rule, token, tr("media_completion_handoff_section.the_token_could_not_be_stored_securely",
+        "The token could not be stored securely on this device, so nothing was saved."))
 }
 
 internal fun CompletionHandoff.Record.receiverEvent(webhookRules: Set<String>): String? {
@@ -513,48 +599,58 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
             record.matchesHandoff(query, event)
     }
     val button = Modifier.heightIn(min = 48.dp)
-    OutlinedButton(onClick = refresh, modifier = button) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh handoff history") }
-    Text("Search this device only. A matching event ID cannot confirm delivery. Different managers can use the same command number.")
+    OutlinedButton(onClick = refresh, modifier = button) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("media_completion_handoff_section.refresh_handoff_history",
+        "Refresh handoff history")) }
+    Text(tr("media_completion_handoff_section.search_this_device_only_a_matching_event",
+        "Search this device only. A matching event ID cannot confirm delivery. Different managers can use the same command number."))
     OutlinedTextField(query, { query = it.trim().take(65) }, singleLine = true,
-        label = { Text("Exact transfer hash, scan number or webhook event ID") }, modifier = Modifier.fillMaxWidth())
-    if (query.isNotEmpty()) TextButton(modifier = button, onClick = { query = "" }) { Text("Clear handoff search") }
+        label = { Text(tr("media_completion_handoff_section.exact_transfer_hash_scan_number_or_webhook",
+            "Exact transfer hash, scan number or webhook event ID")) }, modifier = Modifier.fillMaxWidth())
+    if (query.isNotEmpty()) TextButton(modifier = button, onClick = { query = "" }) { Text(tr("media_completion_handoff_section.clear_handoff_search",
+        "Clear handoff search")) }
     androidx.compose.material3.FilterChip(selected = outstanding, onClick = { outstanding = !outstanding; accepted = false },
-        label = { Text("Only sending or unconfirmed") }, modifier = button)
+        label = { Text(tr("media_completion_handoff_section.only_sending_or_unconfirmed", "Only sending or unconfirmed")) }, modifier = button)
     androidx.compose.material3.FilterChip(selected = accepted, onClick = { accepted = !accepted; outstanding = false },
-        label = { Text("Only accepted manager scans awaiting a result") }, modifier = button)
+        label = { Text(tr("media_completion_handoff_section.only_accepted_manager_scans_awaiting_a_result",
+            "Only accepted manager scans awaiting a result")) }, modifier = button)
     val end = minOf(start + 10, filtered.size)
-    Text(if (filtered.isEmpty()) "No matching handoff records." else "Showing ${start + 1}–$end of ${filtered.size} handoffs",
+    Text(if (filtered.isEmpty()) tr("media_completion_handoff_section.no_matching_handoff_records", "No matching handoff records.") else tr("media_completion_handoff_section.showing_of_handoffs",
+        "Showing {start}–{end} of {filteredCount} handoffs",
+        start + 1, end, filtered.size),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (start > 0) OutlinedButton(onClick = { start -= 10 }, modifier = button) { Text("Previous handoffs") }
+    if (start > 0) OutlinedButton(onClick = { start -= 10 }, modifier = button) { Text(tr("media_completion_handoff_section.previous_handoffs",
+        "Previous handoffs")) }
     for ((record, event) in filtered.subList(start, end)) {
         val destination = view.rules.singleOrNull { it.id == record.ruleId }
         val client = destination?.let { target ->
             view.clients.singleOrNull { it.id == target.profileId && it.binding == target.clientBinding }?.label
         }
         val name = when {
-            destination == null -> "Removed handoff"
+            destination == null -> tr("media_completion_handoff_section.removed_handoff", "Removed handoff")
             destination.here != null -> destination.hereText()
-            destination.webhook -> "Webhook ${destination.label}"
-            destination.plexSection != null -> "Plex"
+            destination.webhook -> tr("media_completion_handoff_section.webhook_2", "Webhook {destinationLabel}", destination.label)
+            destination.plexSection != null -> tr("media_completion_handoff_section.plex", "Plex")
             else -> destination.kind?.title.orEmpty()
         }
-        val scan = record.commandId?.let { " · Command $it" }.orEmpty()
-        Text("$name$scan" + if (destination != null) " · ${client ?: "Client removed or changed"}" else "")
+        val scan = record.commandId?.let { tr("media_completion_handoff_section.command", " · Command {value}", it) }.orEmpty()
+        Text("$name$scan" + if (destination != null) " · ${client ?: tr("media_completion_handoff_section.client_removed_or_changed",
+            "Client removed or changed")}" else "")
         val clipboard = rememberInformationClipboard(record, sensitive = true) {
             current() && policy == TransferPrivacyPolicyStore.revision &&
                 foreground == TransferPrivacyRuntime.lifecycleRevision
         }
         val label = if (event != null && record.state == CompletionHandoff.State.UNCERTAIN)
-            "Not confirmed. Check the receiver log. Chunks will not send again." else record.state.description
+            tr("media_completion_handoff_section.not_confirmed_check_the_receiver_log_chunks",
+                "Not confirmed. Check the receiver log. Chunks will not send again.") else record.state.description
         SelectableInformation(clipboard) {
-            Text("$label · ${if (record.error) "Transfer error" else record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
+            Text("$label · ${if (record.error) tr("media_completion_handoff_section.transfer_error", "Transfer error") else record.hash} · ${format.format(Date(record.atMillis))}", style = MaterialTheme.typography.bodySmall)
         }
         if (!record.error) OutlinedButton(onClick = { clipboard.copy(record.hash) }, modifier = button) {
-            Text("Copy transfer hash for ${record.hash.take(12)}…")
+            Text(tr("media_completion_handoff_section.copy_transfer_hash_for", "Copy transfer hash for {hash}…", record.hash.take(12)))
         }
         record.commandId?.let { command ->
             OutlinedButton(onClick = { clipboard.copy(command.toString()) }, modifier = button) {
-                Text("Copy scan number $command")
+                Text(tr("media_completion_handoff_section.copy_scan_number", "Copy scan number {command}", command))
             }
         }
         if (record.state == CompletionHandoff.State.PLEX_ACCEPTED && record.scanBinding != null &&
@@ -574,17 +670,20 @@ private fun HandoffReceipts(view: HandoffView, current: () -> Boolean, refresh: 
                     foreground == TransferPrivacyRuntime.lifecycleRevision
             }
             record.reservedBody()?.let { body ->
-                Text("Reserved request body. Check the receiver log to confirm receipt.")
+                Text(tr("media_completion_handoff_section.reserved_request_body_check_the_receiver_log",
+                    "Reserved request body. Check the receiver log to confirm receipt."))
                 SelectableInformation(clipboard) { Text(body) }
-                OutlinedButton({ clipboard.copy(body) }, modifier = button) { Text("Copy reserved JSON") }
+                OutlinedButton({ clipboard.copy(body) }, modifier = button) { Text(tr("media_completion_handoff_section.copy_reserved_json",
+                    "Copy reserved JSON")) }
             }
-            Text("Event $event", style = MaterialTheme.typography.bodySmall)
+            Text(tr("media_completion_handoff_section.event", "Event {event}", event), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { clipboard.copy(event) }, modifier = button) {
-                Text("Copy event ID for ${record.hash.take(12)}…")
+                Text(tr("media_completion_handoff_section.copy_event_id_for", "Copy event ID for {hash}…", record.hash.take(12)))
             }
         }
     }
-    if (end < filtered.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text("More handoffs") }
+    if (end < filtered.size) OutlinedButton(onClick = { start = end }, modifier = button) { Text(tr("media_completion_handoff_section.more_handoffs",
+        "More handoffs")) }
 }
 
 @Composable
@@ -604,15 +703,19 @@ private fun CheckAcceptedScan(rule: CompletionHandoff.Rule, record: CompletionHa
     val id = record.commandId ?: candidate.toLongOrNull()?.takeIf { it > 0 && it.toString() == candidate }
     Text("${rule.kind?.title} · ${rule.address}")
     if (uncertain) {
-        Text("Compare a possible Copy command from this manager. A matching path can belong to an older scan. The handoff will remain unconfirmed.")
+        Text(tr("media_completion_handoff_section.compare_a_possible_copy_command_from_this",
+            "Compare a possible Copy command from this manager. A matching path can belong to an older scan. The handoff will remain " +
+            "unconfirmed."))
         OutlinedTextField(candidate, {
             if (!reading && it.length <= 19 && it.all { digit -> digit in '0'..'9' }) {
                 candidate = it
                 message = null
             }
-        }, enabled = !reading, singleLine = true, label = { Text("Possible command number") })
+        }, enabled = !reading, singleLine = true, label = { Text(tr("media_completion_handoff_section.possible_command_number",
+            "Possible command number")) })
     }
-    Text("Read this command once with the saved key. A finished scan cannot confirm import. No scan will be sent.")
+    Text(tr("media_completion_handoff_section.read_this_command_once_with_the_saved",
+        "Read this command once with the saved key. A finished scan cannot confirm import. No scan will be sent."))
     OutlinedButton(enabled = !reading && id != null, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (reading || !visible() || id == null || (uncertain && candidate != id.toString())) return@OutlinedButton
         reading = true
@@ -628,23 +731,31 @@ private fun CheckAcceptedScan(rule: CompletionHandoff.Rule, record: CompletionHa
                     }
                     val runner = CompletionHandoff.runner(context)
                     if (uncertain) runner.compareCandidate(rule, record, id, active)?.let {
-                        "Command $id reports a matching Copy path · ${it.name.lowercase()}. Handoff still unconfirmed."
+                        tr("media_completion_handoff_section.command_reports_a_matching_copy_path_handoff",
+                            "Command {id} reports a matching Copy path · {name}. Handoff still unconfirmed.",
+                            id, it.name.lowercase())
                     } to null else null to runner.recheck(rule, record, active)
                 }
                 if (visible() && uncertain && candidate == id.toString()) {
-                    message = result.first ?: "Could not verify the number, Copy command and folder together."
+                    message = result.first ?: tr("media_completion_handoff_section.could_not_verify_the_number_copy_command",
+                        "Could not verify the number, Copy command and folder together.")
                 } else if (visible() && !uncertain) when (result.second) {
                     CompletionHandoff.State.COMPLETED, CompletionHandoff.State.FAILED -> refresh()
-                    CompletionHandoff.State.ACCEPTED -> message = "Scan still queued or running."
-                    else -> message = "Could not confirm this command. Refresh handoff history."
+                    CompletionHandoff.State.ACCEPTED -> message = tr("media_completion_handoff_section.scan_still_queued_or_running",
+                        "Scan still queued or running.")
+                    else -> message = tr("media_completion_handoff_section.could_not_confirm_this_command_refresh_handoff",
+                        "Could not confirm this command. Refresh handoff history.")
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (visible()) message = "Could not check this command."
+                if (visible()) message = tr("media_completion_handoff_section.could_not_check_this_command",
+                    "Could not check this command.")
             } finally { reading = false }
         }
-    }) { Text(if (reading) "Checking scan…" else if (uncertain) "Compare command" else "Check scan ${record.commandId}") }
+    }) { Text(if (reading) tr("media_completion_handoff_section.checking_scan", "Checking scan…") else if (uncertain) tr("media_completion_handoff_section.compare_command", "Compare command") else tr("media_completion_handoff_section.check_scan",
+        "Check scan {commandId}",
+        record.commandId)) }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }
 
@@ -661,8 +772,10 @@ private fun CheckLibrary(rule: CompletionHandoff.Rule, record: CompletionHandoff
     fun visible() = current() && lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED &&
         policy == TransferPrivacyPolicyStore.revision && foreground == TransferPrivacyRuntime.lifecycleRevision
     var start by remember { mutableIntStateOf(0) }
-    Text("Read up to 25 library items from ${rule.address} with the saved Plex token. " +
-        "Checks for a listed file at or below the mapped transfer path. This check sends no scan and saves no library entries.")
+    Text(tr("media_completion_handoff_section.read_up_to_25_library_items_from",
+        "Read up to 25 library items from {address} with the saved Plex token. Checks for a listed file at or below the mapped " +
+        "transfer path. This check sends no scan and saves no library entries.",
+        rule.address))
     OutlinedButton(enabled = !reading, modifier = Modifier.heightIn(min = 48.dp), onClick = {
         if (reading || !visible()) return@OutlinedButton
         reading = true
@@ -679,19 +792,27 @@ private fun CheckLibrary(rule: CompletionHandoff.Rule, record: CompletionHandoff
                 }
                 if (visible()) {
                     message = when {
-                        page == null -> "Could not verify this library page."
-                        page.matched -> "Plex listed a file at this path or inside it. This cannot confirm the scan or the file contents."
-                        page.next != null -> "No matching path on this page. More items are available."
-                        else -> "No matching path on this page. This was the last page."
+                        page == null -> tr("media_completion_handoff_section.could_not_verify_this_library_page",
+                            "Could not verify this library page.")
+                        page.matched -> tr("media_completion_handoff_section.plex_listed_a_file_at_this_path",
+                            "Plex listed a file at this path or inside it. This cannot confirm the scan or the file contents.")
+                        page.next != null -> tr("media_completion_handoff_section.no_matching_path_on_this_page_more",
+                            "No matching path on this page. More items are available.")
+                        else -> tr("media_completion_handoff_section.no_matching_path_on_this_page_this",
+                            "No matching path on this page. This was the last page.")
                     }
                     start = page?.next ?: 0
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (visible()) message = "Could not read this library page."
+                if (visible()) message = tr("media_completion_handoff_section.could_not_read_this_library_page",
+                    "Could not read this library page.")
             } finally { reading = false }
         }
-    }) { Text(if (reading) "Checking library…" else if (start == 0) "Check Plex library" else "Check next page from item ${start + 1}") }
+    }) { Text(if (reading) tr("media_completion_handoff_section.checking_library", "Checking library…") else if (start == 0) tr("media_completion_handoff_section.check_plex_library",
+        "Check Plex library") else tr("media_completion_handoff_section.check_next_page_from_item",
+        "Check next page from item {start}",
+        start + 1)) }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 }

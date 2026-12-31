@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Private, device-local user notes. Exact authenticated account scope + verified
@@ -114,7 +115,7 @@ internal class TransferNotesStore(context: Context) {
     fun save(scope: String, hash: String, expected: String, proposed: String): SaveResult<String> =
         synchronized(writes) {
             val key = key(scope, hash)
-            require(valid(proposed)) { "Invalid private transfer data" }
+            require(valid(proposed)) { tr("transfer_notes_store.invalid_private_transfer_data", "Invalid private transfer data") }
             val before = readKey(key)
             if (before != expected) SaveResult(SaveStatus.CONFLICT, before)
             else commitValue(key, before, proposed)
@@ -136,7 +137,7 @@ internal class TransferNotesStore(context: Context) {
             }
             val rows = proposed.toList()
             val encoded = TransferAnnotation.encode(rows)
-            require(valid(encoded)) { "Invalid private transfer data" }
+            require(valid(encoded)) { tr("transfer_notes_store.invalid_private_transfer_data", "Invalid private transfer data") }
             val result = commitValue(key, before, encoded)
             val values = when (result.observed) {
                 before -> observed
@@ -174,7 +175,7 @@ internal class TransferNotesStore(context: Context) {
 
     private fun readKey(key: String): String {
         val value = prefs.getString(key, null).orEmpty()
-        check(valid(value)) { "Stored note is invalid" }
+        check(valid(value)) { tr("transfer_notes_store.stored_note_is_invalid", "Stored note is invalid") }
         return value
     }
 
@@ -184,7 +185,7 @@ internal class TransferNotesStore(context: Context) {
         "${field}_" + privateTransferRecordKey(scope, hash)
 
     private fun sharingKey(scope: String, field: String): String {
-        require(scope.isNotBlank() && scope.length <= 8192) { "Invalid exact client scope" }
+        require(scope.isNotBlank() && scope.length <= 8192) { tr("common.invalid_exact_client_scope", "Invalid exact client scope") }
         return "${field}_share_" + digest(scope)
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One focused editing task over the current screen: a fixed header with ×, content that scrolls by itself and
@@ -55,7 +56,7 @@ internal fun ChunksModal(
                         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f).semantics { heading() })
                         TextButton(onClick = onDismiss, modifier = Modifier.size(48.dp).testTag(ChunksSemantics.MODAL_CLOSE)
-                            .semantics { contentDescription = "Close $title" }) {
+                            .semantics { contentDescription = tr("chunks_modal.close", "Close {title}", title) }) {
                             Text("×", style = MaterialTheme.typography.titleLarge, color = ChunksColors.Text)
                         }
                     }

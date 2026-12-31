@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.model.ZipEntryPreflight
 import io.github.gamesbyian.chunks.model.ZipPreflightLimits
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O052: one RAR, 7z or split ZIP archive whose volumes are spread over the ZIP files of one folder, as many releases are packed.
@@ -18,7 +19,8 @@ import java.io.File
  */
 internal object LocalZipPack {
     const val MAX_ZIPS = LocalArchiveOutputManifest.MAX_RAR_VOLUMES
-    const val NOT_ONE = "These ZIP files do not hold exactly one complete RAR, 7z or split ZIP archive between them."
+    val NOT_ONE: String get() = tr("local_zip_pack.these_zip_files_do_not_hold_exactly",
+        "These ZIP files do not hold exactly one complete RAR, 7z or split ZIP archive between them.")
 
     /** The ZIPs of [file]'s own folder, in name order, when there are enough to hold a pack. */
     fun folder(zips: List<LocalTransferFile>, file: LocalTransferFile): List<LocalTransferFile>? {
@@ -58,19 +60,24 @@ internal object LocalZipPack {
         try {
             val entries = mutableListOf<Pair<Int, LocalZipMemberSource.Entry>>()
             zips.forEachIndexed { at, zip ->
-                if (cancelled()) refuse("Review was cancelled.")
+                if (cancelled()) refuse(tr("common.review_was_cancelled", "Review was cancelled."))
                 val preflight = ZipArchiveInventory.inspect(zip, limits, limits.maxDeclaredBytes, LocalZipMemberSource::describe)
-                if (preflight.status == ZipPreflightStatus.BLOCKED) refuse(preflight.reasons.firstOrNull() ?: "A ZIP's directory is unsafe.")
+                if (preflight.status == ZipPreflightStatus.BLOCKED) refuse(preflight.reasons.firstOrNull() ?: tr("local_zip_pack.a_zips_directory_is_unsafe",
+                    "A ZIP's directory is unsafe."))
                 val encrypted = ZipCentralDirectoryTypes.scan(zip, limits.maxEntries).encrypted
                 protected = protected || encrypted
-                if (encrypted && (password == null || password.isEmpty())) refuse("These archives need a password.", password = false)
+                if (encrypted && (password == null || password.isEmpty())) refuse(tr("local_zip_pack.these_archives_need_a_password",
+                    "These archives need a password."), password = false)
                 val source = LocalZipMemberSource.open(zip, encrypted, password).also { opened += it }
                 source.entries.filterNot { it.directory }.forEach { entry ->
-                    if (ZipEntryPreflight.canonicalPath(entry.name, false, limits.maxDepth) != entry.name) refuse("A ZIP member has an unsafe name.")
-                    if (entry.size !in 0L..limits.maxDeclaredBytes || entry.crc?.let { it < 0 } == true) refuse("A ZIP member has an unknown size or CRC.")
+                    if (ZipEntryPreflight.canonicalPath(entry.name, false, limits.maxDepth) != entry.name) refuse(tr("common.a_zip_member_has_an_unsafe_name",
+                        "A ZIP member has an unsafe name."))
+                    if (entry.size !in 0L..limits.maxDeclaredBytes || entry.crc?.let { it < 0 } == true) refuse(tr("common.a_zip_member_has_an_unknown_size",
+                        "A ZIP member has an unknown size or CRC."))
                     entries += at to entry
                 }
-                if (entries.size > limits.maxEntries) refuse("The ZIP files hold too many files to review together.")
+                if (entries.size > limits.maxEntries) refuse(tr("local_zip_pack.the_zip_files_hold_too_many_files",
+                    "The ZIP files hold too many files to review together."))
             }
             // The last volume of a split ZIP is known only by the others.
             val split = SplitZip.sets(entries.map { it.second.name }.distinct()).flatten().toSet()
@@ -89,9 +96,11 @@ internal object LocalZipPack {
         } catch (refusal: LocalZipTransferExtraction.Refusal) {
             throw refusal
         } catch (_: Exception) {
-            if (cancelled()) refuse("Review was cancelled.")
-            if (protected) refuse("The password is wrong, or a file failed its integrity check.", password = true)
-            refuse("A ZIP uses an unsupported method or a file in it failed its size or CRC check.")
+            if (cancelled()) refuse(tr("common.review_was_cancelled", "Review was cancelled."))
+            if (protected) refuse(tr("common.the_password_is_wrong_or_a_file",
+                "The password is wrong, or a file failed its integrity check."), password = true)
+            refuse(tr("local_zip_pack.a_zip_uses_an_unsupported_method_or",
+                "A ZIP uses an unsupported method or a file in it failed its size or CRC check."))
         } finally {
             held.asReversed().forEach { runCatching { it.close() } }
             opened.asReversed().forEach { runCatching { it.close() } }

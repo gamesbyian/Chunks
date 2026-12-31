@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F03.24: one remote client's own folder name ("/downloads" inside a container,
@@ -134,7 +135,8 @@ internal interface MappedTree {
      * For a place whose folders cannot be [listed]: what one exact [name] in [folder] is, or null when nothing is there.
      * [leaf] is false for a folder on the way to a file.
      */
-    fun exact(folder: Node, name: String, leaf: Boolean): Node? = throw IOException("Its folders are listed instead")
+    fun exact(folder: Node, name: String, leaf: Boolean): Node? = throw IOException(tr("remote_path_mapping.its_folders_are_listed_instead",
+        "Its folders are listed instead"))
     val listed: Boolean get() = true
     /** Open exactly the requested range, or report that a nonzero offset cannot be sought. */
     fun open(file: Node, offset: Long, length: Long): InputStream
@@ -453,7 +455,7 @@ internal object RemotePathMapper {
                             val piece = pieces.sum().apply { begin(index) }
                             readRange(provider, pieces, nodes, startByte, size.toLong(), { b, n -> piece.update(b, 0, n) }, null, block, check)
                             if (!piece.matches() && (whole || !pieces.lacks(index, ready)))
-                                throw IOException("Mapped piece changed")
+                                throw IOException(tr("common.mapped_piece_changed", "Mapped piece changed"))
                             block
                         }
                     })
@@ -539,21 +541,22 @@ internal object RemotePathMapper {
             val start = pieces.fileStart(index)
             val position = pieces.fileEnd(index)
             if (selected != null && (position <= from || start >= end)) continue
-            if (!current()) throw IOException("Review expired")
+            if (!current()) throw IOException(tr("common.review_expired", "Review expired"))
             val readStart = maxOf(start, from)
             var left = minOf(position, end) - readStart
             val capture = !file.padding && (selected == null || file.path == selected.path)
             val ranges = if (capture && left > SNAPSHOT_BYTES) MappedMediaRanges() else null
-            if (capture && left != file.sizeBytes) throw IOException("Incomplete member")
+            if (capture && left != file.sizeBytes) throw IOException(tr("remote_path_mapping.incomplete_member", "Incomplete member"))
             val stream = if (file.padding || left == 0L) null else tree.open(requireNotNull(nodes[index]), readStart - start, left)
             stream.use { input ->
                 if (input == null) buffer.fill(0)
                 while (left > 0) {
                     operation.ensureActive()
-                    if (!current()) throw IOException("Review expired")
+                    if (!current()) throw IOException(tr("common.review_expired", "Review expired"))
                     val requested = minOf(remaining, left, buffer.size.toLong()).toInt()
                     val count = input?.read(buffer, 0, requested) ?: requested
-                    if (count !in 1..requested) throw IOException("Short or stalled document")
+                    if (count !in 1..requested) throw IOException(tr("remote_path_mapping.short_or_stalled_document",
+                        "Short or stalled document"))
                     sum.update(buffer, 0, count)
                     if (capture) member.update(buffer, 0, count)
                     ranges?.append(buffer, count, left == count.toLong())
@@ -615,7 +618,8 @@ internal object RemotePathMapper {
                             check()
                             val requested = minOf(if (skip > 0) skip else left, buffer.size.toLong()).toInt()
                             val n = input.read(buffer, 0, requested)
-                            if (n !in 1..requested) throw IOException("short or stalled file")
+                            if (n !in 1..requested) throw IOException(tr("remote_path_mapping.short_or_stalled_file",
+                                "short or stalled file"))
                             if (skip > 0) skip -= n
                             else {
                                 sum?.invoke(buffer, n)
@@ -674,7 +678,7 @@ internal object RemotePathMapper {
             val start = when {
                 bytes.size.toLong() == size || offset + count <= split -> offset.toInt()
                 offset >= size - split -> (offset - size + SNAPSHOT_BYTES).toInt()
-                else -> throw IOException("Header outside retained ranges")
+                else -> throw IOException(tr("remote_path_mapping.header_outside_retained_ranges", "Header outside retained ranges"))
             }
             return bytes.copyOfRange(start, start + count)
         }
@@ -739,24 +743,49 @@ internal object RemotePathMapper {
 
     /** Plain words for a refusal. [detail] is a path the person's own client reported, never a secret. */
     fun explain(check: MappingCheck.Refused): String = when (check.reason) {
-        MappingCheck.Reason.BAD_ROOT -> "Enter the client's folder as a full path, such as /downloads. \"/\" alone is too wide."
-        MappingCheck.Reason.NOT_UNDER_ROOT -> "This transfer is in ${check.detail}, which is not inside the client folder you entered."
-        MappingCheck.Reason.NOT_COMPLETE -> "Test with a transfer that has a finished file on the client, so its pieces can be checked."
-        MappingCheck.Reason.SOME_FILES -> "The client does not have every file of this transfer, so this cannot be checked completely."
-        MappingCheck.Reason.NO_FOLDER_REPORTED -> "The client did not report a full folder for this transfer."
-        MappingCheck.Reason.NO_METAINFO -> "The client did not give Chunks this transfer's torrent, so its pieces cannot be checked."
-        MappingCheck.Reason.METAINFO_MISMATCH -> "The torrent the client gave does not match this transfer."
-        MappingCheck.Reason.FOLDER_UNAVAILABLE -> "Chunks can no longer read the folder you chose. Choose it again, or sign in if it uses SFTP or WebDAV."
-        MappingCheck.Reason.MISSING -> "Nothing named ${check.detail} is in the folder you chose."
-        MappingCheck.Reason.ONLY_DIFFERENT_CASE -> "${check.detail} exists only with different capital letters. Chunks matches names exactly."
-        MappingCheck.Reason.AMBIGUOUS -> "The folder you chose lists ${check.detail} more than once."
-        MappingCheck.Reason.SIZE_DIFFERS -> "${check.detail} has a different size in the folder you chose."
-        MappingCheck.Reason.HASH_DIFFERS -> "The files in the folder you chose do not match this torrent. It may be a different folder with the same names."
-        MappingCheck.Reason.READ_FAILED -> "A file in the folder you chose could not be read."
-        MappingCheck.Reason.READ_LIMIT -> "This check needs more folder entries or file data than Chunks can read safely. Try a smaller completed transfer or a narrower folder."
-        MappingCheck.Reason.DIRECTORY_BUSY -> "Earlier folder reads are still waiting for their providers. Try again after they return."
-        MappingCheck.Reason.SIGN_IN -> "The server refused the sign-in. Check the account and password."
-        MappingCheck.Reason.PLACE -> check.detail ?: "The server did not return the file."
-        MappingCheck.Reason.DIRECTORY_TIMEOUT -> "The folder's provider took too long to list its contents. Check the folder and try again."
+        MappingCheck.Reason.BAD_ROOT -> tr("remote_path_mapping.enter_the_clients_folder_as_a_full",
+            "Enter the client's folder as a full path, such as /downloads. \"/\" alone is too wide.")
+        MappingCheck.Reason.NOT_UNDER_ROOT -> tr("remote_path_mapping.this_transfer_is_in_which_is_not",
+            "This transfer is in {detail}, which is not inside the client folder you entered.",
+            check.detail)
+        MappingCheck.Reason.NOT_COMPLETE -> tr("remote_path_mapping.test_with_a_transfer_that_has_a",
+            "Test with a transfer that has a finished file on the client, so its pieces can be checked.")
+        MappingCheck.Reason.SOME_FILES -> tr("remote_path_mapping.the_client_does_not_have_every_file",
+            "The client does not have every file of this transfer, so this cannot be checked completely.")
+        MappingCheck.Reason.NO_FOLDER_REPORTED -> tr("remote_path_mapping.the_client_did_not_report_a_full",
+            "The client did not report a full folder for this transfer.")
+        MappingCheck.Reason.NO_METAINFO -> tr("remote_path_mapping.the_client_did_not_give_chunks_this",
+            "The client did not give Chunks this transfer's torrent, so its pieces cannot be checked.")
+        MappingCheck.Reason.METAINFO_MISMATCH -> tr("remote_path_mapping.the_torrent_the_client_gave_does_not",
+            "The torrent the client gave does not match this transfer.")
+        MappingCheck.Reason.FOLDER_UNAVAILABLE -> tr("remote_path_mapping.chunks_can_no_longer_read_the_folder",
+            "Chunks can no longer read the folder you chose. Choose it again, or sign in if it uses SFTP or WebDAV.")
+        MappingCheck.Reason.MISSING -> tr("remote_path_mapping.nothing_named_is_in_the_folder_you",
+            "Nothing named {detail} is in the folder you chose.",
+            check.detail)
+        MappingCheck.Reason.ONLY_DIFFERENT_CASE -> tr("remote_path_mapping.exists_only_with_different_capital_letters_chunks",
+            "{detail} exists only with different capital letters. Chunks matches names exactly.",
+            check.detail)
+        MappingCheck.Reason.AMBIGUOUS -> tr("remote_path_mapping.the_folder_you_chose_lists_more_than",
+            "The folder you chose lists {detail} more than once.",
+            check.detail)
+        MappingCheck.Reason.SIZE_DIFFERS -> tr("remote_path_mapping.has_a_different_size_in_the_folder",
+            "{detail} has a different size in the folder you chose.",
+            check.detail)
+        MappingCheck.Reason.HASH_DIFFERS -> tr("remote_path_mapping.the_files_in_the_folder_you_chose",
+            "The files in the folder you chose do not match this torrent. It may be a different folder with the same names.")
+        MappingCheck.Reason.READ_FAILED -> tr("remote_path_mapping.a_file_in_the_folder_you_chose",
+            "A file in the folder you chose could not be read.")
+        MappingCheck.Reason.READ_LIMIT -> tr("remote_path_mapping.this_check_needs_more_folder_entries_or",
+            "This check needs more folder entries or file data than Chunks can read safely. Try a smaller completed transfer or a " +
+            "narrower folder.")
+        MappingCheck.Reason.DIRECTORY_BUSY -> tr("remote_path_mapping.earlier_folder_reads_are_still_waiting_for",
+            "Earlier folder reads are still waiting for their providers. Try again after they return.")
+        MappingCheck.Reason.SIGN_IN -> tr("remote_path_mapping.the_server_refused_the_sign_in_check",
+            "The server refused the sign-in. Check the account and password.")
+        MappingCheck.Reason.PLACE -> check.detail ?: tr("remote_path_mapping.the_server_did_not_return_the_file",
+            "The server did not return the file.")
+        MappingCheck.Reason.DIRECTORY_TIMEOUT -> tr("remote_path_mapping.the_folders_provider_took_too_long_to",
+            "The folder's provider took too long to list its contents. Check the folder and try again.")
     }
 }

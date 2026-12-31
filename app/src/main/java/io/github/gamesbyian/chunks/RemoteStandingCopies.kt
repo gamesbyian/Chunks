@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import net.schmizz.sshj.userauth.UserAuthException
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * "Copy every finished transfer" (O116/O113): one confirmed rule per mapped folder of a saved client. For each
@@ -54,13 +55,19 @@ internal object RemoteStandingCopies {
     )
 
     const val MAX_RULES = 8
-    const val PASSWORD_NEEDED = "Enter the server's password to copy more transfers."
-    const val REFUSED = "The server refused the sign-in. Enter the password again."
-    const val TARGET_PASSWORD_NEEDED = "Enter the password of the server that gets the copies."
-    const val TARGET_REFUSED = "The server that gets the copies refused the sign-in. Enter its password again."
-    const val CLIENT_CHANGED = "The saved client now points at a different address or account. Stop this rule and set it up again."
-    const val NOT_MAPPED = "The client's folder is no longer set up under Files on this device."
-    const val UNREACHABLE = "The folder that holds the client's files could not be reached. It is tried again later."
+    val PASSWORD_NEEDED: String get() = tr("remote_standing_copies.enter_the_servers_password_to_copy_more",
+        "Enter the server's password to copy more transfers.")
+    val REFUSED: String get() = tr("common.the_server_refused_the_sign_in_enter", "The server refused the sign-in. Enter the password again.")
+    val TARGET_PASSWORD_NEEDED: String get() = tr("remote_standing_copies.enter_the_password_of_the_server_that",
+        "Enter the password of the server that gets the copies.")
+    val TARGET_REFUSED: String get() = tr("remote_standing_copies.the_server_that_gets_the_copies_refused",
+        "The server that gets the copies refused the sign-in. Enter its password again.")
+    val CLIENT_CHANGED: String get() = tr("remote_standing_copies.the_saved_client_now_points_at_a",
+        "The saved client now points at a different address or account. Stop this rule and set it up again.")
+    val NOT_MAPPED: String get() = tr("remote_standing_copies.the_clients_folder_is_no_longer_set",
+        "The client's folder is no longer set up under Files on this device.")
+    val UNREACHABLE: String get() = tr("remote_standing_copies.the_folder_that_holds_the_clients_files",
+        "The folder that holds the client's files could not be reached. It is tried again later.")
     private const val FIRST_CHECKS = 2
     private const val MAX_SETTLED = 20_000
     private const val MAX_WAITING = 3
@@ -283,7 +290,8 @@ internal object RemoteStandingCopies {
             if (before != null && now < before.after) continue
             val count = (before?.count ?: 0) + 1
             if (count > MAX_TRIES) {
-                settle(app, rule.id, listOf(owner), "One transfer could not be copied. It is not tried again; copy it from its Details.")
+                settle(app, rule.id, listOf(owner), tr("remote_standing_copies.one_transfer_could_not_be_copied_it",
+                    "One transfer could not be copied. It is not tried again; copy it from its Details."))
                 continue
             }
             synchronized(this) { tries.getOrPut(rule.id) { HashMap() }[owner] = Try(count, progress, now + (60_000L shl count)) }
@@ -314,7 +322,8 @@ internal object RemoteStandingCopies {
                         rules.orEmpty().any { it.id == rule.id } && mapping(app, rule) == mapping && guard.permits() &&
                             (!background || ownerCurrent())
                     }
-                    if (!started) { failed(app, rule, now, "A copy could not start. Check the free space on this device."); return }
+                    if (!started) { failed(app, rule, now, tr("remote_standing_copies.a_copy_could_not_start_check_the",
+                        "A copy could not start. Check the free space on this device.")); return }
                     // The server that gets the copies may have refused already.
                     change(app, rule.id) { if (it.stopped) it else it.copy(failures = 0, nextDue = 0, note = null) }
                     if (!background) service(app)
@@ -335,7 +344,8 @@ internal object RemoteStandingCopies {
             return false
         }
         try {
-            if (sftp) SftpReadRoutes.connect(route) { true }.close() else if (WebDavReadRoutes.tree(route).root() == null) throw IOException("No such folder")
+            if (sftp) SftpReadRoutes.connect(route) { true }.close() else if (WebDavReadRoutes.tree(route).root() == null) throw IOException(tr("remote_standing_copies.no_such_folder",
+                "No such folder"))
             return true
         } catch (_: UserAuthException) { refused(app, rule) } catch (_: io.github.gamesbyian.chunks.storage.WebDavDelivery.SignInRefused) { refused(app, rule)
         } catch (_: Exception) { failed(app, rule, now, UNREACHABLE) }

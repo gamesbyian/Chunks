@@ -28,6 +28,7 @@ import io.github.gamesbyian.chunks.engine.mapNativePayload
 import io.github.gamesbyian.chunks.engine.readNativePayload
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.LocalAddStoragePreflight
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One declared (non-pad) payload file, by libtorrent's own native index. */
 internal data class DeclaredAddFile(val index: Int, val path: String, val sizeBytes: Long,
@@ -84,9 +85,9 @@ internal object AddFileChoices {
 
     /** One visible word per reviewed level; Normal is the default. */
     fun priorityLabel(level: io.github.gamesbyian.chunks.rpc.ClientFilePriority?): String = when (level) {
-        io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH -> "High"
-        io.github.gamesbyian.chunks.rpc.ClientFilePriority.LOW -> "Low"
-        else -> "Normal"
+        io.github.gamesbyian.chunks.rpc.ClientFilePriority.HIGH -> tr("common.high", "High")
+        io.github.gamesbyian.chunks.rpc.ClientFilePriority.LOW -> tr("common.low", "Low")
+        else -> tr("common.normal", "Normal")
     }
 
     /** Above this the per-file list is not shown at Add; Details offers the paged selector after Add. */
@@ -135,19 +136,28 @@ internal object AddFileChoices {
     /** Reviewed Low/High at a Local Add; null when none were chosen. */
     fun priorityNote(outcome: LocalFileBatchOutcome?, count: Int, startRequested: Boolean): String? = when {
         count == 0 -> null
-        confirmed(outcome) -> "Set the priority of " + count + (if (count == 1) " file" else " files") + " as chosen."
-        startRequested -> "The file priorities you chose could not be confirmed, so the transfer was not started. " +
-            "Review its files in Details before starting."
-        else -> "The file priorities you chose could not be confirmed. Review its files in Details before starting."
+        confirmed(outcome) -> tr("add_file_choice.set_the_priority_of_file_as_chosen",
+            "Set the priority of {count}{count, plural, one { file} other { files}} as chosen.",
+            count)
+        startRequested -> tr("add_file_choice.the_file_priorities_you_chose_could_not",
+            "The file priorities you chose could not be confirmed, so the transfer was not started. Review its files in Details " +
+            "before starting.")
+        else -> tr("add_file_choice.the_file_priorities_you_chose_could_not_2",
+            "The file priorities you chose could not be confirmed. Review its files in Details before starting.")
     }
 
     fun outcomeNote(outcome: LocalFileBatchOutcome?, skippedCount: Int, startRequested: Boolean): String? = when {
         skippedCount == 0 -> null
         confirmed(outcome) ->
-            "Skipping " + skippedCount + (if (skippedCount == 1) " file" else " files") + " as chosen. Shared pieces may still store parts of skipped files."
-        startRequested -> "The files you chose to skip could not be confirmed as skipped, so the transfer was not started. " +
-            "Review its files in Details before starting."
-        else -> "The files you chose to skip could not be confirmed as skipped. Review its files in Details before starting."
+            tr("add_file_choice.skipping_file_as_chosen_shared_pieces_may",
+                "Skipping {skippedCount}{skippedCount, plural, one { file} other { files}} as chosen. Shared pieces may still store " +
+                "parts of skipped files.",
+                skippedCount)
+        startRequested -> tr("add_file_choice.the_files_you_chose_to_skip_could",
+            "The files you chose to skip could not be confirmed as skipped, so the transfer was not started. Review its files in " +
+            "Details before starting.")
+        else -> tr("add_file_choice.the_files_you_chose_to_skip_could_2",
+            "The files you chose to skip could not be confirmed as skipped. Review its files in Details before starting.")
     }
 }
 
@@ -186,39 +196,53 @@ internal fun AddFileChoice(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = { onExpanded(!expanded) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.ADD_FILE_CHOICE)
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-            Text("Files to download ($chosen of ${files.size} · ${Units.bytes(chosenBytes)})")
+                .semantics { stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+            Text(tr("add_file_choice.files_to_download_of",
+                "Files to download ({chosen} of {filesCount} · {chosenBytes})",
+                chosen, files.size, Units.bytes(chosenBytes)))
         }
         if (shared.isNotEmpty()) Text(
-            "Selected pieces also contain ${shared.values.sum()} bytes from skipped files. " +
-                "These bytes may still be stored to verify the download.",
+            tr("add_file_choice.selected_pieces_also_contain_bytes_from_skipped",
+                "Selected pieces also contain {valuesSum} bytes from skipped files. These bytes may still be stored to verify the " +
+                "download.",
+                shared.values.sum()),
             style = MaterialTheme.typography.bodySmall)
         if (selection != null && localStorage != null) {
-            Text("Selected payload including shared pieces · ${Units.bytes(selection.bytes)}. " +
-                "Existing data, allocation and temporary files can change the space needed.",
+            Text(tr("add_file_choice.selected_payload_including_shared_pieces_existing_data",
+                "Selected payload including shared pieces · {selectionBytes}. Existing data, allocation and temporary files can " +
+                "change the space needed.",
+                Units.bytes(selection.bytes)),
                 style = MaterialTheme.typography.bodySmall)
             if (selection.bytes != localStorage.torrentBytes) {
-                for (warning in localStorage.customWarnings(selection.bytes, "the selected payload"))
+                for (warning in localStorage.customWarnings(selection.bytes, tr("add_file_choice.the_selected_payload",
+                    "the selected payload")))
                     Text(warning, style = MaterialTheme.typography.bodySmall)
             }
             val shortfall = selection.volumeShortfall(localStorage)
             if (shortfall != null && shortfall > 0)
-                Text("If all selected pieces are new, the download volume is short by ${Units.bytes(shortfall)}.",
+                Text(tr("add_file_choice.if_all_selected_pieces_are_new_the",
+                    "If all selected pieces are new, the download volume is short by {shortfall}.",
+                    Units.bytes(shortfall)),
                     color = MaterialTheme.colorScheme.error)
             if (localStorage.volumeLimit?.wouldExceed(selection.bytes) == true)
-                Text("If all selected pieces need new space, the combined volume limit would be exceeded.",
+                Text(tr("add_file_choice.if_all_selected_pieces_need_new_space",
+                    "If all selected pieces need new space, the combined volume limit would be exceeded."),
                     color = MaterialTheme.colorScheme.error)
             if (selection.aboveCap(localStorage) == true)
-                Text("Adding all selected pieces to the current folder total would exceed its advisory limit.",
+                Text(tr("add_file_choice.adding_all_selected_pieces_to_the_current",
+                    "Adding all selected pieces to the current folder total would exceed its advisory limit."),
                     color = MaterialTheme.colorScheme.error)
         }
-        if (chosen == 0) Text("Choose at least one file to download.",
+        if (chosen == 0) Text(tr("add_file_choice.choose_at_least_one_file_to_download", "Choose at least one file to download."),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        if (localOnlyNote) Text("File choices apply when adding on this device.",
+        if (localOnlyNote) Text(tr("add_file_choice.file_choices_apply_when_adding_on_this",
+            "File choices apply when adding on this device."),
             style = MaterialTheme.typography.bodySmall)
         if (!expanded) return@Column
         if (files.size > AddFileChoices.MAX_LISTED) {
-            Text("This torrent has ${files.size} files. Add it stopped, then choose files in its Details before starting.",
+            Text(tr("add_file_choice.this_torrent_has_files_add_it_stopped",
+                "This torrent has {filesCount} files. Add it stopped, then choose files in its Details before starting.",
+                files.size),
                 style = MaterialTheme.typography.bodySmall)
             return@Column
         }
@@ -228,33 +252,39 @@ internal fun AddFileChoice(
         }
         if (snapshotChoices != null) {
             val suggestion = remember(snapshotChoices, files) { snapshotChoices.matchingLayout(files) }
-            if (suggestion == null) Text("The saved file choices don’t match this layout. Choose files here.")
+            if (suggestion == null) Text(tr("add_file_choice.the_saved_file_choices_dont_match_this",
+                "The saved file choices don’t match this layout. Choose files here."))
             else {
                 val supported = suggestion.priorities.filterValues { it in priorityLevels }
                 val partial = supported.size != suggestion.priorities.size
                 if (partial) {
                     val changed = skipped != suggestion.skipped
-                    Text("This client can’t use all saved priorities. Restore only which files to download " +
-                        "across the whole torrent (${suggestion.skipped.size} skipped). " +
-                        "Kept files retain their draft priorities. Newly selected files use Normal.")
+                    Text(tr("add_file_choice.this_client_cant_use_all_saved_priorities",
+                        "This client can’t use all saved priorities. Restore only which files to download across the whole torrent " +
+                        "({skippedCount} skipped). Kept files retain their draft priorities. Newly selected files use Normal.",
+                        suggestion.skipped.size))
                     OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                         query = ""
                         onSkippedChange(suggestion.skipped)
-                    }) { Text(if (changed) "Use saved selection only" else "File selection matches snapshot") }
+                    }) { Text(if (changed) tr("add_file_choice.use_saved_selection_only", "Use saved selection only") else tr("add_file_choice.file_selection_matches_snapshot",
+                        "File selection matches snapshot")) }
                 }
                 if (!partial || supported.isNotEmpty()) {
                     val changed = skipped != suggestion.skipped || priorities != supported
                     if (partial) {
                         val levels = suggestion.priorities.values.groupingBy { it }.eachCount()
-                        Text("Or replace the entire draft selection and priorities. " +
+                        Text(tr("add_file_choice.or_replace_the_entire_draft_selection_and",
+                            "Or replace the entire draft selection and priorities. {entries}. All other wanted files use Normal.",
                             levels.entries.joinToString(". ") { (level, count) ->
                                 val label = AddFileChoices.priorityLabel(level)
-                                if (level in priorityLevels) "Keep $label on $count"
-                                else "Change $label to Normal on $count"
-                            } + ". All other wanted files use Normal.")
+                                if (level in priorityLevels) tr("add_file_choice.keep_on", "Keep {label} on {count}", label, count)
+                                else tr("add_file_choice.change_to_normal_on", "Change {label} to Normal on {count}", label, count)
+                            }))
                     } else {
-                        Text("Snapshot · ${suggestion.skipped.size} skipped · ${supported.size} with Low or High priority. " +
-                            "Using these choices replaces the file selection and priorities for the whole draft.")
+                        Text(tr("add_file_choice.snapshot_skipped_with_low_or_high_priority",
+                            "Snapshot · {skippedCount} skipped · {supportedCount} with Low or High priority. Using these choices " +
+                            "replaces the file selection and priorities for the whole draft.",
+                            suggestion.skipped.size, supported.size))
                     }
                     OutlinedButton(enabled = enabled && changed, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                         query = ""
@@ -265,21 +295,25 @@ internal fun AddFileChoice(
                         }
                     }) {
                         Text(when {
-                            partial && changed -> "Use saved selection and supported priorities"
-                            partial -> "Supported choices match"
-                            changed -> "Use saved file choices"
-                            else -> "File choices match snapshot"
+                            partial && changed -> tr("add_file_choice.use_saved_selection_and_supported_priorities",
+                                "Use saved selection and supported priorities")
+                            partial -> tr("add_file_choice.supported_choices_match", "Supported choices match")
+                            changed -> tr("add_file_choice.use_saved_file_choices", "Use saved file choices")
+                            else -> tr("add_file_choice.file_choices_match_snapshot", "File choices match snapshot")
                         })
                     }
                 }
             }
         }
-        Text("Untick files you do not want. Shared pieces can still save parts of a skipped file. Review your choices later in Details.",
+        Text(tr("add_file_choice.untick_files_you_do_not_want_shared",
+            "Untick files you do not want. Shared pieces can still save parts of a skipped file. Review your choices later in " +
+            "Details."),
             style = MaterialTheme.typography.bodySmall)
         if (priorityLevels.isNotEmpty()) Text(
-            "Tap a file's priority (Normal" + priorityLevels.joinToString("") { ", " + AddFileChoices.priorityLabel(it) } +
-                ") to download it " + (if (io.github.gamesbyian.chunks.rpc.ClientFilePriority.LOW in priorityLevels)
-                    "sooner or later than the others." else "before the others."),
+            tr("add_file_choice.tap_a_files_priority_normal_to_download",
+                "Tap a file's priority (Normal{priorityLevels}) to download it {low, select, yes {sooner or later than the others.} " +
+                "other {before the others.}}",
+                priorityLevels.joinToString("") { ", " + AddFileChoices.priorityLabel(it) }, io.github.gamesbyian.chunks.rpc.ClientFilePriority.LOW in priorityLevels),
             style = MaterialTheme.typography.bodySmall)
         val filter = filterLocalFiles || files.size >= 6
         val visible = remember(files, query, filter) {
@@ -298,7 +332,7 @@ internal fun AddFileChoice(
                     Checkbox("AddFileChoice.1", checked = selected, onCheckedChange = null, enabled = enabled)
                     Column(Modifier.padding(start = 8.dp)) {
                         shared[file.index]?.let { bytes ->
-                            Text("Skipped · $bytes bytes in selected pieces", style = MaterialTheme.typography.bodySmall)
+                            Text(tr("add_file_choice.skipped_bytes_in_selected_pieces", "Skipped · {bytes} bytes in selected pieces", bytes), style = MaterialTheme.typography.bodySmall)
                         }
                         Text(file.path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium)
                         Text(Units.bytes(file.sizeBytes) + (if (file.path.contains('/'))
@@ -317,7 +351,9 @@ internal fun AddFileChoice(
                         modifier = Modifier.heightIn(min = 48.dp)
                             .testTag(ChunksSemantics.ADD_FILE_PRIORITY + "." + file.index)
                             .semantics {
-                                contentDescription = "Priority for " + file.path.substringAfterLast('/') + ": " + label
+                                contentDescription = tr("add_file_choice.priority_for",
+                                    "Priority for {substringAfterLast}: {label}",
+                                    file.path.substringAfterLast('/'), label)
                             }) { Text(label) }
                 }
             }
@@ -332,21 +368,23 @@ private fun AddFileFilter(
 ) {
     OutlinedTextField(
         value = query, onValueChange = { if (it.length <= 512) change(it) },
-        label = { Text("Filter by file or folder") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+        label = { Text(tr("add_file_choice.filter_by_file_or_folder", "Filter by file or folder")) }, singleLine = true, modifier = Modifier.fillMaxWidth()
     )
     val indices = remember(visible) { visible.mapTo(mutableSetOf()) { it.index } }
     val excluded = indices.count { it in skipped }
     val touch = Modifier.heightIn(min = 48.dp)
-    if (query.isNotEmpty()) OutlinedButton({ change("") }, touch) { Text("Clear file filter") }
+    if (query.isNotEmpty()) OutlinedButton({ change("") }, touch) { Text(tr("add_file_choice.clear_file_filter", "Clear file filter")) }
     if (indices.isEmpty()) {
-        Text("No matching files. Your choices are unchanged.")
+        Text(tr("add_file_choice.no_matching_files_your_choices_are_unchanged", "No matching files. Your choices are unchanged."))
         return
     }
-    Text("Showing ${indices.size} · ${indices.size - excluded} selected here")
+    Text(tr("add_file_choice.showing_selected_here",
+        "Showing {indicesCount} · {indicesCount2} selected here",
+        indices.size, indices.size - excluded))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton({ onSkippedChange(skipped - indices) }, touch.weight(1f),
-            enabled = enabled && excluded > 0) { Text("Select shown") }
+            enabled = enabled && excluded > 0) { Text(tr("common.select_shown", "Select shown")) }
         OutlinedButton({ onSkippedChange(skipped + indices) }, touch.weight(1f),
-            enabled = enabled && excluded < indices.size) { Text("Skip shown") }
+            enabled = enabled && excluded < indices.size) { Text(tr("add_file_choice.skip_shown", "Skip shown")) }
     }
 }

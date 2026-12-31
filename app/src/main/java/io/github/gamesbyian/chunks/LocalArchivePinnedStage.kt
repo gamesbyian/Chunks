@@ -11,6 +11,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Semaphore
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Large completed volumes, pinned in place instead of copied. Each file is opened once
@@ -129,14 +130,15 @@ internal class LocalArchivePinnedStage private constructor(
         private fun source(volume: Pinned) = object : MediaByteSource {
             override val size = volume.identity.size
             override fun read(offset: Long, length: Int): ByteArray {
-                if (offset < 0 || length < 0 || offset > size) throw IOException("Archive read outside volume")
+                if (offset < 0 || length < 0 || offset > size) throw IOException(tr("local_archive_pinned_stage.archive_read_outside_volume",
+                    "Archive read outside volume"))
                 val count = minOf(length.toLong(), size - offset).toInt()
                 val bytes = ByteArray(count)
                 var done = 0
                 while (done < count) {
                     val n = Os.pread(volume.descriptor.fileDescriptor, bytes, done,
                         minOf(READ_BYTES, count - done), offset + done)
-                    if (n <= 0) throw IOException("Short archive read")
+                    if (n <= 0) throw IOException(tr("common.short_archive_read", "Short archive read"))
                     done += n
                 }
                 return bytes

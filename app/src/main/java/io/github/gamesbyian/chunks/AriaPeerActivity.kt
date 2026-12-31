@@ -22,6 +22,7 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun AriaPeerActivity(
@@ -34,9 +35,10 @@ internal fun AriaPeerActivity(
 internal fun BiglyPeerActivity(reports: BiglyBtRpc.Reports, job: BiglyBtRpc.Job, ownerCurrent: () -> Boolean) {
     ConnectedPeerActivity(reports, job, ownerCurrent) {
         val peers = reports.peers(job)
-        "BiglyBT at ${DateFormat.getDateTimeInstance().format(Date())} · ${peers.connected} connected peers. " +
-            "These counts cover this client only.\nIncoming: ${peers.incoming} · Outgoing: ${peers.connected - peers.incoming}\n" +
-            "Sending to you: ${peers.sending} · Receiving from you: ${peers.receiving} · µTP: ${peers.utp}"
+        tr("aria_peer_activity.biglybt_at_connected_peers_these_counts_cover",
+            "BiglyBT at {getDateTimeInstanceFormat} · {connected} connected peers. These counts cover this client only.\nIncoming: " +
+            "{incoming} · Outgoing: {connected2}\nSending to you: {sending} · Receiving from you: {receiving} · µTP: {utp}",
+            DateFormat.getDateTimeInstance().format(Date()), peers.connected, peers.incoming, peers.connected - peers.incoming, peers.sending, peers.receiving, peers.utp)
     }
 }
 
@@ -55,31 +57,34 @@ private fun ConnectedPeerActivity(registration: Any, torrent: Any, ownerCurrent:
                 scope.launch {
                     try {
                         val peers = withTimeoutOrNull(39_000) { load() }
-                        if (current()) report = peers ?: "Peer check timed out. Refresh this transfer."
+                        if (current()) report = peers ?: tr("aria_peer_activity.peer_check_timed_out_refresh_this_transfer",
+                            "Peer check timed out. Refresh this transfer.")
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        if (current()) report = "Peer activity unavailable. Refresh the active transfer."
+                        if (current()) report = tr("aria_peer_activity.peer_activity_unavailable_refresh_the_active_transfer",
+                            "Peer activity unavailable. Refresh the active transfer.")
                     } finally {
                         reading = false
                     }
                 }
             }
-        }) { Text(if (reading) "Checking peers…" else "Check connected peers") }
+        }) { Text(if (reading) tr("aria_peer_activity.checking_peers", "Checking peers…") else tr("aria_peer_activity.check_connected_peers", "Check connected peers")) }
         report?.let {
             val clipboard = rememberInformationClipboard(owner.generation to it, sensitive = true) {
                 current() && report == it && !reading
             }
             SelectableInformation(clipboard) { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             OutlinedButton(onClick = { clipboard.copy(it) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Copy peer activity")
+                Text(tr("aria_peer_activity.copy_peer_activity", "Copy peer activity"))
             }
         }
     }
 }
 
 private fun Aria2Rpc.PeerActivity.summary() =
-    "aria2 at ${DateFormat.getDateTimeInstance().format(Date())} · $connected connected peers, including $seeds seeds. " +
-        "These counts cover this client only.\nIncoming: $incoming · Outgoing: ${connected - incoming}\n" +
-        "Sending to you: $sendingToUs · Receiving from you: $receivingFromUs\n" +
-        "Blocking uploads to you (choking): $chokingUs · Choked by your client: $chokedByUs"
+    tr("aria_peer_activity.aria2_at_connected_peers_including_seeds_these",
+        "aria2 at {getDateTimeInstanceFormat} · {connected} connected peers, including {seeds} seeds. These counts cover this client " +
+        "only.\nIncoming: {incoming} · Outgoing: {connected2}\nSending to you: {sendingToUs} · Receiving from you: " +
+        "{receivingFromUs}\nBlocking uploads to you (choking): {chokingUs} · Choked by your client: {chokedByUs}",
+        DateFormat.getDateTimeInstance().format(Date()), connected, seeds, incoming, connected - incoming, sendingToUs, receivingFromUs, chokingUs, chokedByUs)

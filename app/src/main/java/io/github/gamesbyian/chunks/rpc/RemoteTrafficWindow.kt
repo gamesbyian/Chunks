@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Exact-infohash read-only observations. d.down.total counts cumulative
  * received traffic (including wasted/redundant bytes); d.completed_bytes is
@@ -43,14 +45,16 @@ data class RemoteTrafficWindow(
 ) {
     companion object {
         fun evaluate(samples: List<RemoteTrafficSample>): RemoteTrafficWindow {
-            require(samples.size == 3) { "Three consecutive read-only observations required" }
+            require(samples.size == 3) { tr("rpc.remote_traffic_window.three_consecutive_read_only_observations_required",
+                "Three consecutive read-only observations required") }
             val first = samples.first()
-            require(Regex("[0-9a-fA-F]{40}").matches(first.hash)) { "Invalid transfer identity" }
+            require(Regex("[0-9a-fA-F]{40}").matches(first.hash)) { tr("common.invalid_transfer_identity", "Invalid transfer identity") }
             require(samples.all { it.hash.equals(first.hash, ignoreCase = true) }) {
-                "Remote client changed transfer identity during observation"
+                tr("rpc.remote_traffic_window.remote_client_changed_transfer_identity_during_observati",
+                    "Remote client changed transfer identity during observation")
             }
             require(samples.zipWithNext().all { (a, b) -> b.monotonicNanos > a.monotonicNanos }) {
-                "Nonmonotonic observation clock"
+                tr("rpc.remote_traffic_window.nonmonotonic_observation_clock", "Nonmonotonic observation clock")
             }
             val elapsed = (samples.last().monotonicNanos - first.monotonicNanos) / 1_000_000L
             val peaks = samples.mapNotNull { it.peers?.takeIf { n -> n >= 0 } }.maxOrNull()
@@ -97,16 +101,27 @@ data class RemoteTrafficWindow(
 
     fun summary(): String = when (verdict) {
         TrafficVerdict.RECEIVED_AND_VERIFIED ->
-            "Download traffic and hash-verified completed bytes both increased during this observation. This confirms progress on the remote client, not the local device's own download."
+            tr("rpc.remote_traffic_window.download_traffic_and_hash_verified_completed_bytes",
+                "Download traffic and hash-verified completed bytes both increased during this observation. This confirms progress on " +
+                "the remote client, not the local device's own download.")
         TrafficVerdict.RECEIVED_ONLY ->
-            "Download traffic increased, but growth of hash-verified completion was not confirmed. Data may still be in-flight, redundant, or rejected."
+            tr("rpc.remote_traffic_window.download_traffic_increased_but_growth_of_hash",
+                "Download traffic increased, but growth of hash-verified completion was not confirmed. Data may still be in-flight, " +
+                "redundant, or rejected.")
         TrafficVerdict.VERIFIED_ONLY ->
-            "Hash-verified completion increased, but received network traffic was not confirmed. Rechecking existing bytes can produce this result."
+            tr("rpc.remote_traffic_window.hash_verified_completion_increased_but_received_network",
+                "Hash-verified completion increased, but received network traffic was not confirmed. Rechecking existing bytes can " +
+                "produce this result.")
         TrafficVerdict.NO_PROGRESS_OBSERVED ->
-            "No positive byte growth was observed in this short window. This does not establish a permanent stall or a tracker failure."
+            tr("rpc.remote_traffic_window.no_positive_byte_growth_was_observed_in",
+                "No positive byte growth was observed in this short window. This does not establish a permanent stall or a tracker " +
+                "failure.")
         TrafficVerdict.COUNTER_RESET_OR_SIZE_CHANGED ->
-            "Counters decreased or the reported torrent size changed; this observation cannot establish download progress. Recheck the current transfer identity and state."
+            tr("rpc.remote_traffic_window.counters_decreased_or_the_reported_torrent_size",
+                "Counters decreased or the reported torrent size changed; this observation cannot establish download progress. " +
+                "Recheck the current transfer identity and state.")
         TrafficVerdict.INSUFFICIENT_EVIDENCE ->
-            "This rTorrent gateway did not provide enough stable cumulative counters to determine progress."
+            tr("rpc.remote_traffic_window.this_rtorrent_gateway_did_not_provide_enough",
+                "This rTorrent gateway did not provide enough stable cumulative counters to determine progress.")
     }
 }

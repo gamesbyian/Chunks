@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import io.github.gamesbyian.chunks.rpc.RemoteAddProgress
 import io.github.gamesbyian.chunks.model.UniversalAddCoordinator
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One exact account's process-only Add review and recovery, owned above its
@@ -185,7 +186,8 @@ internal class RemoteAddSessions {
     fun existingForAccount(scope: String): RemoteAddSession? = accounts[scope]
 
     fun forAccount(scope: String): RemoteAddSession {
-        require(scope.isNotBlank()) { "An authenticated account is required for Add" }
+        require(scope.isNotBlank()) { tr("remote_add_session.an_authenticated_account_is_required_for_add",
+            "An authenticated account is required for Add") }
         val session = accounts.getOrPut(scope) { RemoteAddSession(scope) }
         if (pendingMagnetSelection) {
             session.preferMagnet()

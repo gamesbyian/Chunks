@@ -25,13 +25,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A sample of the original registration. Never start the engine or announce to obtain it. */
 internal data class SeedReading(val summary: String, val uploaded: Long, val at: Long) {
     fun since(first: SeedReading): String {
         if (uploaded < first.uploaded || first.uploaded < 0 || at < first.at)
-            return "Upload counter or clock changed. Check again."
-        return "Uploaded since monitoring began · ${uploaded - first.uploaded} bytes over ${(at - first.at) / 1000} seconds"
+            return tr("create.created_seed_status.upload_counter_or_clock_changed_check_again",
+                "Upload counter or clock changed. Check again.")
+        return tr("create.created_seed_status.uploaded_since_monitoring_began_bytes_over_seconds",
+            "Uploaded since monitoring began · {uploaded} bytes over {at} seconds",
+            uploaded - first.uploaded, (at - first.at) / 1000)
     }
 }
 
@@ -41,21 +45,24 @@ internal fun createdSeedReading(engine: LocalTorrentEngine, seed: CreateSeedCopy
         original.verifiedV2Identity != seed.identity.takeIf { it.v2 != null }) return null
     val row = engine.registeredStatus(original, readTrackers = true) ?: return null
     val state = when {
-        row.error != null -> "Engine error. Check Details."
-        row.stopped -> "Stopped"
-        row.state == LocalTransferState.CHECKING -> "Checking files"
-        row.state == LocalTransferState.SEEDING && row.progressPpm == 1_000_000 -> "Seeding"
-        else -> "Seed status unconfirmed"
+        row.error != null -> tr("create.created_seed_status.engine_error_check_details", "Engine error. Check Details.")
+        row.stopped -> tr("common.stopped_2", "Stopped")
+        row.state == LocalTransferState.CHECKING -> tr("create.created_seed_status.checking_files", "Checking files")
+        row.state == LocalTransferState.SEEDING && row.progressPpm == 1_000_000 -> tr("common.seeding", "Seeding")
+        else -> tr("create.created_seed_status.seed_status_unconfirmed", "Seed status unconfirmed")
     }
     val trackers = row.trackers
     val reports = when {
-        trackers == null -> "Tracker status unavailable"
-        trackers.total == 0 -> "No trackers"
-        else -> "Trackers reporting success · ${trackers.working} of ${trackers.total}"
+        trackers == null -> tr("create.created_seed_status.tracker_status_unavailable", "Tracker status unavailable")
+        trackers.total == 0 -> tr("create.created_seed_status.no_trackers", "No trackers")
+        else -> tr("create.created_seed_status.trackers_reporting_success_of",
+            "Trackers reporting success · {working} of {total}",
+            trackers.working, trackers.total)
     }
-    return SeedReading("Last check · $state\n$reports\nConnected peers · ${row.peers}\n" +
-        "Uploaded payload · ${row.payloadUploadedBytes} bytes\n" +
-        "These readings cannot confirm public reachability or a complete download by anyone else.",
+    return SeedReading(tr("create.created_seed_status.last_check_connected_peers_uploaded_payload_bytes",
+        "Last check · {state}\n{reports}\nConnected peers · {peers}\nUploaded payload · {payloadUploadedBytes} bytes\nThese readings " +
+        "cannot confirm public reachability or a complete download by anyone else.",
+        state, reports, row.peers, row.payloadUploadedBytes),
         row.payloadUploadedBytes, System.currentTimeMillis())
 }
 
@@ -96,7 +103,8 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
                 try {
                     do {
                         if (!valid() || !decision().mayShow) {
-                            report = if (valid()) "Unlock Local transfers before checking." else null
+                            report = if (valid()) tr("create.created_seed_status.unlock_local_transfers_before_checking",
+                                "Unlock Local transfers before checking.") else null
                             break
                         }
                         reading = true
@@ -112,7 +120,8 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
                         }
                         secure = access.needsSecureWindow
                         if (sample == null || LocalEngineHolder.current() !== engine) {
-                            report = "The original seed session could not be confirmed. Check On this device."
+                            report = tr("create.created_seed_status.the_original_seed_session_could_not_be",
+                                "The original seed session could not be confirmed. Check On this device.")
                             break
                         }
                         val baseline = first ?: sample
@@ -132,11 +141,12 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
         }
         val button = Modifier.heightIn(min = 48.dp)
         OutlinedButton({ checkSeed(false) }, button, enabled = monitor == null) {
-            Text(if (reading) "Checking seed…" else "Check seed and peer activity")
+            Text(if (reading) tr("create.created_seed_status.checking_seed", "Checking seed…") else tr("create.created_seed_status.check_seed_and_peer_activity",
+                "Check seed and peer activity"))
         }
         if (monitor == null) OutlinedButton({ checkSeed(true) }, button) {
-            Text("Monitor this seed every 10 seconds while open")
-        } else OutlinedButton({ monitor?.cancel() }, button) { Text("Stop checking") }
+            Text(tr("create.created_seed_status.monitor_this_seed_every_10_seconds_while", "Monitor this seed every 10 seconds while open"))
+        } else OutlinedButton({ monitor?.cancel() }, button) { Text(tr("common.stop_checking", "Stop checking")) }
         report?.let { shown ->
             val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(seed to shown, sensitive = true) {
                 valid() && !reading && report == shown && TransferPrivacyVisibility.current(context.applicationContext,
@@ -145,7 +155,8 @@ internal fun CreatedSeedStatus(seed: CreateSeedCopy.Outcome.Seeding, isCurrent: 
             io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
                 Text(shown, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            OutlinedButton({ clipboard.copy(shown) }, Modifier.heightIn(min = 48.dp)) { Text("Copy seed status") }
+            OutlinedButton({ clipboard.copy(shown) }, Modifier.heightIn(min = 48.dp)) { Text(tr("create.created_seed_status.copy_seed_status",
+                "Copy seed status")) }
         }
     }
 }

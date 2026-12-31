@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F03: where one rTorrent registration looks for its files. The person moved them on the server, by any means; Chunks
@@ -45,8 +46,8 @@ internal class RTorrentFolderEditor(private val remote: RTorrentRemote, private 
     private val family = object : ClientSettingFamily<RTorrentFolder, Unit, String> {
         override suspend fun read() = remote.transferFolder(job)
         override fun representable(reviewed: RTorrentFolder, field: Unit, target: String) = when {
-            !reviewed.stopped -> "Stop the transfer first."
-            reviewed.within(target) == null -> "This folder cannot be used."
+            !reviewed.stopped -> tr("rpc.r_torrent_folder.stop_the_transfer_first", "Stop the transfer first.")
+            reviewed.within(target) == null -> tr("common.this_folder_cannot_be_used", "This folder cannot be used.")
             else -> null
         }
         override suspend fun write(reviewed: RTorrentFolder, field: Unit, target: String) {
@@ -74,8 +75,8 @@ internal class RTorrentFolderEditor(private val remote: RTorrentRemote, private 
                         (other.directory == path || other.directory.trimEnd('/') + "/" + other.name == path)
                 }
             when {
-                !authorized() -> "The current recovery review ended."
-                taken -> "Another transfer already uses $path."
+                !authorized() -> tr("rpc.r_torrent_folder.the_current_recovery_review_ended", "The current recovery review ended.")
+                taken -> tr("rpc.r_torrent_folder.another_transfer_already_uses", "Another transfer already uses {path}.", path)
                 else -> null
             }
         }

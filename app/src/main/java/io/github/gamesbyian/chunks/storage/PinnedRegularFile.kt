@@ -7,6 +7,7 @@ import java.io.File
 import java.io.FileDescriptor
 import java.io.IOException
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Android reports physical allocation in 512-byte blocks. An unrepresentable count is unknown. */
 internal fun StructStat.reportedAllocatedBytes(): Long? =
@@ -14,7 +15,7 @@ internal fun StructStat.reportedAllocatedBytes(): Long? =
 
 /** Android admission for an existing regular file. Callers own the descriptor and feature-specific identity checks. */
 internal object PinnedRegularFile {
-    class NotRegular : IOException("Read source is not a regular file")
+    class NotRegular : IOException(tr("storage.pinned_regular_file.read_source_is_not_a_regular_file", "Read source is not a regular file"))
 
     fun open(file: File): FileDescriptor = open(file, closeAfterRead = false) { fd, _ -> fd }
 
@@ -29,7 +30,8 @@ internal object PinnedRegularFile {
         while (done < length) {
             val remaining = length - done
             val count = Os.pread(fd, target, offset + done, remaining, position + done)
-            if (count !in 1..remaining) throw IOException("Source ended or stopped making progress")
+            if (count !in 1..remaining) throw IOException(tr("storage.pinned_regular_file.source_ended_or_stopped_making_progress",
+                "Source ended or stopped making progress"))
             done += count
         }
     }
@@ -42,16 +44,18 @@ internal object PinnedRegularFile {
         require(length >= 0 && buffer.isNotEmpty())
         var position = 0L
         while (position < length) {
-            if (cancelled()) throw IOException("Read cancelled")
+            if (cancelled()) throw IOException(tr("common.read_cancelled", "Read cancelled"))
             val want = minOf(buffer.size.toLong(), length - position).toInt()
             val count = Os.pread(fd, buffer, 0, want, position)
-            if (count !in 1..want) throw IOException("Source ended or stopped making progress")
+            if (count !in 1..want) throw IOException(tr("storage.pinned_regular_file.source_ended_or_stopped_making_progress",
+                "Source ended or stopped making progress"))
             consume(position, count)
             position += count
         }
-        if (cancelled()) throw IOException("Read cancelled")
-        if (Os.pread(fd, buffer, 0, 1, length) != 0) throw IOException("Source exceeds the expected length")
-        if (cancelled()) throw IOException("Read cancelled")
+        if (cancelled()) throw IOException(tr("common.read_cancelled", "Read cancelled"))
+        if (Os.pread(fd, buffer, 0, 1, length) != 0) throw IOException(tr("storage.pinned_regular_file.source_exceeds_the_expected_length",
+            "Source exceeds the expected length"))
+        if (cancelled()) throw IOException(tr("common.read_cancelled", "Read cancelled"))
     }
 
     fun digest(fd: FileDescriptor, length: Long, cancelled: () -> Boolean): String {

@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import java.net.URI
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Device-bound encrypted credentials for typed non-rTorrent remote clients.
@@ -63,23 +64,27 @@ internal class RememberedRemoteProtocolProfiles(
         if (!prefs.contains("roster")) return emptyList()
         try {
             val value = prefs.getString("roster", null)
-                ?: throw IllegalArgumentException("Invalid saved-client record")
+                ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.invalid_saved_client_record",
+                    "Invalid saved-client record"))
             require(value.length in 20..MAX_ENCODED)
             val packed = Base64.decode(value, Base64.NO_WRAP)
             require(packed.size in 29..131_072)
             val key = keys.decryptionKey()
-                ?: throw IllegalArgumentException("Saved-client key unavailable")
+                ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.saved_client_key_unavailable",
+                    "Saved-client key unavailable"))
             val raw = SealedBlob.open(key, packed)
             require(raw.size in 2..MAX_RAW)
             val document = JSONArray(String(raw, Charsets.UTF_8))
             require(document.length() == 2 && document.optInt(0, -1) == 1)
             val entries = document.opt(1) as? JSONArray
-                ?: throw IllegalArgumentException("Invalid profile roster version")
+                ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.invalid_profile_roster_version",
+                    "Invalid profile roster version"))
             require(entries.length() <= MAX_PROFILES)
             val seen = HashSet<String>()
             (0 until entries.length()).map { i ->
                 val row = entries.opt(i) as? JSONArray
-                    ?: throw IllegalArgumentException("Invalid saved client row")
+                    ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.invalid_saved_client_row",
+                        "Invalid saved client row"))
                 require(row.length() == 8)
                 val id = strictString(row, 0)
                 val kind = RemoteBackendKind.valueOf(strictString(row, 1))
@@ -91,7 +96,8 @@ internal class RememberedRemoteProtocolProfiles(
                 val password = strictString(row, 5)
                 val daemon = if (row.isNull(6)) null else strictString(row, 6)
                 val time = (row.opt(7) as? Number)?.toString()?.toLongOrNull()
-                    ?: throw IllegalArgumentException("Invalid verification time")
+                    ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.invalid_verification_time",
+                        "Invalid verification time"))
                 require(time > 0 && time <= System.currentTimeMillis() + FRESH_PROOF_MS)
                 require(password.length in 1..4096)
                 val exact = RemoteBackendIdentity.of(kind, endpoint, username, daemon).value
@@ -161,7 +167,7 @@ internal class RememberedRemoteProtocolProfiles(
         val existing = current.indexOfFirst { it.id == id }
         val name = preferredLabel?.trim() ?: current.getOrNull(existing)?.label ?:
             (backend.name.lowercase().replaceFirstChar { it.uppercase() } + " @ " +
-                (runCatching { URI(credentials.endpoint).host }.getOrNull() ?: "remote client")).take(100)
+                (runCatching { URI(credentials.endpoint).host }.getOrNull() ?: tr("common.remote_client_2", "remote client"))).take(100)
         if (!validLabel(name)) return false
         if (existing >= 0) current.removeAt(existing)
         else if (current.size >= MAX_PROFILES) return false
@@ -218,5 +224,6 @@ internal class RememberedRemoteProtocolProfiles(
     }
 
     private fun strictString(row: JSONArray, index: Int): String =
-        row.opt(index) as? String ?: throw IllegalArgumentException("Invalid saved client")
+        row.opt(index) as? String ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.invalid_saved_client",
+            "Invalid saved client"))
 }

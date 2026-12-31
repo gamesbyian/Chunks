@@ -29,6 +29,7 @@ import io.github.gamesbyian.chunks.discovery.DiscoveryWatchStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class AppNotificationStatus(
     val appEnabled: Boolean,
@@ -63,22 +64,26 @@ internal fun AppNotificationOptions(resumeTick: Int, onDiscover: (() -> Unit)?, 
         val discovery = if (!saving && editRevision == beforeRead) observed.discovery else status?.discovery
         if (discovery != null) status = observed.copy(discovery = discovery)
     }
-    val current = status ?: run { Text("Reading Android notification settings…"); return }
+    val current = status ?: run { Text(tr("app_notification_options.reading_android_notification_settings",
+        "Reading Android notification settings…")); return }
 
     fun openAndroid(channel: String? = null) {
         message = openNotificationSettings(context, channel)
     }
 
 SettingsCard {
-    Text(if (current.appEnabled) "Android allows notifications from Chunks." else "Notifications are disabled in Android settings.")
+    Text(if (current.appEnabled) tr("app_notification_options.android_allows_notifications_from_chunks",
+        "Android allows notifications from Chunks.") else tr("app_notification_options.notifications_are_disabled_in_android_settings",
+        "Notifications are disabled in Android settings."))
     OutlinedButton(onClick = { openAndroid() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        GlyphLabel(R.drawable.chunks_glyph_settings, "Open Android notification settings")
+        GlyphLabel(R.drawable.chunks_glyph_settings, tr("app_notification_options.open_android_notification_settings",
+            "Open Android notification settings"))
     }
 }
     NoticeCategories(current.appEnabled, current.importance, ::openAndroid)
 
 SettingsCard {
-    Text("Discovery", style = MaterialTheme.typography.titleSmall)
+    Text(tr("common.discovery", "Discovery"), style = MaterialTheme.typography.titleSmall)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = current.discovery.watch.notifyNewItems,
         enabled = !saving, role = Role.Switch, onValueChange = { enabled ->
             if (saving) return@toggleable
@@ -91,25 +96,29 @@ SettingsCard {
                         store.setNotifications(enabled) to discoveryNoticeSettings(context, store)
                     }
                     status = status?.copy(discovery = fresh)
-                    message = if (confirmed) null else "The feed alert preference could not be confirmed."
+                    message = if (confirmed) null else tr("app_notification_options.the_feed_alert_preference_could_not_be",
+                        "The feed alert preference could not be confirmed.")
                 } finally { saving = false }
             }
         }).testTag("chunks.options.discovery_notifications"), verticalAlignment = Alignment.CenterVertically) {
-        Text("Notify about new feed items", modifier = Modifier.weight(1f))
+        Text(tr("app_notification_options.notify_about_new_feed_items", "Notify about new feed items"), modifier = Modifier.weight(1f))
         ChunksSwitch(identity = "feed-alerts", checked = current.discovery.watch.notifyNewItems, onCheckedChange = null)
     }
     Text(when {
-        !current.discovery.enabled || !current.discovery.watch.enabled -> "Feed alerts wait until Discovery and background checks are enabled."
-        !current.discovery.watch.notifyNewItems -> "New items will be available to review in Discover."
+        !current.discovery.enabled || !current.discovery.watch.enabled -> tr("app_notification_options.feed_alerts_wait_until_discovery_and_background",
+            "Feed alerts wait until Discovery and background checks are enabled.")
+        !current.discovery.watch.notifyNewItems -> tr("app_notification_options.new_items_will_be_available_to_review",
+            "New items will be available to review in Discover.")
         else -> channelStatus(current.appEnabled, current.importance[AppNoticeChannel.DISCOVERY.id])
     }, style = MaterialTheme.typography.bodySmall)
     if (current.importance[AppNoticeChannel.DISCOVERY.id] != null) {
         OutlinedButton(onClick = { openAndroid(AppNoticeChannel.DISCOVERY.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Open Discovery notification channel")
+            Text(tr("app_notification_options.open_discovery_notification_channel", "Open Discovery notification channel"))
         }
     }
     if (onDiscover != null) OutlinedButton(onClick = onDiscover, modifier = Modifier.heightIn(min = 48.dp)) {
-        GlyphLabel(R.drawable.chunks_glyph_search, "Manage feed checks in Discover")
+        GlyphLabel(R.drawable.chunks_glyph_search, tr("app_notification_options.manage_feed_checks_in_discover",
+            "Manage feed checks in Discover"))
     }
 }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -125,16 +134,20 @@ private fun NoticeCategories(appEnabled: Boolean, importance: Map<String, Int>, 
         Text(about + " " + channelStatus(appEnabled, importance[category.id]), style = MaterialTheme.typography.bodySmall)
         if (importance[category.id] != null) OutlinedButton(onClick = { open(category.id) },
             modifier = Modifier.heightIn(min = 48.dp).testTag("chunks.options.notice.${category.name}")) {
-            Text("Change ${category.label}")
+            Text(tr("app_notification_options.change", "Change {categoryLabel}", category.label))
         }
         }
     }
 }
 
 private fun channelStatus(appEnabled: Boolean, importance: Int?): String = when {
-    !appEnabled -> "Android is blocking notifications from Chunks."
-    importance == NotificationManager.IMPORTANCE_NONE -> "This notification channel is blocked in Android settings."
-    importance == null -> "Android creates this channel when it is first used."
-    importance < NotificationManager.IMPORTANCE_DEFAULT -> "Android shows these silently."
-    else -> "Android shows these with sound."
+    !appEnabled -> tr("app_notification_options.android_is_blocking_notifications_from_chunks",
+        "Android is blocking notifications from Chunks.")
+    importance == NotificationManager.IMPORTANCE_NONE -> tr("app_notification_options.this_notification_channel_is_blocked_in_android",
+        "This notification channel is blocked in Android settings.")
+    importance == null -> tr("app_notification_options.android_creates_this_channel_when_it_is",
+        "Android creates this channel when it is first used.")
+    importance < NotificationManager.IMPORTANCE_DEFAULT -> tr("app_notification_options.android_shows_these_silently",
+        "Android shows these silently.")
+    else -> tr("app_notification_options.android_shows_these_with_sound", "Android shows these with sound.")
 }

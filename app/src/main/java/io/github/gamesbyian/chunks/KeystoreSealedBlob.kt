@@ -7,6 +7,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Key access for one device-bound AES-256-GCM key alias. Shared by every
@@ -83,13 +84,13 @@ internal object SealedBlob {
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
         // A different IV length would produce records no reader can open.
-        check(iv != null && iv.size == IV_BYTES) { "Unexpected AES-GCM IV length" }
+        check(iv != null && iv.size == IV_BYTES) { tr("keystore_sealed_blob.unexpected_aes_gcm_iv_length", "Unexpected AES-GCM IV length") }
         return iv + cipher.doFinal(plaintext)
     }
 
     /** Authenticate and decrypt; throws on a short, tampered or wrong-key record. */
     fun open(key: SecretKey, packed: ByteArray): ByteArray {
-        require(packed.size > IV_BYTES) { "Sealed record too short" }
+        require(packed.size > IV_BYTES) { tr("keystore_sealed_blob.sealed_record_too_short", "Sealed record too short") }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, packed, 0, IV_BYTES))
         return cipher.doFinal(packed, IV_BYTES, packed.size - IV_BYTES)

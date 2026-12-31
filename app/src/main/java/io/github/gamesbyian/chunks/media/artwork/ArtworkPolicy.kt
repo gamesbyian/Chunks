@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.media.ArtworkCandidate
 import io.github.gamesbyian.chunks.media.ArtworkRole
 import io.github.gamesbyian.chunks.media.ImageFormat
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 sealed class ArtworkBytesCheck {
     data class Ok(val format: ImageFormat) : ArtworkBytesCheck()
@@ -22,20 +23,22 @@ object ArtworkBytesPolicy {
     const val MAX_PIXELS = 40_000_000L
 
     fun check(bytes: ByteArray, contentType: String?): ArtworkBytesCheck {
-        if (bytes.size > MAX_BYTES) return ArtworkBytesCheck.Rejected("Image too large")
-        if (bytes.size < MIN_BYTES) return ArtworkBytesCheck.Rejected("Image too small")
+        if (bytes.size > MAX_BYTES) return ArtworkBytesCheck.Rejected(tr("common.image_too_large", "Image too large"))
+        if (bytes.size < MIN_BYTES) return ArtworkBytesCheck.Rejected(tr("artwork.artwork_policy.image_too_small", "Image too small"))
         val ct = contentType?.substringBefore(';')?.trim()?.lowercase()
         if (ct != null && (ct.contains("svg") || ct.contains("xml") || ct.contains("html") || ct.startsWith("text/")))
-            return ArtworkBytesCheck.Rejected("Not a raster image")
-        val format = ImageFormat.sniff(bytes) ?: return ArtworkBytesCheck.Rejected("Unsupported image format")
+            return ArtworkBytesCheck.Rejected(tr("artwork.artwork_policy.not_a_raster_image", "Not a raster image"))
+        val format = ImageFormat.sniff(bytes) ?: return ArtworkBytesCheck.Rejected(tr("artwork.artwork_policy.unsupported_image_format",
+            "Unsupported image format"))
         return ArtworkBytesCheck.Ok(format)
     }
 
     /** Decoded bounds check, after a bounds-only decode and before allocating pixels. */
     fun dimensionsOk(width: Int, height: Int): String? = when {
-        width <= 0 || height <= 0 -> "Image has no size"
-        width > MAX_DIMENSION || height > MAX_DIMENSION || width.toLong() * height > MAX_PIXELS -> "Image dimensions too large"
-        width < MIN_DIMENSION || height < MIN_DIMENSION -> "Image resolution too low"
+        width <= 0 || height <= 0 -> tr("artwork.artwork_policy.image_has_no_size", "Image has no size")
+        width > MAX_DIMENSION || height > MAX_DIMENSION || width.toLong() * height > MAX_PIXELS -> tr("artwork.artwork_policy.image_dimensions_too_large",
+            "Image dimensions too large")
+        width < MIN_DIMENSION || height < MIN_DIMENSION -> tr("artwork.artwork_policy.image_resolution_too_low", "Image resolution too low")
         else -> null
     }
 

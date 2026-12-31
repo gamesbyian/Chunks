@@ -11,6 +11,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * App-private, fsynced read-only recovery manifest for several independently published flat files.
@@ -25,9 +28,11 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
     private val log: ExclusiveFsyncJournal
 ) : Closeable {
     /** Preserve the original ZIP journal bytes and storage location. */
-    enum class Kind(val version: String, val directory: String, val label: String) {
-        ZIP("CHUNKS_ZIP_BATCH1", "owned-mediastore-zip-batches", "ZIP"),
-        LIBRARY("CHUNKS_LIBRARY_BATCH1", "owned-mediastore-library-batches", "library copy")
+    enum class Kind(val version: String, val directory: String, private val labelMessage: Message) {
+        ZIP("CHUNKS_ZIP_BATCH1", "owned-mediastore-zip-batches", Message { "ZIP" }),
+        LIBRARY("CHUNKS_LIBRARY_BATCH1", "owned-mediastore-library-batches", message("storage.owned_media_store_zip_batch_journal.library_copy",
+            "library copy"));
+        val label: String get() = labelMessage.text
     }
     companion object {
         private const val MAX_HISTORY = 512
@@ -55,10 +60,12 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
                     return OwnedMediaStoreZipBatchJournal(id, names.size, kind, log)
                 } catch (error: Exception) {
                     log.close()
-                    throw IOException("Unable to save batch intent", error)
+                    throw IOException(tr("storage.owned_media_store_zip_batch_journal.unable_to_save_batch_intent",
+                        "Unable to save batch intent"), error)
                 }
             }
-            throw IOException("Unable to create private batch journal")
+            throw IOException(tr("storage.owned_media_store_zip_batch_journal.unable_to_create_private_batch_journal",
+                "Unable to create private batch journal"))
         }
 
         private fun root(context: Context, kind: Kind) = context.filesDir.toPath().resolve(kind.directory)
@@ -115,9 +122,13 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
             val dir = root(context, kind)
             if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) return emptyList()
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS))
-                return listOf("Earlier ${kind.label} batch records cannot be checked safely.")
+                return listOf(tr("storage.owned_media_store_zip_batch_journal.earlier_batch_records_cannot_be_checked_safely",
+                    "Earlier {kindLabel} batch records cannot be checked safely.",
+                    kind.label))
             val files = dir.toFile().listFiles()
-                ?: return listOf("Earlier ${kind.label} batch records cannot be checked safely.")
+                ?: return listOf(tr("storage.owned_media_store_zip_batch_journal.earlier_batch_records_cannot_be_checked_safely",
+                    "Earlier {kindLabel} batch records cannot be checked safely.",
+                    kind.label))
             val excess = files.size > MAX_HISTORY ||
                 files.any { !it.name.endsWith(".log") ||
                     !ID.matches(it.name.removeSuffix(".log")) }
@@ -126,21 +137,28 @@ internal class OwnedMediaStoreZipBatchJournal private constructor(
                 .sortedBy { it.name }.take(MAX_HISTORY).mapNotNull { f ->
                     val state = parse(f.name.removeSuffix(".log"),
                         ExclusiveFsyncJournal.readCompleteLines(f.toPath()), kind)
-                        ?: return@mapNotNull "An earlier ${kind.label} batch record needs manual review."
+                        ?: return@mapNotNull tr("storage.owned_media_store_zip_batch_journal.an_earlier_batch_record_needs_manual_review",
+                            "An earlier {kindLabel} batch record needs manual review.",
+                            kind.label)
                     when (state.terminal) {
                         "END" -> null
-                        "STOP" -> "An earlier ${kind.label} batch was stopped after " +
-                            state.verified + " of " + state.expected +
-                            " verified new files. Earlier copies were preserved."
-                        "ISSUE" -> "A ${kind.label} batch needs review after " +
-                            state.verified + " of " + state.expected +
-                            " confirmed files; another row may be pending."
-                        else -> "An interrupted ${kind.label} batch needs review after " +
-                            state.verified + " of " + state.expected +
-                            " confirmed files. No automatic action was taken."
+                        "STOP" -> tr("storage.owned_media_store_zip_batch_journal.an_earlier_batch_was_stopped_after_of",
+                            "An earlier {kindLabel} batch was stopped after {verified} of {expected} verified new files. Earlier " +
+                            "copies were preserved.",
+                            kind.label, state.verified, state.expected)
+                        "ISSUE" -> tr("storage.owned_media_store_zip_batch_journal.a_batch_needs_review_after_of_confirmed",
+                            "A {kindLabel} batch needs review after {verified} of {expected} confirmed files; another row may be " +
+                            "pending.",
+                            kind.label, state.verified, state.expected)
+                        else -> tr("storage.owned_media_store_zip_batch_journal.an_interrupted_batch_needs_review_after_of",
+                            "An interrupted {kindLabel} batch needs review after {verified} of {expected} confirmed files. No " +
+                            "automatic action was taken.",
+                            kind.label, state.verified, state.expected)
                     }
                 }.toMutableList()
-            if (excess) descriptions += "Some ${kind.label} batch records could not be inspected safely."
+            if (excess) descriptions += tr("storage.owned_media_store_zip_batch_journal.some_batch_records_could_not_be_inspected",
+                "Some {kindLabel} batch records could not be inspected safely.",
+                kind.label)
             return descriptions
         }
     }

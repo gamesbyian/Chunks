@@ -23,6 +23,7 @@ import io.github.gamesbyian.chunks.engine.LocalDiagnosticCounts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * User-reviewed diagnostic summary (REMOTE-INTEGRATIONS-AND-PREFERENCES F14.12). It holds
@@ -47,33 +48,40 @@ internal object DiagnosticSummary {
     )
 
     fun freeBucket(bytes: Long?): String = when {
-        bytes == null || bytes < 0 -> "unknown"
-        bytes < GIB -> "under 1 GiB"
-        bytes < 10 * GIB -> "1 to 10 GiB"
-        bytes < 100 * GIB -> "10 to 100 GiB"
-        else -> "over 100 GiB"
+        bytes == null || bytes < 0 -> tr("common.unknown", "unknown")
+        bytes < GIB -> tr("diagnostic_summary.under_1_gib", "under 1 GiB")
+        bytes < 10 * GIB -> tr("diagnostic_summary.1_to_10_gib", "1 to 10 GiB")
+        bytes < 100 * GIB -> tr("diagnostic_summary.10_to_100_gib", "10 to 100 GiB")
+        else -> tr("diagnostic_summary.over_100_gib", "over 100 GiB")
     }
 
     fun text(f: Facts): String = buildString {
-        appendLine("Chunks diagnostic summary")
+        appendLine(tr("diagnostic_summary.chunks_diagnostic_summary", "Chunks diagnostic summary"))
         appendLine("App: ${f.appVersion} (${f.appVersionCode})")
-        appendLine("Android API: ${f.androidSdk}; ABIs: ${f.abis.joinToString(", ").ifEmpty { "unknown" }}")
+        appendLine(tr("diagnostic_summary.android_api_abis",
+            "Android API: {androidSdk}; ABIs: {abis}",
+            f.androidSdk, f.abis.joinToString(", ").ifEmpty { "unknown" }))
         val local = f.local
-        if (local == null) appendLine("This device: engine not running")
+        if (local == null) appendLine(tr("diagnostic_summary.this_device_engine_not_running", "This device: engine not running"))
         else {
             val byState = LocalTransferState.entries.mapNotNull { state ->
                 local.states[state]?.takeIf { it > 0 }?.let { "${state.name.lowercase()} $it" }
             }
-            appendLine("This device: ${local.states.values.sum()} transfers" +
-                (if (byState.isEmpty()) "" else " (" + byState.joinToString(", ") + ")") +
-                "; stopped ${local.stopped}; with errors ${local.errors}")
+            appendLine(tr("diagnostic_summary.this_device_transfers_stopped_with_errors",
+                "This device: {valuesSum} transfers{detail}; stopped {stopped}; with errors {errors}",
+                local.states.values.sum(), (if (byState.isEmpty()) "" else " (" + byState.joinToString(", ") + ")"), local.stopped, local.errors))
         }
         appendLine("DHT: " + when (f.dhtOn) { true -> "on"; false -> "off"; null -> "unknown" })
-        appendLine("Discovery: " + if (f.discoveryOn) "on" else "off")
-        appendLine("Low-storage hold: " + if (f.lowStorageHoldOn) "on" else "off")
-        appendLine("Data limit: " + if (f.dataLimitOn) "on" else "off")
-        appendLine("Free space in the download folder: ${freeBucket(f.freeBytes)}")
-        append("Not included: transfer names, hashes, files, folders, trackers, addresses, accounts and passwords.")
+        appendLine(tr("diagnostic_summary.discovery_on", "Discovery: {discoveryOn, select, yes {on} other {off}}", f.discoveryOn))
+        appendLine(tr("diagnostic_summary.low_storage_hold_on",
+            "Low-storage hold: {lowStorageHoldOn, select, yes {on} other {off}}",
+            f.lowStorageHoldOn))
+        appendLine(tr("diagnostic_summary.data_limit_on", "Data limit: {dataLimitOn, select, yes {on} other {off}}", f.dataLimitOn))
+        appendLine(tr("diagnostic_summary.free_space_in_the_download_folder",
+            "Free space in the download folder: {freeBucket}",
+            freeBucket(f.freeBytes)))
+        append(tr("diagnostic_summary.not_included_transfer_names_hashes_files_folders",
+            "Not included: transfer names, hashes, files, folders, trackers, addresses, accounts and passwords."))
     }
 
     private const val GIB = 1024L * 1024 * 1024
@@ -116,9 +124,11 @@ internal fun DiagnosticSummaryPanel(collect: (Context) -> DiagnosticSummary.Fact
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(TAG)
-        ) { Text(if (summary == null) "Review diagnostic summary" else "Refresh diagnostic summary") }
+        ) { Text(if (summary == null) tr("diagnostic_summary.review_diagnostic_summary", "Review diagnostic summary") else tr("diagnostic_summary.refresh_diagnostic_summary",
+            "Refresh diagnostic summary")) }
         summary?.let { text ->
-            Text("This is everything that would be copied. Nothing is sent; you choose where to paste it.",
+            Text(tr("diagnostic_summary.this_is_everything_that_would_be_copied",
+                "This is everything that would be copied. Nothing is sent; you choose where to paste it."),
                 style = MaterialTheme.typography.bodySmall)
             val clipboard = rememberInformationClipboard(text, sensitive = false) { summary == text }
             SelectableInformation(clipboard) {
@@ -127,7 +137,7 @@ internal fun DiagnosticSummaryPanel(collect: (Context) -> DiagnosticSummary.Fact
             OutlinedButton(
                 onClick = { clipboard.copy(text) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.copy")
-            ) { Text("Copy summary") }
+            ) { Text(tr("common.copy_summary", "Copy summary")) }
         }
     }
 }

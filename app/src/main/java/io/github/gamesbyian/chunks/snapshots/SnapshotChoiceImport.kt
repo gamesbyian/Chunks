@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Import suggestions alone. Even identical topics with different outer metadata are refused. */
 internal fun SnapshotManifestV1.Verified.choicesFor(source: PendingLocalAdd): SnapshotAddChoices? {
@@ -57,12 +58,14 @@ internal fun SnapshotChoiceImport(source: PendingLocalAdd, enabled: Boolean): Sn
                     }
                     if (witness.current()) {
                         choices = result
-                        if (result == null) notice = "Choose a snapshot with file choices for this exact .torrent document."
+                        if (result == null) notice = tr("snapshots.snapshot_choice_import.choose_a_snapshot_with_file_choices_for",
+                            "Choose a snapshot with file choices for this exact .torrent document.")
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    if (witness.current()) notice = "Could not read or verify this snapshot."
+                    if (witness.current()) notice = tr("snapshots.snapshot_choice_import.could_not_read_or_verify_this_snapshot",
+                        "Could not read or verify this snapshot.")
                 } finally { reading = false }
             }
         }
@@ -75,11 +78,12 @@ internal fun SnapshotChoiceImport(source: PendingLocalAdd, enabled: Boolean): Sn
                     try { picker.launch(arrayOf("*/*")) }
                     catch (_: Exception) {
                         awaiting = false
-                        notice = "Could not open the document picker."
+                        notice = tr("common.could_not_open_the_document_picker", "Could not open the document picker.")
                     }
                 }
             }) {
-            Text(if (reading) "Checking snapshot…" else "Load file choices from .chunksnap")
+            Text(if (reading) tr("common.checking_snapshot", "Checking snapshot…") else tr("snapshots.snapshot_choice_import.load_file_choices_from_chunksnap",
+                "Load file choices from .chunksnap"))
         }
         if (notice.isNotEmpty()) Text(notice)
         choices

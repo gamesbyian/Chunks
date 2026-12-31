@@ -36,6 +36,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O040/F05.07: phone-dependent limits. While this phone is on Wi-Fi, on a metered connection or charging, one saved client
@@ -46,8 +49,9 @@ internal object PhoneSpeedRules {
     /** Renewed at half time. After this long without Chunks the earlier limit is due back. */
     const val LEASE_MS = 30L * 60_000
 
-    enum class While(val label: String) {
-        WIFI("on Wi-Fi"), METERED("on a metered connection"), CHARGING("charging");
+    enum class While(private val labelMessage: Message) {
+        WIFI(message("phone_speed_rules.on_wi_fi", "on Wi-Fi")), METERED(message("phone_speed_rules.on_a_metered_connection", "on a metered connection")), CHARGING(message("phone_speed_rules.charging", "charging"));
+        val label: String get() = labelMessage.text
 
         /** Null when Android does not say. */
         fun holds(phone: DeviceTransferConditions): Boolean? = when (this) {
@@ -101,7 +105,8 @@ internal object PhoneSpeedRules {
         /** The person set this limit themselves: a rule that is holding it lets go until the phone's state ends. */
         fun overridden(profileId: String, field: BandwidthField) = synchronized(LOCK) {
             val rule = rulesOrNull()?.singleOrNull { it.profileId == profileId && it.field == field } ?: return@synchronized
-            if (rule.state == State.HOLDING) replace(rule, rule.copy(state = State.WAITING, note = "You changed this limit, so it was left alone."))
+            if (rule.state == State.HOLDING) replace(rule, rule.copy(state = State.WAITING, note = tr("phone_speed_rules.you_changed_this_limit_so_it_was",
+                "You changed this limit, so it was left alone.")))
             Unit
         }
 
@@ -201,11 +206,12 @@ internal object PhoneSpeedRules {
         val step = current.nativeStepBytes ?: 1024L
         val rate = (rule.bytesPerSecond / step).coerceAtLeast(1) * step
         if (before is BandwidthTarget.Limit && before.bytesPerSecond <= rate) {
-            wait(rule, "The client's own limit is already as low.")
+            wait(rule, tr("phone_speed_rules.the_clients_own_limit_is_already_as", "The client's own limit is already as low."))
             return false
         }
         if (ClientBandwidthEditor.representable(current, rule.field, before) != null) {
-            wait(rule, "The client's own limit cannot be set again exactly, so it was left alone.")
+            wait(rule, tr("phone_speed_rules.the_clients_own_limit_cannot_be_set",
+                "The client's own limit cannot be set again exactly, so it was left alone."))
             return false
         }
         val lease = TimedLimits.Timed(rule.profileId, rule.binding, rule.field, BandwidthTarget.Limit(rate), before, now + LEASE_MS, lease = true)
@@ -213,10 +219,11 @@ internal object PhoneSpeedRules {
         // The way back is saved before the request leaves, so even a lost reply or a stop is put right later.
         var dispatched = false
         val boundary = ClientOperationWriteBoundary {
-            if (!limits.put(lease)) throw CancellationException("The lease could not be recorded")
+            if (!limits.put(lease)) throw CancellationException(tr("phone_speed_rules.the_lease_could_not_be_recorded",
+                "The lease could not be recorded"))
             if (!store.replace(rule, holding)) {
                 limits.forget(rule.profileId, rule.field)
-                throw CancellationException("The rule changed meanwhile")
+                throw CancellationException(tr("phone_speed_rules.the_rule_changed_meanwhile", "The rule changed meanwhile"))
             }
             dispatched = true
         }
@@ -227,7 +234,8 @@ internal object PhoneSpeedRules {
             is BandwidthEditOutcome.Verified -> TemporarySpeedMode.Store(context).adopt(rule.profileId, rule.binding, current, outcome.observed)
             is BandwidthEditOutcome.Refused -> {
                 if (dispatched) limits.forget(rule.profileId, rule.field)
-                wait(if (dispatched) holding else rule, "The client refused this limit.")
+                wait(if (dispatched) holding else rule, tr("phone_speed_rules.the_client_refused_this_limit",
+                    "The client refused this limit."))
             }
             // Not sent, or settled by the lease's own end.
             else -> Unit
@@ -268,42 +276,55 @@ internal fun PhoneSpeedRuleSection(target: TimedSwitchTarget, refresh: Int, rate
             local++
         }
     }
-    Text("Device rules", style = MaterialTheme.typography.titleSmall)
+    Text(tr("phone_speed_rules.device_rules", "Device rules"), style = MaterialTheme.typography.titleSmall)
     if (rules == null) {
-        Text("Saved device rules could not be read, so none runs. Clearing them changes no client.")
-        OutlinedButton(onClick = { change("They could not be cleared.") { PhoneSpeedRules.Store(context).reset() } },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear device rules") }
+        Text(tr("phone_speed_rules.saved_device_rules_could_not_be_read",
+            "Saved device rules could not be read, so none runs. Clearing them changes no client."))
+        OutlinedButton(onClick = { change(tr("phone_speed_rules.they_could_not_be_cleared", "They could not be cleared.")) { PhoneSpeedRules.Store(context).reset() } },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("phone_speed_rules.clear_device_rules", "Clear device rules")) }
         return
     }
     for (rule in rules) {
         Text(ruleText(rule, phone, rate))
-        OutlinedButton(onClick = { change("The rule could not be removed.") { PhoneSpeedRules.remove(context, rule) } },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove ${limitName(rule.field)} rule") }
+        OutlinedButton(onClick = { change(tr("common.the_rule_could_not_be_removed", "The rule could not be removed.")) { PhoneSpeedRules.remove(context, rule) } },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("phone_speed_rules.remove_rule",
+                "Remove {limitName} rule",
+                limitName(rule.field))) }
     }
     problem?.let { Text(it) }
-    if (!adding) OutlinedButton(onClick = { adding = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add a device rule") }
+    if (!adding) OutlinedButton(onClick = { adding = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("phone_speed_rules.add_a_device_rule",
+        "Add a device rule")) }
     else PhoneSpeedRuleForm(target, rules, onCancel = { adding = false }) { rule ->
         adding = false
-        change("The rule could not be saved.") {
+        change(tr("common.the_rule_could_not_be_saved", "The rule could not be saved.")) {
             rules.singleOrNull { it.field == rule.field }?.let { PhoneSpeedRules.remove(context, it) }
             PhoneSpeedRules.Store(context).put(rule)
         }
     }
 }
 
-private fun limitName(field: BandwidthField) = if (field == BandwidthField.DOWNLOAD) "download limit" else "upload limit"
+private fun limitName(field: BandwidthField) = if (field == BandwidthField.DOWNLOAD) tr("common.download_limit", "download limit") else tr("common.upload_limit",
+    "upload limit")
 
 private fun ruleText(rule: PhoneSpeedRules.Rule, phone: DeviceTransferConditions, rate: (Long) -> String): String {
     val now = when (rule.state) {
-        PhoneSpeedRules.State.HOLDING -> "Holding it now."
-        PhoneSpeedRules.State.WAITING -> "${rule.note.orEmpty()} It can apply again after this device is no longer ${rule.during.label}."
+        PhoneSpeedRules.State.HOLDING -> tr("phone_speed_rules.holding_it_now", "Holding it now.")
+        PhoneSpeedRules.State.WAITING -> tr("phone_speed_rules.it_can_apply_again_after_this_device",
+            "{note} It can apply again after this device is no longer {duringLabel}.",
+            rule.note.orEmpty(), rule.during.label)
         PhoneSpeedRules.State.IDLE -> when (rule.during.holds(phone)) {
-            true -> "It applies at the next check."
-            false -> "Not active: this device is not ${rule.during.label}."
-            null -> "Not active: Android does not say whether this device is ${rule.during.label}."
+            true -> tr("phone_speed_rules.it_applies_at_the_next_check", "It applies at the next check.")
+            false -> tr("phone_speed_rules.not_active_this_device_is_not",
+                "Not active: this device is not {duringLabel}.",
+                rule.during.label)
+            null -> tr("phone_speed_rules.not_active_android_does_not_say_whether",
+                "Not active: Android does not say whether this device is {duringLabel}.",
+                rule.during.label)
         }
     }
-    return "While this device is ${rule.during.label}: ${limitName(rule.field)} ${rate(rule.bytesPerSecond)}. $now"
+    return tr("phone_speed_rules.while_this_device_is",
+        "While this device is {duringLabel}: {limitName} {bytesPerSecond}. {now}",
+        rule.during.label, limitName(rule.field), rate(rule.bytesPerSecond), now)
 }
 
 @Composable
@@ -313,7 +334,7 @@ private fun PhoneSpeedRuleForm(target: TimedSwitchTarget, existing: List<PhoneSp
     var field by remember { mutableStateOf(BandwidthField.DOWNLOAD) }
     var draft by remember { mutableStateOf("") }
     val rate = draft.toLongOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
-    Text("While this device is")
+    Text(tr("phone_speed_rules.while_this_device_is_2", "While this device is"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PhoneSpeedRules.While.entries.forEach { one -> FilterChip(during == one, { during = one }, { Text(one.label) },
             modifier = Modifier.heightIn(min = 48.dp)) }
@@ -323,17 +344,21 @@ private fun PhoneSpeedRuleForm(target: TimedSwitchTarget, existing: List<PhoneSp
             { Text(limitName(one)) }, modifier = Modifier.heightIn(min = 48.dp)) }
     }
     OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(10) },
-        label = { Text("Limit for the device rule (KiB/s)") }, singleLine = true,
+        label = { Text(tr("phone_speed_rules.limit_for_the_device_rule_kib_s", "Limit for the device rule (KiB/s)")) }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-    Text("This changes the client itself, for every transfer on it. It works only while Chunks is open and connected to this client. " +
-        "Afterwards the earlier limit goes back, unless something else changed it. If Chunks is closed first, " +
-        (if (target.binding == target.profileId) "that happens when it next connects, or in a background check if you turned those on." else
-            "that happens in the background after about half an hour, when Android allows it and the client can be reached.") +
-        if (existing.any { it.field == field }) " It replaces the ${limitName(field)} rule." else "",
+    Text(tr("phone_speed_rules.this_changes_the_client_itself_for_every",
+        "This changes the client itself, for every transfer on it. It works only while Chunks is open and connected to this client. " +
+        "Afterwards the earlier limit goes back, unless something else changed it. If Chunks is closed first, {binding, select, yes " +
+        "{that happens when it next connects, or in a background check if you turned those on.} other {that happens in the background " +
+        "after about half an hour, when Android allows it and the client can be reached.}}{detail}",
+        target.binding == target.profileId, if (existing.any { it.field == field }) tr("phone_speed_rules.it_replaces_the_rule",
+            " It replaces the {limitName} rule.",
+            limitName(field)) else ""),
         style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { onSave(PhoneSpeedRules.Rule(target.profileId, target.binding, field, during, requireNotNull(rate) * 1024)) },
-            enabled = rate != null, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save device rule") }
-        OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            enabled = rate != null, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("phone_speed_rules.save_device_rule",
+                "Save device rule")) }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
     }
 }

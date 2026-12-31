@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Chunks' own exact record of a reviewed per-file backing layout, retained inside the
  * app-private resume snapshot it describes.
@@ -71,32 +73,39 @@ internal object LocalRetainedFileMap {
     /** Problem with a proposed map against the declared layout, or null. Does not inspect disk. */
     fun problem(map: Map<Int, String>, declared: List<LocalEffectivePayloadRoster.DeclaredFile>,
                 returned: Set<Int> = emptySet()): String? {
-        if (!map.keys.containsAll(returned)) return "Missing returned file"
-        if (map.isEmpty()) return "No file is mapped"
-        if (map.size > MAX_ENTRIES) return "Too many mapped files"
+        if (!map.keys.containsAll(returned)) return tr("engine.local_retained_file_map.missing_returned_file", "Missing returned file")
+        if (map.isEmpty()) return tr("engine.local_retained_file_map.no_file_is_mapped", "No file is mapped")
+        if (map.size > MAX_ENTRIES) return tr("engine.local_retained_file_map.too_many_mapped_files", "Too many mapped files")
         val effective = HashMap<String, Int>()
         for ((index, entry) in declared.withIndex()) {
             if (entry.padding) continue
             val path = map[index] ?: entry.path
             LocalPayloadCollisionSurvey.relativePathProblem(path)?.let { return it }
             if (effective.put(LocalPayloadCollisionSurvey.aliasKey(path), index) != null)
-                return "Two files would share one backing path"
+                return tr("engine.local_retained_file_map.two_files_would_share_one_backing_path", "Two files would share one backing path")
         }
         val folder = torrentFolder(declared)
         val mappedPaths = if (folder == null) emptySet() else map.values.toHashSet()
         for ((index, path) in map) {
             val first = path.substringBefore('/')
             if (folder != null && first != folder && first.equals(folder, ignoreCase = true))
-                return "A mapped folder differs from the torrent folder only by letter case"
+                return tr("engine.local_retained_file_map.a_mapped_folder_differs_from_the_torrent",
+                    "A mapped folder differs from the torrent folder only by letter case")
             if (folder != null && path.startsWith("$folder/") && path.removePrefix("$folder/") in mappedPaths)
-                return "Two mapped files would share one native layout record"
-            val entry = declared.getOrNull(index) ?: return "A mapped file index is not in the torrent"
-            if (entry.padding) return "A padding entry cannot be mapped"
-            if (entry.symlink) return "A symbolic-link entry cannot be mapped"
-            if ((path == entry.path) != (index in returned)) return "Declared and returned file names disagree"
+                return tr("engine.local_retained_file_map.two_mapped_files_would_share_one_native",
+                    "Two mapped files would share one native layout record")
+            val entry = declared.getOrNull(index) ?: return tr("engine.local_retained_file_map.a_mapped_file_index_is_not_in",
+                "A mapped file index is not in the torrent")
+            if (entry.padding) return tr("engine.local_retained_file_map.a_padding_entry_cannot_be_mapped",
+                "A padding entry cannot be mapped")
+            if (entry.symlink) return tr("engine.local_retained_file_map.a_symbolic_link_entry_cannot_be_mapped",
+                "A symbolic-link entry cannot be mapped")
+            if ((path == entry.path) != (index in returned)) return tr("engine.local_retained_file_map.declared_and_returned_file_names_disagree",
+                "Declared and returned file names disagree")
         }
         if (effective.keys.any { LocalPayloadCollisionSurvey.hasFileAncestor(it, effective.keys) })
-            return "A backing file would contain another file"
+            return tr("engine.local_retained_file_map.a_backing_file_would_contain_another_file",
+                "A backing file would contain another file")
         return null
     }
 
@@ -348,7 +357,7 @@ internal object LocalRetainedFileMap {
             return bytes[position].toInt() == c.code
         }
 
-        fun expect(c: Char) { require(peek(c)) { "expected $c" }; position++ }
+        fun expect(c: Char) { require(peek(c)) { tr("engine.local_retained_file_map.expected", "expected {c}", c) }; position++ }
 
         fun integer(): Long {
             expect('i')

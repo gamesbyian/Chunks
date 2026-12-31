@@ -6,10 +6,15 @@ import java.math.BigDecimal
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class BiglyBtQueueMove(val method: String, val label: String) {
-    FRONT("queue-move-top", "Move to front"), EARLIER("queue-move-up", "Move one position earlier"),
-    LATER("queue-move-down", "Move one position later"), BACK("queue-move-bottom", "Move to back")
+internal enum class BiglyBtQueueMove(val method: String, private val labelMessage: Message) {
+    FRONT("queue-move-top", message("common.move_to_front", "Move to front")), EARLIER("queue-move-up", message("common.move_one_position_earlier",
+        "Move one position earlier")),
+    LATER("queue-move-down", message("common.move_one_position_later", "Move one position later")), BACK("queue-move-bottom", message("common.move_to_back", "Move to back"));
+    val label: String get() = labelMessage.text
 }
 
 /** One complete XMWebUI queue. Native identifiers are confined to this exact authenticated review. */
@@ -24,15 +29,17 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
 
         /** Explain missing proof without exposing paths, counters or native identifiers. */
         fun blockers(moving: Boolean = false): List<String> = buildList {
-            if (!stopped && !moving) add("Clean stop unconfirmed")
-            if (!metadataComplete) add("Metadata incomplete")
-            if (directory == null || metainfo == null) add("Missing location information")
-            if (addedAt == null || downloaded == null || uploaded == null) add("Missing registration time or counters")
+            if (!stopped && !moving) add(tr("rpc.bigly_bt_queue_roster.clean_stop_unconfirmed", "Clean stop unconfirmed"))
+            if (!metadataComplete) add(tr("rpc.bigly_bt_queue_roster.metadata_incomplete", "Metadata incomplete"))
+            if (directory == null || metainfo == null) add(tr("rpc.bigly_bt_queue_roster.missing_location_information",
+                "Missing location information"))
+            if (addedAt == null || downloaded == null || uploaded == null) add(tr("rpc.bigly_bt_queue_roster.missing_registration_time_or_counters",
+                "Missing registration time or counters"))
         }
 
         fun reportName(): String = name.takeIf { text -> text.none {
             it.isISOControl() || it.isBidiFormattingOrLineSeparator()
-        } } ?: "Job name unavailable"
+        } } ?: tr("common.job_name_unavailable", "Job name unavailable")
 
         override fun toString() = "BiglyBT queue row (redacted)"
     }
@@ -46,8 +53,8 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
     fun rank(position: Int) = if (position > downloads) position - downloads else position
     fun positionLabel(position: Int) = when {
         seedCount == null -> position.toString()
-        position > downloads -> "Seed ${rank(position)}"
-        else -> "Download $position"
+        position > downloads -> tr("rpc.bigly_bt_queue_roster.seed", "Seed {rank}", rank(position))
+        else -> tr("rpc.bigly_bt_queue_roster.download", "Download {position}", position)
     }
 
     fun selectedMatches(raw: JSONObject, row: Row): Boolean {
@@ -89,17 +96,19 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
         /** Native ranks can repeat across seed and download queues. Never infer a move order across groups. */
         fun read(torrents: JSONArray, start: BiglyBtRpc.Snapshot? = null): BiglyBtQueueRoster {
             val count = torrents.length()
-            if (count > MAX_ROWS) throw IOException("BiglyBT queue exceeds the review limit")
+            if (count > MAX_ROWS) throw IOException(tr("rpc.bigly_bt_queue_roster.biglybt_queue_exceeds_the_review_limit",
+                "BiglyBT queue exceeds the review limit"))
             val ordered = arrayOfNulls<Row>(count)
             val ids = HashSet<Long>()
             val hashes = HashSet<String>()
             var split = start != null
             val parsed = List(count) { index ->
-                val raw = torrents.optJSONObject(index) ?: throw IOException("Invalid BiglyBT queue row")
+                val raw = torrents.optJSONObject(index) ?: throw IOException(tr("rpc.bigly_bt_queue_roster.invalid_biglybt_queue_row",
+                    "Invalid BiglyBT queue row"))
                 val entry = readRow(raw, count)
                 val (rank, row) = entry
                 if (!ids.add(row.id) || !hashes.add(row.hash.lowercase(Locale.ROOT)))
-                    throw IOException("Ambiguous BiglyBT queue roster")
+                    throw IOException(tr("rpc.bigly_bt_queue_roster.ambiguous_biglybt_queue_roster", "Ambiguous BiglyBT queue roster"))
                 if (ordered[rank - 1] != null) split = true
                 ordered[rank - 1] = row
                 entry
@@ -115,7 +124,8 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
                 val raw = torrents.getJSONObject(index)
                 val seed = isSeed(raw)
                 val group = if (seed) seeds else downloads
-                if (group.put(rank, row) != null) throw IOException("Ambiguous BiglyBT queue roster")
+                if (group.put(rank, row) != null) throw IOException(tr("rpc.bigly_bt_queue_roster.ambiguous_biglybt_queue_roster",
+                    "Ambiguous BiglyBT queue roster"))
                 if (expected != null) {
                     val job = expected.getValue(row.id)
                     require(rank == job.splitPosition && row.hash == job.reportedHash && job.totalBytes == raw.exactFileInteger("totalSize") &&
@@ -136,16 +146,18 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
 
         private fun readRow(row: JSONObject, rosterSize: Int): Pair<Int, Row> {
             val position = row.exactFileInteger("queuePosition")?.takeIf { it in 1..rosterSize.toLong() }?.toInt()
-                ?: throw IOException("Invalid BiglyBT queue position")
+                ?: throw IOException(tr("rpc.bigly_bt_queue_roster.invalid_biglybt_queue_position", "Invalid BiglyBT queue position"))
             val hash = row.text("hashString", 40)?.takeIf(hashPattern::matches)
-                ?: throw IOException("Invalid BiglyBT queue hash")
-            val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: throw IOException("Invalid BiglyBT queue ID")
-            val name = row.text("name", 2048) ?: throw IOException("Missing BiglyBT queue name")
+                ?: throw IOException(tr("rpc.bigly_bt_queue_roster.invalid_biglybt_queue_hash", "Invalid BiglyBT queue hash"))
+            val id = row.exactFileInteger("id")?.takeIf { it > 0 } ?: throw IOException(tr("rpc.bigly_bt_queue_roster.invalid_biglybt_queue_id",
+                "Invalid BiglyBT queue ID"))
+            val name = row.text("name", 2048) ?: throw IOException(tr("rpc.bigly_bt_queue_roster.missing_biglybt_queue_name",
+                "Missing BiglyBT queue name"))
             val status = row.exactFileInteger("status")?.takeIf { it in 0..6 }
-                ?: throw IOException("Invalid BiglyBT queue state")
+                ?: throw IOException(tr("rpc.bigly_bt_queue_roster.invalid_biglybt_queue_state", "Invalid BiglyBT queue state"))
             val metadata = exactWireDecimal(row.opt("metadataPercentComplete"))?.takeIf {
                 it.signum() >= 0 && it <= BigDecimal.ONE
-            } ?: throw IOException("Invalid BiglyBT metadata state")
+            } ?: throw IOException(tr("common.invalid_biglybt_metadata_state", "Invalid BiglyBT metadata state"))
             // XMWebUI returns status.biglybt alongside status. A stopping job (65)
             // and an error can both look stopped in the normalized status.
             val stopped = status == 0L && row.exactFileInteger("status.biglybt") == 70L &&

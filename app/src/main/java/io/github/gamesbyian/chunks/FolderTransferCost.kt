@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Logical payload in a clean pass. Reconnects and packet overhead are extra. */
 internal data class FolderTransferCost(val upload: Long, val readback: Long, val relay: Long) {
@@ -30,26 +31,27 @@ internal fun FolderNetworkReview(cost: FolderTransferCost? = null) {
         phone = value
     }
     cost?.let {
-        Text("One pass through this device · ${it.total} payload bytes. " +
-            "Upload ${it.upload} · verify ${it.readback} · source download ${it.relay}. " +
-            "Overhead and retries can add traffic. Destination quota unknown.")
+        Text(tr("folder_transfer_cost.one_pass_through_this_device_payload_bytes",
+            "One pass through this device · {total} payload bytes. Upload {upload} · verify {readback} · source download {relay}. " +
+            "Overhead and retries can add traffic. Destination quota unknown.",
+            it.total, it.upload, it.readback, it.relay))
     }
     val sample = phone
     if (sample != null) {
         val network = when (sample.unmetered) {
-            true -> "Unmetered"
-            false -> "Metered"
-            null -> "Metering unknown"
+            true -> tr("common.unmetered", "Unmetered")
+            false -> tr("folder_transfer_cost.metered", "Metered")
+            null -> tr("folder_transfer_cost.metering_unknown", "Metering unknown")
         }
         val power = when (sample.charging) {
-            true -> "Charging"
-            false -> "On battery"
-            null -> "Charging unknown"
+            true -> tr("common.charging", "Charging")
+            false -> tr("folder_transfer_cost.on_battery", "On battery")
+            null -> tr("folder_transfer_cost.charging_unknown", "Charging unknown")
         }
-        Text("Last device check · $network · $power · " +
-            (sample.batteryPercent?.let { "$it%" } ?: "Battery unknown") +
-            ". The connection can change during a copy.")
-        OutlinedButton({ refresh++ }) { Text("Recheck network and battery") }
+        Text(tr("folder_transfer_cost.last_device_check_the_connection_can_change",
+            "Last device check · {network} · {power} · {batteryPercent}. The connection can change during a copy.",
+            network, power, (sample.batteryPercent?.let { "$it%" } ?: tr("folder_transfer_cost.battery_unknown", "Battery unknown"))))
+        OutlinedButton({ refresh++ }) { Text(tr("folder_transfer_cost.recheck_network_and_battery", "Recheck network and battery")) }
     }
 }
 
@@ -78,16 +80,18 @@ internal class FolderGuard(private val policy: FolderRequirements, private val s
         return !stopped
     }
 
-    fun explanation() = if (stopped) " A required device condition was missing or unknown. Check receipts before trying again." else ""
+    fun explanation() = if (stopped) tr("folder_transfer_cost.a_required_device_condition_was_missing_or",
+        " A required device condition was missing or unknown. Check receipts before trying again.") else ""
 }
 
 @Composable
 internal fun FolderConditions(policy: FolderRequirements, busy: Boolean, update: (FolderRequirements) -> Unit) {
     androidx.compose.material3.FilterChip(policy.unmetered, { if (!busy) update(policy.copy(unmetered = !policy.unmetered)) },
-        { Text("Require unmetered network") }, enabled = !busy)
+        { Text(tr("folder_transfer_cost.require_unmetered_network", "Require unmetered network")) }, enabled = !busy)
     androidx.compose.material3.FilterChip(policy.charging, { if (!busy) update(policy.copy(charging = !policy.charging)) },
-        { Text("Require charging") }, enabled = !busy)
+        { Text(tr("common.require_charging", "Require charging")) }, enabled = !busy)
     if (policy.unmetered || policy.charging)
-        Text("For this batch only. Check when copying starts and at the next transfer check after two seconds. " +
-            "Missing or unknown conditions stop the batch. Traffic may continue between checks and submitted writes may finish.")
+        Text(tr("folder_transfer_cost.for_this_batch_only_check_when_copying",
+            "For this batch only. Check when copying starts and at the next transfer check after two seconds. Missing or unknown " +
+            "conditions stop the batch. Traffic may continue between checks and submitted writes may finish."))
 }

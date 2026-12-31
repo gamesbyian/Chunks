@@ -1,3 +1,5 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.io.InputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -15,6 +17,7 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -276,14 +279,92 @@ val pinnedLibtorrent4jLinuxJar = tasks.register<Jar>("pinnedLibtorrent4jLinuxJar
     archiveFileName.set("libtorrent4j-linux-pinned.jar")
     destinationDirectory.set(layout.buildDirectory.dir("pinned-native/jar"))
 }
+/**
+ * The guide and kits that a person can hand to their own assistant (app/src/aya). Button names and help texts come from the
+ * message catalog and the value rules from the app's own codecs, so they cannot differ from the version they are built into.
+ * AYA refuses a file whose app and version are not exactly the installed ones.
+ */
+abstract class GenerateAyaAssets : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val templates: DirectoryProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val catalog: RegularFileProperty
+    @get:Input abstract val appId: Property<String>
+    @get:Input abstract val appVersion: Property<String>
+    @get:Input abstract val sourceRevision: Property<String>
+    @get:OutputDirectory abstract val output: DirectoryProperty
+
+    @TaskAction fun generate() {
+        val source = templates.get().asFile
+        val root = JsonSlurper().parse(catalog.get().asFile) as Map<*, *>
+        val messages = (root["messages"] as Map<*, *>).entries.associate { it.key as String to it.value as List<*> }
+        fun english(id: String): String {
+            val row = messages[id] ?: throw GradleException("app/src/aya names an unknown message: $id")
+            if (row.size > 3) throw GradleException("app/src/aya cannot fill in the parameters of $id")
+            return row[0] as String
+        }
+        val facts = mapOf("app_id" to appId.get(), "app_version" to appVersion.get(), "source_revision" to sourceRevision.get(),
+            "catalog_revision" to root["catalog"] as String)
+        val token = Regex("\\{\\{([a-z_]+)(?::([a-z0-9_.]+))?\\}\\}")
+        fun fill(text: String, extra: Map<String, String> = emptyMap()): String = token.replace(text) { found ->
+            val (name, value) = found.destructured
+            when {
+                name == "text" -> english(value)
+                name == "example" -> source.resolve(value).readText().trimEnd()
+                else -> extra[name] ?: facts[name] ?: listOf("generated/$name.md", "$name.md").map(source::resolve).firstOrNull { it.isFile }
+                    ?.readText()?.trimEnd() ?: throw GradleException("app/src/aya has an unknown field: ${found.value}")
+            }
+        }
+        val target = output.get().asFile.resolve("aya").apply { deleteRecursively(); mkdirs() }
+        for (name in listOf("guide.md", "settings-kit.md")) target.resolve(name).writeText(fill(source.resolve(name).readText()))
+        val kit = source.resolve("translation-kit.md").readText()
+        PARTS.forEachIndexed { part, (file, title) ->
+            val pieces = mutableListOf(mutableListOf<String>())
+            var size = 0
+            messages.entries.filter { (it.value[2] as Number).toInt() == part }.sortedBy { it.key }.forEach { (id, row) ->
+                val line = JsonOutput.toJson(id) + ": " + JsonOutput.toJson(listOf(row[0], row[1])).unicode()
+                if (size + line.length > PIECE) { pieces += mutableListOf<String>(); size = 0 }
+                pieces.last() += line
+                size += line.length
+            }
+            pieces.forEachIndexed { index, lines ->
+                target.resolve("translation-$file-${index + 1}.md").writeText(fill(kit, mapOf(
+                    "piece" to english(title) + if (pieces.size == 1) "" else " ${index + 1} of ${pieces.size}",
+                    "count" to lines.size.toString(), "catalog" to lines.joinToString(",\n", "{\n", "\n}"))))
+            }
+        }
+    }
+
+    /** JsonOutput writes every other letter as an escape, which costs a reader more than the letter. */
+    private fun String.unicode() = Regex("(?<!\\\\)\\\\u([0-9a-f]{4})").replace(this) { match ->
+        val letter = match.groupValues[1].toInt(16).toChar()
+        if (letter.isISOControl()) match.value else letter.toString()
+    }
+
+    private companion object {
+        /** An assistant reads and answers one piece at a time. */
+        const val PIECE = 100_000
+        /** In the order of LanguageTemplate.Part. */
+        val PARTS = listOf("everyday" to "l10n.part.everyday", "device" to "l10n.part.device", "engine" to "l10n.part.work",
+            "clients" to "l10n.part.clients", "discover" to "l10n.part.discover")
+    }
+}
+
 androidComponents {
     onVariants { variant ->
+        val aya = tasks.register<GenerateAyaAssets>("generateAyaAssets${variant.name.replaceFirstChar(Char::uppercase)}") {
+            templates.set(layout.projectDirectory.dir("src/aya"))
+            catalog.set(layout.projectDirectory.file("src/main/assets/language/catalog.json"))
+            appId.set(variant.applicationId)
+            appVersion.set(variant.outputs.single().versionName)
+            sourceRevision.set(providers.environmentVariable("CHUNKS_SOURCE_SHA").orElse("local build without a recorded revision"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(aya, GenerateAyaAssets::output)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(fetchPinnedAndroid, FetchPinnedLibtorrent4jNative::output)
     }
 }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    implementation(project(":aya"))
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")

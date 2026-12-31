@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.storage
 
 import java.io.IOException
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The WebDAV counterpart of [SftpSeedUpload]. The folder is new. Each file is uploaded under a private name that
@@ -38,7 +39,8 @@ internal class WebDavSeedUpload(
         var done = 0
         while (true) {
             try { return pass(parts, progress) } catch (failure: FolderDelivery.Conflict) {
-                throw Changed(failure.message ?: "The server refused the upload")
+                throw Changed(failure.message ?: tr("storage.web_dav_seed_upload.the_server_refused_the_upload",
+                    "The server refused the upload"))
             } catch (failure: IOException) {
                 val madeProgress = files.size > done || advanced
                 done = files.size
@@ -74,7 +76,7 @@ internal class WebDavSeedUpload(
         unsure = path
         if (!server.makeFolder(place, path, current)) {
             unsure = null
-            throw Changed("The server did not make the new folder")
+            throw Changed(tr("storage.web_dav_seed_upload.the_server_did_not_make_the_new", "The server did not make the new folder"))
         }
         folders += path
         unsure = null
@@ -92,11 +94,12 @@ internal class WebDavSeedUpload(
             }
         }
         val private = largeFile(path, part, progress) ?: wholeFile(path, part, progress)
-        if (server.entry(place, path, current) != null) throw Changed("Something else is already on the server there")
+        if (server.entry(place, path, current) != null) throw Changed(tr("storage.web_dav_seed_upload.something_else_is_already_on_the_server",
+            "Something else is already on the server there"))
         moving[path] = private
         if (!server.move(place, private, path, current)) {
             moving -= path
-            throw Changed("The server did not move the file into place")
+            throw Changed(tr("storage.web_dav_seed_upload.the_server_did_not_move_the_file", "The server did not move the file into place"))
         }
         moving -= path
         partial -= private
@@ -132,7 +135,8 @@ internal class WebDavSeedUpload(
         val private = privateName(path)
         part.readExact { source ->
             if (!server.put(place, private, source, part.size, progress, current))
-                throw IOException("The server did not confirm the upload")
+                throw IOException(tr("storage.web_dav_seed_upload.the_server_did_not_confirm_the_upload",
+                    "The server did not confirm the upload"))
         }
         return private
     }
@@ -160,7 +164,7 @@ internal class WebDavSeedUpload(
         } catch (_: IOException) { false } catch (_: FolderDelivery.Conflict) { false }
     }
 
-    private fun active() { if (!current()) throw IOException("Upload stopped") }
+    private fun active() { if (!current()) throw IOException(tr("common.upload_stopped", "Upload stopped")) }
 
     override fun close() = Unit
 }

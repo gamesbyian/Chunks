@@ -6,6 +6,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Upgrade an explicitly selected remote inventory export only when an
@@ -39,7 +40,8 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
     ): Result {
         require(capture.manifest.source == SnapshotManifestV1.Source.RTORRENT ||
             capture.manifest.source == SnapshotManifestV1.Source.QBITTORRENT) {
-            "Remote source capture requires a remote inventory"
+            tr("snapshots.snapshot_remote_metainfo_capture_v1.remote_source_capture_requires_a_remote_inventory",
+                "Remote source capture requires a remote inventory")
         }
         val items = ArrayList<SnapshotManifestV1.Item>(capture.manifest.items.size)
         val definitions = LinkedHashMap<String, ByteArray>()
@@ -49,7 +51,8 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
         val total = capture.manifest.items.size
         for ((index, item) in capture.manifest.items.withIndex()) {
             currentCoroutineContext().ensureActive()
-            check(stillCurrent()) { "The remote inventory or account changed during export" }
+            check(stillCurrent()) { tr("snapshots.snapshot_remote_metainfo_capture_v1.the_remote_inventory_or_account_changed_during",
+                "The remote inventory or account changed during export") }
             val candidate = try {
                 readOriginal(item.infoHashV1)
             } catch (cancel: CancellationException) {
@@ -57,7 +60,8 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
             } catch (_: Exception) {
                 null
             }
-            check(stillCurrent()) { "The remote inventory or account changed during export" }
+            check(stillCurrent()) { tr("snapshots.snapshot_remote_metainfo_capture_v1.the_remote_inventory_or_account_changed_during",
+                "The remote inventory or account changed during export") }
             // Parser and archive both cap an original at 10 MiB. Previously
             // the parser rejected larger responses as simply "unavailable",
             // concealing the actionable size limit. Classify size first and
@@ -91,7 +95,8 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
             }
             onProgress(index + 1, total)
         }
-        check(stillCurrent()) { "The remote inventory or account changed during export" }
+        check(stillCurrent()) { tr("snapshots.snapshot_remote_metainfo_capture_v1.the_remote_inventory_or_account_changed_during",
+            "The remote inventory or account changed during export") }
         val definitionsOnly = capture.manifest.copy(items = items)
         val complete = if (settingsCapture == null) definitionsOnly else withContext(Dispatchers.IO) {
             settingsCapture.collect(definitionsOnly, definitions, stillCurrent)
@@ -101,7 +106,8 @@ internal object SnapshotRemoteMetainfoCaptureV1 {
         val archive = withContext(Dispatchers.Default) {
             SnapshotManifestV1.encode(complete, definitions)
         }
-        check(stillCurrent()) { "The remote inventory or account changed during export" }
+        check(stillCurrent()) { tr("snapshots.snapshot_remote_metainfo_capture_v1.the_remote_inventory_or_account_changed_during",
+            "The remote inventory or account changed during export") }
         return Result(archive, definitions.size, unavailable, tooLarge, total,
             complete.items.count { it.settings?.displayAlias != null },
             complete.items.count { it.settings?.filePriorities != null })

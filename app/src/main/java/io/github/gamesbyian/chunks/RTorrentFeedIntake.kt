@@ -12,6 +12,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O027: feed rules of a saved rTorrent client. Each rule names that client itself and needs both Discover consents. */
 internal object RTorrentFeedIntake {
@@ -44,7 +45,7 @@ internal object RTorrentFeedIntake {
         val remote = RTorrentRemote(profile.credentials)
         remote.version()
         if (remote.readAuthenticationEvidence() != RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED)
-            throw IOException("The client did not ask for this login")
+            throw IOException(tr("common.the_client_did_not_ask_for_this", "The client did not ask for this login"))
         return ClientOperations(RTorrentClientAdapter(remote))
     }
 

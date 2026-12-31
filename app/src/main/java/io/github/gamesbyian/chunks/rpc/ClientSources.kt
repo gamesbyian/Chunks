@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** O219/O220: the addresses one remote transfer asks for peers (trackers) or file data (BEP 19 web seeds). */
 enum class ClientSourceKind { TRACKER, WEB_SEED }
@@ -66,11 +67,12 @@ internal object ClientSourceText {
 
     fun list(rows: List<ClientSource>, adds: Boolean, removes: Boolean, orders: Boolean = false,
              switches: Boolean = false): ClientSources {
-        if (rows.size > MAX) throw IOException("Too many sources")
-        if (rows.any { it.address.isBlank() || it.address.length > 8_192 }) throw IOException("Invalid source address")
+        if (rows.size > MAX) throw IOException(tr("common.too_many_sources", "Too many sources"))
+        if (rows.any { it.address.isBlank() || it.address.length > 8_192 }) throw IOException(tr("rpc.client_sources.invalid_source_address",
+            "Invalid source address"))
         return ClientSources(rows, adds, removes, orders, switches)
     }
 
     fun <T> rows(array: JSONArray, map: (Any) -> T?): List<T> =
-        (0 until array.length().also { if (it > MAX + 8) throw IOException("Too many sources") }).mapNotNull { map(array.get(it)) }
+        (0 until array.length().also { if (it > MAX + 8) throw IOException(tr("common.too_many_sources", "Too many sources")) }).mapNotNull { map(array.get(it)) }
 }

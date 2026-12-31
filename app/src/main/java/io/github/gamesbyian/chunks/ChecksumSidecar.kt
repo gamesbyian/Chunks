@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O056: a checksum file that came with the transfer itself, such as `movie.sfv` or `SHA256SUMS`. Its names are
@@ -60,8 +61,12 @@ internal object ChecksumSidecar {
 
     /** One row per named file, with its full path in the transfer, or why the text cannot be used. */
     fun rows(path: String, content: ByteArray): Parsed {
-        val algorithm = algorithm(path) ?: return Parsed.Refused("$path is not a checksum file Chunks reads.")
-        if (content.size > LocalChecksumManifest.MAX_BYTES) return Parsed.Refused("$path is larger than 256 KiB.")
+        val algorithm = algorithm(path) ?: return Parsed.Refused(tr("checksum_sidecar.is_not_a_checksum_file_chunks_reads",
+            "{path} is not a checksum file Chunks reads.",
+            path))
+        if (content.size > LocalChecksumManifest.MAX_BYTES) return Parsed.Refused(tr("checksum_sidecar.is_larger_than_256_kib",
+            "{path} is larger than 256 KiB.",
+            path))
         // Older release tools wrote these in their own code page. Such a name then has no exact file.
         val text = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString() }
             catch (_: CharacterCodingException) { content.toString(Charsets.ISO_8859_1) }
@@ -141,10 +146,11 @@ internal object ChecksumSidecar {
     private fun each(source: MediaByteSource, size: Long, live: () -> Boolean, progress: (Long) -> Unit, use: (ByteArray) -> Unit) {
         var at = 0L
         while (at < size) {
-            if (!live()) throw IOException("The check was stopped")
+            if (!live()) throw IOException(tr("checksum_sidecar.the_check_was_stopped", "The check was stopped"))
             val count = minOf(size - at, BLOCK).toInt()
             val block = source.read(at, count)
-            if (block.size !in 1..count) throw IOException("Could not read the exact file range")
+            if (block.size !in 1..count) throw IOException(tr("checksum_sidecar.could_not_read_the_exact_file_range",
+                "Could not read the exact file range"))
             use(block)
             at += block.size
             progress(at)
@@ -153,9 +159,11 @@ internal object ChecksumSidecar {
 
     fun summary(rows: List<Observation>): String {
         val counts = rows.groupingBy { it.status }.eachCount()
-        return "${counts[Status.MATCH] ?: 0} of ${rows.size} match" +
-            listOf(Status.DIFFERENT to "differ", Status.UNLISTED to "not found here", Status.UNREADABLE to "could not be read")
-                .mapNotNull { (status, text) -> counts[status]?.let { " · $it $text" } }.joinToString("")
+        return tr("checksum_sidecar.of_match",
+            "{counts} of {rowsCount} match{mapNotNull}",
+            counts[Status.MATCH] ?: 0, rows.size, listOf(Status.DIFFERENT to "differ", Status.UNLISTED to tr("checksum_sidecar.not_found_here", "not found here"), Status.UNREADABLE to tr("checksum_sidecar.could_not_be_read",
+                "could not be read"))
+                .mapNotNull { (status, text) -> counts[status]?.let { " · $it $text" } }.joinToString(""))
     }
 
     private const val BLOCK = 1024L * 1024
@@ -190,26 +198,28 @@ internal fun MappedSidecarChecks(files: List<MappingCheck.Found>, allowed: () ->
                             val byPath = files.associateBy { it.path }
                             val rows = ChecksumSidecar.compare(parsed, files.associate { it.path to (it.node.size ?: 0) },
                                 { path -> byPath[path]?.let { open(it, live) } }, live) { read = it }
-                            listOf("${sidecar.path} · ${parsed.algorithm.label}: ${ChecksumSidecar.summary(rows)}. " +
-                                "This says the files agree with that file, not who wrote it.") +
+                            listOf(tr("checksum_sidecar.this_says_the_files_agree_with_that",
+                                "{path} · {algorithmLabel}: {rows}. This says the files agree with that file, not who wrote it.",
+                                sidecar.path, parsed.algorithm.label, ChecksumSidecar.summary(rows))) +
                                 rows.filter { it.status != Status.MATCH }.take(MAX_LISTED).map { "${it.status.label} · ${it.path}" }
                         }
                     }
                 }
             } catch (cancel: CancellationException) { throw cancel
-            } catch (_: IOException) { report = listOf("The check stopped before it finished. Nothing was changed.")
+            } catch (_: IOException) { report = listOf(tr("checksum_sidecar.the_check_stopped_before_it_finished_nothing",
+                "The check stopped before it finished. Nothing was changed."))
             } finally { task = null }
         }
     }
     sidecars.forEach { sidecar ->
         OutlinedButton({ check(sidecar) }, button.testTag("$SIDECAR_TAG.${sidecar.path}"), enabled = task == null) {
-            Text("Check files with ${sidecar.path}")
+            Text(tr("checksum_sidecar.check_files_with", "Check files with {path}", sidecar.path))
         }
     }
-    Text("Reads every file it names from your folder or server.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("checksum_sidecar.reads_every_file_it_names_from_your", "Reads every file it names from your folder or server."), style = MaterialTheme.typography.bodySmall)
     if (task != null) {
-        Text("${Units.bytes(read)} read…")
-        OutlinedButton({ task?.cancel(); task = null; report = listOf("Stopped.") }, button) { Text("Stop") }
+        Text(tr("checksum_sidecar.read", "{read} read…", Units.bytes(read)))
+        OutlinedButton({ task?.cancel(); task = null; report = listOf(tr("common.stopped", "Stopped.")) }, button) { Text(tr("common.stop", "Stop")) }
     }
     report.forEachIndexed { index, line ->
         Text(line, if (index == 0) Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("$SIDECAR_TAG.report") else Modifier,

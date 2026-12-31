@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.localized
 import io.github.gamesbyian.chunks.PortableNativeSettings.Client
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O150: one registered setting of a remote client, bound to the typed definition its editor, comparison and settings
@@ -15,11 +17,11 @@ internal class ClientSetting(val section: Client, val key: String, val descripto
 
 internal object ClientSettings {
     /** Local Device's own queue numbers are device settings. They share the comparison format only. */
-    val all: List<ClientSetting> by lazy {
+    val all: List<ClientSetting> by localized {
         Client.entries.filter { it != Client.LOCAL_QUEUE }.flatMap { section ->
             NativeSettingSearch.settings(section).map { setting ->
                 val key = setting.key
-                ClientSetting(section, key, SettingDescriptor("client." + identifier(section.wire) + "." + identifier(key),
+                ClientSetting(section, key, SettingDescriptor("client.${identifier(section.wire)}.${identifier(key)}",
                     setting.label, PortableNativeSettings.control(section, key),
                     if (section.wire.endsWith("-transfer")) SettingScope.TRANSFER else SettingScope.CLIENT,
                     OptionsCategory.CONNECTIONS, setting.nativeNames))
@@ -35,7 +37,7 @@ internal object ClientSettings {
     fun destination(query: String): String? = query.trim().take(80)
         .takeIf { it.isNotEmpty() && (NativeSettingSearch.knows(it) || find(it).isNotEmpty()) }
 
-    private val names by lazy { SettingsNameIndex(all) { it.descriptor } }
+    private val names by localized { SettingsNameIndex(all) { it.descriptor } }
 
     fun find(query: String): List<ClientSetting> = names.find(query)
 }
@@ -77,6 +79,7 @@ internal class SettingsNameIndex<T>(settings: List<T>, descriptor: (T) -> Settin
 /** O150: the Options route that shows a registered device setting. */
 internal val SettingDescriptor.shortcut: LocalOptionsShortcut get() = when (this) {
     SettingsRegistry.appTheme -> LocalOptionsShortcut.APP_THEME
+    SettingsRegistry.language -> LocalOptionsShortcut.LANGUAGE
     SettingsRegistry.clientColours -> LocalOptionsShortcut.CLIENT_COLOURS
     SettingsRegistry.clientStripe, SettingsRegistry.clientName -> LocalOptionsShortcut.TRANSFER_CARDS
     SettingsRegistry.footerColoured, SettingsRegistry.footerHighlight -> LocalOptionsShortcut.NAVIGATION_FOOTER

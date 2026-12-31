@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One family of daemon or transfer settings ([S] observation, [F] field, [T] requested state).
@@ -100,9 +101,10 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (refused: ClientRefusedException) {
-            return SettingEditOutcome.Refused(refused.message ?: "Refused by the client")
+            return SettingEditOutcome.Refused(refused.message ?: tr("common.refused_by_the_client", "Refused by the client"))
         } catch (_: Exception) {
-            return SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+            return SettingEditOutcome.Uncertain(tr("common.the_clients_reply_was_lost_refresh_before",
+                "The client's reply was lost; refresh before trying again"))
         }
         var last: S? = null
         repeat(readbackAttempts) { attempt ->
@@ -112,8 +114,10 @@ internal class ClientSettingEdit<S : Any, F : Any, T : Any>(
             if (family.satisfies(observed, field, target) && family.unchangedExcept(reviewed, observed, field))
                 return SettingEditOutcome.Verified(observed)
         }
-        return if (last == null) SettingEditOutcome.Uncertain("Could not read the client after the change")
-        else SettingEditOutcome.Pending(last, "The client does not yet show exactly the requested setting")
+        return if (last == null) SettingEditOutcome.Uncertain(tr("rpc.client_setting_edit.could_not_read_the_client_after_the",
+            "Could not read the client after the change"))
+        else SettingEditOutcome.Pending(last, tr("rpc.client_setting_edit.the_client_does_not_yet_show_exactly",
+            "The client does not yet show exactly the requested setting"))
     }
 
     private suspend fun read(): S? = try {

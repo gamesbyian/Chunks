@@ -14,13 +14,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class CompletionRecipient(
     val component: ComponentName, val uid: Int, val updated: Long, val version: Long, val signers: Set<String>
 )
 
 internal fun completionSummary(receipt: Receipt) =
-    "Selected files verified complete on this device. Notice time: ${Instant.ofEpochMilli(receipt.recordedAt)}"
+    tr("local_completion_handoff.selected_files_verified_complete_on_this_device",
+        "Selected files verified complete on this device. Notice time: {recordedAt}",
+        Instant.ofEpochMilli(receipt.recordedAt))
 
 private fun textIntent() = Intent(Intent.ACTION_SEND).setType("text/plain")
 

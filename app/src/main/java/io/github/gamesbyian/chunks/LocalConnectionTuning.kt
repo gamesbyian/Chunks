@@ -41,6 +41,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F05.09: an opt-in connection preset for This device. Standard is libtorrent's own defaults; the other two move
@@ -48,12 +51,17 @@ import kotlinx.coroutines.withContext
  * engine reads it back, the previous one stays one tap away, and nothing is changed while a transfer is checking
  * its files. Chunks never sends benchmark traffic: the panel compares speeds it already observes.
  */
-internal enum class LocalConnectionPreset(val label: String, val limits: LocalConnectionLimits, val reason: String) {
-    STANDARD("Standard", LocalConnectionLimits(200, 8), "libtorrent's own defaults."),
-    LIGHTER("Lighter on this device", LocalConnectionLimits(60, 4),
-        "Fewer connections and upload slots: less battery, memory and router load. Large swarms are usually slower."),
-    MORE("More connections", LocalConnectionLimits(400, 12),
-        "More connections and upload slots: can help large swarms on fast Wi-Fi, and uses more battery and memory.");
+internal enum class LocalConnectionPreset(private val labelMessage: Message, val limits: LocalConnectionLimits, private val reasonMessage: Message) {
+    STANDARD(message("common.standard", "Standard"), LocalConnectionLimits(200, 8), message("local_connection_tuning.libtorrents_own_defaults",
+        "libtorrent's own defaults.")),
+    LIGHTER(message("local_connection_tuning.lighter_on_this_device", "Lighter on this device"), LocalConnectionLimits(60, 4),
+        message("local_connection_tuning.fewer_connections_and_upload_slots_less_battery",
+            "Fewer connections and upload slots: less battery, memory and router load. Large swarms are usually slower.")),
+    MORE(message("common.more_connections", "More connections"), LocalConnectionLimits(400, 12),
+        message("local_connection_tuning.more_connections_and_upload_slots_can_help",
+            "More connections and upload slots: can help large swarms on fast Wi-Fi, and uses more battery and memory."));
+    val label: String get() = labelMessage.text
+    val reason: String get() = reasonMessage.text
 
     companion object {
         fun of(name: String?) = entries.firstOrNull { it.name == name }
@@ -106,30 +114,40 @@ internal object LocalConnectionTuning {
     private fun chooseNow(engine: LocalConnectionLimitsAccess?, store: LocalConnectionPresetJournal, preset: LocalConnectionPreset,
                           observed: List<LocalTransferStatus>?): Result {
         if (engine == null || observed == null)
-            return Result.Refused("The local engine is not running, so nothing was changed.")
+            return Result.Refused(tr("local_connection_tuning.the_local_engine_is_not_running_so",
+                "The local engine is not running, so nothing was changed."))
         if (observed.any { it.state == LocalTransferState.CHECKING })
-            return Result.Refused("A transfer is checking its files. Change this once the check has finished.")
+            return Result.Refused(tr("local_connection_tuning.a_transfer_is_checking_its_files_change",
+                "A transfer is checking its files. Change this once the check has finished."))
         val (current, previous) = store.read()
-        if (preset == current) return Result.Refused("${preset.label} is already in use.")
+        if (preset == current) return Result.Refused(tr("local_connection_tuning.is_already_in_use",
+            "{presetLabel} is already in use.",
+            preset.label))
         val before = engine.read()
         val requested = preset.limits.copy(rateBased = before.rateBased)
         val after = engine.write(requested)
         if (after != requested) {
             // The engine did not take it: put back what it had, and keep the saved choice as it was.
             runCatching { engine.write(before) }
-            return Result.Refused("The engine reported ${after.connections} connections and ${after.unchokeSlots} " +
-                "upload slots instead, so nothing was saved.")
+            return Result.Refused(tr("local_connection_tuning.the_engine_reported_connections_and_upload_slots",
+                "The engine reported {connections} connections and {unchokeSlots} upload slots instead, so nothing was saved.",
+                after.connections, after.unchokeSlots))
         }
         if (!store.write(preset, current)) {
             runCatching { engine.write(before) }
-            return Result.Refused("The choice could not be saved, so the engine was set back.")
+            return Result.Refused(tr("local_connection_tuning.the_choice_could_not_be_saved_so",
+                "The choice could not be saved, so the engine was set back."))
         }
         return Result.Applied(before, after)
     }
 
     fun describe(limits: LocalConnectionLimits) = if (limits.rateBased)
-        "${limits.connections} connections, rate-based upload slots (fixed preset of ${limits.unchokeSlots} inactive)"
-    else "${limits.connections} connections, ${limits.unchokeSlots} upload slots"
+        tr("local_connection_tuning.connections_rate_based_upload_slots_fixed_preset",
+            "{connections} connections, rate-based upload slots (fixed preset of {unchokeSlots} inactive)",
+            limits.connections, limits.unchokeSlots)
+    else tr("local_connection_tuning.connections_upload_slots",
+        "{connections} connections, {unchokeSlots} upload slots",
+        limits.connections, limits.unchokeSlots)
 }
 
 /** Total observed payload rates across running transfers, sampled only while the panel is open. */
@@ -162,9 +180,10 @@ internal class LocalRateSampler(private val windowMs: Long = 60_000) {
         if (samples.size < 3) return null
         val after = samples.average()
         val seconds = (samples.last().at - samples.first().at) / 1000
-        return "Observed on this screen: ↓ ${rate(before.first)} ↑ ${rate(before.second)} in the $beforeSeconds s " +
-            "before the change; ↓ ${rate(after.first)} ↑ ${rate(after.second)} in the $seconds s since. Speeds also " +
-            "change with the swarm, so compare over a few minutes."
+        return tr("local_connection_tuning.observed_on_this_screen_in_the_s",
+            "Observed on this screen: ↓ {beforeFirst} ↑ {second} in the {beforeSeconds} s before the change; ↓ {afterFirst} ↑ " +
+            "{second2} in the {seconds} s since. Speeds also change with the swarm, so compare over a few minutes.",
+            rate(before.first), rate(before.second), beforeSeconds, rate(after.first), rate(after.second), seconds)
     }
 
     private fun rate(bytesPerSecond: Long): String = when {
@@ -235,14 +254,16 @@ internal fun LocalConnectionPresetOptions(
         sampleRevision++
         message = null
         scope.launch {
-            val result = io<LocalConnectionTuning.Result>(LocalConnectionTuning.Result.Refused("The change could not be made.")) {
+            val result = io<LocalConnectionTuning.Result>(LocalConnectionTuning.Result.Refused(tr("common.the_change_could_not_be_made",
+                "The change could not be made."))) {
                 port.choose(preset) }
             message = when (result) {
                 is LocalConnectionTuning.Result.Applied -> {
                     sampler.markChange(clock())
                     comparison = null
-                    "${preset.label} is in use: ${LocalConnectionTuning.describe(result.before)} before, " +
-                        "${LocalConnectionTuning.describe(result.after)} now, as the engine reports."
+                    tr("local_connection_tuning.is_in_use_before_now_as_the",
+                        "{presetLabel} is in use: {before} before, {after} now, as the engine reports.",
+                        preset.label, LocalConnectionTuning.describe(result.before), LocalConnectionTuning.describe(result.after))
                 }
                 is LocalConnectionTuning.Result.Refused -> result.reason
             }
@@ -252,15 +273,20 @@ internal fun LocalConnectionPresetOptions(
         }
     }
     Column(Modifier.fillMaxWidth().testTag(CONNECTION_TAG), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Connections", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Optional. Standard keeps libtorrent's defaults. Chunks does not run speed tests; it only compares speeds " +
-            "it already sees while this screen is open.", style = MaterialTheme.typography.bodySmall)
-        if (limits?.rateBased == true) Text("Rate-based upload slots are active. Presets change the connection limit and store a fixed slot count for when fixed slots are enabled again.")
+        Text(tr("common.connections", "Connections"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(tr("local_connection_tuning.optional_standard_keeps_libtorrents_defaults_chunks_does",
+            "Optional. Standard keeps libtorrent's defaults. Chunks does not run speed tests; it only compares speeds it already sees " +
+            "while this screen is open."), style = MaterialTheme.typography.bodySmall)
+        if (limits?.rateBased == true) Text(tr("local_connection_tuning.rate_based_upload_slots_are_active_presets",
+            "Rate-based upload slots are active. Presets change the connection limit and store a fixed slot count for when fixed " +
+            "slots are enabled again."))
         val choice = saved
         val current = limits
         if (choice != null && current != null) {
-            val line = "The engine now uses ${LocalConnectionTuning.describe(current)}."
-            val report = "Saved preset · ${choice.first.label}\n$line"
+            val line = tr("local_connection_tuning.the_engine_now_uses",
+                "The engine now uses {current}.",
+                LocalConnectionTuning.describe(current))
+            val report = tr("local_connection_tuning.saved_preset", "Saved preset · {choiceFirstLabel}\n{line}", choice.first.label, line)
             val stillDisplayed = { reviewVisible() && !busy && saved == choice && limits == current }
             val clipboard = rememberInformationClipboard(choice to current, sensitive = true, authorized = stillDisplayed)
             SelectableInformation(clipboard) {
@@ -282,7 +308,8 @@ internal fun LocalConnectionPresetOptions(
                             } else {
                                 limits = checked?.second
                                 checked?.first?.let { saved = it }
-                                message = "The current connection limits need a fresh reading."
+                                message = tr("local_connection_tuning.the_current_connection_limits_need_a_fresh",
+                                    "The current connection limits need a fresh reading.")
                             }
                         }
                     } finally {
@@ -290,10 +317,12 @@ internal fun LocalConnectionPresetOptions(
                     }
                 }
             }, enabled = !busy && !copying, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Copy current connection limits")
+                Text(tr("local_connection_tuning.copy_current_connection_limits", "Copy current connection limits"))
             }
         } else if (current != null) {
-            Text("The engine now uses ${LocalConnectionTuning.describe(current)}.",
+            Text(tr("local_connection_tuning.the_engine_now_uses",
+                "The engine now uses {current}.",
+                LocalConnectionTuning.describe(current)),
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("$CONNECTION_TAG.current"))
         }
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -313,7 +342,7 @@ internal fun LocalConnectionPresetOptions(
         val previous = choice?.second
         if (previous != null && previous != choice.first) OutlinedButton(onClick = { choose(previous) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$CONNECTION_TAG.revert")) {
-            Text("Go back to ${previous.label}")
+            Text(tr("local_connection_tuning.go_back_to", "Go back to {previousLabel}", previous.label))
         }
         comparison?.let { shown ->
             val clipboard = rememberInformationClipboard(shown, sensitive = true) { reviewVisible() && !busy && comparison == shown }

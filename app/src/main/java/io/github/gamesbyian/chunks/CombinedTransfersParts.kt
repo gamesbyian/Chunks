@@ -108,13 +108,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 // A2611-02: the Combined screen's row, batch and text helpers, moved unchanged out of CombinedTransfersScreen.kt.
 /** A confirmed empty engine is distinct from a pending or locked read. */
 internal fun localOnlyEmptyInventoryMessage(confirmedCurrent: Boolean): String =
-    if (confirmedCurrent) "No transfers on this device yet. Review a torrent to add one."
-    else "No verified transfer list is available yet. Saved transfers restore stopped " +
-        "when Local Device access is available."
+    if (confirmedCurrent) tr("combined_transfers_parts.no_transfers_on_this_device_yet_review",
+        "No transfers on this device yet. Review a torrent to add one.")
+    else tr("combined_transfers_parts.no_verified_transfer_list_is_available_yet",
+        "No verified transfer list is available yet. Saved transfers restore stopped when Local Device access is available.")
 
 /** Unconditional leading items: header (0), Add destinations (1), batch (2), view (3). */
 internal const val COMBINED_ADD_ITEM_KEY = "combined-add-destinations"
@@ -187,7 +189,7 @@ internal fun identifiedMediaNameSuggestions(
             it.state == io.github.gamesbyian.chunks.media.MediaAssignmentState.CHOSEN_BY_USER
     }?.match?.takeIf { it.kind != io.github.gamesbyian.chunks.media.MediaKind.ADULT } ?: return emptyList()
     val title = m.title.trim().takeIf { it.isNotEmpty() } ?: return emptyList()
-    val reason = "Identified media (" + m.attribution.providerName + ")"
+    val reason = tr("combined_transfers_parts.identified_media", "Identified media ({providerName})", m.attribution.providerName)
     val year = m.year?.let { " ($it)" } ?: ""
     // Library-style names: "Show (Year) - S02E07 - Episode", "Show (Year) - Season 2", "Artist - Album (Year)".
     val person = (m.creatorRefs.firstOrNull { it.id.startsWith("musicbrainz:artist:") || it.id.startsWith("openlibrary:author:") }?.name
@@ -199,7 +201,7 @@ internal fun identifiedMediaNameSuggestions(
         part != null -> "$title$year$part"
         m.kind.isTv && m.season != null && m.episode != null -> "$title$year - S" + m.season.toString().padStart(2, '0') +
             "E" + m.episode.toString().padStart(2, '0') + (m.episodeTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { " - $it" } ?: "")
-        m.kind.isTv && m.season != null -> "$title$year - Season ${m.season}"
+        m.kind.isTv && m.season != null -> tr("combined_transfers_parts.season", "{title}{year} - Season {season}", title, year, m.season)
         // Matched as the whole show (e.g. anime by absolute number): the transfer's own episode keeps names distinct.
         m.kind.isTv -> "$title$year" + (showPart(originalName) ?: "")
         person != null && m.kind in setOf(io.github.gamesbyian.chunks.media.MediaKind.MUSIC_ALBUM,
@@ -234,7 +236,7 @@ private fun showPart(originalName: String?): String? {
     return when {
         r.season != null && r.episode != null -> " - S${two(r.season)}E${two(r.episode)}"
         r.absoluteEpisode != null -> " - ${two(r.absoluteEpisode)}"
-        r.season != null && "multi-season-pack" !in r.ambiguities -> " - Season ${r.season}"
+        r.season != null && "multi-season-pack" !in r.ambiguities -> tr("combined_transfers_parts.season_2", " - Season {season}", r.season)
         else -> null
     }
 }
@@ -249,15 +251,17 @@ internal val V1_TRANSFER_HASH = Regex("[0-9a-f]{40}")
 
 internal fun compactTransferTitle(name: String): String {
     val meta = META_PLACEHOLDER.matchEntire(name.trim()) ?: return name
-    return "Magnet " + meta.groupValues[1].take(8).lowercase() + "… (fetching metadata)"
+    return tr("combined_transfers_parts.magnet_fetching_metadata",
+        "Magnet {groupValues}… (fetching metadata)",
+        meta.groupValues[1].take(8).lowercase())
 }
 
 internal fun rowKeyText(key: UnifiedTransferKey): String = key.environment.value + "|" + key.storedIdentity()
 
 /** Compact toggle text: the device, or a server's short profile name without its prefix. */
 internal fun environmentToggleName(id: EnvironmentId, label: String): String =
-    if (id == EnvironmentSnapshots.LOCAL) "Local"
-    else label.removePrefix("Remote · ").trim().ifEmpty { label }
+    if (id == EnvironmentSnapshots.LOCAL) tr("common.local", "Local")
+    else label.withoutRemotePrefix().trim().ifEmpty { label }
 
 internal fun environmentVisible(scope: EnvironmentViewScope, id: EnvironmentId): Boolean =
     scope == EnvironmentViewScope.All || (scope is EnvironmentViewScope.Only && id in scope.ids)
@@ -265,18 +269,18 @@ internal fun environmentVisible(scope: EnvironmentViewScope, id: EnvironmentId):
 /** The shared observed state phrase for each row and expert grouping. */
 internal fun combinedReportedRowState(row: UnifiedTransferObservation, fresh: Boolean): String =
     // Same words as the local device and rTorrent rows, from observed facts only.
-    row.localQueueWait ?: if (row.metadataPending == true) "Fetching metadata" else when (row.started) {
+    row.localQueueWait ?: if (row.metadataPending == true) tr("common.fetching_metadata", "Fetching metadata") else when (row.started) {
         true -> when {
             // Existing exact-path bytes are being hash-verified before any download
             // (FOREIGN-PARTIAL-TORRENT-RECOVERY P0); the percentage is check progress.
             row.checkingExistingData == true && row.stopsAfterCheck == true -> CHECKING_STAYS_STOPPED
-            row.checkingExistingData == true -> "Checking existing data"
-            row.progressPpm == 1_000_000 -> "Sharing"
-            fresh && (row.downloadBytesPerSecond ?: 0L) > 0L -> "Downloading"
-            else -> "Started"
+            row.checkingExistingData == true -> tr("common.checking_existing_data", "Checking existing data")
+            row.progressPpm == 1_000_000 -> tr("common.sharing", "Sharing")
+            fresh && (row.downloadBytesPerSecond ?: 0L) > 0L -> tr("common.downloading", "Downloading")
+            else -> tr("common.started", "Started")
         }
-        false -> "Stopped"
-        null -> "State unknown"
+        false -> tr("common.stopped_2", "Stopped")
+        null -> tr("common.state_unknown", "State unknown")
     }
 
 /** The badge explains its red: "Error" leads, and the reported state stays beside it. */
@@ -290,23 +294,23 @@ internal fun combinedRowPill(row: UnifiedTransferObservation, fresh: Boolean): S
  */
 internal fun combinedCompactRowFacts(row: UnifiedTransferObservation, fresh: Boolean = false): String = listOf(
     combinedReportedRowState(row, fresh),
-    row.progressPpm?.let { "${it / 10_000}%" } ?: "Progress unknown",
-    "↓ " + (row.downloadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported"),
-    "↑ " + (row.uploadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: "not reported"),
+    row.progressPpm?.let { "${it / 10_000}%" } ?: tr("common.progress_unknown", "Progress unknown"),
+    "↓ " + (row.downloadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: tr("common.not_reported", "not reported")),
+    "↑ " + (row.uploadBytesPerSecond?.let { Units.bytes(it) + "/s" } ?: tr("common.not_reported", "not reported")),
     row.ratioThousandths?.let {
-        "Ratio " + RatioDisplay.text(it.toLong())
-    } ?: "Ratio not reported"
+        tr("combined_transfers_parts.ratio", "Ratio {value}", RatioDisplay.text(it.toLong()))
+    } ?: tr("common.ratio_not_reported", "Ratio not reported")
 ).joinToString(" · ")
 
 internal fun Modifier.exactRowRates(row: UnifiedTransferObservation): Modifier = exactValues {
-    rate("Download", row.downloadBytesPerSecond)
-    rate("Upload", row.uploadBytesPerSecond)
-    ratio("Ratio", row.ratioThousandths?.toLong())
+    rate(tr("common.download", "Download"), row.downloadBytesPerSecond)
+    rate(tr("common.upload", "Upload"), row.uploadBytesPerSecond)
+    ratio(tr("common.ratio_2", "Ratio"), row.ratioThousandths?.toLong())
 }
 
 internal fun Modifier.exactTotals(totals: io.github.gamesbyian.chunks.model.UnifiedTransferTotals): Modifier = exactValues {
-    if (!totals.downloadTotalBeyondRange) rate("Live download", totals.downloadBytesPerSecond)
-    if (!totals.uploadTotalBeyondRange) rate("Live upload", totals.uploadBytesPerSecond)
+    if (!totals.downloadTotalBeyondRange) rate(tr("combined_transfers_parts.live_download", "Live download"), totals.downloadBytesPerSecond)
+    if (!totals.uploadTotalBeyondRange) rate(tr("combined_transfers_parts.live_upload", "Live upload"), totals.uploadBytesPerSecond)
 }
 
 /** Takes [height] in the layout while the control keeps its full, centred touch target. */
@@ -359,7 +363,8 @@ internal suspend fun runCombinedLifecycle(
     val unsupportedServerTargets = targets
         .filter { it.key.environment == serverId &&
             !it.key.infoHash.matches(Regex("[0-9a-f]{40}")) }
-        .associate { it.key to "Unsupported rTorrent infohash format; no command was sent" }
+        .associate { it.key to tr("combined_transfers_parts.unsupported_rtorrent_infohash_format_no_command_was",
+            "Unsupported rTorrent infohash format; no command was sent") }
     val adapters = HashMap<EnvironmentId, UnifiedBatchLifecycle.Adapter>()
     val refusals = HashMap<EnvironmentId, String>()
     var localLeased = false
@@ -367,7 +372,8 @@ internal suspend fun runCombinedLifecycle(
     // Start this monotonic budget with the FIRST completed local Stop, not
     // before slow remote capability checks or unrelated account operations.
     var localStopBudget: io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget? = null
-    val expiredReview = "Reviewed session, privacy or profile scope changed; select transfers again"
+    val expiredReview = tr("combined_transfers_parts.reviewed_session_privacy_or_profile_scope_changed",
+        "Reviewed session, privacy or profile scope changed; select transfers again")
     try {
         // An unavailable, incomplete or unobserved inventory cannot authorize
         // a batch, so never even acquire its engine's mutation gate. The pure
@@ -383,9 +389,11 @@ internal suspend fun runCombinedLifecycle(
             if (environment == EnvironmentSnapshots.LOCAL) {
                 val engine = localEngine()
                 when {
-                    engine == null -> refusals[environment] = "local engine is not running"
+                    engine == null -> refusals[environment] = tr("combined_transfers_parts.local_engine_is_not_running",
+                        "local engine is not running")
                     !LocalMutationFence.revision.beginMutation() ->
-                        refusals[environment] = "waiting for a fresh local list"
+                        refusals[environment] = tr("combined_transfers_parts.waiting_for_a_fresh_local_list",
+                            "waiting for a fresh local list")
                     else -> {
                         localLeased = true
                         val reviewedLocators = targets.asSequence().map { it.key }
@@ -430,7 +438,8 @@ internal suspend fun runCombinedLifecycle(
                         verifiedCombinedLifecycleOwner(serverSource, serverId) === bound)
                 if (!ownerMatches()) {
                     refusals[environment] =
-                        "Authenticated rTorrent account does not match this transfer; reconnect and review"
+                        tr("combined_transfers_parts.authenticated_rtorrent_account_does_not_match_this",
+                            "Authenticated rTorrent account does not match this transfer; reconnect and review")
                     continue
                 }
                 // Capability RPC must use that exact owner, never a crosswired
@@ -446,11 +455,13 @@ internal suspend fun runCombinedLifecycle(
                     refusals[environment] = expiredReview
                 else if (!ownerMatches())
                     refusals[environment] =
-                        "Authenticated rTorrent account changed during capability check; review again"
+                        tr("combined_transfers_parts.authenticated_rtorrent_account_changed_during_capability",
+                            "Authenticated rTorrent account changed during capability check; review again")
                 else if (EnvironmentSnapshots.serverInventoryIsOutOfDate(source.observedAtEpochMillis, nowEpochMillis()))
-                    refusals[environment] = "Transfer list is out of date; refresh first"
+                    refusals[environment] = tr("common.transfer_list_is_out_of_date_refresh", "Transfer list is out of date; refresh first")
                 else if (!capability.allowed) refusals[environment] = capability.explanation
-                else if (!serverLifecycle.begin()) refusals[environment] = "remote client is busy or refreshing"
+                else if (!serverLifecycle.begin()) refusals[environment] = tr("combined_transfers_parts.remote_client_is_busy_or_refreshing",
+                    "remote client is busy or refreshing")
                 else {
                     serverLeased = true
                     adapters[environment] = UnifiedBatchLifecycle.Adapter { target, on ->
@@ -464,7 +475,8 @@ internal suspend fun runCombinedLifecycle(
                     }
                 }
             } else typed[environment]?.let { adapters[environment] = it }
-                ?: run { refusals[environment] = "only listed here; sign in to this remote client to change it" }
+                ?: run { refusals[environment] = tr("combined_transfers_parts.only_listed_here_sign_in_to_this",
+                    "only listed here; sign in to this remote client to change it") }
         }
         return UnifiedBatchLifecycle.run(targets, start, currentSources, adapters, refusals,
             // Check at each target, including no-ops, after any previous
@@ -522,18 +534,24 @@ internal fun CombinedBatchSection(
         val hidden = (selected - visible).size
         // Clear and More move to a line of their own where large text leaves no room beside the count.
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text("${selected.size} selected" + (if (hidden > 0) ", $hidden not shown by the current view" else ""),
+            Text(tr("combined_transfers_parts.selected",
+                "{selectedCount} selected{detail}",
+                selected.size, (if (hidden > 0) tr("combined_transfers_parts.not_shown_by_the_current_view",
+                ", {hidden} not shown by the current view",
+                hidden) else "")),
                 style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
             TextButton(onClick = { onClear(); confirming = null }, enabled = !running,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.clear", "Clear")) }
             if (onMore != null) TextButton(onClick = onMore, modifier = Modifier.heightIn(min = 48.dp).testTag("transfers-selection-more")
-                .semantics { stateDescription = if (more) "Expanded" else "Collapsed" }) { Text(if (more) "Fewer actions" else "More actions") }
+                .semantics { stateDescription = if (more) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) { Text(if (more) tr("combined_transfers_parts.fewer_actions",
+                    "Fewer actions") else tr("combined_transfers_parts.more_actions",
+                    "More actions")) }
         }
         ResponsiveActionGroup { actionModifier ->
             OutlinedButton(onClick = { confirming = true }, enabled = !running,
-                modifier = actionModifier) { Text("Start…") }
+                modifier = actionModifier) { Text(tr("combined_transfers_parts.start", "Start…")) }
             OutlinedButton(onClick = { confirming = false }, enabled = !running,
-                modifier = actionModifier) { Text("Stop…") }
+                modifier = actionModifier) { Text(tr("combined_transfers_parts.stop", "Stop…")) }
         }
         if (more && onRemove != null) CombinedBatchRemove(selected, rows, running, onRemove)
         val wanted = confirming ?: return@Column
@@ -541,8 +559,9 @@ internal fun CombinedBatchSection(
         Text(combinedBatchPreview(wanted, selected, labels), style = MaterialTheme.typography.bodyMedium)
         ResponsiveActionGroup { actionModifier ->
             Button(onClick = { confirmBroadChange(selected.size) { confirming = null; onRun(wanted) } }, enabled = !running,
-                modifier = actionModifier) { Text(if (wanted) "Start selected" else "Stop selected") }
-            OutlinedButton(onClick = { confirming = null }, modifier = actionModifier) { Text("Cancel") }
+                modifier = actionModifier) { Text(if (wanted) tr("combined_transfers_parts.start_selected", "Start selected") else tr("combined_transfers_parts.stop_selected",
+                    "Stop selected")) }
+            OutlinedButton(onClick = { confirming = null }, modifier = actionModifier) { Text(tr("common.cancel", "Cancel")) }
         }
     }
 }
@@ -553,9 +572,11 @@ internal fun combinedBatchPreview(start: Boolean, selected: Set<UnifiedTransferK
     val perEnvironment = selected.groupingBy { it.environment }.eachCount().toList()
         .sortedBy { labels[it.first] ?: it.first.value }
         .joinToString("; ") { (id, n) -> (labels[id] ?: id.value) + ": " + n }
-    return (if (start) "Start" else "Stop") + " ${selected.size} selected, one at a time, each only in its own " +
-        "client: $perEnvironment. Transfers already in that state are skipped. The first uncertain " +
-        "result stops the batch and nothing is retried."
+    return tr("combined_transfers_parts.start_selected_one_at_a_time_each",
+        "{start, select, yes {Start} other {Stop}} {selectedCount} selected, one at a time, each only in its own client: " +
+        "{perEnvironment}. Transfers already in that state are skipped. The first uncertain result stops the batch and nothing is " +
+        "retried.",
+        start, selected.size, perEnvironment)
 }
 
 internal fun Color.toArgbLong(): Long =
@@ -582,24 +603,26 @@ internal fun combinedCompactSummaryText(
     incompleteOrStale: Boolean,
     includedClients: Int
 ): String {
-    val noun = if (inSelectedEnvironments == 1) "transfer" else "transfers"
+    val noun = if (inSelectedEnvironments == 1) tr("common.transfer", "transfer") else tr("common.transfers_3", "transfers")
     val count = if (shown >= inSelectedEnvironments) "$shown $noun"
-        else "$shown of $inSelectedEnvironments transfers"
-    val down = if (totals.downloadTotalBeyondRange) "above reporting range"
+        else tr("combined_transfers_parts.of_transfers", "{shown} of {inSelectedEnvironments} transfers", shown, inSelectedEnvironments)
+    val down = if (totals.downloadTotalBeyondRange) tr("combined_transfers_parts.above_reporting_range", "above reporting range")
         else Units.bytes(totals.downloadBytesPerSecond) + "/s"
-    val up = if (totals.uploadTotalBeyondRange) "above reporting range"
+    val up = if (totals.uploadTotalBeyondRange) tr("combined_transfers_parts.above_reporting_range", "above reporting range")
         else Units.bytes(totals.uploadBytesPerSecond) + "/s"
     val warnings = buildList {
         if (totals.rowsWithUnknownRate > 0)
-            add("${totals.rowsWithUnknownRate} rates unknown")
-        add(if (includedClients == 1) "1 client included" else "$includedClients clients included")
-        if (incompleteOrStale) add("some clients incomplete")
+            add(tr("combined_transfers_parts.rates_unknown", "{rowsWithUnknownRate} rates unknown", totals.rowsWithUnknownRate))
+        add(if (includedClients == 1) tr("combined_transfers_parts.1_client_included", "1 client included") else tr("combined_transfers_parts.clients_included",
+            "{includedClients} clients included",
+            includedClients))
+        if (incompleteOrStale) add(tr("combined_transfers_parts.some_clients_incomplete", "some clients incomplete"))
     }
     // With every selected source excluded (out of date, offline, locked or
     // incomplete) there is no live rate to report: "Live ↓ 0 B/s" would present
     // last-known rows as measured live zeros.
-    val rates = if (totals.liveRows == 0 && totals.excludedEnvironments > 0) "No live rates"
-        else "Live ↓ $down · ↑ $up"
+    val rates = if (totals.liveRows == 0 && totals.excludedEnvironments > 0) tr("combined_transfers_parts.no_live_rates", "No live rates")
+        else tr("combined_transfers_parts.live", "Live ↓ {down} · ↑ {up}", down, up)
     return "$count · $rates" +
         if (warnings.isEmpty()) "" else " · " + warnings.joinToString(" · ")
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One process-wide serialization boundary for the legacy encrypted login,
@@ -144,9 +145,11 @@ internal class RememberedRemoteLogin(
             require(text.length in 16..32768)
             val packed = Base64.decode(text, Base64.NO_WRAP)
             require(packed.size in 13..16384)
-            if (rejectDecryptForTest) throw IllegalStateException("Injected saved-login key outage")
+            if (rejectDecryptForTest) throw IllegalStateException(tr("remembered_remote_login.injected_saved_login_key_outage",
+                "Injected saved-login key outage"))
             val key = keys.decryptionKey()
-                ?: throw IllegalStateException("Saved encryption key unavailable")
+                ?: throw IllegalStateException(tr("remembered_remote_login.saved_encryption_key_unavailable",
+                    "Saved encryption key unavailable"))
             val decoded = SealedBlob.open(key, packed)
             val fields = JSONArray(String(decoded, Charsets.UTF_8))
             require(fields.length() == 3)

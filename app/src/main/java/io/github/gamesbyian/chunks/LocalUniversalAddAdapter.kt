@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.model.UniversalAddSource
 import io.github.gamesbyian.chunks.model.UniversalAddTarget
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 // A native locator selects candidates only. Registration and readback also require
 // the reviewed full digest(s), including the remaining 96 bits of a v2-only hash.
@@ -51,15 +52,17 @@ internal object LocalUniversalAddAdapter {
         // coordinator's frozen submission copy.
         val sourceBytes = reviewed.bytes.copyOf()
         require(reviewed.stillMatchesReviewedSource(sourceBytes)) {
-            "The reviewed torrent source changed"
+            tr("local_universal_add_adapter.the_reviewed_torrent_source_changed", "The reviewed torrent source changed")
         }
         val current = try {
             TorrentMetainfoReader.reviewLocalFile(sourceBytes)
         } catch (_: Exception) {
-            throw IllegalArgumentException("The reviewed torrent source changed")
+            throw IllegalArgumentException(tr("local_universal_add_adapter.the_reviewed_torrent_source_changed",
+                "The reviewed torrent source changed"))
         }
         require(current == reviewed.preview) {
-            "The verified source no longer matches the visible review"
+            tr("local_universal_add_adapter.the_verified_source_no_longer_matches_the",
+                "The verified source no longer matches the visible review")
         }
         return intent(
             UniversalAddSource.metainfo(sourceBytes, current.expectedHash,
@@ -87,7 +90,7 @@ internal object LocalUniversalAddAdapter {
         allowArtwork: Boolean
     ): UniversalAddIntent {
         val safeChild = requireNotNull(LocalOwnedAddFolder.normalizedName(subfolder)) {
-            "Invalid per-Add subfolder"
+            tr("local_universal_add_adapter.invalid_per_add_subfolder", "Invalid per-Add subfolder")
         }
         return UniversalAddIntent(
             source = source,
@@ -241,9 +244,10 @@ internal class LocalAddAttemptSession(
 
     /** Bind the exact Place alongside the ticket before any native Add call. */
     fun bindPlace(ticket: UniversalAddCoordinator.Ticket, place: LocalDownloadPlace) {
-        require(coordinator.retainedTicket === ticket) { "Not the current local Add attempt" }
+        require(coordinator.retainedTicket === ticket) { tr("local_universal_add_adapter.not_the_current_local_add_attempt",
+            "Not the current local Add attempt") }
         require(LocalUniversalAddAdapter.expectedDirectory(ticket, place) != null) {
-            "The frozen ticket belongs to another local Place"
+            tr("local_universal_add_adapter.the_frozen_ticket_belongs_to_another_local", "The frozen ticket belongs to another local Place")
         }
         ticketWithPlace = ticket
         frozenPlace = place

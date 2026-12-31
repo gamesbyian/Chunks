@@ -20,6 +20,7 @@ import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalFeedIntakeLoop(context: Context, controller: UniversalAddAttemptController,
@@ -83,28 +84,30 @@ internal class LocalFeedTarget(
                                folder: Boolean): ClientOperationOutcome {
         val hash = request.source.infoHash
         fun refused(reason: String) = ClientOperationOutcome.Refused(hash, reason)
-        fun defer() = refused("Client session unavailable")
+        fun defer() = refused(tr("common.client_session_unavailable", "Client session unavailable"))
         if (!eligible()) return defer()
         val place = downloads() ?: return defer()
         val uri = (request.source as? ClientAddSource.Magnet)?.uri
         val magnet = uri?.let { MagnetDraftCheck.inspect(it) as? MagnetDraftCheck.Valid }
         val document = (request.source as? ClientAddSource.TorrentFile)?.bytes
-        if (folder && (document == null || request.startNow)) return refused("Unsupported Local folder")
+        if (folder && (document == null || request.startNow)) return refused(tr("common.unsupported_local_folder",
+            "Unsupported Local folder"))
         val reviewed = document?.let { localFeedDocument(it, hash, folder) }
         val intent = when {
             document != null -> {
                 // Reuse the strict canonical info-only file and flat folder definitions. Never forward
                 // tracker, web seed, private, resume or client extension instructions.
-                if (reviewed == null) return refused("Unsupported Local document")
+                if (reviewed == null) return refused(tr("local_feed_intake.unsupported_local_document", "Unsupported Local document"))
                 LocalUniversalAddAdapter.torrentIntent(reviewed, place, "", request.startNow, false)
             }
             magnet != null && magnet.infoHash == hash -> {
                 if (!localFeedMagnetAllowed(magnet, hash)) {
-                    return refused("Only a trackerless v1 magnet with an optional display name is supported")
+                    return refused(tr("local_feed_intake.only_a_trackerless_v1_magnet_with_an",
+                        "Only a trackerless v1 magnet with an optional display name is supported"))
                 }
                 LocalUniversalAddAdapter.magnetIntent(magnet, place, "", request.startNow, false)
             }
-            else -> return refused("Unsupported Local source")
+            else -> return refused(tr("local_feed_intake.unsupported_local_source", "Unsupported Local source"))
         }
         val fence = LocalMutationFence.revision
         if (!eligible()) return defer()
@@ -116,7 +119,7 @@ internal class LocalFeedTarget(
         if (!eligible() || !fence.beginMutation()) return defer()
         try {
             val inventory = engine.completeIdentityInventory() ?: return defer()
-            if (hash in inventory) return refused("Already in this client")
+            if (hash in inventory) return refused(tr("common.already_in_this_client", "Already in this client"))
             val session = LocalAddAttemptSession()
             val submission = withContext(Dispatchers.Main.immediate +
                 io.github.gamesbyian.chunks.model.TransferActionRule(io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED)) {
@@ -132,18 +135,20 @@ internal class LocalFeedTarget(
                                     (reviewed != null && LocalPayloadCollisionSurvey.inspect(root,
                                         listOf(reviewed.preview.name)) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation) ||
                                     !media.prepareForAdd(key, false) || LocalEngineHolder.current() !== engine ||
-                                    beforeAdd() != null) LocalAddResult.Refused("Local intake stopped")
+                                    beforeAdd() != null) LocalAddResult.Refused(tr("local_feed_intake.local_intake_stopped",
+                                        "Local intake stopped"))
                                 else synchronized(engine) {
                                     // The native Add methods and Stop All inventory take this same monitor.
                                     // A queued write must recheck authority after waiting for it.
                                     if ((minimized && !engine.hasRunningOrQueuedTransfers()) || !eligible() ||
                                             LocalEngineHolder.current() !== engine) {
-                                        LocalAddResult.Refused("Local intake stopped")
+                                        LocalAddResult.Refused(tr("local_feed_intake.local_intake_stopped", "Local intake stopped"))
                                     } else if (document != null) {
                                         val frozen = requireNotNull(ticket.intent.source.metainfoForSubmission())
                                         if (folder && (!WatchedAddSchedule.destinationClear(place.root, root,
                                                 requireNotNull(reviewed).preview.name) || !eligible()))
-                                            return@synchronized LocalAddResult.Refused("Folder exists or permission ended")
+                                            return@synchronized LocalAddResult.Refused(tr("local_feed_intake.folder_exists_or_permission_ended",
+                                                "Folder exists or permission ended"))
                                         boundary.enter()
                                         val added = engine.addStoppedChecked(frozen, root).also(returned::set)
                                         if (request.startNow && added is LocalAddResult.AddedStopped &&
@@ -152,7 +157,8 @@ internal class LocalFeedTarget(
                                                 LocalAddExecution.addCapacityHold(engine, added.status)
                                                     ?: if (LocalEngineHolder.current() === engine &&
                                                         (!minimized || engine.hasRunningOrQueuedTransfers()) &&
-                                                        downloads() == place && eligible()) null else "Local intake stopped"
+                                                        downloads() == place && eligible()) null else tr("local_feed_intake.local_intake_stopped",
+                                                            "Local intake stopped")
                                             }
                                         }
                                         added
@@ -169,11 +175,13 @@ internal class LocalFeedTarget(
             }
             if (submission !is UniversalAddSubmission.RunResult.Ran) return defer()
             val run = submission.run
-            if (!run.writeMayHaveHappened) return if (folder) refused("Folder Add refused") else defer()
-            if (run !is UniversalAddRun.Completed) return ClientOperationOutcome.Uncertain(hash, "Check Local transfers")
-            if (run.result is LocalAddResult.Refused) return refused("Local Add refused")
+            if (!run.writeMayHaveHappened) return if (folder) refused(tr("local_feed_intake.folder_add_refused", "Folder Add refused")) else defer()
+            if (run !is UniversalAddRun.Completed) return ClientOperationOutcome.Uncertain(hash, tr("local_feed_intake.check_local_transfers",
+                "Check Local transfers"))
+            if (run.result is LocalAddResult.Refused) return refused(tr("local_feed_intake.local_add_refused", "Local Add refused"))
             if (!minimized) LocalEngineService.start(context)
-            return ClientOperationOutcome.Pending(hash, null, "Waiting for Local metadata and Start readback")
+            return ClientOperationOutcome.Pending(hash, null, tr("local_feed_intake.waiting_for_local_metadata_and_start_readback",
+                "Waiting for Local metadata and Start readback"))
         } finally {
             fence.settledMutation()
             val revision = fence.snapshot()

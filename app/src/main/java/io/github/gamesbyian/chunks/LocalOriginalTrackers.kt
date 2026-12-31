@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.engine.LocalTrackerRepairOutcome
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Keep private tracker URLs in the transient document only. The picker never dispatches an edit. */
 @Composable
@@ -45,7 +46,8 @@ internal fun LocalOriginalTrackers(expected: UnifiedTransferObservation, owner: 
                 catch (_: Exception) { null }
                 if (current()) {
                     chosen = document
-                    if (document == null) problem = "Choose the matching public .torrent with usable trackers. Nothing changed."
+                    if (document == null) problem = tr("local_original_trackers.choose_the_matching_public_torrent_with_usable",
+                        "Choose the matching public .torrent with usable trackers. Nothing changed.")
                 }
             } finally { reading = false }
         }
@@ -61,17 +63,22 @@ internal fun LocalOriginalTrackers(expected: UnifiedTransferObservation, owner: 
                 try { picker.launch(arrayOf("*/*")) }
                 catch (_: android.content.ActivityNotFoundException) {
                     choosing = false
-                    problem = "No document picker is available."
+                    problem = tr("common.no_document_picker_is_available", "No document picker is available.")
                 }
             }
         }, modifier = touch, enabled = !locked && !reading && !choosing) {
-            Text(if (reading) "Checking original…" else "Restore missing trackers from a .torrent")
+            Text(if (reading) tr("local_original_trackers.checking_original", "Checking original…") else tr("local_original_trackers.restore_missing_trackers_from_a_torrent",
+                "Restore missing trackers from a .torrent"))
         }
         return
     }
-    Text("${source.preview.name} · ${source.preview.trackerCount} trackers\n${expected.key.storedIdentity()}\n${expected.reportedSaveFolder}")
+    Text(tr("local_original_trackers.trackers",
+        "{previewName} · {trackerCount} trackers\n{storedIdentity}\n{reportedSaveFolder}",
+        source.preview.name, source.preview.trackerCount, expected.key.storedIdentity(), expected.reportedSaveFolder))
     Text(source.preview.trackerHosts.joinToString(" · "))
-    Text("Restore the original tracker tiers and keep this transfer stopped. Only choose a trusted document. Tracker addresses may include passkeys and may reveal your IP when you start.")
+    Text(tr("local_original_trackers.restore_the_original_tracker_tiers_and_keep",
+        "Restore the original tracker tiers and keep this transfer stopped. Only choose a trusted document. Tracker addresses may " +
+        "include passkeys and may reveal your IP when you start."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(onClick = {
             if (current() && chosen === source) {
@@ -79,15 +86,19 @@ internal fun LocalOriginalTrackers(expected: UnifiedTransferObservation, owner: 
                 change { port ->
                     val row = port.sourceOwner(expected)
                     if (row == null || !current() || !source.stillMatchesReviewedSource(source.bytes))
-                        "The transfer or document changed. Nothing was restored."
+                        tr("local_original_trackers.the_transfer_or_document_changed_nothing_was",
+                            "The transfer or document changed. Nothing was restored.")
                     else when (port.restoreTrackers(row, source.bytes, current)) {
-                        LocalTrackerRepairOutcome.VERIFIED -> "Tracker tiers restored and verified. The transfer remains stopped."
-                        LocalTrackerRepairOutcome.UNCERTAIN -> "Saving the tracker list could not be confirmed. Refresh before another change."
-                        else -> "Could not confirm the stopped transfer and empty tracker list. Nothing changed."
+                        LocalTrackerRepairOutcome.VERIFIED -> tr("local_original_trackers.tracker_tiers_restored_and_verified_the_transfer",
+                            "Tracker tiers restored and verified. The transfer remains stopped.")
+                        LocalTrackerRepairOutcome.UNCERTAIN -> tr("local_original_trackers.saving_the_tracker_list_could_not_be",
+                            "Saving the tracker list could not be confirmed. Refresh before another change.")
+                        else -> tr("local_original_trackers.could_not_confirm_the_stopped_transfer_and",
+                            "Could not confirm the stopped transfer and empty tracker list. Nothing changed.")
                     }
                 }
             }
-        }, enabled = !locked, modifier = place) { Text("Restore tracker tiers") }
-        OutlinedButton(onClick = { chosen = null }, modifier = place) { Text("Cancel") }
+        }, enabled = !locked, modifier = place) { Text(tr("local_original_trackers.restore_tracker_tiers", "Restore tracker tiers")) }
+        OutlinedButton(onClick = { chosen = null }, modifier = place) { Text(tr("common.cancel", "Cancel")) }
     }
 }

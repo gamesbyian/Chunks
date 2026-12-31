@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O097 / F14.10: opt-in background monitoring of every saved remote client.
@@ -264,12 +265,16 @@ internal object RemoteBackgroundMonitor {
                 io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence.READ_CHALLENGE_ACCEPTED
             io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.RTORRENT,
                 traffic = { remote.throttleCounters().takeIf { signedIn() } },
-                exact = { hash -> adapter.torrent(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } },
-                exactFiles = { hash -> adapter.files(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } },
-                exactLabels = { hash -> adapter.labels(hash).also { if (!signedIn()) throw java.io.IOException("The client did not ask for this login") } }) {
+                exact = { hash -> adapter.torrent(hash).also { if (!signedIn()) throw java.io.IOException(tr("common.the_client_did_not_ask_for_this",
+                    "The client did not ask for this login")) } },
+                exactFiles = { hash -> adapter.files(hash).also { if (!signedIn()) throw java.io.IOException(tr("common.the_client_did_not_ask_for_this",
+                    "The client did not ask for this login")) } },
+                exactLabels = { hash -> adapter.labels(hash).also { if (!signedIn()) throw java.io.IOException(tr("common.the_client_did_not_ask_for_this",
+                    "The client did not ask for this login")) } }) {
                 val listed = remote.listCompleteSessionTransfers(withMetadata = true)
                 // An open server cannot show that this saved account is the one that answered.
-                if (!signedIn()) throw java.io.IOException("The client did not ask for this login")
+                if (!signedIn()) throw java.io.IOException(tr("common.the_client_did_not_ask_for_this",
+                    "The client did not ask for this login"))
                 val environment = io.github.gamesbyian.chunks.model.EnvironmentId(p.id)
                 listed.map { io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromRTorrent(environment, it) }
             }
@@ -285,7 +290,8 @@ internal object RemoteBackgroundMonitor {
         val read = io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient().inspect(
             io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient.Configuration(p.backend, p.credentials, null))
         if (read.backend != p.backend || read.environment.value != p.id || !read.snapshot.canClaimCompleteLiveInventory)
-            throw java.io.IOException("The client's answer could not be verified")
+            throw java.io.IOException(tr("remote_background_monitor.the_clients_answer_could_not_be_verified",
+                "The client's answer could not be verified"))
         return read.snapshot.transfers
     }
 
@@ -341,7 +347,8 @@ internal object RemoteBackgroundMonitor {
             val profile = saved.firstOrNull { it.id == entry.profileId }
             if (profile == null && unreadable) {
                 // The phone's key store can be briefly unavailable. Nothing the person chose or collected is dropped.
-                store.update(entry, entry.copy(lastAttemptMillis = now(), problem = "The saved login could not be read."))
+                store.update(entry, entry.copy(lastAttemptMillis = now(), problem = tr("remote_background_monitor.the_saved_login_could_not_be_read",
+                    "The saved login could not be read.")))
                 continue
             }
             if (profile == null) {
@@ -352,10 +359,13 @@ internal object RemoteBackgroundMonitor {
             }
             val attempt = entry.copy(lastAttemptMillis = now(), waitingFor = null)
             val problem = when {
-                !eligible(profile) -> "This client is no longer verified."
+                !eligible(profile) -> tr("remote_background_monitor.this_client_is_no_longer_verified",
+                    "This client is no longer verified.")
                 CompletionHandoff.clientBinding(profile) != entry.binding ->
-                    "This client now points at a different address or account. Turn monitoring off and on again."
-                locked(profile) -> "This client has a transfer lock, so it is not read in the background."
+                    tr("remote_background_monitor.this_client_now_points_at_a_different",
+                        "This client now points at a different address or account. Turn monitoring off and on again.")
+                locked(profile) -> tr("remote_background_monitor.this_client_has_a_transfer_lock_so",
+                    "This client has a transfer lock, so it is not read in the background.")
                 else -> null
             }
             if (problem != null) { store.update(entry, attempt.copy(problem = problem)); continue }
@@ -365,7 +375,8 @@ internal object RemoteBackgroundMonitor {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (observationCurrent()) store.update(entry, attempt.copy(problem = "This client cannot be read in the background."))
+                if (observationCurrent()) store.update(entry, attempt.copy(problem = tr("remote_background_monitor.this_client_cannot_be_read_in_the",
+                    "This client cannot be read in the background.")))
                 continue
             }
             fun missed() {
@@ -374,7 +385,8 @@ internal object RemoteBackgroundMonitor {
                 val failures = entry.failures + 1
                 store.update(entry, change = { current ->
                     val tell = entry.alerts.unreachable && current.alerts.unreachable && failures >= UNREACHABLE_AFTER
-                    attempt.copy(problem = "The last background check could not reach this client.",
+                    attempt.copy(problem = tr("remote_background_monitor.the_last_background_check_could_not_reach",
+                        "The last background check could not reach this client."),
                         failures = failures, unreachableNotified = entry.unreachableNotified || tell)
                 }, afterSave = { result ->
                     if (!entry.unreachableNotified && result.unreachableNotified) connection(profile.id, profile.label)
@@ -404,8 +416,13 @@ internal object RemoteBackgroundMonitor {
             }
             val (complete, newComplete) = completeHashes.observeAgainst(entry.complete)
             val (errors, newErrors) = errorHashes.observeAgainst(entry.errors)
-            val summary = "${listed.size} transfers, ${complete.size} complete" +
-                if (profile.backend != RemoteBackendKind.RTORRENT) ", ${errors.size} with errors" else ", ${errors.size} with a failed file check"
+            val summary = tr("remote_background_monitor.transfers_complete",
+                "{listedCount} transfers, {completeCount} complete{detail}",
+                listed.size, complete.size, if (profile.backend != RemoteBackendKind.RTORRENT) tr("remote_background_monitor.with_errors",
+                    ", {errorsCount} with errors",
+                    errors.size) else tr("remote_background_monitor.with_a_failed_file_check",
+                    ", {errorsCount} with a failed file check",
+                    errors.size))
             // Add to a notification the person has not dismissed yet, rather than replacing its count.
             val unread = shown(profile.id)
             fun willNotify(alerts: Alerts) =
@@ -602,7 +619,8 @@ internal object RemoteBackgroundMonitor {
                 RemoteBackendKind.ARIA2 -> AriaStallClient {
                     io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient().inspect(
                         io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient.Configuration(profile.backend, profile.credentials, null))
-                        .also { if (it.environment.value != profile.id) throw java.io.IOException("Another client answered") }.registration
+                        .also { if (it.environment.value != profile.id) throw java.io.IOException(tr("remote_background_monitor.another_client_answered",
+                            "Another client answered")) }.registration
                 }
                 RemoteBackendKind.BIGLYBT -> BiglyStallClient(io.github.gamesbyian.chunks.rpc.BiglyBtRpc(profile.credentials))
                 else -> client
@@ -636,8 +654,12 @@ internal object RemoteBackgroundMonitor {
     }
 
     fun notice(found: Found): String = listOfNotNull(
-        found.completed.takeIf { it > 0 }?.let { if (it == 1) "1 transfer finished" else "$it transfers finished" },
-        found.errors.takeIf { it > 0 }?.let { if (it == 1) "1 new error" else "$it new errors" }
+        found.completed.takeIf { it > 0 }?.let { if (it == 1) tr("remote_background_monitor.1_transfer_finished", "1 transfer finished") else tr("remote_background_monitor.transfers_finished",
+            "{value} transfers finished",
+            it) },
+        found.errors.takeIf { it > 0 }?.let { if (it == 1) tr("remote_background_monitor.1_new_error", "1 new error") else tr("remote_background_monitor.new_errors",
+            "{value} new errors",
+            it) }
     ).joinToString(", ") + " on ${found.label}."
 
     /** Whether Android can show these notifications at all. */
@@ -654,7 +676,9 @@ internal object RemoteBackgroundMonitor {
     private fun notifyUnreachable(context: Context, profileId: String, label: String) =
         post(context, profileId, UNREACHABLE_ID, android.R.drawable.stat_notify_error, unreachableNotice(label))
 
-    fun unreachableNotice(label: String) = "$label could not be reached from this device in the last $UNREACHABLE_AFTER background checks."
+    fun unreachableNotice(label: String) = tr("remote_background_monitor.could_not_be_reached_from_this_device",
+        "{label} could not be reached from this device in the last {unreachableAFTER} background checks.",
+        label, UNREACHABLE_AFTER)
 
     fun clearUnreachable(context: Context, profileId: String) {
         try {
@@ -674,7 +698,7 @@ internal object RemoteBackgroundMonitor {
             // One notification per client, keyed by its stable ID rather than its editable name.
             manager.notify(profileId, id, Notification.Builder(context, AppNoticeChannel.REMOTE.id)
                 .setSmallIcon(icon)
-                .setContentTitle("Remote clients")
+                .setContentTitle(tr("common.remote_clients", "Remote clients"))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)

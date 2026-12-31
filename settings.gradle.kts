@@ -23,3 +23,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Chunks"
 include(":app")
+include(":aya")
+project(":aya").projectDir = file("third_party/aya")

@@ -18,6 +18,7 @@ import io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What the Super-seeding panel read from the engine for one exact transfer. */
 internal data class LocalSuperSeedingView(val on: Boolean?, val verifiedSeed: Boolean,
@@ -54,8 +55,8 @@ internal fun LocalDetailsSuperSeeding(
     },
         modifier = Modifier.pairInDetails().fillMaxWidth().heightIn(min = 48.dp)
             .testTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide super-seeding" else "Super-seeding…")
+            .semantics { stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+        Text(if (expanded) tr("local_details_super_seeding.hide_super_seeding", "Hide super-seeding") else tr("local_details_super_seeding.super_seeding", "Super-seeding…"))
     }
     if (!expanded) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -78,31 +79,41 @@ internal fun LocalDetailsSuperSeeding(
             enabled = !locked && (current || canTurnOn),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag(ChunksSemantics.DETAILS_LOCAL_SUPER_SEEDING_TOGGLE)
-                .semantics { stateDescription = if (current) "On" else "Off" }
-        ) { Text(if (current) "Turn super-seeding off" else "Turn super-seeding on") }
+                .semantics { stateDescription = if (current) tr("common.on", "On") else tr("common.off", "Off") }
+        ) { Text(if (current) tr("local_details_super_seeding.turn_super_seeding_off", "Turn super-seeding off") else tr("local_details_super_seeding.turn_super_seeding_on", "Turn super-seeding on")) }
     }
 }
 
 internal fun localSuperSeedingLines(view: LocalSuperSeedingView?): List<String> {
-    val explain = "Super-seeding offers each peer one piece at a time and waits to see it shared before " +
-        "offering more, which can spread a new seed with less upload. It can be slower with few peers, and " +
-        "some private trackers do not allow it; check their rules. It never changes your files."
+    val explain = tr("local_details_super_seeding.super_seeding_offers_each_peer_one_piece",
+        "Super-seeding offers each peer one piece at a time and waits to see it shared before offering more, which can spread a new " +
+        "seed with less upload. It can be slower with few peers, and some private trackers do not allow it; check their rules. It " +
+        "never changes your files.")
     return when {
-        view?.on == null -> listOf(explain, "The super-seeding state could not be read. The local engine may not be running.")
-        view.on -> listOf(explain, "Super-seeding is on for this transfer.")
-        view.verifiedSeed -> listOf(explain, "Super-seeding is off for this transfer.")
-        else -> listOf(explain, "Super-seeding is off. It is available only while this transfer is a complete, " +
-            "verified seed that is seeding.")
+        view?.on == null -> listOf(explain, tr("local_details_super_seeding.the_super_seeding_state_could_not_be",
+            "The super-seeding state could not be read. The local engine may not be running."))
+        view.on -> listOf(explain, tr("local_details_super_seeding.super_seeding_is_on_for_this_transfer",
+            "Super-seeding is on for this transfer."))
+        view.verifiedSeed -> listOf(explain, tr("local_details_super_seeding.super_seeding_is_off_for_this_transfer",
+            "Super-seeding is off for this transfer."))
+        else -> listOf(explain, tr("local_details_super_seeding.super_seeding_is_off_it_is_available",
+            "Super-seeding is off. It is available only while this transfer is a complete, verified seed that is seeding."))
     }
 }
 
 internal fun localSuperSeedingFeedback(outcome: LocalSuperSeedingOutcome, on: Boolean): String = when (outcome) {
-    LocalSuperSeedingOutcome.APPLIED -> if (on) "Super-seeding is on and saved." else "Super-seeding is off and saved."
-    LocalSuperSeedingOutcome.APPLIED_NOT_SAVED -> (if (on) "Super-seeding is on" else "Super-seeding is off") +
-        ", but saving it could not be confirmed. It may not be kept after a restart."
+    LocalSuperSeedingOutcome.APPLIED -> if (on) tr("common.super_seeding_is_on_and_saved", "Super-seeding is on and saved.") else tr("local_details_super_seeding.super_seeding_is_off_and_saved",
+        "Super-seeding is off and saved.")
+    LocalSuperSeedingOutcome.APPLIED_NOT_SAVED -> tr("local_details_super_seeding.super_seeding_is_on_but_saving_it",
+        "{on, select, yes {Super-seeding is on} other {Super-seeding is off}}, but saving it could not be confirmed. It may not be " +
+        "kept after a restart.",
+        on)
     LocalSuperSeedingOutcome.NOT_VERIFIED_SEED ->
-        "Super-seeding was not turned on: this transfer is not a complete, verified seed. Nothing was changed."
+        tr("local_details_super_seeding.super_seeding_was_not_turned_on_this",
+            "Super-seeding was not turned on: this transfer is not a complete, verified seed. Nothing was changed.")
     LocalSuperSeedingOutcome.UNCONFIRMED ->
-        "The engine did not confirm the super-seeding change. Refresh before another change; nothing was retried."
-    LocalSuperSeedingOutcome.NOT_FOUND -> "This transfer is no longer on this device. Nothing was changed."
+        tr("local_details_super_seeding.the_engine_did_not_confirm_the_super",
+            "The engine did not confirm the super-seeding change. Refresh before another change; nothing was retried.")
+    LocalSuperSeedingOutcome.NOT_FOUND -> tr("common.this_transfer_is_no_longer_on_this_2",
+        "This transfer is no longer on this device. Nothing was changed.")
 }

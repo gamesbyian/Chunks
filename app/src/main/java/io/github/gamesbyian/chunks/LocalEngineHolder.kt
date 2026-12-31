@@ -22,6 +22,7 @@ import io.github.gamesbyian.chunks.engine.LocalRestoreDiscovery
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import java.io.File
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class WebSeedLimitReview(val saved: Int, val engine: LocalTorrentEngine?, val running: Int?) {
     val editable get() = if (engine == null) running == null else saved == running
@@ -43,13 +44,15 @@ internal object LocalEngineHolder {
     fun get(context: Context, requireSpeedReadback: Boolean = false): LocalTorrentEngine {
         engine?.let {
             if (requireSpeedReadback) check(refreshSpeedCalendar(context)) {
-                "The running engine's speed limits could not be verified"
+                tr("local_engine_holder.the_running_engines_speed_limits_could_not",
+                    "The running engine's speed limits could not be verified")
             }
             return it
         }
-        val savedCalendar = checkNotNull(LocalSpeedCalendarStore.shared(context).read()) { "Local speed calendar is unreadable" }
+        val savedCalendar = checkNotNull(LocalSpeedCalendarStore.shared(context).read()) { tr("local_engine_holder.local_speed_calendar_is_unreadable",
+            "Local speed calendar is unreadable") }
         val startupLimits = checkNotNull(effectiveSpeed(context, savedCalendar, rateLimitsPreferred(context), Instant.now())) {
-            "Local limits by network are unreadable"
+            tr("local_engine_holder.local_limits_by_network_are_unreadable", "Local limits by network are unreadable")
         }
         // The upstream portable backend avoids the reproduced Android 15 FUSE
         // NodeTracker abort during memory-mapped writes. Paths and file policy stay unchanged.
@@ -61,7 +64,8 @@ internal object LocalEngineHolder {
         }
         // The two are never saved together; if both somehow are, hold (nothing connects) rather than combine them.
         val proxy = savedProxy.takeIf { route == null }
-        val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
+        val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { tr("local_engine_holder.local_listening_port_is_unreadable",
+            "Local listening port is unreadable") }
         val policy = savedAnnouncePolicy(context)
         val tuning = savedPeerTuning(context)
         val queuePolicy = savedQueuePolicy(context)
@@ -98,8 +102,10 @@ internal object LocalEngineHolder {
             savedLimits = startupLimits,
             start = { live ->
                 LocalPeerFilterSettings.start(live, context, System.currentTimeMillis())
-                check(live.webSeedLimit() == webLimit) { "Web seed connection limit could not be verified" }
-                check(live.announcePolicy() == policy) { "Tracker policy could not be verified" }
+                check(live.webSeedLimit() == webLimit) { tr("local_engine_holder.web_seed_connection_limit_could_not_be",
+                    "Web seed connection limit could not be verified") }
+                check(live.announcePolicy() == policy) { tr("local_engine_holder.tracker_policy_could_not_be_verified",
+                    "Tracker policy could not be verified") }
                 val preferences = prefs(context)
                 live.restoreQueueLimits(LocalSlot.entries.filter { preferences.contains(it.key) }
                     .associateWith { preferences.getInt(it.key, Int.MIN_VALUE) })
@@ -395,7 +401,8 @@ internal object LocalEngineHolder {
                 !LocalPayloadAccess.available(context) || !verifySpeedForStart(context, live))) return false
         if (engine !== live || !live.setQueueLimit(reviewed, field, count)) return false
         check(prefs(context).edit().putInt(field.key, count).commit()) {
-            "Native limit changed but persistence could not be confirmed"
+            tr("local_engine_holder.native_limit_changed_but_persistence_could_not",
+                "Native limit changed but persistence could not be confirmed")
         }
         return true
     }
@@ -563,7 +570,8 @@ internal object LocalEngineHolder {
     /** F13.01: refused while DHT is preferred; applied to a running engine with readback before it is saved. */
     @Synchronized
     fun usePeerProxy(context: Context, proxy: LocalPeerProxy) = if (vpnRequiredSaved(context))
-        LocalPeerProxySettings.Result.Refused("Stop requiring a VPN first: VPN required and a peer proxy are not combined.")
+        LocalPeerProxySettings.Result.Refused(tr("local_engine_holder.stop_requiring_a_vpn_first_vpn_required",
+            "Stop requiring a VPN first: VPN required and a peer proxy are not combined."))
     else deviceCommand(TransferActionKind.CLIENT_CONNECTION, ::proxyRecorded) {
         LocalPeerProxySettings.use(
             engine?.peerProxyAccess(), LocalPeerProxyStore(context), proxy, dhtOn = dhtPreferred(context))

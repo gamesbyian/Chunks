@@ -15,6 +15,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.Semaphore
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Owns one private, independently re-read roster of anonymous read-only files. */
 internal class LocalArchiveDiskStage private constructor(
@@ -88,10 +89,12 @@ internal class LocalArchiveDiskStage private constructor(
                     writer.digest.update(chunk)
                     var written = 0
                     while (written < chunk.size) {
-                        if (cancelled()) throw IOException("Archive staging was interrupted")
+                        if (cancelled()) throw IOException(tr("local_archive_disk_stage.archive_staging_was_interrupted",
+                            "Archive staging was interrupted"))
                         val n = writeChunk(writer.descriptor.fileDescriptor, chunk, written,
                             chunk.size - written, offset + written)
-                        if (n !in 1..(chunk.size - written)) throw IOException("Archive staging write failed")
+                        if (n !in 1..(chunk.size - written)) throw IOException(tr("local_archive_disk_stage.archive_staging_write_failed",
+                            "Archive staging write failed"))
                         written += n
                     }
                 }

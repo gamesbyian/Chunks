@@ -15,6 +15,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The original is a distinct user/provider document; torrent payload is never involved. */
 internal enum class OriginalTorrentHandling { KEEP, ARCHIVE, DELETE }
@@ -198,17 +199,18 @@ internal class SourceTorrentArchive(
                 // unbounded catalog turn one Add into a filesystem scan.
                 entries++
                 require(entries <= MAX_ARCHIVED_FILES + 16) {
-                    "Too many incomplete private archive entries"
+                    tr("source_torrent_archive.too_many_incomplete_private_archive_entries", "Too many incomplete private archive entries")
                 }
                 val name = item.fileName.toString()
                 val archived = ARCHIVED.matches(name)
                 val temporary = PENDING.matches(name)
-                require(archived || temporary) { "Unexpected private archive entry" }
+                require(archived || temporary) { tr("source_torrent_archive.unexpected_private_archive_entry",
+                    "Unexpected private archive entry") }
                 val attrs = Files.readAttributes(item, BasicFileAttributes::class.java,
                     LinkOption.NOFOLLOW_LINKS)
                 require(attrs.isRegularFile &&
                     attrs.size() in 0L..TorrentMetainfoReader.MAX_BYTES.toLong()) {
-                    "Unsafe private archive entry"
+                    tr("source_torrent_archive.unsafe_private_archive_entry", "Unsafe private archive entry")
                 }
                 size += attrs.size()
                 if (archived) count++

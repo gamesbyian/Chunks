@@ -25,6 +25,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F09.02: temporary read-only preview grants for one wanted file of a running Local transfer while it downloads.
@@ -150,7 +151,7 @@ internal object LocalPreviewAccess {
         val target = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
         target.clipData = ClipData.newRawUri("Preview", uri)
         target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        return Intent.createChooser(target, "Preview with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return Intent.createChooser(target, tr("local_preview_access.preview_with", "Preview with")).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }
 
@@ -159,7 +160,8 @@ class LocalPreviewProvider : ContentProvider() {
     override fun onCreate() = true
 
     private fun grant(uri: Uri): LocalPreviewAccess.Grant =
-        LocalPreviewAccess.lookup(requireNotNull(context), uri) ?: throw FileNotFoundException("Preview access expired")
+        LocalPreviewAccess.lookup(requireNotNull(context), uri) ?: throw FileNotFoundException(tr("local_preview_access.preview_access_expired",
+            "Preview access expired"))
 
     override fun getType(uri: Uri): String = grant(uri).source.mime
 
@@ -170,12 +172,15 @@ class LocalPreviewProvider : ContentProvider() {
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (mode != "r") throw SecurityException("Read-only preview access")
+        if (mode != "r") throw SecurityException(tr("local_preview_access.read_only_preview_access", "Read-only preview access"))
         val ctx = requireNotNull(context).applicationContext
         val grant = LocalPreviewAccess.acquire(ctx, uri)
-            ?: throw FileNotFoundException("Preview access expired, unavailable or reader limit reached")
-        return RevocableFileDescriptor.open(ctx, grant.source.file.sizeBytes, "Seekable preview access unavailable",
-            releaseGrant = { LocalPreviewAccess.release(grant) }, waitingReaderName = "Chunks preview reader") { isOpen ->
+            ?: throw FileNotFoundException(tr("local_preview_access.preview_access_expired_unavailable_or_reader_limit",
+                "Preview access expired, unavailable or reader limit reached"))
+        return RevocableFileDescriptor.open(ctx, grant.source.file.sizeBytes, tr("local_preview_access.seekable_preview_access_unavailable",
+            "Seekable preview access unavailable"),
+            releaseGrant = { LocalPreviewAccess.release(grant) }, waitingReaderName = tr("local_preview_access.chunks_preview_reader",
+                "Chunks preview reader")) { isOpen ->
             fun current() = LocalPreviewAccess.lookup(ctx, uri) === grant
             val reader = LocalPreviewAccess.reader(grant)
             RevocableFileDescriptor.Reader(
@@ -184,12 +189,15 @@ class LocalPreviewProvider : ContentProvider() {
                     val count = minOf(size, LocalPreviewReader.MAX_READ_BYTES)
                     when (val read = reader.read(offset, count, LocalPreviewAccess.READ_WAIT_MS) { !isOpen() || !current() }) {
                         is LocalPreviewReader.Read.Bytes -> {
-                            if (read.bytes.size > count) throw ErrnoException("Invalid preview read length", OsConstants.EIO)
+                            if (read.bytes.size > count) throw ErrnoException(tr("local_preview_access.invalid_preview_read_length",
+                                "Invalid preview read length"), OsConstants.EIO)
                             read.bytes.copyInto(data)
                             read.bytes.size
                         }
-                        is LocalPreviewReader.Read.Buffering -> throw ErrnoException("Not downloaded yet", OsConstants.EAGAIN)
-                        is LocalPreviewReader.Read.Unavailable -> throw ErrnoException("Preview unavailable", OsConstants.EIO)
+                        is LocalPreviewReader.Read.Buffering -> throw ErrnoException(tr("local_preview_access.not_downloaded_yet",
+                            "Not downloaded yet"), OsConstants.EAGAIN)
+                        is LocalPreviewReader.Read.Unavailable -> throw ErrnoException(tr("local_preview_access.preview_unavailable",
+                            "Preview unavailable"), OsConstants.EIO)
                     }
                 },
                 close = reader::close)

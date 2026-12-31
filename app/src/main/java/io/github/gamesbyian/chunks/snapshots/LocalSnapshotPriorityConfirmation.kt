@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalSnapshotPriorityConfirmation(
@@ -30,47 +31,55 @@ internal fun LocalSnapshotPriorityConfirmation(
     val end = minOf(offset + pageSize, review.files.size)
     ReviewableAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Apply saved file priorities?") },
+        title = { Text(tr("snapshots.local_snapshot_priority_confirmation.apply_saved_file_priorities", "Apply saved file priorities?")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(review.target.name)
-                Text("Local Device · Stopped")
+                Text(tr("snapshots.local_snapshot_priority_confirmation.local_device_stopped", "Local Device · Stopped"))
                 val identity = review.target.verifiedV2Identity
-                if (identity == null) Text("Infohash ${review.target.infoHash}")
+                if (identity == null) Text(tr("snapshots.local_snapshot_priority_confirmation.infohash",
+                    "Infohash {infoHash}",
+                    review.target.infoHash))
                 else {
-                    identity.v1?.let { Text("v1 $it") }
-                    Text("v2 ${identity.v2}")
+                    identity.v1?.let { Text(tr("common.v1_4", "v1 {value}", it)) }
+                    Text(tr("common.v2_2", "v2 {v2}", identity.v2))
                 }
-                Text("Current folder ${review.target.place}")
-                Text("${review.changeCount} of ${review.files.size} file priorities will change. " +
-                    "The transfer stays stopped.")
+                Text(tr("snapshots.local_snapshot_priority_confirmation.current_folder", "Current folder {place}", review.target.place))
+                Text(tr("snapshots.local_snapshot_priority_confirmation.of_file_priorities_will_change_the_transfer",
+                    "{changeCount} of {filesCount} file priorities will change. The transfer stays stopped.",
+                    review.changeCount, review.files.size))
                 for (index in offset until end) {
                     val saved = review.files[index]
                     val current = review.target.files[index].priority
                     val label = SnapshotFilePriorities.Level.entries
-                        .firstOrNull { it.local == current }?.label ?: "Native priority $current"
-                    Text("#${saved.file.index} ${saved.file.path} (${saved.file.sizeBytes} bytes)\n" +
-                        "$label → ${saved.level.label}", style = MaterialTheme.typography.bodySmall)
+                        .firstOrNull { it.local == current }?.label ?: tr("snapshots.local_snapshot_priority_confirmation.native_priority",
+                            "Native priority {current}",
+                            current)
+                    Text(tr("snapshots.local_snapshot_priority_confirmation.bytes",
+                        "#{index} {path} ({sizeBytes} bytes)\n{label} → {levelLabel}",
+                        saved.file.index, saved.file.path, saved.file.sizeBytes, label, saved.level.label), style = MaterialTheme.typography.bodySmall)
                 }
                 if (review.files.size > pageSize) {
-                    Text("Files ${offset + 1}–$end of ${review.files.size}")
+                    Text(tr("snapshots.local_snapshot_priority_confirmation.files_of",
+                        "Files {offset}–{end} of {filesCount}",
+                        offset + 1, end, review.files.size))
                     Row {
                         TextButton(onClick = { page-- }, enabled = page > 0,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Previous") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.previous", "Previous")) }
                         TextButton(onClick = { page++ }, enabled = end < review.files.size,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Next") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.next", "Next")) }
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Apply priorities")
+                Text(tr("snapshots.local_snapshot_priority_confirmation.apply_priorities", "Apply priorities"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Cancel")
+                Text(tr("common.cancel", "Cancel"))
             }
         }
     )

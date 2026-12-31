@@ -24,12 +24,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What Android says about the default network without a location permission: never its name. */
-internal enum class LocalNetworkKind(val label: String) {
-    METERED("Mobile data or another metered network"),
-    UNMETERED("Unmetered network, such as home Wi-Fi"),
-    VPN("VPN");
+internal enum class LocalNetworkKind(private val labelMessage: Message) {
+    METERED(message("local_network_speed_limits.mobile_data_or_another_metered_network", "Mobile data or another metered network")),
+    UNMETERED(message("local_network_speed_limits.unmetered_network_such_as_home_wi_fi", "Unmetered network, such as home Wi-Fi")),
+    VPN(Message { "VPN" });
+    val label: String get() = labelMessage.text
 
     companion object {
         /** Every kind that fits now (a VPN is also metered or not), or null when there is no network to read. */
@@ -93,7 +97,7 @@ internal fun LocalNetworkSpeedEditor(current: LocalSpeedStatus?, read: () -> Loc
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    if (current == null) return Text("Reading limits by network…")
+    if (current == null) return Text(tr("local_network_speed_limits.reading_limits_by_network", "Reading limits by network…"))
     fun save(proposed: LocalNetworkSpeedLimits) {
         if (saving) return
         saving = true
@@ -104,31 +108,42 @@ internal fun LocalNetworkSpeedEditor(current: LocalSpeedStatus?, read: () -> Loc
                     LocalEngineHolder.saveNetworkSpeed(context, current.networkLimits, proposed) to read()
                 }
                 observed(sample)
-                feedback = if (confirmed) "Limits by network saved." else
-                    "The limits could not be confirmed. Review the current settings before trying again."
+                feedback = if (confirmed) tr("local_network_speed_limits.limits_by_network_saved", "Limits by network saved.") else
+                    tr("local_network_speed_limits.the_limits_could_not_be_confirmed_review",
+                        "The limits could not be confirmed. Review the current settings before trying again.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                feedback = "The outcome is uncertain. Review the current settings before trying again."
+                feedback = tr("local_network_speed_limits.the_outcome_is_uncertain_review_the_current",
+                    "The outcome is uncertain. Review the current settings before trying again.")
             } finally { saving = false }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Lower limits for transfers on this device, by the kind of network Android reports. They only lower the " +
-            "normal or calendar limits. If more than one kind fits, or Android reports no network, the lowest limits " +
-            "apply. Remote clients are not affected.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_network_speed_limits.lower_limits_for_transfers_on_this_device",
+            "Lower limits for transfers on this device, by the kind of network Android reports. They only lower the normal or " +
+            "calendar limits. If more than one kind fits, or Android reports no network, the lowest limits apply. Remote clients are " +
+            "not affected."), style = MaterialTheme.typography.bodySmall)
         val saved = current.networkLimits
         if (saved == null) {
-            Text("The stored limits by network are unreadable.")
+            Text(tr("local_network_speed_limits.the_stored_limits_by_network_are_unreadable",
+                "The stored limits by network are unreadable."))
             OutlinedButton(onClick = { save(LocalNetworkSpeedLimits()) }, enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear unreadable limits by network") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_network_speed_limits.clear_unreadable_limits_by_network",
+                    "Clear unreadable limits by network")) }
         } else {
-            Text("Network now: " + (current.networks?.joinToString(", ") { it.label } ?: "not reported"),
+            Text(tr("local_network_speed_limits.network_now",
+                "Network now: {networks}",
+                (current.networks?.joinToString(", ") { it.label } ?: tr("common.not_reported", "not reported"))),
                 style = MaterialTheme.typography.bodySmall)
             Text(when {
-                !current.hasLiveEngine -> "Limits take effect when the Local engine starts."
-                current.liveLimits == null -> "The Local engine's current speed limits could not be read."
-                current.liveLimits != current.expectedLimits -> "The engine has not confirmed these limits yet. ${speedLimitSummary(current.liveLimits)}"
+                !current.hasLiveEngine -> tr("common.limits_take_effect_when_the_local_engine",
+                    "Limits take effect when the Local engine starts.")
+                current.liveLimits == null -> tr("common.the_local_engines_current_speed_limits_could",
+                    "The Local engine's current speed limits could not be read.")
+                current.liveLimits != current.expectedLimits -> tr("local_network_speed_limits.the_engine_has_not_confirmed_these_limits",
+                    "The engine has not confirmed these limits yet. {speedLimitSummary}",
+                    speedLimitSummary(current.liveLimits))
                 else -> speedLimitSummary(current.liveLimits)
             }, style = MaterialTheme.typography.bodySmall)
             LocalNetworkSpeedFields(saved, saving, ::save)
@@ -155,11 +170,11 @@ private fun LocalNetworkSpeedFields(saved: LocalNetworkSpeedLimits, saving: Bool
     LocalNetworkKind.entries.forEach { kind ->
         val (down, up) = drafts.getValue(kind)
         Text(kind.label, style = MaterialTheme.typography.titleSmall)
-        CalendarField("${kind.label}: download (KiB/s)", down, !saving) { drafts = drafts + (kind to (it to up)) }
-        CalendarField("${kind.label}: upload (KiB/s)", up, !saving) { drafts = drafts + (kind to (down to it)) }
+        CalendarField(tr("local_network_speed_limits.download_kib_s", "{kindLabel}: download (KiB/s)", kind.label), down, !saving) { drafts = drafts + (kind to (it to up)) }
+        CalendarField(tr("local_network_speed_limits.upload_kib_s", "{kindLabel}: upload (KiB/s)", kind.label), up, !saving) { drafts = drafts + (kind to (down to it)) }
     }
-    Text("A blank rate adds no limit.", style = MaterialTheme.typography.bodySmall)
-    if (proposed == null) Text("Enter valid rates.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("local_network_speed_limits.a_blank_rate_adds_no_limit", "A blank rate adds no limit."), style = MaterialTheme.typography.bodySmall)
+    if (proposed == null) Text(tr("local_network_speed_limits.enter_valid_rates", "Enter valid rates."), style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { proposed?.let(save) }, enabled = !saving && proposed != null && proposed != saved,
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Save limits by network") }
+        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_network_speed_limits.save_limits_by_network", "Save limits by network")) }
 }

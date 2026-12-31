@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal val CombinedReadOnlyProtocolProfile.rulePreviewOnly: Boolean
     get() = backend == RemoteBackendKind.ARIA2 || backend == RemoteBackendKind.BIGLYBT
@@ -45,7 +46,7 @@ internal fun previewRuleSnapshot(
                     it.ruleHosts?.let(::hostOnlyTrackers), false)
             }
         }
-        else -> error("Not a preview client")
+        else -> error(tr("seeding_dry_run_sources.not_a_preview_client", "Not a preview client"))
     }
     val keys = inventory.transfers.map { it.key.infoHash }
     require(rows.size == keys.size && keys.distinct().size == keys.size &&
@@ -105,9 +106,12 @@ internal class LiveSeedingDryRunSource(
 ) : SeedingDryRunSource {
     companion object {
         const val MAX_TRANSFERS = 300
-        private const val CHANGED = "The connection changed while checking. Nothing was changed; check again."
-        private const val LOCKED = "This client's transfers are locked. Unlock them in Transfers, then check again."
-        private const val FAILED = "Current transfers couldn't be read. Nothing was changed."
+        private val CHANGED: String get() = tr("seeding_dry_run_sources.the_connection_changed_while_checking_nothing_was",
+            "The connection changed while checking. Nothing was changed; check again.")
+        private val LOCKED: String get() = tr("seeding_dry_run_sources.this_clients_transfers_are_locked_unlock_them",
+            "This client's transfers are locked. Unlock them in Transfers, then check again.")
+        private val FAILED: String get() = tr("seeding_dry_run_sources.current_transfers_couldnt_be_read_nothing_was",
+            "Current transfers couldn't be read. Nothing was changed.")
 
         /**
          * List, then read details for at most [MAX_TRANSFERS] transfers whose trackers are not
@@ -151,8 +155,10 @@ internal class LiveSeedingDryRunSource(
             when {
                 environment == SeedingEnvironment.LOCAL_ID -> {
                     val engine = LocalEngineHolder.current() ?: return@withContext SeedingDryRunRead.Unavailable(
-                        "Transfers on $LOCAL_ENVIRONMENT_LABEL aren't loaded right now, so there is nothing to check. " +
-                            "Nothing was changed.")
+                        tr("seeding_dry_run_sources.transfers_on_arent_loaded_right_now_so",
+                            "Transfers on {localENVIRONMENTLABEL} aren't loaded right now, so there is nothing to check. Nothing was " +
+                            "changed.",
+                            LOCAL_ENVIRONMENT_LABEL))
                     val all = engine.baseInventory()
                     val transfers = seedingFactsBestEffort(all.take(MAX_TRANSFERS)) { row ->
                         val owner = row.seedingIdentity()
@@ -175,7 +181,8 @@ internal class LiveSeedingDryRunSource(
                 else -> {
                     val profile = protocolProfiles.firstOrNull { RemoteSeeding.protocolEnvironment(it.id) == environment }
                         ?: return@withContext SeedingDryRunRead.Unavailable(
-                        "Connect to this remote client first, then check again. Nothing was changed.")
+                        tr("seeding_dry_run_sources.connect_to_this_remote_client_first_then",
+                            "Connect to this remote client first, then check again. Nothing was changed."))
                     val scope = CombinedReadOnlyProtocolAdmission.privacyScope(profile)
                         ?: return@withContext SeedingDryRunRead.Unavailable(FAILED)
                     if (!mayView(scope)) return@withContext SeedingDryRunRead.Unavailable(LOCKED)

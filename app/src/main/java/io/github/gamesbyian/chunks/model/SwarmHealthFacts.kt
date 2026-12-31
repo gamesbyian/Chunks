@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * F08.11 swarm facts as the owning engine reported them, kept as distinct kinds of evidence:
  * peers this engine is CONNECTED to now, totals a tracker REPORTED (scrape), peer addresses merely KNOWN (from any
@@ -51,7 +53,7 @@ data class SwarmHealthFacts(
         fun libtorrent(numPeers: Int, numSeeds: Int, numComplete: Int, numIncomplete: Int, listPeers: Int,
             distributedCopies: Float): SwarmHealthFacts {
             val peers = known(numPeers)
-            return SwarmHealthFacts("Local engine", peers, known(numSeeds)?.let { if (peers != null) minOf(it, peers) else it },
+            return SwarmHealthFacts(tr("common.local_engine", "Local engine"), peers, known(numSeeds)?.let { if (peers != null) minOf(it, peers) else it },
                 known(numComplete), known(numIncomplete), known(listPeers),
                 distributedCopies.takeIf { it >= 0f && it.isFinite() }?.let { (it * 1000).toInt() })
         }

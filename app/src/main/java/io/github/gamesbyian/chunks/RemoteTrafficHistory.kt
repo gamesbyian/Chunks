@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.rpc.ClientJobTraffic
 import io.github.gamesbyian.chunks.rpc.ClientTrafficTotals
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O080: per-client traffic history from the client's own counters, sampled by opted-in background checks. Each saved
@@ -75,30 +76,37 @@ internal object RemoteTrafficHistory {
     }
 
     fun describe(label: String, r: Report): String {
-        if (r.coveredMillis == 0L) return "$label: not enough checks yet."
+        if (r.coveredMillis == 0L) return tr("remote_traffic_history.not_enough_checks_yet", "{label}: not enough checks yet.", label)
         val hours = r.coveredMillis / 3_600_000.0
         val total = r.periodMillis / 3_600_000.0
         val coverage = if (r.coveredMillis >= r.periodMillis) "" else
-            " Measured over ${"%.1f".format(hours)} of ${"%.0f".format(total)} hours; the rest was between checks or before the history began."
+            tr("remote_traffic_history.measured_over_of_hours_the_rest_was",
+                " Measured over {format} of {format2} hours; the rest was between checks or before the history began.",
+                "%.1f".format(hours), "%.0f".format(total))
         val restarts = when (r.resets) {
             0 -> ""
-            1 -> " One client restart or counter reset is not counted."
-            else -> " ${r.resets} client restarts or counter resets are not counted."
+            1 -> tr("remote_traffic_history.one_client_restart_or_counter_reset_is", " One client restart or counter reset is not counted.")
+            else -> tr("remote_traffic_history.client_restarts_or_counter_resets_are_not",
+                " {resets} client restarts or counter resets are not counted.",
+                r.resets)
         }
         // Session counters restart with the client. A restart between checks that the counters do not show can only
         // hide bytes, so these totals are lower bounds.
         val session = r.scope == ClientTrafficTotals.Scope.SESSION
-        val lower = if (session) "at least " else ""
-        val note = if (session) " This client's counters restart with it, so a restart between checks can hide some traffic." else ""
-        val received = r.downloaded?.let { "$lower${bytes(it)} downloaded, " }.orEmpty()
-        return "$label: $received$lower${bytes(r.uploaded)} uploaded.$coverage$restarts$note"
+        val lower = if (session) tr("remote_traffic_history.at_least", "at least ") else ""
+        val note = if (session) tr("remote_traffic_history.this_clients_counters_restart_with_it_so",
+            " This client's counters restart with it, so a restart between checks can hide some traffic.") else ""
+        val received = r.downloaded?.let { tr("remote_traffic_history.downloaded", "{lower}{value} downloaded, ", lower, bytes(it)) }.orEmpty()
+        return tr("remote_traffic_history.uploaded",
+            "{label}: {received}{lower}{uploaded} uploaded.{coverage}{restarts}{note}",
+            label, received, lower, bytes(r.uploaded), coverage, restarts, note)
     }
 
     private fun bytes(n: Long): String = when {
         n >= 1L shl 30 -> "%.2f GiB".format(n / (1L shl 30).toDouble())
         n >= 1L shl 20 -> "%.1f MiB".format(n / (1L shl 20).toDouble())
         n >= 1L shl 10 -> "%.1f KiB".format(n / (1L shl 10).toDouble())
-        else -> "$n bytes"
+        else -> tr("remote_traffic_history.bytes", "{n} bytes", n)
     }
 
     class Store(context: Context) {

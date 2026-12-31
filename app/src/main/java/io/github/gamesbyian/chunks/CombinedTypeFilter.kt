@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class CombinedTypeLoad(
     val rows: List<Pair<UnifiedTransferKey, String>>, val chosen: Map<MediaTransferKey, MediaKind>,
@@ -86,11 +87,11 @@ internal fun CombinedTypeChips(
     val counts = remember(types) { types.orEmpty().values.groupingBy { it }.eachCount() }
     if (counts.size < 2 && selected == null) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Type", style = MaterialTheme.typography.labelLarge)
+        Text(tr("combined_type_filter.type", "Type"), style = MaterialTheme.typography.labelLarge)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilterChip(selected = selected == null, onClick = { onSelect(null) },
-                label = { Text("Any type") }, modifier = Modifier.heightIn(min = 48.dp))
+                label = { Text(tr("combined_type_filter.any_type", "Any type")) }, modifier = Modifier.heightIn(min = 48.dp))
             MediaTypeGroup.entries.filter { it in counts || it == selected }.forEach { group ->
                 val chosen = group == selected
                 FilterChip(selected = chosen, onClick = { onSelect(if (chosen) null else group) },
@@ -116,16 +117,17 @@ internal fun CombinedLabelChips(sources: List<EnvironmentTransferSnapshot>, sele
     val shown = if (all) listed else listed.filterIndexed { index, (name, _) -> index < MAX_LABEL_CHIPS || name == selected }
     val button = Modifier.heightIn(min = 48.dp)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Client labels", style = MaterialTheme.typography.labelLarge)
+        Text(tr("common.client_labels", "Client labels"), style = MaterialTheme.typography.labelLarge)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text("Any label") }, modifier = button)
+            FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text(tr("combined_type_filter.any_label",
+                "Any label")) }, modifier = button)
             shown.forEach { (name, count) ->
                 FilterChip(selected = name == selected, onClick = { onSelect(name.takeIf { it != selected }) },
                     label = { Text("$name · $count") }, modifier = button.testTag("transfers-label-chip"))
             }
             if (shown.size < listed.size) FilterChip(selected = false, onClick = { all = true },
-                label = { Text("Show ${listed.size - shown.size} more") }, modifier = button)
+                label = { Text(tr("combined_type_filter.show_more", "Show {listedCount} more", listed.size - shown.size)) }, modifier = button)
         }
     }
 }

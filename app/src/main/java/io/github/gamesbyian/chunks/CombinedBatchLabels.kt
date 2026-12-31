@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One reviewed change: the exact job on its own client, and the labels it had. */
 internal class BatchLabelStep(
@@ -57,20 +58,34 @@ internal object BatchLabels {
             val field = job?.let { (owner, hash) -> orNull { owner.labels(hash) } }
                 ?.let { fields -> fields.singleOrNull() ?: fields.firstOrNull { it.single == category } }
             val problem = when {
-                target == null || client == null -> "Its client is not connected."
-                !client.reportsLabels -> "${target.label} has no labels of its own."
-                job == null || field == null || !target.ownerCurrent() -> "Its labels could not be read."
+                target == null || client == null -> tr("common.its_client_is_not_connected", "Its client is not connected.")
+                !client.reportsLabels -> tr("combined_batch_labels.has_no_labels_of_its_own",
+                    "{targetLabel} has no labels of its own.",
+                    target.label)
+                job == null || field == null || !target.ownerCurrent() -> tr("combined_batch_labels.its_labels_could_not_be_read",
+                    "Its labels could not be read.")
                 else -> field.locked ?: (if (on) ClientLabelText.problem(field, label) else null)
-                    ?: if (on == (label in field.values)) (if (on) "It already has this ${field.word}." else "It does not have this ${field.word}.") else null
+                    ?: if (on == (label in field.values)) (if (on) tr("combined_batch_labels.it_already_has_this",
+                        "It already has this {word}.",
+                        field.word) else tr("combined_batch_labels.it_does_not_have_this",
+                        "It does not have this {word}.",
+                        field.word)) else null
             }
-            if (problem != null || target == null || job == null || field == null) "${row.displayName}: not changed. ${problem.orEmpty()}"
+            if (problem != null || target == null || job == null || field == null) tr("combined_batch_labels.not_changed",
+                "{displayName}: not changed. {problem}",
+                row.displayName, problem.orEmpty())
             else {
                 steps += BatchLabelStep(row.displayName, target, job.first, job.second, field)
-                "${row.displayName} on ${target.label}: " + when {
-                    !on -> "takes off this ${field.word}."
-                    field.single && field.values.isNotEmpty() -> "${field.word} changes from ${field.values.single()}."
-                    else -> "gets this ${field.word}."
-                } + if (on && field.creates(label)) " It is created there first, without a folder or rules." else ""
+                tr("combined_batch_labels.on_it_is_created_there_first_without",
+                    "{displayName} on {targetLabel}: {detail}{on, select, yes { It is created there first, without a folder or " +
+                    "rules.} other {}}",
+                    row.displayName, target.label, when {
+                    !on -> tr("combined_batch_labels.takes_off_this", "takes off this {word}.", field.word)
+                    field.single && field.values.isNotEmpty() -> tr("combined_batch_labels.changes_from",
+                        "{word} changes from {single}.",
+                        field.word, field.values.single())
+                    else -> tr("combined_batch_labels.gets_this", "gets this {word}.", field.word)
+                }, on && field.creates(label))
             }
         }
         return BatchLabelPlan(label, on, steps, lines)
@@ -82,7 +97,9 @@ internal object BatchLabels {
         var confirmed = 0
         for ((index, step) in plan.steps.withIndex()) {
             if (!current() || !step.target.ownerCurrent()) {
-                problems += "The connection or this view changed. ${plan.steps.size - index} not sent."
+                problems += tr("combined_batch_labels.the_connection_or_this_view_changed_not",
+                    "The connection or this view changed. {stepsCount} not sent.",
+                    plan.steps.size - index)
                 break
             }
             val result = withContext(Dispatchers.IO) {
@@ -93,11 +110,15 @@ internal object BatchLabels {
             if (result == RemotePeerBans.Result.Verified) { confirmed++; continue }
             problems += step.name + ": " + RemotePeerBans.describe(result, step.target.label, "")
             if (result !is RemotePeerBans.Result.Refused) {
-                if (index < plan.steps.lastIndex) problems += "The batch stopped here. ${plan.steps.lastIndex - index} not sent."
+                if (index < plan.steps.lastIndex) problems += tr("common.the_batch_stopped_here_not_sent",
+                    "The batch stopped here. {lastIndex} not sent.",
+                    plan.steps.lastIndex - index)
                 break
             }
         }
-        return listOf("Labels confirmed on $confirmed of ${plan.steps.size} transfers.") + problems
+        return listOf(tr("combined_batch_labels.labels_confirmed_on_of_transfers",
+            "Labels confirmed on {confirmed} of {stepsCount} transfers.",
+            confirmed, plan.steps.size)) + problems
     }
 
     /** A v2 or hybrid qBittorrent job is changed only while its exact registration is still listed. */
@@ -154,7 +175,7 @@ internal fun CombinedBatchLabels(
                 } finally { onRunning(false) }
             }
         }
-        if (reading) Text("Reading the labels on each client…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (reading) Text(tr("combined_batch_labels.reading_the_labels_on_each_client", "Reading the labels on each client…"), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -165,23 +186,29 @@ private fun BatchLabelChoice(
     onCategory: (Boolean) -> Unit, enabled: Boolean, fits: Boolean, review: (Boolean) -> Unit
 ) {
     val button = Modifier.heightIn(min = 48.dp)
-    Text("Labels on the clients", style = MaterialTheme.typography.titleSmall)
-    if (!fits) { Text("Select up to ${BatchLabels.MAX_ROWS} transfers to change their labels together."); return }
-    OutlinedTextField(value = typed, onValueChange = onTyped, singleLine = true, enabled = enabled, label = { Text("Label") },
+    Text(tr("combined_batch_labels.labels_on_the_clients", "Labels on the clients"), style = MaterialTheme.typography.titleSmall)
+    if (!fits) { Text(tr("combined_batch_labels.select_up_to_transfers_to_change_their",
+        "Select up to {maxROWS} transfers to change their labels together.",
+        BatchLabels.MAX_ROWS)); return }
+    OutlinedTextField(value = typed, onValueChange = onTyped, singleLine = true, enabled = enabled, label = { Text(tr("combined_batch_labels.label",
+        "Label")) },
         modifier = Modifier.fillMaxWidth().testTag("$BATCH_LABELS_TAG.label"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         known.take(MAX_KNOWN_SHOWN).forEach { label ->
             FilterChip(selected = typed.trim() == label, enabled = enabled, modifier = button, onClick = { onTyped(label) }, label = { Text(label) })
         }
         if (offersCategory) FilterChip(selected = category, enabled = enabled, modifier = button.testTag("$BATCH_LABELS_TAG.category"),
-            onClick = { onCategory(!category) }, label = { Text("Use the category on qBittorrent, not a tag") })
+            onClick = { onCategory(!category) }, label = { Text(tr("combined_batch_labels.use_the_category_on_qbittorrent_not_a",
+                "Use the category on qBittorrent, not a tag")) })
     }
     ResponsiveActionGroup { actionModifier ->
         val ready = enabled && typed.isNotBlank()
         OutlinedButton(onClick = { review(true) }, enabled = ready,
-            modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.add")) { Text("Add label…") }
+            modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.add")) { Text(tr("combined_batch_labels.add_label",
+                "Add label…")) }
         OutlinedButton(onClick = { review(false) }, enabled = ready,
-            modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.remove")) { Text("Take off label…") }
+            modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.remove")) { Text(tr("combined_batch_labels.take_off_label",
+                "Take off label…")) }
     }
 }
 
@@ -189,15 +216,20 @@ private fun BatchLabelChoice(
 private fun BatchLabelReview(plan: BatchLabelPlan, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     val changes = plan.steps.isNotEmpty()
     val confirmBroadChange = rememberBroadChangeGate()
-    Text(if (!changes) "Nothing here can change now." else (if (plan.on) "Add" else "Take off") + " “${plan.label}” on " +
-        "${plan.steps.size} of ${plan.lines.size} transfers, one at a time. The first unconfirmed result stops the batch.",
+    Text(if (!changes) tr("combined_batch_labels.nothing_here_can_change_now", "Nothing here can change now.") else tr("combined_batch_labels.add_on_of_transfers_one_at_a",
+        "{on, select, yes {Add} other {Take off}} “{planLabel}” on {stepsCount} of {linesCount} transfers, one at a time. The first " +
+        "unconfirmed result stops the batch.",
+        plan.on, plan.label, plan.steps.size, plan.lines.size),
         style = MaterialTheme.typography.bodyMedium)
     plan.lines.take(20).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-    if (plan.lines.size > 20) Text("and ${plan.lines.size - 20} more", style = MaterialTheme.typography.bodySmall)
+    if (plan.lines.size > 20) Text(tr("common.and_more_2", "and {linesCount} more", plan.lines.size - 20), style = MaterialTheme.typography.bodySmall)
     ResponsiveActionGroup { actionModifier ->
         if (changes) Button(onClick = { confirmBroadChange(plan.steps.size, onConfirm) }, enabled = enabled,
-            modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.confirm")) { Text("Confirm label change") }
-        OutlinedButton(onClick = onCancel, modifier = actionModifier.heightIn(min = 48.dp)) { Text(if (changes) "Cancel" else "Close") }
+            modifier = actionModifier.heightIn(min = 48.dp).testTag("$BATCH_LABELS_TAG.confirm")) { Text(tr("combined_batch_labels.confirm_label_change",
+                "Confirm label change")) }
+        OutlinedButton(onClick = onCancel, modifier = actionModifier.heightIn(min = 48.dp)) { Text(if (changes) tr("common.cancel",
+            "Cancel") else tr("common.close",
+            "Close")) }
     }
 }
 

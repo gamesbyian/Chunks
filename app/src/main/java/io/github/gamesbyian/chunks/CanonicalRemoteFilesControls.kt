@@ -24,6 +24,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * File reads in the canonical full Details must bind to the same authenticated
@@ -155,16 +156,20 @@ private fun CanonicalRemoteFileList(
                 observed == null -> {
                     // A transient timeout keeps the previous exact-job list, read-only.
                     files = previous
-                    problem = "Remote file-list read timed out. No action was attempted." +
-                        if (previous != null) " The list shown is the previous verified read." else ""
+                    problem = tr("canonical_remote_files_controls.remote_file_list_read_timed_out_no",
+                        "Remote file-list read timed out. No action was attempted.{previous, select, yes { The list shown is the " +
+                        "previous verified read.} other {}}",
+                        previous != null)
                 }
                 observed.size > 12_000 -> {
                     files = null
-                    problem = "The remote client returned too many file records to present safely."
+                    problem = tr("canonical_remote_files_controls.the_remote_client_returned_too_many_file",
+                        "The remote client returned too many file records to present safely.")
                 }
                 remote.addAccountScope() != aliasScope -> {
                     files = null
-                    problem = "This connection changed while reading files. Reopen Details."
+                    problem = tr("canonical_remote_files_controls.this_connection_changed_while_reading_files_reopen",
+                        "This connection changed while reading files. Reopen Details.")
                 }
                 else -> {
                     files = observed
@@ -177,8 +182,10 @@ private fun CanonicalRemoteFileList(
             throw cancel
         } catch (_: Exception) {
             files = previous
-            problem = "The authenticated remote file list could not be read. No action was attempted." +
-                if (previous != null) " The list shown is the previous verified read." else ""
+            problem = tr("canonical_remote_files_controls.the_authenticated_remote_file_list_could_not",
+                "The authenticated remote file list could not be read. No action was attempted.{previous, select, yes { The list " +
+                "shown is the previous verified read.} other {}}",
+                previous != null)
         } finally {
             loading = false
         }
@@ -188,18 +195,22 @@ private fun CanonicalRemoteFileList(
         if (!startOpen) OutlinedButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-        ) { Text(if (expanded) "Hide files & priorities" else "Files & priorities…") }
+                .semantics { stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
+        ) { Text(if (expanded) tr("common.hide_files_priorities", "Hide files & priorities") else tr("common.files_priorities", "Files & priorities…")) }
         if (expanded) {
             if (!identityMatches) {
-                Text("Refresh the exact authenticated main remote inventory before reading or changing file priorities.",
+                Text(tr("canonical_remote_files_controls.refresh_the_exact_authenticated_main_remote_inventory",
+                    "Refresh the exact authenticated main remote inventory before reading or changing file priorities."),
                     style = MaterialTheme.typography.bodySmall)
             } else {
-                if (loading) Text("Reading this transfer's files from the verified remote client…",
+                if (loading) Text(tr("canonical_remote_files_controls.reading_this_transfers_files_from_the_verified",
+                    "Reading this transfer's files from the verified remote client…"),
                     style = MaterialTheme.typography.bodySmall)
-                else if (!permitted) Text(if (files != null) "The remote inventory is not current. The file " +
-                    "list below is the last verified read; changes wait for a fresh read."
-                    else "Waiting for a current remote inventory before reading this transfer's files.",
+                else if (!permitted) Text(if (files != null) tr("canonical_remote_files_controls.the_remote_inventory_is_not_current_the",
+                    "The remote inventory is not current. The file list below is the last verified read; changes wait for a fresh " +
+                    "read.")
+                    else tr("canonical_remote_files_controls.waiting_for_a_current_remote_inventory_before",
+                        "Waiting for a current remote inventory before reading this transfer's files."),
                     style = MaterialTheme.typography.bodySmall)
                 problem?.let { message ->
                     val clipboard = rememberInformationClipboard(message, sensitive = false) {
@@ -239,7 +250,8 @@ private fun CanonicalRemoteFileList(
                 if (!loading && permitted) OutlinedButton(
                     onClick = { refreshRevision++ },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh this transfer's file list") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("canonical_remote_files_controls.refresh_this_transfers_file_list",
+                    "Refresh this transfer's file list")) }
             }
         }
     }

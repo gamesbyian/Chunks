@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A preview-only, Chunks-local display label; no RPC or filesystem authority. */
 data class AliasReviewProposal(
@@ -81,17 +82,20 @@ object AliasReviewPlanner {
         validIdentity: (String) -> Boolean = v1Hash::matches
     ): List<AliasReviewWrite> {
         require(selectedNames.isNotEmpty() && selectedNames.size <= MAX_REVIEW_ITEMS) {
-            "Choose between 1 and 100 names to review."
+            tr("model.alias_review_planner.choose_between_1_and_100_names_to", "Choose between 1 and 100 names to review.")
         }
         val allowed = proposals.associateBy { it.hash }
-        require(allowed.size == proposals.size) { "Duplicate transfer identity in review." }
-        require(selectedNames.keys.all { it in allowed }) { "Review contains a stale transfer." }
+        require(allowed.size == proposals.size) { tr("model.alias_review_planner.duplicate_transfer_identity_in_review",
+            "Duplicate transfer identity in review.") }
+        require(selectedNames.keys.all { it in allowed }) { tr("model.alias_review_planner.review_contains_a_stale_transfer",
+            "Review contains a stale transfer.") }
         return selectedNames.map { (hash, text) ->
             val proposal = requireNotNull(allowed[hash])
-            require(validIdentity(hash)) { "Unsupported transfer hash." }
+            require(validIdentity(hash)) { tr("model.alias_review_planner.unsupported_transfer_hash", "Unsupported transfer hash.") }
             val alias = TransferDisplayNames.validateAlias(text)
             require(alias != proposal.originalName) {
-                "A proposed name matches the original; leave it unchecked instead."
+                tr("model.alias_review_planner.a_proposed_name_matches_the_original_leave",
+                    "A proposed name matches the original; leave it unchecked instead.")
             }
             AliasReviewWrite(hash, proposal.originalName, alias)
         }

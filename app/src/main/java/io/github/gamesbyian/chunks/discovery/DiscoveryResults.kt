@@ -4,6 +4,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import com.google.re2j.Pattern
 import com.google.re2j.PatternSyntaxException
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** What one feed's last manual or scheduled refresh produced, held in process memory only. */
 internal sealed class FeedRefreshState {
@@ -81,43 +84,47 @@ object ReleaseTags {
     }
 
     /** Languages a release title names; "multi" means several audio tracks, not which ones. */
-    enum class Language(val label: String, val words: Set<String>) {
-        ENGLISH("English", setOf("english", "eng")),
-        FRENCH("French", setOf("french", "vff", "vfq", "truefrench")),
-        GERMAN("German", setOf("german", "ger")),
-        SPANISH("Spanish", setOf("spanish", "castellano", "latino")),
-        ITALIAN("Italian", setOf("italian", "ita")),
-        PORTUGUESE("Portuguese", setOf("portuguese")),
-        RUSSIAN("Russian", setOf("russian", "rus")),
-        JAPANESE("Japanese", setOf("japanese", "jpn")),
-        KOREAN("Korean", setOf("korean", "kor")),
-        CHINESE("Chinese", setOf("chinese", "mandarin", "cantonese")),
-        HINDI("Hindi", setOf("hindi")),
-        MULTI("Multiple languages", setOf("multi", "multilang", "dual"))
+    enum class Language(private val labelMessage: Message, val words: Set<String>) {
+        ENGLISH(message("discovery.discovery_results.english", "English"), setOf("english", "eng")),
+        FRENCH(message("discovery.discovery_results.french", "French"), setOf("french", "vff", "vfq", "truefrench")),
+        GERMAN(message("discovery.discovery_results.german", "German"), setOf("german", "ger")),
+        SPANISH(message("discovery.discovery_results.spanish", "Spanish"), setOf("spanish", "castellano", "latino")),
+        ITALIAN(message("discovery.discovery_results.italian", "Italian"), setOf("italian", "ita")),
+        PORTUGUESE(message("discovery.discovery_results.portuguese", "Portuguese"), setOf("portuguese")),
+        RUSSIAN(message("discovery.discovery_results.russian", "Russian"), setOf("russian", "rus")),
+        JAPANESE(message("discovery.discovery_results.japanese", "Japanese"), setOf("japanese", "jpn")),
+        KOREAN(message("discovery.discovery_results.korean", "Korean"), setOf("korean", "kor")),
+        CHINESE(message("discovery.discovery_results.chinese", "Chinese"), setOf("chinese", "mandarin", "cantonese")),
+        HINDI(message("discovery.discovery_results.hindi", "Hindi"), setOf("hindi")),
+        MULTI(message("discovery.discovery_results.multiple_languages", "Multiple languages"), setOf("multi", "multilang", "dual"));
+        val label: String get() = labelMessage.text
     }
 
-    enum class Audio(val label: String, vararg val aliases: String) {
-        AAC("AAC", "aac"), AC3("AC-3", "ac3"), EAC3("Dolby Digital Plus", "ddp", "eac3"),
-        DTS("DTS", "dts"), TRUEHD("TrueHD", "truehd"), FLAC("FLAC", "flac"),
-        OPUS("Opus", "opus"), MP3("MP3", "mp3"), ATMOS("Atmos", "atmos")
+    enum class Audio(private val labelMessage: Message, vararg val aliases: String) {
+        AAC(Message { "AAC" }, "aac"), AC3(Message { "AC-3" }, "ac3"), EAC3(message("discovery.discovery_results.dolby_digital_plus", "Dolby Digital Plus"), "ddp", "eac3"),
+        DTS(Message { "DTS" }, "dts"), TRUEHD(message("discovery.discovery_results.truehd", "TrueHD"), "truehd"), FLAC(Message { "FLAC" }, "flac"),
+        OPUS(message("discovery.discovery_results.opus", "Opus"), "opus"), MP3(Message { "MP3" }, "mp3"), ATMOS(message("discovery.discovery_results.atmos", "Atmos"), "atmos");
+        val label: String get() = labelMessage.text
     }
 
     // Release names often attach the channel count directly, as in DDP5.1.
     private val audioToken = Regex("(?<![a-z0-9])(e-?ac-?3|ac-?3|ddp|aac|dts|truehd|flac|opus|mp3|atmos)(?:[12567][.][01])?(?![a-z0-9])")
 
-    enum class Codec(val label: String, val words: Set<String>) {
-        HEVC("H.265/HEVC", setOf("x265", "h265", "hevc")),
-        H264("H.264/AVC", setOf("x264", "h264", "avc")),
-        AV1("AV1", setOf("av1")),
-        XVID("XviD/DivX", setOf("xvid", "divx"))
+    enum class Codec(private val labelMessage: Message, val words: Set<String>) {
+        HEVC(Message { "H.265/HEVC" }, setOf("x265", "h265", "hevc")),
+        H264(Message { "H.264/AVC" }, setOf("x264", "h264", "avc")),
+        AV1(Message { "AV1" }, setOf("av1")),
+        XVID(message("discovery.discovery_results.xvid_divx", "XviD/DivX"), setOf("xvid", "divx"));
+        val label: String get() = labelMessage.text
     }
 
-    enum class Source(val label: String, val words: Set<String>) {
-        WEB("WEB", setOf("web", "webdl", "webrip")),
-        BLURAY("Blu-ray", setOf("bluray", "bdrip", "brrip", "bdremux", "bd")),
-        HDTV("HDTV", setOf("hdtv", "pdtv")),
-        DVD("DVD", setOf("dvd", "dvdrip", "dvdr")),
-        CAM("CAM/telesync", setOf("cam", "camrip", "hdcam", "ts", "hdts", "telesync", "telecine"))
+    enum class Source(private val labelMessage: Message, val words: Set<String>) {
+        WEB(Message { "WEB" }, setOf("web", "webdl", "webrip")),
+        BLURAY(message("discovery.discovery_results.blu_ray", "Blu-ray"), setOf("bluray", "bdrip", "brrip", "bdremux", "bd")),
+        HDTV(Message { "HDTV" }, setOf("hdtv", "pdtv")),
+        DVD(Message { "DVD" }, setOf("dvd", "dvdrip", "dvdr")),
+        CAM(message("discovery.discovery_results.cam_telesync", "CAM/telesync"), setOf("cam", "camrip", "hdcam", "ts", "hdts", "telesync", "telecine"));
+        val label: String get() = labelMessage.text
     }
 
     val RESOLUTIONS = listOf(360, 480, 540, 576, 720, 1080, 1440, 2160, 4320)
@@ -241,26 +248,30 @@ data class DiscoveryFilter(
         }
 
         fun describe(): String = when (this) {
-            is MinResolution -> "resolution ${p}p or higher"
-            is MaxResolution -> "resolution ${p}p or lower"
-            is Resolution -> "resolution ${p}p"
-            is AudioIs -> "audio ${audio.label}"
-            is CodecIs -> "codec ${codec.label}"
-            is SourceIs -> "source ${source.label}"
-            is Hdr -> if (wanted) "HDR" else "no HDR"
-            is LanguageIs -> "language ${language.label}"
-            is Publication -> "published $label (UTC)"
-            is Age -> "published in the last $text"
-            is Category -> "category $value"
-            is Provider -> "provider $host"
-            is Size -> if (minimum) "size at least $text" else "size at most $text"
-            is Seeders -> "at least $count seeders"
-            is Freeleech -> if (wanted) "freeleech" else "a download that counts"
-            is Files -> "at ${if (minimum) "least" else "most"} $count files"
-            is Grabs -> "at least $count downloads"
-            is Season -> "season $number"
-            is Episode -> season?.let { "season $it episode $number" } ?: "episode $number"
-            is TitlePattern -> "title matching $text"
+            is MinResolution -> tr("discovery.discovery_results.resolution_p_or_higher", "resolution {p}p or higher", p)
+            is MaxResolution -> tr("discovery.discovery_results.resolution_p_or_lower", "resolution {p}p or lower", p)
+            is Resolution -> tr("discovery.discovery_results.resolution_p", "resolution {p}p", p)
+            is AudioIs -> tr("discovery.discovery_results.audio", "audio {audioLabel}", audio.label)
+            is CodecIs -> tr("discovery.discovery_results.codec", "codec {codecLabel}", codec.label)
+            is SourceIs -> tr("discovery.discovery_results.source", "source {sourceLabel}", source.label)
+            is Hdr -> if (wanted) "HDR" else tr("discovery.discovery_results.no_hdr", "no HDR")
+            is LanguageIs -> tr("discovery.discovery_results.language", "language {languageLabel}", language.label)
+            is Publication -> tr("discovery.discovery_results.published_utc", "published {label} (UTC)", label)
+            is Age -> tr("discovery.discovery_results.published_in_the_last", "published in the last {text}", text)
+            is Category -> tr("discovery.discovery_results.category", "category {value}", value)
+            is Provider -> tr("discovery.discovery_results.provider", "provider {host}", host)
+            is Size -> if (minimum) tr("discovery.discovery_results.size_at_least", "size at least {text}", text) else tr("discovery.discovery_results.size_at_most", "size at most {text}", text)
+            is Seeders -> tr("discovery.discovery_results.at_least_seeders", "at least {count} seeders", count)
+            is Freeleech -> if (wanted) "freeleech" else tr("discovery.discovery_results.a_download_that_counts", "a download that counts")
+            is Files -> tr("discovery.discovery_results.at_least_files",
+                "at {minimum, select, yes {least} other {most}} {count} files",
+                minimum, count)
+            is Grabs -> tr("discovery.discovery_results.at_least_downloads", "at least {count} downloads", count)
+            is Season -> tr("discovery.discovery_results.season", "season {number}", number)
+            is Episode -> season?.let { tr("discovery.discovery_results.season_episode", "season {value} episode {number}", it, number) } ?: tr("discovery.discovery_results.episode",
+                "episode {number}",
+                number)
+            is TitlePattern -> tr("discovery.discovery_results.title_matching", "title matching {text}", text)
         }
 
         internal fun accepts(held: Boolean?): Boolean = if (negated) held != true else held == true
@@ -268,19 +279,24 @@ data class DiscoveryFilter(
         /** Explain a failed term using the same observation that rejected it. */
         internal fun whyRejected(held: Boolean?): String =
             when {
-                negated -> "excluded: ${describe()}"
-                held == null && (this is Age || this is Publication) -> "the feed does not state when it was published"
-                held == null && this is Provider -> "the provider is unknown"
+                negated -> tr("discovery.discovery_results.excluded", "excluded: {describe}", describe())
+                held == null && (this is Age || this is Publication) -> tr("discovery.discovery_results.the_feed_does_not_state_when_it",
+                    "the feed does not state when it was published")
+                held == null && this is Provider -> tr("discovery.discovery_results.the_provider_is_unknown", "the provider is unknown")
                 held == null && (this is Category || this is Size || this is Seeders || this is Freeleech ||
                     this is Files || this is Grabs) ->
-                    "the listing does not state its ${attribute()}"
-                held == null -> "the title does not state its ${attribute()}"
+                    tr("discovery.discovery_results.the_listing_does_not_state_its",
+                        "the listing does not state its {attribute}",
+                        attribute())
+                held == null -> tr("discovery.discovery_results.the_title_does_not_state_its",
+                    "the title does not state its {attribute}",
+                    attribute())
                 else -> "not ${describe()}"
             }
 
         private fun attribute() = when (this) {
             is MinResolution, is MaxResolution, is Resolution -> "resolution"
-            is AudioIs -> "audio format"
+            is AudioIs -> tr("discovery.discovery_results.audio_format", "audio format")
             is CodecIs -> "codec"
             is SourceIs -> "source"
             is Hdr -> "HDR"
@@ -289,10 +305,10 @@ data class DiscoveryFilter(
             is Category -> "category"
             is Provider -> "provider"
             is Size -> "size"
-            is Seeders -> "seeder count"
-            is Freeleech -> "download cost"
-            is Files -> "file count"
-            is Grabs -> "download count"
+            is Seeders -> tr("discovery.discovery_results.seeder_count", "seeder count")
+            is Freeleech -> tr("discovery.discovery_results.download_cost", "download cost")
+            is Files -> tr("discovery.discovery_results.file_count", "file count")
+            is Grabs -> tr("discovery.discovery_results.download_count", "download count")
             is Season -> "season"
             is Episode -> "episode"
             is TitlePattern -> "title"
@@ -340,10 +356,13 @@ data class DiscoveryFilter(
         val keep = include.map { "\"$it\"" } + terms.filterNot { it.negated }.map { it.describe() }
         val hide = exclude.map { "\"$it\"" } + terms.filter { it.negated }.map { it.describe() }
         return listOfNotNull(
-            keep.takeIf { it.isNotEmpty() }?.let { "Showing listings with " + it.joinToString(", ") },
-            hide.takeIf { it.isNotEmpty() }?.let { "Hiding " + it.joinToString(", ") }
+            keep.takeIf { it.isNotEmpty() }?.let { tr("discovery.discovery_results.showing_listings_with",
+                "Showing listings with {value}",
+                it.joinToString(", ")) },
+            hide.takeIf { it.isNotEmpty() }?.let { tr("discovery.discovery_results.hiding", "Hiding {value}", it.joinToString(", ")) }
         ).joinToString(". ") +
-            if (terms.any { !it.negated }) ". Listings with unknown required attributes are hidden." else "."
+            if (terms.any { !it.negated }) tr("discovery.discovery_results.listings_with_unknown_required_attributes_are_hidden",
+                ". Listings with unknown required attributes are hidden.") else "."
     }
 
     companion object {
@@ -365,7 +384,9 @@ data class DiscoveryFilter(
                 val first = java.time.LocalDate.parse(match.groupValues[1])
                 val last = match.groups[2]?.let { java.time.LocalDate.parse(it.value) } ?: first
                 if (first.year == 0 || last < first) return null
-                val label = if (last == first) "on $first" else "from $first through $last"
+                val label = if (last == first) tr("discovery.discovery_results.on", "on {first}", first) else tr("discovery.discovery_results.from_through",
+                    "from {first} through {last}",
+                    first, last)
                 Term.Publication(first.toEpochDay() * 24 * HOUR, last.plusDays(1).toEpochDay() * 24 * HOUR, label, negated)
             } catch (_: java.time.DateTimeException) {
                 null
@@ -428,31 +449,39 @@ data class DiscoveryFilter(
     }
 }
 
-enum class DiscoverSort(val label: String) {
-    NEWEST("Newest"), SEEDERS("Most seeders"), SMALLEST("Smallest"), LARGEST("Largest"), TITLE("Title A–Z"),
-    BEST_SEEDS("Most seeders across listings"), BEST_PEERS("Most peers across listings"),
-    HOSTS("Most hosts in latest results")
+enum class DiscoverSort(private val labelMessage: Message) {
+    NEWEST(message("discovery.discovery_results.newest", "Newest")), SEEDERS(message("discovery.discovery_results.most_seeders", "Most seeders")), SMALLEST(message("discovery.discovery_results.smallest", "Smallest")), LARGEST(message("discovery.discovery_results.largest", "Largest")), TITLE(message("discovery.discovery_results.title_a_z",
+        "Title A–Z")),
+    BEST_SEEDS(message("discovery.discovery_results.most_seeders_across_listings", "Most seeders across listings")), BEST_PEERS(message("discovery.discovery_results.most_peers_across_listings",
+        "Most peers across listings")),
+    HOSTS(message("discovery.discovery_results.most_hosts_in_latest_results", "Most hosts in latest results"));
+    val label: String get() = labelMessage.text
 }
 
-internal enum class ListingGroupFilter(val label: String) {
-    ALL("Any"), MULTIPLE("Several subscriptions"), SIZE_DISAGREEMENT("Different reported sizes"),
-    SAME_SIZE("Same size across latest hosts");
+internal enum class ListingGroupFilter(private val labelMessage: Message) {
+    ALL(message("common.any", "Any")), MULTIPLE(message("discovery.discovery_results.several_subscriptions", "Several subscriptions")), SIZE_DISAGREEMENT(message("discovery.discovery_results.different_reported_sizes",
+        "Different reported sizes")),
+    SAME_SIZE(message("discovery.discovery_results.same_size_across_latest_hosts", "Same size across latest hosts"));
+    val label: String get() = labelMessage.text
 
     fun exclusion(listings: List<DiscoverListing>): String? = when (this) {
         ALL -> null
         SAME_SIZE -> {
             val latest = listings.filterNot { it.earlier }
             when {
-                latestHostCount(latest) < 2 -> "fewer than two hosts in latest matching results"
-                latest.any { (it.entry.sizeBytes ?: 0L) <= 0L } -> "missing size in latest matching results"
-                latest.any { it.entry.sizeBytes != latest.first().entry.sizeBytes } -> "different sizes in latest matching results"
+                latestHostCount(latest) < 2 -> tr("discovery.discovery_results.fewer_than_two_hosts_in_latest_matching",
+                    "fewer than two hosts in latest matching results")
+                latest.any { (it.entry.sizeBytes ?: 0L) <= 0L } -> tr("discovery.discovery_results.missing_size_in_latest_matching_results",
+                    "missing size in latest matching results")
+                latest.any { it.entry.sizeBytes != latest.first().entry.sizeBytes } -> tr("discovery.discovery_results.different_sizes_in_latest_matching_results",
+                    "different sizes in latest matching results")
                 else -> null
             }
         }
         MULTIPLE -> if (listings.mapNotNull { it.subscriptionId }.distinct().size < 2)
-            "fewer than two matching subscriptions" else null
+            tr("discovery.discovery_results.fewer_than_two_matching_subscriptions", "fewer than two matching subscriptions") else null
         SIZE_DISAGREEMENT -> if (listings.mapNotNull { it.entry.sizeBytes }.distinct().size < 2)
-            "no size disagreement among matching listings" else null
+            tr("discovery.discovery_results.no_size_disagreement_among_matching_listings", "no size disagreement among matching listings") else null
     }
 }
 
@@ -460,9 +489,10 @@ internal enum class ListingGroupFilter(val label: String) {
 internal fun latestHostCount(listings: List<DiscoverListing>): Int = listings.asSequence()
     .filterNot { it.earlier }.map { it.host.trimEnd('.').lowercase() }.filter { it.isNotBlank() }.distinct().count()
 
-internal enum class DiscoverySourceFilter(val label: String) {
-    ALL("All sources"), MAGNET("Magnets"), V1("V1 only"), V2("V2 only"), HYBRID("Hybrid"),
-    FILE("Torrent link only"), UNAVAILABLE("Unavailable");
+internal enum class DiscoverySourceFilter(private val labelMessage: Message) {
+    ALL(message("discovery.discovery_results.all_sources", "All sources")), MAGNET(message("discovery.discovery_results.magnets", "Magnets")), V1(message("discovery.discovery_results.v1_only", "V1 only")), V2(message("discovery.discovery_results.v2_only", "V2 only")), HYBRID(message("discovery.discovery_results.hybrid", "Hybrid")),
+    FILE(message("discovery.discovery_results.torrent_link_only", "Torrent link only")), UNAVAILABLE(message("common.unavailable", "Unavailable"));
+    val label: String get() = labelMessage.text
 
     fun accepts(entry: FeedEntry): Boolean {
         val topics = entry.magnetIdentity
@@ -585,12 +615,16 @@ internal object DiscoveryResults {
             return true
         }
         fun excluded(listing: DiscoverListing): Boolean = when {
-            providerId != null && listing.subscriptionId != providerId -> hide(listing, "from another subscription")
-            latestOnly && listing.earlier -> hide(listing, "earlier results retained after a failed refresh")
+            providerId != null && listing.subscriptionId != providerId -> hide(listing, tr("discovery.discovery_results.from_another_subscription",
+                "from another subscription"))
+            latestOnly && listing.earlier -> hide(listing, tr("discovery.discovery_results.earlier_results_retained_after_a_failed_refresh",
+                "earlier results retained after a failed refresh"))
             !source.accepts(listing.entry) ->
-                hide(listing, if (explanations.size < MAX_EXPLAINED) "outside ${source.label}" else null)
-            watchOnly && !listing.watchMatch -> hide(listing, "no background match")
-            hiddenByHistory(listing) -> hide(listing, "already reviewed")
+                hide(listing, if (explanations.size < MAX_EXPLAINED) tr("discovery.discovery_results.outside",
+                    "outside {sourceLabel}",
+                    source.label) else null)
+            watchOnly && !listing.watchMatch -> hide(listing, tr("discovery.discovery_results.no_background_match", "no background match"))
+            hiddenByHistory(listing) -> hide(listing, tr("discovery.discovery_results.already_reviewed", "already reviewed"))
             explanations.size < MAX_EXPLAINED ->
                 filter.explain(listing.entry, now, listing.host)?.let { hide(listing, it) } ?: false
             !filter.matches(listing.entry, now, listing.host) -> hide(listing)

@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Postconditions are exact-session hash reads, not membership of the named
@@ -45,13 +46,19 @@ import kotlinx.coroutines.withTimeout
  */
 internal fun sessionEraseFeedback(response: SessionEraseOutcome): String = when (response) {
     is SessionEraseOutcome.VerifiedRemoved ->
-        "Confirmed: this transfer is gone from the remote list. Its downloaded files weren't checked."
+        tr("transfer_session_remove_control.confirmed_this_transfer_is_gone_from_the",
+            "Confirmed: this transfer is gone from the remote list. Its downloaded files weren't checked.")
     is SessionEraseOutcome.AlreadyAbsent ->
-        "This transfer is already absent from the remote client. No removal request was sent."
+        tr("transfer_session_remove_control.this_transfer_is_already_absent_from_the",
+            "This transfer is already absent from the remote client. No removal request was sent.")
     is SessionEraseOutcome.PendingRemoval ->
-        "rTorrent still reports this exact infohash in its session after the removal request. Refresh and inspect before another action."
+        tr("transfer_session_remove_control.rtorrent_still_reports_this_exact_infohash_in",
+            "rTorrent still reports this exact infohash in its session after the removal request. Refresh and inspect before another " +
+            "action.")
     is SessionEraseOutcome.Uncertain ->
-        "Chunks couldn't confirm removal. The remote client may have removed this transfer. Refresh its status before trying again."
+        tr("transfer_session_remove_control.chunks_couldnt_confirm_removal_the_remote_client",
+            "Chunks couldn't confirm removal. The remote client may have removed this transfer. Refresh its status before trying " +
+            "again.")
 }
 
 /**
@@ -132,7 +139,8 @@ fun TransferSessionRemoveControl(
     } == true
 
     if (!validHash) {
-        Text("Chunks can remove only torrents with a supported v1 identity.",
+        Text(tr("transfer_session_remove_control.chunks_can_remove_only_torrents_with_a",
+            "Chunks can remove only torrents with a supported v1 identity."),
             style = MaterialTheme.typography.bodySmall)
         return
     }
@@ -141,19 +149,22 @@ fun TransferSessionRemoveControl(
         if (!attemptedForThisTarget && !reviewCurrent) {
             val reviewReady = environmentLabel != null && mainView && !snapshotStale && !pending && !checking
             val openReview = { reviewedIdentity = currentReview; confirming = true }
-            ActionTile("Remove from rTorrent…", RemovalColours.Keep, ink = RemovalColours.Ink,
+            ActionTile(tr("transfer_session_remove_control.remove_from_rtorrent", "Remove from rTorrent…"), RemovalColours.Keep, ink = RemovalColours.Ink,
                 onClick = openReview,
                 enabled = reviewReady,
                 modifier = Modifier.fillMaxWidth(),
                 icon = R.drawable.chunks_glyph_remove, stacked = false)
             if (environmentLabel == null) {
-                Text("The remote account could not be identified. Reconnect before removing a transfer.",
+                Text(tr("transfer_session_remove_control.the_remote_account_could_not_be_identified",
+                    "The remote account could not be identified. Reconnect before removing a transfer."),
                     style = MaterialTheme.typography.bodySmall)
             } else if (!mainView) {
-                Text("Switch to the main client view before removing a transfer.",
+                Text(tr("transfer_session_remove_control.switch_to_the_main_client_view_before",
+                    "Switch to the main client view before removing a transfer."),
                     style = MaterialTheme.typography.bodySmall)
             } else if (snapshotStale) {
-                Text("Refresh this stale remote snapshot before removing a transfer.",
+                Text(tr("transfer_session_remove_control.refresh_this_stale_remote_snapshot_before_removing",
+                    "Refresh this stale remote snapshot before removing a transfer."),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -163,24 +174,28 @@ fun TransferSessionRemoveControl(
             )) {
                 Column(Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Confirm removal from rTorrent",
+                    Text(tr("transfer_session_remove_control.confirm_removal_from_rtorrent", "Confirm removal from rTorrent"),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold)
                     Text(environmentLabel.orEmpty(), style = MaterialTheme.typography.bodySmall)
                     Text(transfer.name, style = MaterialTheme.typography.bodyMedium)
-                    Text("Infohash: " + transfer.hash, style = MaterialTheme.typography.bodySmall)
-                    Text("Current directory: " + transfer.directory,
+                    Text(tr("common.infohash_2", "Infohash: {hash}", transfer.hash), style = MaterialTheme.typography.bodySmall)
+                    Text(tr("transfer_session_remove_control.current_directory", "Current directory: {directory}", transfer.directory),
                         style = MaterialTheme.typography.bodySmall)
-                    Text("Choose what to remove. Removing the transfer keeps downloaded files on the remote client. Custom client hooks could still have additional effects.",
+                    Text(tr("transfer_session_remove_control.choose_what_to_remove_removing_the_transfer",
+                        "Choose what to remove. Removing the transfer keeps downloaded files on the remote client. Custom client " +
+                        "hooks could still have additional effects."),
                         style = MaterialTheme.typography.bodySmall)
                     Button(
-                        onClick = { confirmSensitive("Delete this transfer's files") {
+                        onClick = { confirmSensitive(tr("common.delete_this_transfers_files", "Delete this transfer's files")) {
                             scope.launchMutation(
                                 admit = {
                                     (canRequestDataDeletion && environmentLabel != null &&
                                     mainView && !snapshotStale && !pending && !checking && onMutationStarted()).also { admitted ->
                                         if (!admitted) {
-                                            feedback = "No delete-data command was sent. Refresh the connected remote client and review this transfer again."
+                                            feedback = tr("transfer_session_remove_control.no_delete_data_command_was_sent_refresh",
+                                                "No delete-data command was sent. Refresh the connected remote client and review this " +
+                                                "transfer again.")
                                             confirming = false
                                         }
                                     }
@@ -207,25 +222,43 @@ fun TransferSessionRemoveControl(
                                     }
                                     feedback = when (response) {
                                         is RemoteDeleteDataOutcome.QueuedForCleanup ->
-                                            (if (response.sessionRemoved) "Verified: this exact rTorrent session is absent. " else "Session removal is still pending. ") +
-                                                "The remote client accepted the file-deletion request, but Chunks hasn't confirmed the files are gone."
+                                            (if (response.sessionRemoved) tr("transfer_session_remove_control.verified_this_exact_rtorrent_session_is_absent",
+                                                "Verified: this exact rTorrent session is absent. ") else tr("transfer_session_remove_control.session_removal_is_still_pending",
+                                                "Session removal is still pending. ")) +
+                                                tr("transfer_session_remove_control.the_remote_client_accepted_the_file_deletion",
+                                                    "The remote client accepted the file-deletion request, but Chunks hasn't " +
+                                                    "confirmed the files are gone.")
                                         is RemoteDeleteDataOutcome.Partial ->
-                                            "Partial result: the exact session is absent, but data cleanup was not acknowledged. Inspect remote files; no request will be retried."
+                                            tr("transfer_session_remove_control.partial_result_the_exact_session_is_absent",
+                                                "Partial result: the exact session is absent, but data cleanup was not acknowledged. " +
+                                                "Inspect remote files; no request will be retried.")
                                         RemoteDeleteDataOutcome.Unsupported ->
-                                            "This remote client doesn't support deleting files through Chunks. No deletion request was sent."
+                                            tr("transfer_session_remove_control.this_remote_client_doesnt_support_deleting_files",
+                                                "This remote client doesn't support deleting files through Chunks. No deletion " +
+                                                "request was sent.")
                                         is RemoteDeleteDataOutcome.Refused ->
-                                            "No deletion was accepted. " + response.reason.explanation
+                                            tr("transfer_session_remove_control.no_deletion_was_accepted",
+                                                "No deletion was accepted. {explanation}",
+                                                response.reason.explanation)
                                         is RemoteDeleteDataOutcome.Uncertain ->
-                                            "Chunks couldn't confirm whether the files were deleted. Check the remote client's transfer list and files. Chunks won't retry automatically."
+                                            tr("transfer_session_remove_control.chunks_couldnt_confirm_whether_the_files_were",
+                                                "Chunks couldn't confirm whether the files were deleted. Check the remote client's " +
+                                                "transfer list and files. Chunks won't retry automatically.")
                                     }
                                 } catch (_: TimeoutCancellationException) {
-                                    feedback = "Removal timed out during: " + stage.label +
-                                        " No request will be retried. Check the current session before another review; physical files were not verified."
+                                    feedback = tr("transfer_session_remove_control.removal_timed_out_during_no_request_will",
+                                        "Removal timed out during: {stageLabel} No request will be retried. Check the current session " +
+                                        "before another review; physical files were not verified.",
+                                        stage.label)
                                 } catch (cancel: CancellationException) {
-                                    feedback = "Removal was interrupted. Check the current session and remote files; no request will be retried."
+                                    feedback = tr("transfer_session_remove_control.removal_was_interrupted_check_the_current_session",
+                                        "Removal was interrupted. Check the current session and remote files; no request will be " +
+                                        "retried.")
                                     throw cancel
                                 } catch (_: Exception) {
-                                    feedback = "Delete-data outcome could not be verified. The request may have reached the remote client. No automatic retry."
+                                    feedback = tr("transfer_session_remove_control.delete_data_outcome_could_not_be_verified",
+                                        "Delete-data outcome could not be verified. The request may have reached the remote client. " +
+                                        "No automatic retry.")
                                 }
                             }
                         } },
@@ -233,12 +266,17 @@ fun TransferSessionRemoveControl(
                             !pending && !checking && mainView && !snapshotStale,
                         colors = RemovalColours.button(files = true),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text(if (capabilityChecking) "Checking data-deletion support…"
-                        else if (canRequestDataDeletion) "Remove transfer and data"
-                        else "Remove transfer and data (unavailable)") }
+                    ) { Text(if (capabilityChecking) tr("transfer_session_remove_control.checking_data_deletion_support",
+                        "Checking data-deletion support…")
+                        else if (canRequestDataDeletion) tr("common.remove_transfer_and_data", "Remove transfer and data")
+                        else tr("common.remove_transfer_and_data_unavailable", "Remove transfer and data (unavailable)")) }
                     Text(if (canRequestDataDeletion)
-                        "Requests ruTorrent erasedata to delete this transfer's exact payload files, including files present before Add. The remote client processes cleanup asynchronously; the operation is not complete until the actual files are gone. This choice cannot be undone."
-                        else capability?.reason ?: "Data-deletion support has not been verified. Session-only Remove remains available.",
+                        tr("transfer_session_remove_control.requests_rutorrent_erasedata_to_delete_this_transfers",
+                            "Requests ruTorrent erasedata to delete this transfer's exact payload files, including files present " +
+                            "before Add. The remote client processes cleanup asynchronously; the operation is not complete until the " +
+                            "actual files are gone. This choice cannot be undone.")
+                        else capability?.reason ?: tr("transfer_session_remove_control.data_deletion_support_has_not_been_verified",
+                            "Data-deletion support has not been verified. Session-only Remove remains available."),
                         style = MaterialTheme.typography.bodySmall)
                     if (!canRequestDataDeletion && !capabilityChecking) {
                         AccentCardOutlinedButton(
@@ -254,7 +292,7 @@ fun TransferSessionRemoveControl(
                             },
                             enabled = !pending && !checking,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { Text("Recheck data-deletion support") }
+                        ) { Text(tr("transfer_session_remove_control.recheck_data_deletion_support", "Recheck data-deletion support")) }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -270,7 +308,9 @@ fun TransferSessionRemoveControl(
                                                 verified = false
                                                 pending = false
                                                 confirming = false
-                                                feedback = "Another remote action is still running. Refresh before trying again; no removal was sent."
+                                                feedback = tr("transfer_session_remove_control.another_remote_action_is_still_running_refresh",
+                                                    "Another remote action is still running. Refresh before trying again; no removal " +
+                                                    "was sent.")
                                             }
                                         }
                                     },
@@ -294,25 +334,30 @@ fun TransferSessionRemoveControl(
                                         feedback = sessionEraseFeedback(response)
                                     } catch (_: TimeoutCancellationException) {
                                         verified = false
-                                        feedback = "Removal timed out. It may still have worked. Check the remote client's transfer list; Chunks won't retry automatically."
+                                        feedback = tr("transfer_session_remove_control.removal_timed_out_it_may_still_have",
+                                            "Removal timed out. It may still have worked. Check the remote client's transfer list; " +
+                                            "Chunks won't retry automatically.")
                                     } catch (cancel: CancellationException) {
-                                        feedback = "Removal was interrupted. Check the current session; no automatic retry."
+                                        feedback = tr("transfer_session_remove_control.removal_was_interrupted_check_the_current_session_2",
+                                            "Removal was interrupted. Check the current session; no automatic retry.")
                                         throw cancel
                                     } catch (_: Exception) {
                                         verified = false
-                                        feedback = "Removal could not be verified. Nothing will be retried automatically. Check the exact remote session before another attempt."
+                                        feedback = tr("transfer_session_remove_control.removal_could_not_be_verified_nothing_will",
+                                            "Removal could not be verified. Nothing will be retried automatically. Check the exact " +
+                                            "remote session before another attempt.")
                                     }
                                 }
                             },
                             enabled = environmentLabel != null && !pending && mainView && !snapshotStale,
                             colors = RemovalColours.button(files = false),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        ) { Text("Remove transfer, keep data") }
+                        ) { Text(tr("common.remove_transfer_keep_data", "Remove transfer, keep data")) }
                         AccentCardOutlinedButton(
                             onClick = { confirming = false },
                             enabled = !pending,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { Text("Cancel") }
+                        ) { Text(tr("common.cancel", "Cancel")) }
                     }
                 }
             }
@@ -324,12 +369,14 @@ fun TransferSessionRemoveControl(
             )) {
                 Column(Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Removal result", fontWeight = FontWeight.Bold)
+                    Text(tr("transfer_session_remove_control.removal_result", "Removal result"), fontWeight = FontWeight.Bold)
                     Text(if (pending) stage.label else
-                        feedback ?: "Result unavailable. Inspect the remote client.",
+                        feedback ?: tr("transfer_session_remove_control.result_unavailable_inspect_the_remote_client",
+                            "Result unavailable. Inspect the remote client."),
                         modifier = Modifier.testTag(ChunksSemantics.REMOTE_REMOVAL_STATUS).semantics {
                             liveRegion = LiveRegionMode.Polite
-                            stateDescription = if (pending) "Removal in progress" else "Removal result available"
+                            stateDescription = if (pending) tr("transfer_session_remove_control.removal_in_progress", "Removal in progress") else tr("transfer_session_remove_control.removal_result_available",
+                                "Removal result available")
                         })
                     // A removed exact hash may later be re-added to the same
                     // account with the same name/path. Remembered UI state is
@@ -347,28 +394,40 @@ fun TransferSessionRemoveControl(
                                                 // Fresh name+path match only reopens REVIEW.
                                                 verified = false
                                                 attempted = false
-                                                feedback = "The same transfer is still in this remote client's session. You can review a new Remove attempt."
+                                                feedback = tr("transfer_session_remove_control.the_same_transfer_is_still_in_this",
+                                                    "The same transfer is still in this remote client's session. You can review a new " +
+                                                    "Remove attempt.")
                                             }
                                             SessionEraseRecheck.Absent -> {
                                                 verified = !dataRemoval
-                                                feedback = "The exact transfer is now absent from rTorrent's session. No new Remove was sent; downloaded files were not inspected." +
-                                                    if (dataRemoval) " The earlier data-cleanup request still requires file-level verification in ruTorrent or remote storage." else ""
+                                                feedback = tr("transfer_session_remove_control.the_exact_transfer_is_now_absent_from",
+                                                    "The exact transfer is now absent from rTorrent's session. No new Remove was " +
+                                                    "sent; downloaded files were not inspected.{dataRemoval, select, yes { The " +
+                                                    "earlier data-cleanup request still requires file-level verification in ruTorrent " +
+                                                    "or remote storage.} other {}}",
+                                                    dataRemoval)
                                             }
                                             SessionEraseRecheck.Changed ->
-                                                feedback = "That hash now has a different name or directory. No retry is allowed from this old review. Refresh the transfer list."
+                                                feedback = tr("transfer_session_remove_control.that_hash_now_has_a_different_name",
+                                                    "That hash now has a different name or directory. No retry is allowed from this " +
+                                                    "old review. Refresh the transfer list.")
                                             SessionEraseRecheck.Unavailable ->
-                                                feedback = "Could not verify the exact remote client identity. No retry is allowed until a new successful check."
+                                                feedback = tr("transfer_session_remove_control.could_not_verify_the_exact_remote_client",
+                                                    "Could not verify the exact remote client identity. No retry is allowed until a " +
+                                                    "new successful check.")
                                         }
                                     } catch (cancel: CancellationException) {
                                         throw cancel
                                     } catch (_: Exception) {
-                                        feedback = "Remote client check failed. Nothing was removed or retried by this check."
+                                        feedback = tr("transfer_session_remove_control.remote_client_check_failed_nothing_was_removed",
+                                            "Remote client check failed. Nothing was removed or retried by this check.")
                                     } finally { checking = false }
                                 }
                             },
                             enabled = !checking && !snapshotStale && mainView,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { Text(if (checking) "Checking remote client…" else "Check current session (read-only)") }
+                        ) { Text(if (checking) tr("common.checking_remote_client", "Checking remote client…") else tr("transfer_session_remove_control.check_current_session_read_only",
+                            "Check current session (read-only)")) }
                     }
                 }
             }

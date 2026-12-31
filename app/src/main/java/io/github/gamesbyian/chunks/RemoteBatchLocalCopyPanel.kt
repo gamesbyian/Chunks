@@ -25,6 +25,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class BatchCopyFeedback(val text: String, val verified: Boolean)
 
@@ -57,12 +58,14 @@ internal fun RemoteBatchLocalCopyPanel(
     }
     fun submit(runBatch: suspend (List<BatchLocalCopy.Item>) -> BatchCopyFeedback, unexpected: String) {
         running = true
-        publish(BatchCopyFeedback("Adding to the local device one at a time…", false), ongoing = true)
+        publish(BatchCopyFeedback(tr("remote_batch_local_copy_panel.adding_to_the_local_device_one_at",
+            "Adding to the local device one at a time…"), false), ongoing = true)
         scope.launch {
             try {
                 publish(runBatch(items))
             } catch (cancel: kotlinx.coroutines.CancellationException) {
-                publish(BatchCopyFeedback("Batch interrupted. Check the local device list before trying again.", false))
+                publish(BatchCopyFeedback(tr("remote_batch_local_copy_panel.batch_interrupted_check_the_local_device_list",
+                    "Batch interrupted. Check the local device list before trying again."), false))
                 throw cancel
             } catch (_: Exception) {
                 publish(BatchCopyFeedback(unexpected, false))
@@ -72,47 +75,56 @@ internal fun RemoteBatchLocalCopyPanel(
         }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Batch Copy Transfer to the local device", fontWeight = FontWeight.Bold)
+        Text(tr("remote_batch_local_copy_panel.batch_copy_transfer_to_the_local_device", "Batch Copy Transfer to the local device"), fontWeight = FontWeight.Bold)
         OutlinedButton(onClick = { review = LocalBatchHandoff.COPY.takeUnless { it == review }; message = null },
             enabled = enabled && !running && selected.isNotEmpty() && selected.size <= BatchLocalCopy.MAX_ITEMS,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Copy Transfer to the local device (${selected.size})…")
+            Text(tr("remote_batch_local_copy_panel.copy_transfer_to_the_local_device",
+                "Copy Transfer to the local device ({selectedCount})…",
+                selected.size))
         }
         if (review == LocalBatchHandoff.COPY) {
-            Text("Adds each selected torrent to this device as a new job at the local device's default download " +
-                "location, one at a time, in metadata-only mode: nothing downloads until you start it. " +
-                "Downloaded remote files are not transferred and the remote transfers stay as they are. " +
-                "Public tracker addresses are included; private torrents get their identity only (their " +
-                "passkeys are never read), so they may find no peers.",
+            Text(tr("remote_batch_local_copy_panel.adds_each_selected_torrent_to_this_device",
+                "Adds each selected torrent to this device as a new job at the local device's default download location, one at a " +
+                "time, in metadata-only mode: nothing downloads until you start it. Downloaded remote files are not transferred and " +
+                "the remote transfers stay as they are. Public tracker addresses are included; private torrents get their identity " +
+                "only (their passkeys are never read), so they may find no peers."),
                 style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
                 review = null
-                submit(run, "The batch copy stopped unexpectedly. Check the local device list; nothing is retried.")
+                submit(run, tr("remote_batch_local_copy_panel.the_batch_copy_stopped_unexpectedly_check_the",
+                    "The batch copy stopped unexpectedly. Check the local device list; nothing is retried."))
             }, enabled = enabled && !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Confirm copy to the local device")
+                Text(tr("remote_batch_local_copy_panel.confirm_copy_to_the_local_device", "Confirm copy to the local device"))
             }
         }
         if (move != null) {
             OutlinedButton(onClick = { review = LocalBatchHandoff.MOVE.takeUnless { it == review }; message = null },
                 enabled = enabled && !running && selected.isNotEmpty() && selected.size <= BatchLocalCopy.MAX_ITEMS,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Move Transfer to the local device (${selected.size})…")
+                Text(tr("remote_batch_local_copy_panel.move_transfer_to_the_local_device",
+                    "Move Transfer to the local device ({selectedCount})…",
+                    selected.size))
             }
             if (review == LocalBatchHandoff.MOVE) {
-                Text("Moves the torrent jobs, not their files, in two steps. First each selected torrent is " +
-                    "added to this device (metadata only) and confirmed there. Then you review and separately " +
-                    "confirm removing the original remote jobs. Downloaded files stay on the remote client and keep " +
-                    "using its storage; the local device may download everything again.",
+                Text(tr("remote_batch_local_copy_panel.moves_the_torrent_jobs_not_their_files",
+                    "Moves the torrent jobs, not their files, in two steps. First each selected torrent is added to this device " +
+                    "(metadata only) and confirmed there. Then you review and separately confirm removing the original remote jobs. " +
+                    "Downloaded files stay on the remote client and keep using its storage; the local device may download everything " +
+                    "again."),
                     style = MaterialTheme.typography.bodySmall)
                 Button(onClick = {
                     review = null
-                    submit(move, "The batch move stopped before removal. Check the local device list; nothing was removed.")
+                    submit(move, tr("remote_batch_local_copy_panel.the_batch_move_stopped_before_removal_check",
+                        "The batch move stopped before removal. Check the local device list; nothing was removed."))
                 }, enabled = enabled && !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Add to the local device, then review removal")
+                    Text(tr("remote_batch_local_copy_panel.add_to_the_local_device_then_review",
+                        "Add to the local device, then review removal"))
                 }
             }
         }
-        if (running && activity == null) Text("Adding to the local device one at a time…")
+        if (running && activity == null) Text(tr("remote_batch_local_copy_panel.adding_to_the_local_device_one_at",
+            "Adding to the local device one at a time…"))
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -162,10 +174,15 @@ internal suspend fun runBatchLocalMove(
             }
         }
     }
-    return BatchCopyFeedback(text.text + "\n$journaled ready for removal review." +
-        (if (waiting > 0) " $waiting waiting for Local metadata. Check destinations later without adding again." else "") +
-        (if (aliasCopied > 0) " $aliasCopied display aliases carried to this device." else "") +
-        (if (aliasFailed > 0) " $aliasFailed display aliases could not be carried; edit them on the local device." else ""),
+    return BatchCopyFeedback(tr("remote_batch_local_copy_panel.ready_for_removal_review",
+        "{textText}\n{journaled} ready for removal review.{detail}{detail2}{detail3}",
+        text.text, journaled, (if (waiting > 0) tr("remote_batch_local_copy_panel.waiting_for_local_metadata_check_destinations_later",
+            " {waiting} waiting for Local metadata. Check destinations later without adding again.",
+            waiting) else ""), (if (aliasCopied > 0) tr("remote_batch_local_copy_panel.display_aliases_carried_to_this_device",
+            " {aliasCopied} display aliases carried to this device.",
+            aliasCopied) else ""), (if (aliasFailed > 0) tr("remote_batch_local_copy_panel.display_aliases_could_not_be_carried_edit",
+            " {aliasFailed} display aliases could not be carried; edit them on the local device.",
+            aliasFailed) else "")),
         items.isNotEmpty() && journaled == items.size && aliasFailed == 0)
 }
 
@@ -178,7 +195,8 @@ internal suspend fun runBatchLocalCopy(
     val folder = withContext(Dispatchers.IO) {
         LocalDownloadPlaces.resolveSelected(context)?.let(LocalDownloadPlaces::materialize)
             ?.let { LocalOwnedAddFolder.prepare(it, "") }
-    } ?: return BatchCopyFeedback("The local has no verified download location yet. Open local transfers to set one up; nothing was added.", false)
+    } ?: return BatchCopyFeedback(tr("remote_batch_local_copy_panel.the_local_has_no_verified_download_location",
+        "The local has no verified download location yet. Open local transfers to set one up; nothing was added."), false)
     val report = BatchLocalCopy.run(items,
         magnetFor = { item ->
             TorrentIdentityHandoff.prepare(item.infoHash, item.name)?.let { identity ->
@@ -215,7 +233,8 @@ internal fun CheckLocalMoveTargets(context: Context, scopeKey: String, waiting: 
     if (waiting.isEmpty()) return
     val scope = rememberCoroutineScope()
     var checking by remember(scopeKey) { mutableStateOf(false) }
-    Text("Check whether Local metadata is ready. This will not add jobs again or remove any source.")
+    Text(tr("remote_batch_local_copy_panel.check_whether_local_metadata_is_ready_this",
+        "Check whether Local metadata is ready. This will not add jobs again or remove any source."))
     OutlinedButton(enabled = enabled && !checking, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         onClick = {
             checking = true
@@ -235,8 +254,12 @@ internal fun CheckLocalMoveTargets(context: Context, scopeKey: String, waiting: 
                         }
                         count
                     }
-                    onResult("$confirmed Local destinations confirmed. No source jobs removed.")
+                    onResult(tr("remote_batch_local_copy_panel.local_destinations_confirmed_no_source_jobs_removed",
+                        "{confirmed} Local destinations confirmed. No source jobs removed.",
+                        confirmed))
                 } finally { checking = false }
             }
-        }) { Text(if (checking) "Checking Local destinations…" else "Check Local destinations (${waiting.size})") }
+        }) { Text(if (checking) tr("remote_batch_local_copy_panel.checking_local_destinations", "Checking Local destinations…") else tr("remote_batch_local_copy_panel.check_local_destinations",
+            "Check Local destinations ({waitingCount})",
+            waiting.size)) }
 }

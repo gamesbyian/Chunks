@@ -16,6 +16,7 @@ import io.github.gamesbyian.chunks.media.ui.MediaTechnicalDetails
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.storage.sha256
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal fun verifiedMediaSnapshot(record: LocalWebDavReceiptJournal.Pending, current: () -> Boolean,
                                    fetch: () -> ByteArray?): MediaByteSource? {
@@ -42,7 +43,7 @@ internal fun DeliveryMediaReview(source: LocalWebDavDelivery.Source, record: Loc
         LocalMutationFence.revision.isCurrent(fence)
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton({ if (enabled && authorized()) open = true }, button, enabled = enabled) {
-        Text("Inspect media in ${record.name}…")
+        Text(tr("delivery_media_review.inspect_media_in", "Inspect media in {recordName}…", record.name))
     }
     if (!open) return
     val scope = rememberCoroutineScope()
@@ -57,22 +58,29 @@ internal fun DeliveryMediaReview(source: LocalWebDavDelivery.Source, record: Loc
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text("Inspect delivered copy") },
+    ReviewableAlertDialog(onDismissRequest = { open = false }, title = { Text(tr("delivery_media_review.inspect_delivered_copy",
+        "Inspect delivered copy")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("$place\n${record.name} · ${record.size} bytes\nFrom ${source.memberPath}")
+                Text(tr("delivery_media_review.bytes_from",
+                    "{place}\n{recordName} · {recordCount} bytes\nFrom {memberPath}",
+                    place, record.name, record.size, source.memberPath))
                 val checked = snapshot
                 when {
-                    !active() || failed -> Text("Could not confirm access or exact contents. Close and review the delivery again.")
+                    !active() || failed -> Text(tr("delivery_media_review.could_not_confirm_access_or_exact_contents",
+                        "Could not confirm access or exact contents. Close and review the delivery again."))
                     checked != null -> {
-                        Text("SHA-256 matched the receipt. Inspection and preview use this snapshot. The remote file may change later.")
+                        Text(tr("delivery_media_review.sha_256_matched_the_receipt_inspection_and",
+                            "SHA-256 matched the receipt. Inspection and preview use this snapshot. The remote file may change later."))
                         MediaTechnicalDetails(source.name, { checked }, copyOwner = DetailCopyOwner(record, current = ::active),
                             readAllowed = ::active, relativePathForNaming = source.memberPath)
                     }
-                    started -> Text("Reading and verifying the copy…")
+                    started -> Text(tr("delivery_media_review.reading_and_verifying_the_copy", "Reading and verifying the copy…"))
                     else -> {
-                        Text("Read the full ${record.size} bytes using this sign-in. Mobile data charges may apply. " +
-                            "Keep the bytes in memory for this review only. No file is published or changed.")
+                        Text(tr("delivery_media_review.read_the_full_bytes_using_this_sign",
+                            "Read the full {recordCount} bytes using this sign-in. Mobile data charges may apply. Keep the bytes in " +
+                            "memory for this review only. No file is published or changed.",
+                            record.size))
                         OutlinedButton({
                             if (!active() || started || !enabled) return@OutlinedButton
                             started = true
@@ -91,9 +99,9 @@ internal fun DeliveryMediaReview(source: LocalWebDavDelivery.Source, record: Loc
                                     failed = result == null
                                 }
                             }
-                        }, button) { Text("Read and verify once") }
+                        }, button) { Text(tr("delivery_media_review.read_and_verify_once", "Read and verify once")) }
                     }
                 }
             }
-        }, confirmButton = { OutlinedButton({ open = false }, button) { Text("Close") } })
+        }, confirmButton = { OutlinedButton({ open = false }, button) { Text(tr("common.close", "Close")) } })
 }

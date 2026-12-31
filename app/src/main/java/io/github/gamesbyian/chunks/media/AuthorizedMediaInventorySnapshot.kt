@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A source-exact background-media inventory, independent of display filters and composed
@@ -49,7 +50,8 @@ class AuthorizedMediaInventorySnapshot private constructor(
         fun build(sources: List<EnvironmentTransferSnapshot>,
                   ownerScopes: Map<EnvironmentId, String>,
                   privacyEpoch: String): AuthorizedMediaInventorySnapshot {
-            require(privacyEpoch.isNotBlank()) { "Privacy generation witness must be explicit" }
+            require(privacyEpoch.isNotBlank()) { tr("common.privacy_generation_witness_must_be_explicit",
+                "Privacy generation witness must be explicit") }
             // Multiple snapshots claiming one environment would make profile identity
             // ambiguous. Fail the entire projection closed rather than guess.
             val environments = HashSet<EnvironmentId>()

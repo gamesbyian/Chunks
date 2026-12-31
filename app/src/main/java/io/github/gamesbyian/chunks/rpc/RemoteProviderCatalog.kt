@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Reviewed, data-only provider hints for hostname-only Smart Connect.
@@ -64,7 +66,7 @@ object RemoteProviderCatalog {
         PathTemplate("/{account}", "Account SCGI mount", Requirement.ACCOUNT)
     )
 
-    val providers = listOf(
+    val providers by localized { listOf(
         Provider(
             id = "seedhost", name = "SeedHost",
             reference = "https://www.seedhost.eu/client-area/knowledgebase/299/Transdrone-basic-configuration.html",
@@ -79,9 +81,11 @@ object RemoteProviderCatalog {
                 PathTemplate(HTTPRPC, "SeedHost ruTorrent"),
                 PathTemplate("/RPC1", "SeedHost direct RPC")
             ),
-            tip = "Numbered instances (/rutorrent2/, /rutorrent3/) are separate: paste that instance's full address.",
+            tip = tr("rpc.remote_provider_catalog.numbered_instances_rutorrent2_rutorrent3_are_separate_pa",
+                "Numbered instances (/rutorrent2/, /rutorrent3/) are separate: paste that instance's full address."),
             files = FileAccess("https://www.seedhost.eu/client-area/knowledgebase/487/Download-Your-Finished-Files-in-the-Browser.html",
-                "Use the rTorrent / ruTorrent app password from Seedhost’s Apps tab.")
+                tr("rpc.remote_provider_catalog.use_the_rtorrent_rutorrent_app_password_from",
+                    "Use the rTorrent / ruTorrent app password from Seedhost’s Apps tab."))
         ),
         Provider(
             id = "ultra", name = "Ultra.cc",
@@ -90,7 +94,8 @@ object RemoteProviderCatalog {
             templates = listOf(PathTemplate("/RPC2", "Ultra.cc direct RPC"),
                 PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC")),
             files = FileAccess("https://docs.ultra.cc/connection-details/access-your-ultra-service-with-webdav",
-                "Use the WebDAV address and HTTP password from your Ultra control panel.")
+                tr("rpc.remote_provider_catalog.use_the_webdav_address_and_http_password",
+                    "Use the WebDAV address and HTTP password from your Ultra control panel."))
         ),
         Provider(
             id = "whatbox", name = "Whatbox",
@@ -99,7 +104,7 @@ object RemoteProviderCatalog {
             templates = listOf(PathTemplate("/xmlrpc", "Whatbox XML-RPC"),
                 PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC")),
             files = FileAccess("https://whatbox.ca/wiki/Streaming_Audio_and_Video",
-                "Use your Whatbox slot password for file access.")
+                tr("rpc.remote_provider_catalog.use_your_whatbox_slot_password_for_file", "Use your Whatbox slot password for file access."))
         ),
         Provider(
             id = "appbox", name = "Appbox",
@@ -116,45 +121,52 @@ object RemoteProviderCatalog {
             templates = listOf(PathTemplate("/plugins/rpc/rpc.php", "RapidSeedbox ruTorrent RPC"),
                 PathTemplate("/rutorrent/plugins/rpc/rpc.php", "RapidSeedbox prefixed RPC")),
             files = FileAccess("https://help.rapidseedbox.com/en/articles/1088608-how-to-access-your-files-using-https-web-access",
-                "Use the HTTPS Web Access address and password listed in the RapidSeedbox Client Area.")
+                tr("rpc.remote_provider_catalog.use_the_https_web_access_address_and",
+                    "Use the HTTPS Web Access address and password listed in the RapidSeedbox Client Area."))
         ),
         Provider(
             // The slot name must come from a pasted URL; the HTTP login is
             // often literally "rutorrent", so hostname-only stays generic.
-            id = "feral", name = "Feral Hosting",
+            id = "feral", name = tr("rpc.remote_provider_catalog.feral_hosting", "Feral Hosting"),
             reference = "https://www.feralhosting.com/wiki/software/transdrone",
             reviewed = "2026-10-28", domains = listOf("feralhosting.com"),
-            tip = "Paste your full ruTorrent address (https://server.feralhosting.com/slot/rutorrent/) " +
-                "so Chunks can use your slot's own RPC gateway.",
+            tip = tr("rpc.remote_provider_catalog.paste_your_full_rutorrent_address_https_server",
+                "Paste your full ruTorrent address (https://server.feralhosting.com/slot/rutorrent/) so Chunks can use your slot's " +
+                "own RPC gateway."),
             files = FileAccess("https://www.feralhosting.com/wiki/slots/www/dl-via-http",
-                "Use SFTP for your slot. Browser downloads require a separately configured protected folder.")
+                tr("rpc.remote_provider_catalog.use_sftp_for_your_slot_browser_downloads",
+                    "Use SFTP for your slot. Browser downloads require a separately configured protected folder."))
         ),
         Provider(
-            id = "hostingbydesign", name = "Hosting by Design", domains = listOf("hostingby.design", "seedbox.io"),
+            id = "hostingbydesign", name = tr("rpc.remote_provider_catalog.hosting_by_design", "Hosting by Design"), domains = listOf("hostingby.design", "seedbox.io"),
             reference = "https://docs.hostingby.design/application-hosting/applications/filebrowser", reviewed = "2026-12-29",
             files = FileAccess("https://docs.hostingby.design/application-hosting/applications/filebrowser",
-                "Use your slot’s SFTP details. Filebrowser is separately installed and has its own web interface.")
+                tr("rpc.remote_provider_catalog.use_your_slots_sftp_details_filebrowser_is",
+                    "Use your slot’s SFTP details. Filebrowser is separately installed and has its own web interface."))
         ),
         Provider(
             id = "gigarapid", name = "GigaRapid", domains = listOf("giga-rapid.com"),
             reference = "https://docs.giga-rapid.com/en/guides/beginners/how-to-connect-to-your-gigadrive-via-ftp",
             reviewed = "2026-12-29",
             files = FileAccess("https://giga-rapid.com/products/gigadrive",
-                "Use the SFTP details for the installed server app. WebDAV requires a separately configured Nextcloud.")
+                tr("rpc.remote_provider_catalog.use_the_sftp_details_for_the_installed",
+                    "Use the SFTP details for the installed server app. WebDAV requires a separately configured Nextcloud."))
         ),
         Provider(
             id = "seedboxescc", name = "Seedboxes.cc", domains = listOf("seedboxes.cc"),
             reference = "https://docs.seedboxes.cc/howtos/how-to-connect-remotely-to-your-seedbox-via-the-web-browser", reviewed = "2026-12-29",
             files = FileAccess("https://docs.seedboxes.cc/howtos/how-to-connect-remotely-to-your-seedbox-via-the-web-browser",
-                "Use the SFTP details from your seedbox dashboard.")
+                tr("rpc.remote_provider_catalog.use_the_sftp_details_from_your_seedbox",
+                    "Use the SFTP details from your seedbox dashboard."))
         ),
         Provider(
-            id = "bytesized", name = "Bytesized Hosting",
+            id = "bytesized", name = tr("rpc.remote_provider_catalog.bytesized_hosting", "Bytesized Hosting"),
             reference = "https://bytesized-hosting.com/pages/remote-torrent-adder",
             reviewed = "2026-10-28", domains = listOf("bysh.me"),
-            tip = "Paste the full ruTorrent address from your Bytesized dashboard; its RPC route is not verified yet."
+            tip = tr("rpc.remote_provider_catalog.paste_the_full_rutorrent_address_from_your",
+                "Paste the full ruTorrent address from your Bytesized dashboard; its RPC route is not verified yet.")
         )
-    )
+    ) }
 
     fun match(host: String?): Provider? =
         host?.takeIf { it.isNotBlank() }?.let { h -> providers.firstOrNull { it.matches(h) } }
@@ -171,12 +183,16 @@ object RemoteProviderCatalog {
         val provider = match(uri.host) ?: return null
         val hostnameOnly = uri.rawPath.orEmpty().trim('/').isEmpty()
         return buildString {
-            append("Recognised ${provider.name}. ")
+            append(tr("rpc.remote_provider_catalog.recognised", "Recognised {providerName}. ", provider.name))
             if (hostnameOnly && provider.templates.isNotEmpty())
-                append("Chunks will try its documented addresses first, read-only. ")
+                append(tr("rpc.remote_provider_catalog.chunks_will_try_its_documented_addresses_first",
+                    "Chunks will try its documented addresses first, read-only. "))
             provider.tip?.let { append(it).append(' ') }
-            append("Based on provider docs reviewed ${provider.reviewed}")
-            append(if (provider.liveAccepted) "." else "; not yet tested by Chunks with this provider.")
+            append(tr("rpc.remote_provider_catalog.based_on_provider_docs_reviewed",
+                "Based on provider docs reviewed {reviewed}",
+                provider.reviewed))
+            append(if (provider.liveAccepted) "." else tr("rpc.remote_provider_catalog.not_yet_tested_by_chunks_with_this",
+                "; not yet tested by Chunks with this provider."))
         }
     }
 

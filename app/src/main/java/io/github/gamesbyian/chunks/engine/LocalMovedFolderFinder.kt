@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only first stage of "Find files to restore transfer" (TRANSFER-FILE-RECOVERY) for a
@@ -68,9 +69,11 @@ internal object LocalMovedFolderFinder {
         cancelled: () -> Boolean = { false }
     ): Result {
         require(maxListedEntries in 1..MAX_LISTED_ENTRIES)
-        if (entries.isEmpty()) return Result.Unknown("The transfer has no files to look for")
+        if (entries.isEmpty()) return Result.Unknown(tr("engine.local_moved_folder_finder.the_transfer_has_no_files_to_look",
+            "The transfer has no files to look for"))
         val atOriginal = try { entries.count { File(originalFolder, it.path).exists() } } catch (_: Exception) {
-            return Result.Unknown("The original folder could not be read")
+            return Result.Unknown(tr("engine.local_moved_folder_finder.the_original_folder_could_not_be_read",
+                "The original folder could not be read"))
         }
         if (atOriginal > 0) return Result.NotMoved(atOriginal, entries.size)
         // The first path component every entry shares: a multi-file torrent's own folder, or the
@@ -86,7 +89,7 @@ internal object LocalMovedFolderFinder {
         roots.forEach { queue.addLast(it.first to 0) }
         val rootPaths = roots.map { it.second }
         while (queue.isNotEmpty()) {
-            if (cancelled()) return Result.Unknown("Search stopped")
+            if (cancelled()) return Result.Unknown(tr("common.search_stopped", "Search stopped"))
             if (visited >= MAX_DIRECTORIES) { truncated = true; break }
             val (dir, depth) = queue.removeFirst()
             visited++
@@ -104,7 +107,7 @@ internal object LocalMovedFolderFinder {
                 Files.newDirectoryStream(dir.toPath()).use { listed ->
                     val iterator = listed.iterator()
                     while (remainingEntries > 0) {
-                        if (cancelled()) return Result.Unknown("Search stopped")
+                        if (cancelled()) return Result.Unknown(tr("common.search_stopped", "Search stopped"))
                         if (!iterator.hasNext()) break
                         val child = iterator.next().toFile()
                         remainingEntries--

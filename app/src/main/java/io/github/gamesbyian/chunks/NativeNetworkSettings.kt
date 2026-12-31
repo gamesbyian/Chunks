@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The client's network and peer settings; switches and peer limits change one reviewed field at a time. */
 @Composable
@@ -71,16 +72,19 @@ internal fun NativeNetworkSettings(
     val guard = rememberGuardedSettingApply(editor, ownerCurrent)
     val read = rememberReviewedSettingRead(guard, load = load)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("$kind · Network & peers", style = MaterialTheme.typography.titleMedium)
+        Text(tr("native_network_settings.network_peers", "{kind} · Network & peers", kind), style = MaterialTheme.typography.titleMedium)
         Text(when {
-            applying -> "Changing this client's network setting…"
-            read.loading -> "Reading this client's network settings…"
-            read.current != null -> "Network settings confirmed by this client."
-            else -> "Could not confirm network settings for this client."
+            applying -> tr("native_network_settings.changing_this_clients_network_setting", "Changing this client's network setting…")
+            read.loading -> tr("native_network_settings.reading_this_clients_network_settings", "Reading this client's network settings…")
+            read.current != null -> tr("native_network_settings.network_settings_confirmed_by_this_client",
+                "Network settings confirmed by this client.")
+            else -> tr("native_network_settings.could_not_confirm_network_settings_for_this",
+                "Could not confirm network settings for this client.")
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val current = read.current
         current?.let {
-            CopyableClientSettingValues(editor, networkLines(it), "Copy network settings") {
+            CopyableClientSettingValues(editor, networkLines(it), tr("native_network_settings.copy_network_settings",
+                "Copy network settings")) {
                 read.current === current && !read.loading && !applying
             }
         }
@@ -123,7 +127,7 @@ internal fun NativeNetworkSettings(
             } else if (field == null) {
                 NativeSettingsGroup.section(kind, NativeSettingsGroup.Category.NETWORK)?.let { client ->
                     PortableNativeSettingsControls(client, editor, PortableNetworkSettings.capture(client, current),
-                        transferLabel = "Transfer peer limits",
+                        transferLabel = tr("native_network_settings.transfer_peer_limits", "Transfer peer limits"),
                         comparison = comparisonReport,
                         reviewable = { key, value -> PortableNetworkSettings.review(client, current, key, value) != null },
                         onReview = { draft ->
@@ -139,14 +143,17 @@ internal fun NativeNetworkSettings(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NetworkField.entries.filter { ClientNetworkEditor.present(current, it) }.forEach { candidate ->
                         OutlinedButton(onClick = { result = null; imported = null; editing = candidate },
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Change ${networkFieldName(candidate)}") }
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("native_network_settings.change",
+                                "Change {networkFieldName}",
+                                networkFieldName(candidate))) }
                     }
                 }
                 if (ClientConnectionPreset.available(current)) {
-                    Text("Connection preset", style = MaterialTheme.typography.titleSmall)
-                    Text("Changes only this client's peer limits" +
-                        (if (current.uploadSlotsGlobal != null || current.uploadSlotsPerTorrent != null) " and upload slots" else "") +
-                        ", one at a time, each confirmed by the client before the next.",
+                    Text(tr("common.connection_preset", "Connection preset"), style = MaterialTheme.typography.titleSmall)
+                    Text(tr("native_network_settings.changes_only_this_clients_peer_limits_and",
+                        "Changes only this client's peer limits{uploadSlotsGlobal, select, yes { and upload slots} other {}}, one at " +
+                        "a time, each confirmed by the client before the next.",
+                        current.uploadSlotsGlobal != null || current.uploadSlotsPerTorrent != null),
                         style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ClientConnectionPreset.entries.forEach { preset ->
@@ -156,17 +163,19 @@ internal fun NativeNetworkSettings(
                                 presetPlan = PresetPlan(preset.label, preset.reason, changes, false)
                             }, enabled = changes.isNotEmpty(),
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(NETWORK_PRESET_TAG + "." + preset.name.lowercase())) {
-                                Text(if (changes.isEmpty()) "${preset.label} (already set)" else "Review ${preset.label}")
+                                Text(if (changes.isEmpty()) tr("common.already_set", "{presetLabel} (already set)", preset.label) else tr("common.review_2",
+                                    "Review {presetLabel}",
+                                    preset.label))
                             }
                         }
                         val earlier = beforePreset
                         val back = earlier?.let { ClientConnectionPreset.reversal(it, current) }.orEmpty()
                         if (back.isNotEmpty()) OutlinedButton(onClick = {
                             result = null
-                            presetPlan = PresetPlan("the earlier values", "Puts back the exact values this client " +
-                                "reported before the last preset.", back, true)
+                            presetPlan = PresetPlan(tr("native_network_settings.the_earlier_values", "the earlier values"), tr("native_network_settings.puts_back_the_exact_values_this_client",
+                                "Puts back the exact values this client reported before the last preset."), back, true)
                         }, modifier = Modifier.heightIn(min = 48.dp).testTag("$NETWORK_PRESET_TAG.back")) {
-                            Text("Go back to the earlier values")
+                            Text(tr("native_network_settings.go_back_to_the_earlier_values", "Go back to the earlier values"))
                         }
                     }
                 }
@@ -185,7 +194,8 @@ internal fun NativeNetworkSettings(
             }
         }
         OutlinedButton(onClick = { editing = null; imported = null; presetPlan = null; read.refresh() }, enabled = !read.loading && !applying,
-            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh network settings") }
+            modifier = Modifier.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("native_network_settings.refresh_network_settings",
+                "Refresh network settings")) }
     }
 }
 
@@ -198,10 +208,14 @@ internal fun QBittorrentPeerConnectionCheck(client: QBittorrentClient) {
     LaunchedEffect(client, request) {
         if (request == 0) return@LaunchedEffect
         report = when (withTimeoutOrNull(15_000) { client.peerConnectionStatus() }) {
-            QBittorrentClient.PeerConnectionStatus.CONNECTED -> "qBittorrent reports Connected."
-            QBittorrentClient.PeerConnectionStatus.FIREWALLED -> "qBittorrent reports Firewalled."
-            QBittorrentClient.PeerConnectionStatus.DISCONNECTED -> "qBittorrent reports Disconnected."
-            null -> "qBittorrent's peer connection status could not be confirmed."
+            QBittorrentClient.PeerConnectionStatus.CONNECTED -> tr("native_network_settings.qbittorrent_reports_connected",
+                "qBittorrent reports Connected.")
+            QBittorrentClient.PeerConnectionStatus.FIREWALLED -> tr("native_network_settings.qbittorrent_reports_firewalled",
+                "qBittorrent reports Firewalled.")
+            QBittorrentClient.PeerConnectionStatus.DISCONNECTED -> tr("native_network_settings.qbittorrent_reports_disconnected",
+                "qBittorrent reports Disconnected.")
+            null -> tr("native_network_settings.qbittorrents_peer_connection_status_could_not_be",
+                "qBittorrent's peer connection status could not be confirmed.")
         }
         checking = false
     }
@@ -210,12 +224,14 @@ internal fun QBittorrentPeerConnectionCheck(client: QBittorrentClient) {
             checking = true
             report = null
             request++
-        }, enabled = !checking, modifier = Modifier.heightIn(min = 48.dp)) { Text("Check peer connection status") }
-        val message = if (checking) "Reading peer connection status…" else report
+        }, enabled = !checking, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("native_network_settings.check_peer_connection_status",
+            "Check peer connection status")) }
+        val message = if (checking) tr("native_network_settings.reading_peer_connection_status", "Reading peer connection status…") else report
         message?.let {
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text(it)
-                if (!checking) Text("External port reachability remains unverified.", style = MaterialTheme.typography.bodySmall)
+                if (!checking) Text(tr("native_network_settings.external_port_reachability_remains_unverified",
+                    "External port reachability remains unverified."), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -234,80 +250,107 @@ private fun NetworkEditReview(
         if (switch != null) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { target = NetworkTarget.Switch(!switch) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (switch) "Review turning off" else "Review turning on")
+                    Text(if (switch) tr("native_network_settings.review_turning_off", "Review turning off") else tr("native_network_settings.review_turning_on", "Review turning on"))
                 }
-                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
             }
         } else {
             if (field == NetworkField.SEED_PEERS)
-                Text("Choose ${maxOf(1L, reviewed.seedPeerMinimum ?: 1L)} to 65,535 peers, or keep the normal limit.")
+                Text(tr("native_network_settings.choose_to_65_535_peers_or_keep",
+                    "Choose {maxOf} to 65,535 peers, or keep the normal limit.",
+                    maxOf(1L, reviewed.seedPeerMinimum ?: 1L)))
             if (field == NetworkField.SEED_MINIMUM) {
                 val cap = minOf(requireNotNull(ClientNetworkEditor.seedMaximum(reviewed)), ClientNetworkEditor.MAX_PEERS)
-                Text("Choose 1 to $cap peers, or inherit the normal minimum of ${reviewed.normalMinimum?.count} peers.")
+                Text(tr("native_network_settings.choose_1_to_peers_or_inherit_the",
+                    "Choose 1 to {cap} peers, or inherit the normal minimum of {normalMinimumCount} peers.",
+                    cap, reviewed.normalMinimum?.count))
             }
             if (field == NetworkField.NORMAL_MINIMUM) {
                 val cap = requireNotNull(reviewed.peersPerTorrent).count
                 val seed = reviewed.seedPeerLimit?.takeIf { reviewed.seedInheritsMinimum && it > 0 }
-                Text("Choose 1 to ${minOf(cap, seed ?: cap, ClientNetworkEditor.MAX_PEERS)} peers." +
-                    if (reviewed.seedInheritsMinimum) " Seeds also inherit this minimum." else "")
+                Text(tr("native_network_settings.choose_1_to_peers_seeds_also_inherit",
+                    "Choose 1 to {minOf} peers.{seedInheritsMinimum, select, yes { Seeds also inherit this minimum.} other {}}",
+                    minOf(cap, seed ?: cap, ClientNetworkEditor.MAX_PEERS), reviewed.seedInheritsMinimum))
             }
             if (field == NetworkField.ATTEMPTS_PER_SECOND)
-                Text("Choose 1 to 100 outgoing peer connection attempts per second. Higher rates can strain a router.")
-            if (field.globalCeiling) Text("Choose 0 to 65535 slots. " + GLOBAL_SLOTS)
+                Text(tr("native_network_settings.choose_1_to_100_outgoing_peer_connection",
+                    "Choose 1 to 100 outgoing peer connection attempts per second. Higher rates can strain a router."))
+            if (field.globalCeiling) Text(tr("native_network_settings.choose_0_to_65535_slots",
+                "Choose 0 to 65535 slots. {globalSLOTS}",
+                GLOBAL_SLOTS))
             if (field.slotMinimum) {
                 val maximum = if (field == NetworkField.MIN_UPLOAD_SLOTS) reviewed.uploadSlotsPerTorrent
                     else reviewed.downloadSlotsPerTorrent
-                Text("Choose 0 to ${maximum?.count} slots. Zero sets no minimum. This default applies when loading transfers.")
+                Text(tr("native_network_settings.choose_0_to_slots_zero_sets_no",
+                    "Choose 0 to {maximumCount} slots. Zero sets no minimum. This default applies when loading transfers.",
+                    maximum?.count))
             }
             val count = draft.toLongOrNull()
             val valid = count != null && ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Count(count)) == null
             OutlinedTextField(value = draft, onValueChange = { value -> draft = value.filter(Char::isDigit).take(5) },
-                label = { Text("New ${networkFieldName(field)} (${networkCountUnit(field)})") }, singleLine = true,
+                label = { Text(tr("native_network_settings.new",
+                    "New {networkFieldName} ({networkCountUnit})",
+                    networkFieldName(field), networkCountUnit(field))) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { target = NetworkTarget.Count(requireNotNull(count)) }, enabled = valid,
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review limit") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.review_limit", "Review limit")) }
                 if (field.canInherit) OutlinedButton(
                     enabled = ClientNetworkEditor.representable(reviewed, field, NetworkTarget.Inherit) == null, onClick = { target = NetworkTarget.Inherit },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text(if (field == NetworkField.SEED_MINIMUM) "Review using normal minimum" else "Review using normal limit") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(if (field == NetworkField.SEED_MINIMUM) tr("native_network_settings.review_using_normal_minimum",
+                        "Review using normal minimum") else tr("native_network_settings.review_using_normal_limit",
+                        "Review using normal limit")) }
                 if (reviewed.unlimitedPeersExpressible && field != NetworkField.ATTEMPTS_PER_SECOND) OutlinedButton(onClick = { target = NetworkTarget.Unlimited },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Review unlimited") }
-                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.review_unlimited", "Review unlimited")) }
+                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
             }
         }
     } else {
         val value = when (chosen) {
-            is NetworkTarget.Switch -> if (chosen.on) "on" else "off"
-            NetworkTarget.Inherit -> if (field == NetworkField.SEED_MINIMUM) "use the normal minimum" else "use the normal limit"
-            NetworkTarget.Unlimited -> "unlimited"
+            is NetworkTarget.Switch -> if (chosen.on) tr("native_network_settings.on", "on") else tr("common.off_2", "off")
+            NetworkTarget.Inherit -> if (field == NetworkField.SEED_MINIMUM) tr("native_network_settings.use_the_normal_minimum",
+                "use the normal minimum") else tr("native_network_settings.use_the_normal_limit",
+                "use the normal limit")
+            NetworkTarget.Unlimited -> tr("common.unlimited_2", "unlimited")
             is NetworkTarget.Count -> "${chosen.count} ${networkCountUnit(field)}"
         }
         val discovery = if (chosen is NetworkTarget.Switch && chosen.on &&
             field in setOf(NetworkField.DHT, NetworkField.PEX, NetworkField.LSD))
-            " The client will find and announce to more peers; clients still keep this off for private torrents." else ""
+            tr("native_network_settings.the_client_will_find_and_announce_to",
+                " The client will find and announce to more peers; clients still keep this off for private torrents.") else ""
         if (field.canInherit)
-            Text("Set the ${networkFieldName(field)} on $label to $value? rTorrent uses it when loading complete jobs " +
-                "and may apply it at download completion. Existing seeds can keep their current limits. " +
-                "Restarting the client may reset this setting.")
+            Text(tr("native_network_settings.set_the_on_to_rtorrent_uses_it",
+                "Set the {networkFieldName} on {label} to {value}? rTorrent uses it when loading complete jobs and may apply it at " +
+                "download completion. Existing seeds can keep their current limits. Restarting the client may reset this setting.",
+                networkFieldName(field), label, value))
         else if (field.globalCeiling) {
             val (up, down) = requireNotNull(reviewed.slotRatesKiB)
-            Text("Set ${networkFieldName(field)} on $label to $value? " + GLOBAL_SLOTS +
-                " rTorrent reapplies both rates ($up KiB/s up, $down KiB/s down). Avoid simultaneous rate edits. Restart can reset this.")
+            Text(tr("native_network_settings.set_on_to_rtorrent_reapplies_both_rates",
+                "Set {networkFieldName} on {label} to {value}? {globalSLOTS} rTorrent reapplies both rates ({up} KiB/s up, {down} " +
+                "KiB/s down). Avoid simultaneous rate edits. Restart can reset this.",
+                networkFieldName(field), label, value, GLOBAL_SLOTS, up, down))
         }
         else if (reviewed.transferDefaults && chosen is NetworkTarget.Count)
-            Text("Set ${networkFieldName(field)} on $label to $value? " + DEFAULT_LIMITS + restartNote?.let { " $it" }.orEmpty())
-        else Text("Set ${networkFieldName(field)} on $label to $value? This changes the client itself and applies to every " +
-            "transfer on it, not only those added with Chunks.$discovery" + restartNote?.let { " $it" }.orEmpty())
+            Text(tr("native_network_settings.set_on_to",
+                "Set {networkFieldName} on {label} to {value}? {defaultLIMITS}{restartNote}",
+                networkFieldName(field), label, value, DEFAULT_LIMITS, restartNote?.let { " $it" }.orEmpty()))
+        else Text(tr("native_network_settings.set_on_to_this_changes_the_client",
+            "Set {networkFieldName} on {label} to {value}? This changes the client itself and applies to every transfer on it, not " +
+            "only those added with Chunks.{discovery}{restartNote}",
+            networkFieldName(field), label, value, discovery, restartNote?.let { " $it" }.orEmpty()))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply change") }
-            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back") }
-            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+            Button(onClick = { onApply(chosen) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.apply_change",
+                "Apply change")) }
+            OutlinedButton(onClick = { target = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.back", "Back")) }
+            OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
         }
     }
 }
 
-private const val GLOBAL_SLOTS = "The ceiling applies across live jobs. Zero clears this ceiling. Bandwidth rules can still limit slots."
-private const val DEFAULT_LIMITS = "rTorrent uses these defaults when loading transfers. Existing jobs can keep their own limits."
+private val GLOBAL_SLOTS: String get() = tr("native_network_settings.the_ceiling_applies_across_live_jobs_zero",
+    "The ceiling applies across live jobs. Zero clears this ceiling. Bandwidth rules can still limit slots.")
+private val DEFAULT_LIMITS: String get() = tr("native_network_settings.rtorrent_uses_these_defaults_when_loading_transfers",
+    "rTorrent uses these defaults when loading transfers. Existing jobs can keep their own limits.")
 
 internal const val NETWORK_PRESET_TAG = "chunks.native_network.preset"
 
@@ -321,35 +364,41 @@ private fun PresetReview(
     label: String, reviewed: NativeNetwork, plan: PresetPlan, restartNote: String?,
     onCancel: () -> Unit, onApply: () -> Unit
 ) {
-    Text(if (plan.reversal) "Go back to the earlier values on $label?" else "Use ${plan.title} on $label?",
+    Text(if (plan.reversal) tr("native_network_settings.go_back_to_the_earlier_values_on",
+        "Go back to the earlier values on {label}?",
+        label) else tr("native_network_settings.use_on",
+        "Use {planTitle} on {label}?",
+        plan.title, label),
         style = MaterialTheme.typography.titleSmall)
     Text(plan.reason)
     plan.changes.forEach { (field, target) ->
         Text("${networkFieldTitle(field)} · ${limitText(ClientNetworkEditor.limitOf(reviewed, field))} → ${targetText(target)}")
     }
     Text((if (reviewed.transferDefaults) "$DEFAULT_LIMITS " else
-        "This changes the client itself and applies to every transfer on it, not only those added with Chunks. ") +
-        "Each change is confirmed by the client before the next is sent; if one is not confirmed, the rest are not sent." +
+        tr("native_network_settings.this_changes_the_client_itself_and_applies",
+            "This changes the client itself and applies to every transfer on it, not only those added with Chunks. ")) +
+        tr("native_network_settings.each_change_is_confirmed_by_the_client",
+            "Each change is confirmed by the client before the next is sent; if one is not confirmed, the rest are not sent.") +
         restartNote?.let { " $it" }.orEmpty())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onApply, modifier = Modifier.heightIn(min = 48.dp).testTag("$NETWORK_PRESET_TAG.apply")) {
-            Text(if (plan.reversal) "Go back" else "Apply preset")
+            Text(if (plan.reversal) tr("common.go_back", "Go back") else tr("common.apply_preset", "Apply preset"))
         }
-        OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
     }
 }
 
 private fun limitText(limit: NativeNetwork.Limit?) = when {
-    limit == null -> "not reported"
+    limit == null -> tr("common.not_reported", "not reported")
     limit.limited -> limit.count.toString()
-    else -> "unlimited"
+    else -> tr("common.unlimited_2", "unlimited")
 }
 
 private fun targetText(target: NetworkTarget) = when (target) {
     is NetworkTarget.Count -> target.count.toString()
-    NetworkTarget.Inherit -> "normal limit"
-    NetworkTarget.Unlimited -> "unlimited"
-    is NetworkTarget.Switch -> if (target.on) "on" else "off"
+    NetworkTarget.Inherit -> tr("native_network_settings.normal_limit", "normal limit")
+    NetworkTarget.Unlimited -> tr("common.unlimited_2", "unlimited")
+    is NetworkTarget.Switch -> if (target.on) tr("native_network_settings.on", "on") else tr("common.off_2", "off")
 }
 
 internal fun presetOutcomeText(
@@ -357,100 +406,130 @@ internal fun presetOutcomeText(
 ): String {
     val changed = applied.joinToString(", ") { networkFieldName(it) }
     if (stoppedAt == null) return when {
-        applied.isEmpty() -> "No change sent: the client already reports these values."
-        plan.reversal -> "Back to the earlier values: the client confirmed the $changed."
-        else -> "${plan.title} applied: the client confirmed the $changed."
+        applied.isEmpty() -> tr("native_network_settings.no_change_sent_the_client_already_reports",
+            "No change sent: the client already reports these values.")
+        plan.reversal -> tr("native_network_settings.back_to_the_earlier_values_the_client",
+            "Back to the earlier values: the client confirmed the {changed}.",
+            changed)
+        else -> tr("native_network_settings.applied_the_client_confirmed_the",
+            "{planTitle} applied: the client confirmed the {changed}.",
+            plan.title, changed)
     }
-    val before = if (applied.isEmpty()) "Nothing was changed before it." else "Already confirmed: the $changed."
-    return "Stopped at the ${networkFieldName(stoppedAt)}. ${networkOutcomeText(networkFieldName(stoppedAt), outcome)} " +
-        "$before The remaining changes were not sent."
+    val before = if (applied.isEmpty()) tr("native_network_settings.nothing_was_changed_before_it", "Nothing was changed before it.") else tr("native_network_settings.already_confirmed_the",
+        "Already confirmed: the {changed}.",
+        changed)
+    return tr("native_network_settings.stopped_at_the_the_remaining_changes_were",
+        "Stopped at the {networkFieldName}. {networkOutcomeText} {before} The remaining changes were not sent.",
+        networkFieldName(stoppedAt), networkOutcomeText(networkFieldName(stoppedAt), outcome), before)
 }
 
 /** F08.07: the client's peer port is not how Chunks reaches the client, and is not a reachability result. */
-internal const val PEER_PORT_DISTINCTION = "The client reports its configured BitTorrent peer port. " +
-    "Its bound listener and whether peers can reach it are unverified. Chunks connects through the management endpoint."
+internal val PEER_PORT_DISTINCTION: String get() = tr("native_network_settings.the_client_reports_its_configured_bittorrent_peer",
+    "The client reports its configured BitTorrent peer port. Its bound listener and whether peers can reach it are unverified. Chunks " +
+    "connects through the management endpoint.")
 
 internal fun networkLines(network: NativeNetwork): List<String> = buildList {
     network.listenPort?.let {
-        add("Configured peer port · $it (read-only here)")
+        add(tr("native_network_settings.configured_peer_port_read_only_here", "Configured peer port · {value} (read-only here)", it))
         add(PEER_PORT_DISTINCTION)
     }
     network.randomPortOnRestart?.let {
-        add(if (it) "Choose a random peer port on restart · on" else "Choose a random peer port on restart · off")
+        add(if (it) tr("native_network_settings.choose_a_random_peer_port_on_restart", "Choose a random peer port on restart · on") else tr("native_network_settings.choose_a_random_peer_port_on_restart_2",
+            "Choose a random peer port on restart · off"))
     }
     network.encryption?.let {
-        add("Encryption · " + when (it) {
-            NativeNetwork.Encryption.REQUIRED -> "required"
-            NativeNetwork.Encryption.PREFERRED -> "preferred"
-            NativeNetwork.Encryption.ALLOWED -> "allowed"
-            NativeNetwork.Encryption.DISABLED -> "off"
-            NativeNetwork.Encryption.UNKNOWN -> "not recognised"
-        } + " (read-only here)")
+        add(tr("native_network_settings.encryption_read_only_here", "Encryption · {value} (read-only here)", when (it) {
+            NativeNetwork.Encryption.REQUIRED -> tr("native_network_settings.required", "required")
+            NativeNetwork.Encryption.PREFERRED -> tr("native_network_settings.preferred", "preferred")
+            NativeNetwork.Encryption.ALLOWED -> tr("native_network_settings.allowed", "allowed")
+            NativeNetwork.Encryption.DISABLED -> tr("common.off_2", "off")
+            NativeNetwork.Encryption.UNKNOWN -> tr("native_network_settings.not_recognised", "not recognised")
+        }))
     }
     if (network.transferDefaults) add(DEFAULT_LIMITS)
     if (network.slotRatesKiB != null) add(GLOBAL_SLOTS)
     network.seedPeerMinimum?.let {
-        add("Seed peer minimum · " + if (network.seedInheritsMinimum) "Normal minimum ($it)" else it.toString())
+        add(tr("native_network_settings.seed_peer_minimum",
+            "Seed peer minimum · {detail}",
+            if (network.seedInheritsMinimum) tr("native_network_settings.normal_minimum",
+            "Normal minimum ({value})",
+            it) else it.toString()))
     }
-    network.seedPeerLimit?.let { add("Seed peer default · " + if (it == -1L) "Normal limit" else it.toString()) }
+    network.seedPeerLimit?.let { add(tr("native_network_settings.seed_peer_default",
+        "Seed peer default · {detail}",
+        if (it == -1L) tr("common.normal_limit", "Normal limit") else it.toString())) }
     for (field in NetworkField.entries) {
         ClientNetworkEditor.switchOf(network, field)?.let { add("${networkFieldTitle(field)} · ${if (it) "on" else "off"}") }
         ClientNetworkEditor.limitOf(network, field)?.let {
-            add("${networkFieldTitle(field)} · ${if (it.limited) it.count.toString() else "unlimited"}")
+            add("${networkFieldTitle(field)} · ${if (it.limited) it.count.toString() else tr("common.unlimited_2", "unlimited")}")
         }
     }
 }
 
 private fun networkFieldTitle(field: NetworkField) = when (field) {
     NetworkField.DHT -> "DHT"
-    NetworkField.PEX -> "Peer exchange"
-    NetworkField.LSD -> "Local peer discovery"
-    NetworkField.PORT_FORWARDING -> "Automatic port forwarding"
-    NetworkField.PEERS_GLOBAL -> "Peer connections, all transfers"
-    NetworkField.PEERS_PER_TORRENT -> "Peer connections per transfer"
-    NetworkField.ATTEMPTS_PER_SECOND -> "Outgoing peer connection attempts per second"
-    NetworkField.GLOBAL_UPLOAD_CEILING -> "Global upload slot ceiling"
-    NetworkField.GLOBAL_DOWNLOAD_CEILING -> "Global download slot ceiling"
-    NetworkField.UPLOAD_SLOTS_GLOBAL -> "Upload slots, all transfers"
-    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "Upload slots per transfer"
-    NetworkField.NORMAL_MINIMUM -> "Minimum peers per transfer"
-    NetworkField.SEED_MINIMUM -> "Seed peer minimum"
-    NetworkField.SEED_PEERS -> "Seed peer default"
-    NetworkField.MIN_UPLOAD_SLOTS -> "Minimum upload slots per transfer"
-    NetworkField.MIN_DOWNLOAD_SLOTS -> "Minimum download slots per transfer"
-    NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "Download slots per transfer"
+    NetworkField.PEX -> tr("common.peer_exchange", "Peer exchange")
+    NetworkField.LSD -> tr("native_network_settings.local_peer_discovery", "Local peer discovery")
+    NetworkField.PORT_FORWARDING -> tr("native_network_settings.automatic_port_forwarding", "Automatic port forwarding")
+    NetworkField.PEERS_GLOBAL -> tr("native_network_settings.peer_connections_all_transfers", "Peer connections, all transfers")
+    NetworkField.PEERS_PER_TORRENT -> tr("native_network_settings.peer_connections_per_transfer", "Peer connections per transfer")
+    NetworkField.ATTEMPTS_PER_SECOND -> tr("native_network_settings.outgoing_peer_connection_attempts_per_second",
+        "Outgoing peer connection attempts per second")
+    NetworkField.GLOBAL_UPLOAD_CEILING -> tr("native_network_settings.global_upload_slot_ceiling", "Global upload slot ceiling")
+    NetworkField.GLOBAL_DOWNLOAD_CEILING -> tr("native_network_settings.global_download_slot_ceiling", "Global download slot ceiling")
+    NetworkField.UPLOAD_SLOTS_GLOBAL -> tr("native_network_settings.upload_slots_all_transfers", "Upload slots, all transfers")
+    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> tr("native_network_settings.upload_slots_per_transfer", "Upload slots per transfer")
+    NetworkField.NORMAL_MINIMUM -> tr("native_network_settings.minimum_peers_per_transfer", "Minimum peers per transfer")
+    NetworkField.SEED_MINIMUM -> tr("native_network_settings.seed_peer_minimum_2", "Seed peer minimum")
+    NetworkField.SEED_PEERS -> tr("native_network_settings.seed_peer_default_2", "Seed peer default")
+    NetworkField.MIN_UPLOAD_SLOTS -> tr("native_network_settings.minimum_upload_slots_per_transfer", "Minimum upload slots per transfer")
+    NetworkField.MIN_DOWNLOAD_SLOTS -> tr("native_network_settings.minimum_download_slots_per_transfer",
+        "Minimum download slots per transfer")
+    NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> tr("native_network_settings.download_slots_per_transfer", "Download slots per transfer")
 }
 
 private fun networkCountUnit(field: NetworkField) = ClientNetworkEditor.countUnit(field)
 
 internal fun networkFieldName(field: NetworkField) = when (field) {
     NetworkField.DHT -> "DHT"
-    NetworkField.PEX -> "peer exchange"
-    NetworkField.LSD -> "local peer discovery"
-    NetworkField.PORT_FORWARDING -> "automatic port forwarding"
-    NetworkField.PEERS_GLOBAL -> "overall peer limit"
-    NetworkField.PEERS_PER_TORRENT -> "per-transfer peer limit"
-    NetworkField.ATTEMPTS_PER_SECOND -> "outgoing peer connection attempts per second"
-    NetworkField.GLOBAL_UPLOAD_CEILING -> "global upload slot ceiling"
-    NetworkField.GLOBAL_DOWNLOAD_CEILING -> "global download slot ceiling"
-    NetworkField.UPLOAD_SLOTS_GLOBAL -> "overall upload-slot limit"
-    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "per-transfer upload-slot limit"
-    NetworkField.NORMAL_MINIMUM -> "minimum peers per transfer"
-    NetworkField.SEED_MINIMUM -> "seed peer minimum"
-    NetworkField.SEED_PEERS -> "seed peer default"
-    NetworkField.MIN_UPLOAD_SLOTS -> "Minimum upload slots per transfer"
-    NetworkField.MIN_DOWNLOAD_SLOTS -> "Minimum download slots per transfer"
-    NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "per-transfer download-slot limit"
+    NetworkField.PEX -> tr("common.peer_exchange_2", "peer exchange")
+    NetworkField.LSD -> tr("native_network_settings.local_peer_discovery_2", "local peer discovery")
+    NetworkField.PORT_FORWARDING -> tr("native_network_settings.automatic_port_forwarding_2", "automatic port forwarding")
+    NetworkField.PEERS_GLOBAL -> tr("native_network_settings.overall_peer_limit", "overall peer limit")
+    NetworkField.PEERS_PER_TORRENT -> tr("native_network_settings.per_transfer_peer_limit", "per-transfer peer limit")
+    NetworkField.ATTEMPTS_PER_SECOND -> tr("native_network_settings.outgoing_peer_connection_attempts_per_second_2",
+        "outgoing peer connection attempts per second")
+    NetworkField.GLOBAL_UPLOAD_CEILING -> tr("native_network_settings.global_upload_slot_ceiling_2", "global upload slot ceiling")
+    NetworkField.GLOBAL_DOWNLOAD_CEILING -> tr("native_network_settings.global_download_slot_ceiling_2", "global download slot ceiling")
+    NetworkField.UPLOAD_SLOTS_GLOBAL -> tr("native_network_settings.overall_upload_slot_limit", "overall upload-slot limit")
+    NetworkField.UPLOAD_SLOTS_PER_TORRENT -> tr("native_network_settings.per_transfer_upload_slot_limit", "per-transfer upload-slot limit")
+    NetworkField.NORMAL_MINIMUM -> tr("native_network_settings.minimum_peers_per_transfer_2", "minimum peers per transfer")
+    NetworkField.SEED_MINIMUM -> tr("native_network_settings.seed_peer_minimum_3", "seed peer minimum")
+    NetworkField.SEED_PEERS -> tr("native_network_settings.seed_peer_default_3", "seed peer default")
+    NetworkField.MIN_UPLOAD_SLOTS -> tr("native_network_settings.minimum_upload_slots_per_transfer", "Minimum upload slots per transfer")
+    NetworkField.MIN_DOWNLOAD_SLOTS -> tr("native_network_settings.minimum_download_slots_per_transfer",
+        "Minimum download slots per transfer")
+    NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> tr("native_network_settings.per_transfer_download_slot_limit",
+        "per-transfer download-slot limit")
 }
 
 private fun networkOutcomeText(name: String, outcome: SettingEditOutcome<NativeNetwork>): String = when (outcome) {
-    is SettingEditOutcome.Verified -> "Changed: the client now reports the new $name setting."
-    is SettingEditOutcome.Unchanged -> "No change sent: the client already reports that $name setting."
+    is SettingEditOutcome.Verified -> tr("common.changed_the_client_now_reports_the_new_2",
+        "Changed: the client now reports the new {name} setting.",
+        name)
+    is SettingEditOutcome.Unchanged -> tr("common.no_change_sent_the_client_already_reports_2",
+        "No change sent: the client already reports that {name} setting.",
+        name)
     is SettingEditOutcome.ChangedSinceReview ->
-        "No change sent: the client's network settings changed since you reviewed them. Check the current values."
-    is SettingEditOutcome.Refused -> "No change sent: ${outcome.reason.removeSuffix(".")}."
+        tr("native_network_settings.no_change_sent_the_clients_network_settings",
+            "No change sent: the client's network settings changed since you reviewed them. Check the current values.")
+    is SettingEditOutcome.Refused -> tr("common.no_change_sent", "No change sent: {removeSuffix}.", outcome.reason.removeSuffix("."))
     is SettingEditOutcome.Pending ->
-        "The client accepted the request but does not yet report exactly the new $name setting. Check before trying again."
+        tr("common.the_client_accepted_the_request_but_does_2",
+            "The client accepted the request but does not yet report exactly the new {name} setting. Check before trying again.",
+            name)
     is SettingEditOutcome.Uncertain ->
-        "Not confirmed: the client may have changed the $name setting. Check the current values before trying again."
+        tr("common.not_confirmed_the_client_may_have_changed_2",
+            "Not confirmed: the client may have changed the {name} setting. Check the current values before trying again.",
+            name)
 }

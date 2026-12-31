@@ -35,6 +35,7 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** User-initiated search of observed file metadata only. Never persists queries or file paths. */
 @Composable
@@ -89,15 +90,21 @@ private fun ScopedSelectedFileSearch(
                     filters = SelectedFileSearch.Filters()
                 }
             }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (expanded) "Close file search" else "Find files across selected transfers")
+                Text(if (expanded) tr("selected_file_search_section.close_file_search", "Close file search") else tr("selected_file_search_section.find_files_across_selected_transfers",
+                    "Find files across selected transfers"))
             }
             if (!expanded) return@Column
-            Text("Search file names and relative paths", style = MaterialTheme.typography.titleMedium,
+            Text(tr("selected_file_search_section.search_file_names_and_relative_paths", "Search file names and relative paths"), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
-            Text("${targets.size} selected transfers. Reads torrent metadata only; matching a file does not prove its bytes exist or can be opened.",
+            Text(tr("selected_file_search_section.selected_transfers_reads_torrent_metadata_only_matching",
+                "{targetsCount} selected transfers. Reads torrent metadata only; matching a file does not prove its bytes exist or " +
+                "can be opened.",
+                targets.size),
                 style = MaterialTheme.typography.bodySmall)
             if (targets.size > SelectedFileSearch.MAX_TRANSFERS) {
-                Text("Select at most ${SelectedFileSearch.MAX_TRANSFERS} transfers for one search.")
+                Text(tr("selected_file_search_section.select_at_most_transfers_for_one_search",
+                    "Select at most {maxTRANSFERS} transfers for one search.",
+                    SelectedFileSearch.MAX_TRANSFERS))
                 return@Column
             }
             OutlinedTextField(value = query, onValueChange = {
@@ -106,14 +113,14 @@ private fun ScopedSelectedFileSearch(
                     result = null
                     status = null
                 }
-            }, enabled = !running, label = { Text("File name or path") }, singleLine = true,
+            }, enabled = !running, label = { Text(tr("selected_file_search_section.file_name_or_path", "File name or path")) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("selected-file-search-query"))
             OutlinedButton(enabled = !running, onClick = { showFilters = !showFilters },
                 modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(when {
-                    showFilters -> "Hide file filters"
-                    filters.active -> "Edit active file filters"
-                    else -> "Filter files"
+                    showFilters -> tr("selected_file_search_section.hide_file_filters", "Hide file filters")
+                    filters.active -> tr("selected_file_search_section.edit_active_file_filters", "Edit active file filters")
+                    else -> tr("selected_file_search_section.filter_files", "Filter files")
                 })
             }
             if (showFilters) FileSearchFilters(filters, targets, !running) {
@@ -125,11 +132,16 @@ private fun ScopedSelectedFileSearch(
             if (!showFilters && filters.active) {
                 val summary = listOfNotNull(
                     filters.extension.takeIf { it.isNotEmpty() }?.let { ".$it" },
-                    filters.minimum.takeIf { it.isNotEmpty() }?.let { "at least $it bytes" },
-                    filters.maximum.takeIf { it.isNotEmpty() }?.let { "up to $it bytes" },
+                    filters.minimum.takeIf { it.isNotEmpty() }?.let { tr("selected_file_search_section.at_least_bytes",
+                        "at least {value} bytes",
+                        it) },
+                    filters.maximum.takeIf { it.isNotEmpty() }?.let { tr("selected_file_search_section.up_to_bytes",
+                        "up to {value} bytes",
+                        it) },
                     filters.priority?.label(),
                     filters.progress?.label,
-                    if (filters.acrossJobs) "Same file name and size in multiple transfers" else null,
+                    if (filters.acrossJobs) tr("selected_file_search_section.same_file_name_and_size_in_multiple",
+                        "Same file name and size in multiple transfers") else null,
                     filters.owner?.let { key ->
                         val index = targets.indexOfFirst { it.key == key }
                         targets.getOrNull(index)?.let { "only ${index + 1} · ${it.clientLabel} · ${it.transferName}" }
@@ -137,18 +149,24 @@ private fun ScopedSelectedFileSearch(
                 )
                 Text(summary.joinToString(" · "))
             }
-            if (!filters.valid) Text("Enter an extension without a dot and a valid range of whole bytes.",
+            if (!filters.valid) Text(tr("selected_file_search_section.enter_an_extension_without_a_dot_and",
+                "Enter an extension without a dot and a valid range of whole bytes."),
                 color = MaterialTheme.colorScheme.error)
             if (targets.any { it.requiresDefinition && it.read != null && (filters.owner == null || it.key == filters.owner) }) {
-                Text("For v2 and hybrid jobs, paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and 5.3.1 need two private .torrent reads to confirm the files. Chunks does not save the definitions. Other jobs can be searched separately.")
+                Text(tr("selected_file_search_section.for_v2_and_hybrid_jobs_paused_downloads",
+                    "For v2 and hybrid jobs, paused downloads on qBittorrent 4.6.3 and stopped transfers on 5.1.0, 5.1.2, 5.1.4 and " +
+                    "5.3.1 need two private .torrent reads to confirm the files. Chunks does not save the definitions. Other jobs can " +
+                    "be searched separately."))
                 OutlinedButton(onClick = {
                     includeDefinitions = !includeDefinitions
                     result = null
                     status = null
                 }, enabled = !running, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-                    stateDescription = if (includeDefinitions) "Included" else "Excluded"
+                    stateDescription = if (includeDefinitions) tr("selected_file_search_section.included", "Included") else tr("selected_file_search_section.excluded", "Excluded")
                 }) {
-                    Text(if (includeDefinitions) "Exclude qBittorrent definitions" else "Include qBittorrent definitions in this search")
+                    Text(if (includeDefinitions) tr("selected_file_search_section.exclude_qbittorrent_definitions",
+                        "Exclude qBittorrent definitions") else tr("selected_file_search_section.include_qbittorrent_definitions_in_this_search",
+                        "Include qBittorrent definitions in this search"))
                 }
             }
             ResponsiveActionGroup(maxColumns = 2) { place ->
@@ -162,13 +180,15 @@ private fun ScopedSelectedFileSearch(
                         includeDefinitions = false
                         result = null
                         page = 0
-                        status = "Reading selected transfers…"
+                        status = tr("selected_file_search_section.reading_selected_transfers", "Reading selected transfers…")
                         running = true
                         job = coroutine.launch {
                             try {
                                 val outcome = SelectedFileSearch.scan(submitted, chosen, filters = submittedFilters,
                                     includeDefinitions = consent, viewCurrent = { latestView.value() },
-                                    progress = { done, total -> status = "Read $done of $total selected transfers." })
+                                    progress = { done, total -> status = tr("selected_file_search_section.read_of_selected_transfers",
+                                        "Read {done} of {total} selected transfers.",
+                                        done, total) })
                                 when (outcome) {
                                     is SelectedFileSearch.Outcome.Observed -> {
                                         if (latestView.value()) {
@@ -177,8 +197,10 @@ private fun ScopedSelectedFileSearch(
                                         }
                                     }
                                     SelectedFileSearch.Outcome.Revoked ->
-                                        status = "Search stopped because the selected client or view changed."
-                                    SelectedFileSearch.Outcome.InvalidRequest -> status = "Check the search and selection."
+                                        status = tr("selected_file_search_section.search_stopped_because_the_selected_client_or",
+                                            "Search stopped because the selected client or view changed.")
+                                    SelectedFileSearch.Outcome.InvalidRequest -> status = tr("selected_file_search_section.check_the_search_and_selection",
+                                        "Check the search and selection.")
                                 }
                             } catch (cancel: CancellationException) {
                                 throw cancel
@@ -187,13 +209,13 @@ private fun ScopedSelectedFileSearch(
                             }
                         }
                     }, modifier = place) {
-                    Text(if (running) "Searching…" else "Search selected files")
+                    Text(if (running) tr("selected_file_search_section.searching", "Searching…") else tr("selected_file_search_section.search_selected_files", "Search selected files"))
                 }
                 if (running) OutlinedButton(onClick = {
                     job?.cancel()
                     result = null
-                    status = "Search cancelled."
-                }, modifier = place) { Text("Cancel file search") }
+                    status = tr("common.search_cancelled", "Search cancelled.")
+                }, modifier = place) { Text(tr("common.cancel_file_search", "Cancel file search")) }
             }
             status?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
 
@@ -201,18 +223,28 @@ private fun ScopedSelectedFileSearch(
             // previously successful transport response. No navigation on a revoked key.
             val current = result?.takeIf { latestView.value() }
             if (current != null) {
-                Text("${current.matches.size} matches in observed file metadata.",
+                Text(tr("selected_file_search_section.matches_in_observed_file_metadata",
+                    "{matchesCount} matches in observed file metadata.",
+                    current.matches.size),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (current.matches.isNotEmpty()) {
-                    Text("${current.matchedBytes} bytes across matched files. Repeated files count separately.")
+                    Text(tr("selected_file_search_section.bytes_across_matched_files_repeated_files_count",
+                        "{matchedBytes} bytes across matched files. Repeated files count separately.",
+                        current.matchedBytes))
                     if (current.unknownProgress < current.matches.size)
-                        Text("${current.reportedRemaining} bytes remaining in files with reported progress.")
+                        Text(tr("selected_file_search_section.bytes_remaining_in_files_with_reported_progress",
+                            "{reportedRemaining} bytes remaining in files with reported progress.",
+                            current.reportedRemaining))
                     if (current.unknownProgress > 0)
-                        Text("Files without reported progress · ${current.unknownProgress}")
+                        Text(tr("selected_file_search_section.files_without_reported_progress",
+                            "Files without reported progress · {unknownProgress}",
+                            current.unknownProgress))
                 }
-                if (current.hasCoverageGap) Text("Some selected transfers were not fully searched.",
+                if (current.hasCoverageGap) Text(tr("selected_file_search_section.some_selected_transfers_were_not_fully_searched",
+                    "Some selected transfers were not fully searched."),
                     color = MaterialTheme.colorScheme.error)
-                Text("Coverage is limited to reported metadata; completeness is not independently verified.",
+                Text(tr("selected_file_search_section.coverage_is_limited_to_reported_metadata_completeness",
+                    "Coverage is limited to reported metadata; completeness is not independently verified."),
                     style = MaterialTheme.typography.bodySmall)
                 val labels = targets.associateBy { it.key }
                 current.sources.filter { it.coverage != SelectedFileSearch.Coverage.OBSERVED }.forEach { source ->
@@ -242,7 +274,7 @@ private fun ScopedSelectedFileSearch(
                     }
                 }.value
                 if (ordered == null) {
-                    Text("Ordering files…")
+                    Text(tr("selected_file_search_section.ordering_files", "Ordering files…"))
                     return@Column
                 }
                 val displayedOrder = order
@@ -256,9 +288,11 @@ private fun ScopedSelectedFileSearch(
                         OutlinedButton(
                             onClick = { selecting = !selecting },
                             modifier = Modifier.heightIn(min = 48.dp).semantics {
-                                stateDescription = if (selecting) "Selecting file result text" else "File results"
+                                stateDescription = if (selecting) tr("selected_file_search_section.selecting_file_result_text",
+                                    "Selecting file result text") else tr("selected_file_search_section.file_results",
+                                    "File results")
                             }
-                        ) { Text(if (selecting) "Done selecting text" else "Select text") }
+                        ) { Text(if (selecting) tr("common.done_selecting_text", "Done selecting text") else tr("common.select_text", "Select text")) }
                     }
                     if (selecting && matches.size > 1) {
                         val owners = remember(matches) { matches.map { it.key }.distinct() }
@@ -268,9 +302,12 @@ private fun ScopedSelectedFileSearch(
                                     latestTargets.value.singleOrNull { it.key == owner }?.authorized?.invoke() == true
                                 }
                         }
-                        Text("One full path per line in the displayed order. The system clipboard may sync to other devices.")
+                        Text(tr("selected_file_search_section.one_full_path_per_line_in_the",
+                            "One full path per line in the displayed order. The system clipboard may sync to other devices."))
                         OutlinedButton({ paths.copy(matches.joinToString("\n") { it.path }) },
-                            Modifier.heightIn(min = 48.dp)) { Text("Copy ${matches.size} paths on this page") }
+                            Modifier.heightIn(min = 48.dp)) { Text(tr("selected_file_search_section.copy_paths_on_this_page",
+                                "Copy {matchesCount} paths on this page",
+                                matches.size)) }
                     }
                     matches.forEach { match ->
                         val stillCurrent = {
@@ -285,16 +322,16 @@ private fun ScopedSelectedFileSearch(
                     }
                 }
                 if (current.pageCount > 1) {
-                    Text("Page ${page + 1} of ${current.pageCount}")
+                    Text(tr("selected_file_search_section.page_of", "Page {page} of {pageCount}", page + 1, current.pageCount))
                     // Long localized labels must stay intact at narrow widths and large text.
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val cell = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ResponsiveActionGroup(maxColumns = 2) { place ->
                             OutlinedButton(onClick = { if (result === current && page == displayedPage && page > 0) page-- }, enabled = page > 0, modifier = place) {
-                                Text("Previous files")
+                                Text(tr("common.previous_files", "Previous files"))
                             }
                             OutlinedButton(onClick = { if (result === current && page == displayedPage && page + 1 < current.pageCount) page++ }, enabled = page + 1 < current.pageCount, modifier = place) {
-                                Text("Next files")
+                                Text(tr("common.next_files", "Next files"))
                             }
                         }
                     }
@@ -305,19 +342,20 @@ private fun ScopedSelectedFileSearch(
 }
 
 private fun coverageLabel(coverage: SelectedFileSearch.Coverage): String = when (coverage) {
-    SelectedFileSearch.Coverage.OBSERVED -> "Reported files searched"
-    SelectedFileSearch.Coverage.METADATA_PENDING -> "Torrent metadata pending"
-    SelectedFileSearch.Coverage.EMPTY_OR_UNKNOWN -> "No file list confirmed"
-    SelectedFileSearch.Coverage.UNAVAILABLE -> "File list unavailable"
-    SelectedFileSearch.Coverage.LIMITED -> "Search limit reached"
-    SelectedFileSearch.Coverage.INVALID -> "Ambiguous or invalid file metadata"
+    SelectedFileSearch.Coverage.OBSERVED -> tr("selected_file_search_section.reported_files_searched", "Reported files searched")
+    SelectedFileSearch.Coverage.METADATA_PENDING -> tr("selected_file_search_section.torrent_metadata_pending", "Torrent metadata pending")
+    SelectedFileSearch.Coverage.EMPTY_OR_UNKNOWN -> tr("selected_file_search_section.no_file_list_confirmed", "No file list confirmed")
+    SelectedFileSearch.Coverage.UNAVAILABLE -> tr("selected_file_search_section.file_list_unavailable", "File list unavailable")
+    SelectedFileSearch.Coverage.LIMITED -> tr("selected_file_search_section.search_limit_reached", "Search limit reached")
+    SelectedFileSearch.Coverage.INVALID -> tr("selected_file_search_section.ambiguous_or_invalid_file_metadata",
+        "Ambiguous or invalid file metadata")
 }
 
 @Composable
 private fun FileSearchPick(picks: SelectedFilePicks, match: SelectedFileSearch.Match, enabled: Boolean) {
     val chosen = (match.key to match.index) in picks.chosen
     androidx.compose.material3.FilterChip(chosen, { picks.toggle(match) },
-        { Text(if (chosen) "Chosen" else "Choose file") }, enabled = enabled)
+        { Text(if (chosen) tr("selected_file_search_section.chosen", "Chosen") else tr("selected_file_search_section.choose_file", "Choose file")) }, enabled = enabled)
 }
 
 @Composable
@@ -343,10 +381,10 @@ private fun FileSearchMatchRow(
         OutlinedButton(
             onClick = { clipboard.copy(match.path) },
             modifier = Modifier.heightIn(min = 48.dp)
-        ) { Text("Copy full file path") }
+        ) { Text(tr("common.copy_full_file_path", "Copy full file path")) }
         if (!selecting) {
             OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Open transfer details")
+                Text(tr("selected_file_search_section.open_transfer_details", "Open transfer details"))
             }
         }
     }
@@ -356,11 +394,14 @@ private fun FileSearchMatchRow(
 private fun FileSearchMatchFacts(match: SelectedFileSearch.Match) {
     Text(match.path, style = MaterialTheme.typography.bodyMedium)
     Text("${match.clientLabel} · ${match.transferName}", style = MaterialTheme.typography.bodySmall)
-    Text("File index ${match.index} · ${match.sizeBytes} bytes · completed: " +
-        (match.completedBytes?.let { "$it bytes" } ?: "unknown"), style = MaterialTheme.typography.bodySmall)
-    Text("Reported priority · ${match.priority.label()}", style = MaterialTheme.typography.bodySmall)
-    Text("Observed " + DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis)),
-        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { time("Observed", match.observedAtMillis) })
+    Text(tr("selected_file_search_section.file_index_bytes_completed",
+        "File index {index} · {sizeBytes} bytes · completed: {completedBytes}",
+        match.index, match.sizeBytes, (match.completedBytes?.let { tr("common.bytes", "{value} bytes", it) } ?: tr("common.unknown", "unknown"))), style = MaterialTheme.typography.bodySmall)
+    Text(tr("selected_file_search_section.reported_priority", "Reported priority · {priorityLabel}", match.priority.label()), style = MaterialTheme.typography.bodySmall)
+    Text(tr("selected_file_search_section.observed",
+        "Observed {getDateTimeInstanceFormat}",
+        DateFormat.getDateTimeInstance().format(Date(match.observedAtMillis))),
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues { time(tr("common.observed", "Observed"), match.observedAtMillis) })
 }
 
 @Composable
@@ -372,24 +413,28 @@ private fun FileSearchFilters(
 ) {
     val full = Modifier.fillMaxWidth()
     val control = full.heightIn(min = 48.dp)
-    Text("Leave fields empty for no limit. You can search using filters alone.")
+    Text(tr("selected_file_search_section.leave_fields_empty_for_no_limit_you",
+        "Leave fields empty for no limit. You can search using filters alone."))
     OutlinedTextField(filters.extension, {
         if (it.length <= 64 && it.none(Char::isISOControl)) change(filters.copy(extension = it))
-    }, full.testTag("file-filter-extension"), enabled = enabled, label = { Text("Extension without dot") }, singleLine = true)
+    }, full.testTag("file-filter-extension"), enabled = enabled, label = { Text(tr("selected_file_search_section.extension_without_dot",
+        "Extension without dot")) }, singleLine = true)
     OutlinedTextField(filters.minimum, {
         if (it.length <= 19 && it.none(Char::isISOControl)) change(filters.copy(minimum = it))
-    }, full, enabled = enabled, label = { Text("Minimum bytes") }, singleLine = true)
+    }, full, enabled = enabled, label = { Text(tr("selected_file_search_section.minimum_bytes", "Minimum bytes")) }, singleLine = true)
     OutlinedTextField(filters.maximum, {
         if (it.length <= 19 && it.none(Char::isISOControl)) change(filters.copy(maximum = it))
-    }, full, enabled = enabled, label = { Text("Maximum bytes") }, singleLine = true)
+    }, full, enabled = enabled, label = { Text(tr("selected_file_search_section.maximum_bytes", "Maximum bytes")) }, singleLine = true)
     var progress by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         OutlinedButton({ progress = true }, control, enabled = enabled) {
-            Text("Reported progress · " + (filters.progress?.label ?: "Any"))
+            Text(tr("selected_file_search_section.reported_progress",
+                "Reported progress · {progressLabel}",
+                (filters.progress?.label ?: tr("common.any", "Any"))))
         }
         DropdownMenu(progress, { progress = false }) {
             for (value in listOf<SelectedFileSearch.Progress?>(null) + SelectedFileSearch.Progress.entries) {
-                DropdownMenuItem(text = { Text(value?.label ?: "Any progress") }, onClick = {
+                DropdownMenuItem(text = { Text(value?.label ?: tr("selected_file_search_section.any_progress", "Any progress")) }, onClick = {
                     progress = false
                     change(filters.copy(progress = value))
                 })
@@ -399,11 +444,13 @@ private fun FileSearchFilters(
     var priorities by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
         OutlinedButton({ priorities = true }, control, enabled = enabled) {
-            Text("Priority · " + (filters.priority?.label() ?: "Any"))
+            Text(tr("selected_file_search_section.priority",
+                "Priority · {priorityLabel}",
+                (filters.priority?.label() ?: tr("common.any", "Any"))))
         }
         DropdownMenu(priorities, { priorities = false }) {
             for (value in listOf<ClientFilePriority?>(null) + ClientFilePriority.entries) {
-                DropdownMenuItem(text = { Text(value?.label() ?: "Any priority") }, onClick = {
+                DropdownMenuItem(text = { Text(value?.label() ?: tr("selected_file_search_section.any_priority", "Any priority")) }, onClick = {
                     priorities = false
                     change(filters.copy(priority = value))
                 })
@@ -411,12 +458,14 @@ private fun FileSearchFilters(
         }
     }
     var owners by remember { mutableStateOf(false) }
-    fun label(index: Int) = if (index < 0) "All selected transfers" else targets[index].let {
+    fun label(index: Int) = if (index < 0) tr("selected_file_search_section.all_selected_transfers", "All selected transfers") else targets[index].let {
         "${index + 1} · ${it.clientLabel} · ${it.transferName}"
     }
     androidx.compose.foundation.layout.Box {
         OutlinedButton({ owners = true }, control, enabled = enabled) {
-            Text("Transfer · " + label(targets.indexOfFirst { it.key == filters.owner }))
+            Text(tr("selected_file_search_section.transfer",
+                "Transfer · {indexOfFirst}",
+                label(targets.indexOfFirst { it.key == filters.owner })))
         }
         DropdownMenu(owners, { owners = false }) {
             for (index in -1 until targets.size) {
@@ -430,11 +479,13 @@ private fun FileSearchFilters(
     if (targets.size > 1 && filters.owner == null) {
         androidx.compose.material3.FilterChip(filters.acrossJobs,
             { change(filters.copy(acrossJobs = !filters.acrossJobs)) },
-            { Text("Same name and size in multiple transfers") }, enabled = enabled)
-        if (filters.acrossJobs) Text("Compare exact file names including case, ignoring folders. Only matches passing all filters count. Equal names and sizes cannot prove identical content or shared storage.")
+            { Text(tr("selected_file_search_section.same_name_and_size_in_multiple_transfers", "Same name and size in multiple transfers")) }, enabled = enabled)
+        if (filters.acrossJobs) Text(tr("selected_file_search_section.compare_exact_file_names_including_case_ignoring",
+            "Compare exact file names including case, ignoring folders. Only matches passing all filters count. Equal names and sizes " +
+            "cannot prove identical content or shared storage."))
     }
     OutlinedButton({ change(SelectedFileSearch.Filters()) }, control, enabled = enabled && filters.active) {
-        Text("Clear file filters")
+        Text(tr("selected_file_search_section.clear_file_filters", "Clear file filters"))
     }
 }
 
@@ -442,7 +493,9 @@ private fun FileSearchFilters(
 private fun FileResultOrder(order: SelectedFileSearch.Order, hasQuery: Boolean, choose: (SelectedFileSearch.Order) -> Unit) {
     var open by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
-        OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("Sort files · ${order.label}") }
+        OutlinedButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text(tr("selected_file_search_section.sort_files",
+            "Sort files · {orderLabel}",
+            order.label)) }
         DropdownMenu(open, { open = false }) {
             SelectedFileSearch.Order.entries.forEach { option ->
                 if (hasQuery || option != SelectedFileSearch.Order.RELEVANCE) {
@@ -454,5 +507,6 @@ private fun FileResultOrder(order: SelectedFileSearch.Order, hasQuery: Boolean, 
             }
         }
     }
-    if (order == SelectedFileSearch.Order.REMAINING) Text("Files without reported progress appear last.")
+    if (order == SelectedFileSearch.Order.REMAINING) Text(tr("selected_file_search_section.files_without_reported_progress_appear_last",
+        "Files without reported progress appear last."))
 }

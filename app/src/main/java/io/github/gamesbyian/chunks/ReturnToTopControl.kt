@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Pure visibility rules: never changes the queue, filter, selection, server or engine.
@@ -127,7 +128,8 @@ internal fun ReturnToTopControl(
 ) {
     AnimatedVisibility(visible.value, modifier.padding(end = ScreenInset, bottom = 12.dp), enter = fadeIn(tween(60)), exit = fadeOut(tween(260))) {
         Box(Modifier.size(48.dp).clip(ReturnShape).background(RETURN_CYAN)
-            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Back to top" },
+            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = tr("return_to_top_control.back_to_top",
+                "Back to top") },
             contentAlignment = Alignment.Center) {
             ChunksGlyph(R.drawable.chunks_glyph_rate_up, 28.dp, Color.Black)
         }

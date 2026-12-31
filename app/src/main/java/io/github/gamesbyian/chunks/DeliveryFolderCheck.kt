@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.LocalWebDavReceiptJournal.Pending
 import io.github.gamesbyian.chunks.storage.WebDavDelivery.Readback
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One explicit review of a page or the whole eligible folder. Multiple versions require choosing one exact receipt. */
 internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJournal, private val place: String) {
@@ -25,7 +26,7 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             Readback.LENGTH, Readback.DIGEST -> Status.CONFLICT
             Readback.NOT_CHECKED -> Status.SKIPPED
             Readback.VERSION, Readback.NOT_FOUND, Readback.DENIED, Readback.UNKNOWN -> Status.UNVERIFIED
-            Readback.MATCH -> error("Successful readback")
+            Readback.MATCH -> error(tr("delivery_folder_check.successful_readback", "Successful readback"))
         }
         return Result(prefix + description, status)
     }
@@ -36,11 +37,14 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             require(member.size in 1L..MAX_DAV_STREAM_BYTES)
             val (pending, saved) = journal.review(member.scope, place)
             val reason = when {
-                pending != null && pending.size != member.size -> "Pending receipt size differs. Check separately."
-                pending != null -> "Pending delivery · ${pending.name}"
-                saved.isEmpty() -> "No verified receipt here"
-                saved.size > 1 -> "Several copies. Choose one for this comparison."
-                saved.single().size != member.size -> "Size differs from the saved receipt"
+                pending != null && pending.size != member.size -> tr("delivery_folder_check.pending_receipt_size_differs_check_separately",
+                    "Pending receipt size differs. Check separately.")
+                pending != null -> tr("delivery_folder_check.pending_delivery", "Pending delivery · {pendingName}", pending.name)
+                saved.isEmpty() -> tr("delivery_folder_check.no_verified_receipt_here", "No verified receipt here")
+                saved.size > 1 -> tr("delivery_folder_check.several_copies_choose_one_for_this_comparison",
+                    "Several copies. Choose one for this comparison.")
+                saved.single().size != member.size -> tr("delivery_folder_check.size_differs_from_the_saved_receipt",
+                    "Size differs from the saved receipt")
                 else -> null
             }
             Plan(member, saved.singleOrNull()?.takeIf { reason == null }, reason,
@@ -68,13 +72,14 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
         return reviewed.map { row ->
             if (!current()) return null
             val prior = row.pending ?: row.receipt?.takeIf { includeSaved }
-                ?: return@map Result(row.reason ?: "No pending copy selected.")
+                ?: return@map Result(row.reason ?: tr("delivery_folder_check.no_pending_copy_selected", "No pending copy selected."))
             if (stopped) return@map Result(Readback.NOT_CHECKED.description)
             if (!unchanged(listOf(row)) || !current()) return null
             val digest = localDigest(row.member)
             if (digest != prior.digest) {
                 stopped = digest == null
-                return@map Result("Local bytes could not be matched. WebDAV not checked.",
+                return@map Result(tr("delivery_folder_check.local_bytes_could_not_be_matched_webdav",
+                    "Local bytes could not be matched. WebDAV not checked."),
                     if (digest == null) Status.UNVERIFIED else Status.CONFLICT)
             }
             if (!current() || !unchanged(listOf(row)) || !current()) return null
@@ -82,12 +87,13 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             if (!current()) return null
             stopped = remote == Readback.DENIED || remote == Readback.UNKNOWN
             if (row.pending == null) {
-                if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", Status.MATCH)
+                if (remote == Readback.MATCH) Result(tr("delivery_folder_check.local_and_webdav_match_the_receipt_no",
+                    "Local and WebDAV match the receipt. No copy needed."), Status.MATCH)
                 else remote.failure("WebDAV · ")
-            } else if (remote != Readback.MATCH) remote.failure("Still pending · ")
+            } else if (remote != Readback.MATCH) remote.failure(tr("delivery_folder_check.still_pending", "Still pending · "))
             else {
                 if (!journal.confirm(prior)) return null
-                Result("Confirmed saved delivery · ${prior.name}", Status.MATCH, recovered = prior)
+                Result(tr("delivery_folder_check.confirmed_saved_delivery", "Confirmed saved delivery · {priorName}", prior.name), Status.MATCH, recovered = prior)
             }
         }
     }
@@ -119,13 +125,16 @@ internal class DeliveryFolderCheck(private val journal: LocalWebDavReceiptJourna
             val digest = localDigest(row.member)
             if (digest == null) {
                 stopped = true
-                return@map Result("Could not verify Local bytes. WebDAV not checked.", Status.UNVERIFIED)
+                return@map Result(tr("delivery_folder_check.could_not_verify_local_bytes_webdav_not",
+                    "Could not verify Local bytes. WebDAV not checked."), Status.UNVERIFIED)
             }
-            if (digest != saved.digest) return@map Result("Local bytes differ from receipt. WebDAV not checked.", Status.CONFLICT)
+            if (digest != saved.digest) return@map Result(tr("delivery_folder_check.local_bytes_differ_from_receipt_webdav_not",
+                "Local bytes differ from receipt. WebDAV not checked."), Status.CONFLICT)
             if (!current() || !unchanged(listOf(row)) || !current()) return null
             val remote = try { read(saved) } catch (_: IOException) { Readback.UNKNOWN }
             stopped = remote == Readback.DENIED || remote == Readback.UNKNOWN
-            if (remote == Readback.MATCH) Result("Local and WebDAV match the receipt. No copy needed.", Status.MATCH)
+            if (remote == Readback.MATCH) Result(tr("delivery_folder_check.local_and_webdav_match_the_receipt_no",
+                "Local and WebDAV match the receipt. No copy needed."), Status.MATCH)
             else remote.failure("WebDAV · ")
         }
         return results.takeIf { current() && unchanged(reviewed) && current() }
@@ -140,6 +149,8 @@ internal fun folderReviewSummary(plan: List<DeliveryFolderCheck.Plan>, results: 
     val conflicts = results.count { it.status == DeliveryFolderCheck.Status.CONFLICT }
     val unknown = results.count { it.status == DeliveryFolderCheck.Status.UNVERIFIED }
     val skipped = results.count { it.status == DeliveryFolderCheck.Status.SKIPPED }
-    return "Last check · ${matched.size} of ${plan.size} matched · $verifiedBytes of ${plan.sumOf { it.member.size }} bytes verified\n" +
-        "Byte conflicts · $conflicts · Unable to verify · $unknown · Skipped · $skipped"
+    return tr("delivery_folder_check.last_check_of_matched_of_bytes_verified",
+        "Last check · {matchedCount} of {planCount} matched · {verifiedBytes} of {sumOf} bytes verified\nByte conflicts · {conflicts} " +
+        "· Unable to verify · {unknown} · Skipped · {skipped}",
+        matched.size, plan.size, verifiedBytes, plan.sumOf { it.member.size }, conflicts, unknown, skipped)
 }

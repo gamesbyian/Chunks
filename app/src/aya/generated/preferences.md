@@ -1,0 +1,95 @@
+- `display.appTheme` (App theme): one of `system`, `dark`, `light`. Default `dark`.
+- `display.interfaceColours` (Interface colours): empty for the theme's colours, or `ROLE=HUE` pairs separated by commas in the order listed here, each role once. Roles: STATUS_ACTIVE, STATUS_COMPLETE, STATUS_PAUSED, STATUS_CHECKING, STATUS_ERROR, STATUS_WAITING, PROGRESS_ACTIVE, PROGRESS_COMPLETE, PROGRESS_PAUSED, PROGRESS_CHECKING, PROGRESS_ERROR, PROGRESS_WAITING, RATE_DOWN, RATE_UP, RATIO_REACHED, RATIO_BELOW, PIECE_VERIFIED, PIECE_RECEIVED, PIECE_REQUESTED, PIECE_AVAILABLE, PIECE_ABSENT, PIECE_RARE, PIECE_SKIPPED, PIECE_SHARED, PIECE_MISSING, STORAGE_USED, STORAGE_FREE, CONTROL_THUMB, CONTROL_CHOICE, ACCENT. Hues: CYAN, BLUE, PINK, GREEN, ORANGE, PURPLE, LAVENDER, YELLOW, RED. Default empty.
+- `display.ratioColours` (Colour ratios): `on` or `off`. Default `on`.
+- `display.clientStripe` (Show client colour stripe): `on` or `off`. Default `on`.
+- `display.clientName` (Show client name and coloured dot): `on` or `off`. Default `on`.
+- `display.footerColoured` (Coloured buttons): `on` or `off`. Default `on`.
+- `display.footerHighlight` (Highlight active button): `on` or `off`. Default `off`.
+- `display.namingReminder` (Show automatic naming reminder): `on` or `off`. Default `on`.
+- `artwork.automaticLookup` (Automatically identify transfers): `on` or `off`. Default `on`.
+- `artwork.showArtwork` (Show artwork): `on` or `off`. Default `on`.
+- `artwork.downloadArtwork` (Download artwork): `on` or `off`. Default `on`.
+- `speed.localDownload` (Download limit): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `speed.localUpload` (Upload limit): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `queue.localCountSlow` (Slow transfers): `on` or `off`. Default `off`.
+- `queue.preferSeeds` (Seed priority): `on` or `off`. Default `off`.
+- `queue.downloadThreshold` (Slow download threshold (B/s)): whole number 0 to 1048576. Default `2048`.
+- `queue.uploadThreshold` (Slow upload threshold (B/s)): whole number 0 to 1048576. Default `2048`.
+- `queue.startupDelay` (Inactivity delay (seconds)): whole number 5 to 600. Default `60`.
+- `queue.queueInterval` (Queue interval (seconds)): whole number 2 to 300. Default `30`.
+- `queue.checkingTarget` (File checking target (blocks)): whole number 64 to 1024. Default `256`.
+- `peer.outgoingAttempts` (Outgoing attempts per second): whole number 1 to 100. Default `30`.
+- `peer.connectTimeout` (Connect timeout (seconds)): whole number 5 to 60. Default `15`.
+- `peer.idleTimeout` (Idle peer timeout (seconds)): whole number 60 to 600. Default `120`.
+- `peer.trafficBalance` (Mixed TCP and uTP traffic): `on` or `off`. Default `on`.
+- `peer.partialPieces` (Prefer partial pieces): `on` or `off`. Default `off`.
+- `peer.uploadSlots` (Upload slot policy): `on` or `off`. Default `off`.
+- `peer.seedRotation` (Seeding preference): one of `round_robin`, `fastest_upload`, `anti_leech`. Default `round_robin`.
+- `peer.strictEndGame` (Strict end game): `on` or `off`. Default `on`.
+- `peer.groupPieces` (Group nearby pieces): `on` or `off`. Default `off`.
+- `peer.requestWindow` (Request window (seconds)): whole number 1 to 10. Default `3`.
+- `peer.wholePiece` (Whole piece threshold (seconds)): whole number 0 to 60. Default `20`.
+- `peer.runningPeers` (Running peer list): whole number 500 to 10000. Default `3000`.
+- `peer.pausedPeers` (Paused peer list): whole number 50 to 3000. Default `1000`.
+- `peer.incomingRequests` (Upload requests per peer): whole number 64 to 4000. Default `2000`.
+- `peer.outgoingRequests` (Download requests per peer): whole number 16 to 1000. Default `500`.
+- `peer.pieceSeconds` (Piece stall timeout (s)): whole number 5 to 120. Default `20`.
+- `peer.requestSeconds` (Block request timeout cap (s)): whole number 10 to 180. Default `60`.
+- `peer.handshakeSeconds` (Handshake timeout (s)): whole number 5 to 60. Default `10`.
+- `peer.inactiveSeconds` (Mutual inactivity timeout (s)): whole number 60 to 1800. Default `600`.
+- `peer.unchokeSeconds` (Upload slot review interval (s)): whole number 10 to 120. Default `15`.
+- `peer.optimisticSeconds` (Optimistic unchoke interval (s)): whole number 10 to 180. Default `30`.
+- `peer.minimumKiB` (Minimum upload buffer target (KiB)): whole number 4 to 256. Default `10`.
+- `peer.maximumKiB` (Maximum upload buffer target (KiB)): whole number 16 to 2048. Default `500`.
+- `peer.bufferFactor` (Recent upload rate factor (%)): whole number 1 to 100. Default `50`.
+- `peer.reconnectSeconds` (Peer reconnect delay (s)): whole number 10 to 600. Default `60`.
+- `peer.failureLimit` (Peer failure limit): whole number 1 to 10. Default `3`.
+- `peer.portFirst` (Outgoing TCP ports): `first-last` TCP ports, for example `49152-49200`: first 1024 to 65520, last at least 15 higher; `0-0` is automatic. Default `0-0`.
+- `peer.dscp` (Peer DSCP): whole number 0 to 63. Default `1`.
+- `peer.dhtBytes` (DHT upload limit (bytes/s)): whole number 1024 to 1048576. Default `8000`.
+- `peer.countOverhead` (Include estimated TCP/IP overhead): `on` or `off`. Default `on`.
+- `peer.limitLan` (Apply global limits to LAN peers): `on` or `off`. Default `off`.
+- `network.remoteRefresh` (Remote transfer refresh): one of `adaptive`, `manual`, `every_30_seconds`, `every_90_seconds`. Default `adaptive`.
+- `speed.calendar` (Speed calendar): `off`, or `on|days|start|end|zone|down|up|name` (first word `off` keeps it switched off): days adds 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday; start and end `HH:MM` and different, an end before the start is the next morning; zone an IANA name such as `Europe/London`; down and up in bytes per second, multiples of 1024, 0 for no limit, not both 0; name up to 50 characters. Default `off`.
+- `network.localVpnRequired` (VPN required): `on` or `off`. Default `off`.
+- `network.localDht` (DHT peer discovery): `on` or `off`. Default `off`.
+- `network.localAnonymousMode` (Anonymous mode): `on` or `off`. Default `off`.
+- `network.localTrackerPolicy` (Tracker announces): whole number 0 to 63, adding 1 announce to all tiers, 2 announce to all trackers, 4 prefer UDP trackers, 8 use DHT only as a fallback, 16 DHT read-only, 32 DHT privacy lookups. Default `4`.
+- `network.localPeerExchange` (Peer exchange): `blocked` or `allowed`. Default `allowed`.
+- `network.localPeerTransports` (Peer transports): `bits/encryption`: bits 4 to 15, adding 1 accept TCP, 2 accept uTP, 4 connect by TCP, 8 connect by uTP; encryption one of `ALLOW`, `PREFER`, `REQUIRE`. Default `15/ALLOW`.
+- `network.localWebSeedLimit` (Web seed connections): whole number 1 to 20. Default `3`.
+- `network.localListenPort` (Local peer listening port): whole number 0 to 65535. Default `0`.
+- `downloads.originalTorrent` (Original .torrent file after a verified Add): one of `keep`, `archive`, `delete`. Default `archive`.
+- `downloads.finishInOrderDefault` (Finish in Order on new multi-file Adds): `on` or `off`. Default `off`.
+- `downloads.lowSpaceGuard` (Pause downloads when storage runs low): `on` or `off`. Default `off`.
+- `downloads.lowSpaceFloor` (Free space to keep): whole number of bytes 268435456 to 1099511627776. Default `2147483648`.
+- `downloads.lowSpaceSavedLimits` (Pause downloads that would pass my storage limits): `on` or `off`. Default `off`.
+- `downloads.dataBudget` (Pause transfers at a monthly data limit): `on` or `off`. Default `off`.
+- `downloads.dataBudgetLimit` (Monthly data limit): whole number of bytes 268435456 to 10737418240000. Default `5368709120`.
+- `downloads.dataBudgetResetDay` (Data limit reset day): whole number 1 to 28. Default `1`.
+- `downloads.dataBudgetMeteredOnly` (Networks the data limit counts): `metered` or `all`. Default `metered`.
+- `conditions.requireWifi` (Require Wi-Fi): `on` or `off`. Default `off`.
+- `conditions.requireUnmetered` (Require an unmetered connection): `on` or `off`. Default `off`.
+- `conditions.requireCharging` (Require charging): `on` or `off`. Default `off`.
+- `conditions.minimumBattery` (Minimum battery percent): whole number 0 to 100. Default `0`.
+- `conditions.activityWindow` (Weekly activity window): `off`, or `days|start|end|zone`: days adds 1 Monday, 2 Tuesday, 4 Wednesday, 8 Thursday, 16 Friday, 32 Saturday, 64 Sunday; start and end `HH:MM` and different, an end before the start is the next morning; zone an IANA name such as `Europe/London`. Default `off`.
+- `display.clientColours` (Show client colours): `on` or `off`. Default `on`.
+- `downloads.rollingWarning` (Rolling data warning): `on` or `off`. Default `off`.
+- `downloads.rollingWarningLimit` (Rolling data warning threshold): one of `1073741824`, `2147483648`, `5368709120`, `10737418240`, `21474836480`, `53687091200`. Default `5368709120`.
+- `downloads.rollingWarningDays` (Rolling data warning window): one of `7`, `14`, `30`. Default `7`.
+- `downloads.rollingWarningMeteredOnly` (Networks the rolling warning counts): `metered` or `all`. Default `metered`.
+- `queue.slots.downloads` (Active downloads): `default`, `-1` for unlimited, or a whole number 0 to 10000. Default `default`.
+- `queue.slots.seeds` (Active seeds): `default`, `-1` for unlimited, or a whole number 0 to 10000. Default `default`.
+- `queue.slots.overall` (All active transfers): `default`, `-1` for unlimited, or a whole number 0 to 10000. Default `default`.
+- `queue.slots.checking` (Transfers checked at once): `default`, `-1` for unlimited, or a whole number 1 to 10000. Default `default`.
+- `downloads.finishInOrder.episodes` (Finish in Order on new Adds · TV episodes): one of `general`, `on`, `off`. Default `general`.
+- `downloads.finishInOrder.video` (Finish in Order on new Adds · Videos): one of `general`, `on`, `off`. Default `general`.
+- `downloads.finishInOrder.audio` (Finish in Order on new Adds · Audio): one of `general`, `on`, `off`. Default `general`.
+- `downloads.finishInOrder.book` (Finish in Order on new Adds · Books): one of `general`, `on`, `off`. Default `general`.
+- `downloads.finishInOrder.comic` (Finish in Order on new Adds · Comics): one of `general`, `on`, `off`. Default `general`.
+- `speed.network.metered.download` (Download limit · Mobile data or another metered network): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `speed.network.metered.upload` (Upload limit · Mobile data or another metered network): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `speed.network.unmetered.download` (Download limit · Unmetered network, such as home Wi-Fi): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `speed.network.unmetered.upload` (Upload limit · Unmetered network, such as home Wi-Fi): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `speed.network.vpn.download` (Download limit · VPN): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.
+- `speed.network.vpn.upload` (Upload limit · VPN): bytes per second as a multiple of 1024, or 0 for no limit. Default `0`.

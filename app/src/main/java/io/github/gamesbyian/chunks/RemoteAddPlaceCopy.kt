@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun RemoteAddPlaceCopyOwner(generation: Any, current: () -> Boolean): DetailCopyOwner {
@@ -36,7 +37,7 @@ internal fun CopyRemoteAddDefaultPath(exact: String, owner: DetailCopyOwner, ena
         enabled && owner.current()
     }
     OutlinedButton(onClick = { clipboard.copy(exact) }, enabled = enabled, modifier = modifier.heightIn(min = 48.dp)) {
-        Text("Copy default path")
+        Text(tr("remote_add_place_copy.copy_default_path", "Copy default path"))
     }
 }
 
@@ -56,8 +57,9 @@ internal fun RemoteAddFolderText(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(enabled = available, onClick = { selecting = !selecting },
             modifier = Modifier.heightIn(min = 48.dp).semantics {
-                stateDescription = if (selecting) "Selecting folder text" else "Folder suggestions available"
-            }) { Text(if (selecting) "Done selecting folders" else "Select folder text") }
+                stateDescription = if (selecting) tr("remote_add_place_copy.selecting_folder_text", "Selecting folder text") else tr("remote_add_place_copy.folder_suggestions_available",
+                    "Folder suggestions available")
+            }) { Text(if (selecting) tr("remote_add_place_copy.done_selecting_folders", "Done selecting folders") else tr("remote_add_place_copy.select_folder_text", "Select folder text")) }
         if (!selecting) {
             controls()
         } else {
@@ -67,8 +69,10 @@ internal fun RemoteAddFolderText(
                 }
                 SelectableInformation(clipboard) { Text(path) }
                 OutlinedButton(onClick = { clipboard.copy(path) }, enabled = available,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Copy folder path: $path" }) {
-                    Text("Copy folder path")
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = tr("remote_add_place_copy.copy_folder_path",
+                        "Copy folder path: {path}",
+                        path) }) {
+                    Text(tr("common.copy_folder_path", "Copy folder path"))
                 }
             }
         }

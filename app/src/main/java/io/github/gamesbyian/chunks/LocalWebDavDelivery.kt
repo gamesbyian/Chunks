@@ -26,6 +26,7 @@ import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One reviewed independent WebDAV copy from a current Local transfer. */
 internal object LocalWebDavDelivery {
@@ -54,7 +55,7 @@ internal object LocalWebDavDelivery {
             return formatName(id, includeName)
         }
 
-        fun destinationPattern(includeName: Boolean) = formatName("[random ID]", includeName)
+        fun destinationPattern(includeName: Boolean) = formatName(tr("local_web_dav_delivery.random_id", "[random ID]"), includeName)
 
         private fun formatName(id: String, includeName: Boolean): String {
             if (!includeName || !canIncludeName) return "copy-$id.bin"
@@ -202,13 +203,15 @@ internal object LocalWebDavDelivery {
              progress: (Progress) -> Unit = {}): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
         val prior = try { journal.findPending(source.scope, place.place.scope) } catch (_: Exception) {
-            return Outcome.Refused("Saved delivery receipts could not be read.")
+            return Outcome.Refused(tr("local_web_dav_delivery.saved_delivery_receipts_could_not_be_read",
+                "Saved delivery receipts could not be read."))
         }
         if (prior != null) return Outcome.Held(prior.name)
         if (source.size > MAX_DAV_UPLOAD_BYTES)
             return sendStreamed(journal, source, delivery, place, includeName, current, missingOnly, progress = progress)
         val captured = try { read(source, current) } catch (_: Exception) { null }
-            ?: return Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
+            ?: return Outcome.Refused(tr("local_web_dav_delivery.the_completed_source_could_not_be_verified",
+                "The completed source could not be verified. Choose the transfer again."))
         return publish(journal, source, delivery, place, held(delivery, place, captured.captured), captured.sha256,
             includeName, current, missingOnly, progress = progress)
     }
@@ -221,7 +224,8 @@ internal object LocalWebDavDelivery {
     private fun sendStreamed(journal: LocalWebDavReceiptJournal, source: Source, delivery: WebDavDelivery,
                              place: WebDavDelivery.ReviewedPlace, includeName: Boolean, current: () -> Boolean,
                              missingOnly: Boolean, progress: (Progress) -> Unit): Outcome {
-        val refused = Outcome.Refused("The completed source could not be verified. Choose the transfer again.")
+        val refused = Outcome.Refused(tr("local_web_dav_delivery.the_completed_source_could_not_be_verified",
+            "The completed source could not be verified. Choose the transfer again."))
         val digest = try { verifiedDigest(source, current) } catch (_: Exception) { null } ?: return refused
         var outcome: Outcome? = null
         try {
@@ -297,7 +301,8 @@ internal object LocalWebDavDelivery {
               record: LocalWebDavReceiptJournal.Pending, to: WebDavDelivery.ReviewedPlace,
               checkpoint: (Long) -> Unit = {}, current: () -> Boolean): Outcome {
         val journal = LocalWebDavReceiptJournal(context)
-        val refused = Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
+        val refused = Outcome.Refused(tr("local_web_dav_delivery.check_the_source_receipt_and_choose_a",
+            "Check the source receipt and choose a different empty destination for this job."))
         if (!to.place.relayDestination() || from.place.sameFolder(to.place) ||
             source.size != record.size || !current()) return refused
         fun active() = current() && matches(source) &&
@@ -312,7 +317,8 @@ internal object LocalWebDavDelivery {
             return relayStaged(context, journal, source, from, record, to, checkpoint, current, ::active)
         val bytes = WebDavRetrieval.relayBytes(context, source, from, record, to.place.scope, checkpoint) {
             current() && matches(source)
-        } ?: return Outcome.Refused("The saved source copy could not be verified. No upload was requested.")
+        } ?: return Outcome.Refused(tr("local_web_dav_delivery.the_saved_source_copy_could_not_be",
+            "The saved source copy could not be verified. No upload was requested."))
         if (!active()) return refused
         return publish(journal, source, to.owner, to, held(to.owner, to, bytes), record.digest, false, ::active, true) {}
     }
@@ -325,8 +331,8 @@ internal object LocalWebDavDelivery {
         val stage = WebDavRetrieval.relayStage(context, record, to.place.scope)
         // A partial read stays for the next attempt. Once complete it is sent or discarded now.
         if (!WebDavRetrieval.download(context, source, from, record, stage, checkpoint, current))
-            return Outcome.Refused("The saved source copy could not be verified, or there is not room for twice its size. " +
-                "No upload was requested.")
+            return Outcome.Refused(tr("local_web_dav_delivery.the_saved_source_copy_could_not_be_2",
+                "The saved source copy could not be verified, or there is not room for twice its size. No upload was requested."))
         return publishStaged(journal, source, to, stage, record.digest, current, active)
     }
 
@@ -334,7 +340,8 @@ internal object LocalWebDavDelivery {
     internal fun publishStaged(journal: LocalWebDavReceiptJournal, source: Source, to: WebDavDelivery.ReviewedPlace,
                                stage: File, digest: String, permitted: () -> Boolean, active: () -> Boolean): Outcome = try {
         if (!active() || !to.place.relayDestination() || stage.length() != source.size)
-            Outcome.Refused("Check the source receipt and choose a different empty destination for this job.")
+            Outcome.Refused(tr("local_web_dav_delivery.check_the_source_receipt_and_choose_a",
+                "Check the source receipt and choose a different empty destination for this job."))
         else stage.inputStream().use { input ->
             publish(journal, source, to.owner, to, { name, sent, allowed ->
                 to.owner.create(to, name, input, source.size, sent, periodically(permitted, allowed))
@@ -346,7 +353,7 @@ internal object LocalWebDavDelivery {
                                       to: WebDavDelivery.ReviewedPlace, bytes: ByteArray, digest: String,
                                       current: () -> Boolean): Outcome {
         if (!to.place.relayDestination() || bytes.size.toLong() != source.size || io.github.gamesbyian.chunks.storage.sha256(bytes) != digest)
-            return Outcome.Refused("Could not verify the received copy.")
+            return Outcome.Refused(tr("local_web_dav_delivery.could_not_verify_the_received_copy", "Could not verify the received copy."))
         return publish(journal, source, to.owner, to, held(to.owner, to, bytes), digest, false, current, true) {}
     }
 
@@ -380,19 +387,23 @@ internal object LocalWebDavDelivery {
                         current: () -> Boolean, missingOnly: Boolean, readback: () -> Boolean,
                         progress: (Progress) -> Unit): Outcome {
         fun ownSource() = current() && matches(source)
-        if (!ownSource()) return Outcome.Refused("The source changed before delivery.")
+        if (!ownSource()) return Outcome.Refused(tr("local_web_dav_delivery.the_source_changed_before_delivery",
+            "The source changed before delivery."))
         val id = UUID.randomUUID().toString().replace("-", "")
         val name = source.destinationName(id, includeName)
         val record = LocalWebDavReceiptJournal.Intent(source.scope, place.place.scope, name, source.size, digest)
         val handle = try { journal.tryBegin(id, record, missingOnly) } catch (_: LocalWebDavReceiptJournal.Full) {
-            return Outcome.Refused("Delivery history is full for this transfer and destination. No copy was sent. Choose another folder.")
+            return Outcome.Refused(tr("local_web_dav_delivery.delivery_history_is_full_for_this_transfer",
+                "Delivery history is full for this transfer and destination. No copy was sent. Choose another folder."))
         } catch (_: Exception) { null }
-            ?: return Outcome.Refused("A new delivery receipt could not be established. Review any earlier delivery first.")
+            ?: return Outcome.Refused(tr("local_web_dav_delivery.a_new_delivery_receipt_could_not_be",
+                "A new delivery receipt could not be established. Review any earlier delivery first."))
         handle.use {
             return try {
                 if (!ownSource()) {
                     it.append(LocalWebDavReceiptJournal.NOT_SENT)
-                    return Outcome.Refused("Delivery permission changed before submission.")
+                    return Outcome.Refused(tr("local_web_dav_delivery.delivery_permission_changed_before_submission",
+                        "Delivery permission changed before submission."))
                 }
                 progress(Progress.Submitted(0))
                 val tag = create(name, { n -> progress(Progress.Submitted(n)) }, ::ownSource)
@@ -415,27 +426,32 @@ internal object LocalWebDavDelivery {
         return try {
             val journal = LocalWebDavReceiptJournal(context)
             val prior = journal.findPending(source.scope, place.place.scope)
-                ?: return Outcome.Refused("There is no pending receipt for this transfer and destination.")
-            if (prior != expected || !current()) return Outcome.Refused("Pending delivery changed. Review the saved receipt again.")
+                ?: return Outcome.Refused(tr("local_web_dav_delivery.there_is_no_pending_receipt_for_this",
+                    "There is no pending receipt for this transfer and destination."))
+            if (prior != expected || !current()) return Outcome.Refused(tr("local_web_dav_delivery.pending_delivery_changed_review_the_saved_receipt",
+                "Pending delivery changed. Review the saved receipt again."))
             if (!delivery.verify(place, prior.name, prior.size, prior.digest, prior.etag, current = current)) return Outcome.Held(prior.name)
             if (!current() || !journal.confirm(prior)) return Outcome.Held(prior.name)
             recordDelivered(journal, source, place.place.scope)
             Outcome.Verified(prior.name)
-        } catch (_: Exception) { Outcome.Refused("The saved delivery could not be confirmed.") }
+        } catch (_: Exception) { Outcome.Refused(tr("local_web_dav_delivery.the_saved_delivery_could_not_be_confirmed",
+            "The saved delivery could not be confirmed.")) }
     }
 
     /** One read per displayed receipt. Never follow a mismatch with a different request. */
     fun recheck(context: Context, source: Source, delivery: WebDavDelivery, place: WebDavDelivery.ReviewedPlace,
                 records: List<LocalWebDavReceiptJournal.Pending>, compareLocal: Boolean, current: () -> Boolean,
                 documentDigest: String? = null): Outcome {
-        val failure = Outcome.Refused("Could not confirm the reviewed history. No file was changed.")
+        val failure = Outcome.Refused(tr("local_web_dav_delivery.could_not_confirm_the_reviewed_history_no",
+            "Could not confirm the reviewed history. No file was changed."))
         return try {
             val journal = LocalWebDavReceiptJournal(context)
             fun active() = current() && matches(source)
             if (!active() || records.isEmpty() || records.size > 5 || records.any { it.size != source.size }) return failure
             val local = if (compareLocal) {
                 try { localDigest(source, current) } catch (_: Exception) { null }
-                    ?: return Outcome.Refused("Could not verify the Local file. No WebDAV copy was requested.")
+                    ?: return Outcome.Refused(tr("local_web_dav_delivery.could_not_verify_the_local_file_no",
+                        "Could not verify the Local file. No WebDAV copy was requested."))
             } else null
             val results = journal.compare(source.scope, place.place.scope, records, ::active) { record ->
                 delivery.readback(place, record.name, record.size, record.digest, record.etag, current = current)
@@ -452,11 +468,12 @@ internal object LocalWebDavDelivery {
 
     internal fun comparisonLine(record: LocalWebDavReceiptJournal.Pending, result: Readback, local: String,
                                 documentDigest: String? = null): String {
-        val localResult = if (record.digest == local) "Local bytes match receipt" else "Local bytes differ from receipt"
+        val localResult = if (record.digest == local) tr("local_web_dav_delivery.local_bytes_match_receipt", "Local bytes match receipt") else tr("local_web_dav_delivery.local_bytes_differ_from_receipt",
+            "Local bytes differ from receipt")
         val document = when (documentDigest) {
             null -> ""
-            record.digest -> "Selected document matches receipt · "
-            else -> "Selected document differs from receipt · "
+            record.digest -> tr("local_web_dav_delivery.selected_document_matches_receipt", "Selected document matches receipt · ")
+            else -> tr("local_web_dav_delivery.selected_document_differs_from_receipt", "Selected document differs from receipt · ")
         }
         return "${record.name} · $localResult · ${document}WebDAV · ${result.description}"
     }
@@ -576,7 +593,7 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     data class Pending(val id: String, val source: String, val place: String, val name: String, val size: Long,
         val digest: String, val etag: String?)
 
-    class Full : IOException("No room to reconcile another delivery")
+    class Full : IOException(tr("local_web_dav_delivery.no_room_to_reconcile_another_delivery", "No room to reconcile another delivery"))
 
     private data class History(val count: Int = 0, val pending: List<Pending> = emptyList(),
                                val verified: List<Pending> = emptyList())
@@ -655,17 +672,21 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     // Both inline confirmations and separate recovery observations refer to the original intent.
     private fun records(source: String, place: String): History {
         if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) return History()
-        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw IOException(tr("local_web_dav_delivery.delivery_receipt_directory_unavailable",
+            "Delivery receipt directory unavailable"))
         val scope = scopeDirectory(source, place)
         if (Files.notExists(scope, LinkOption.NOFOLLOW_LINKS)) return History()
-        if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) throw IOException("Scoped receipt directory unavailable")
+        if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)) throw IOException(tr("local_web_dav_delivery.scoped_receipt_directory_unavailable",
+            "Scoped receipt directory unavailable"))
         val entries = Files.newDirectoryStream(scope, "*.log").use { files ->
             files.asSequence().take(MAX_READABLE + 1).map(::read).toList()
         }
-        if (entries.size > MAX_READABLE) throw IOException("Too many delivery records to reconcile")
+        if (entries.size > MAX_READABLE) throw IOException(tr("local_web_dav_delivery.too_many_delivery_records_to_reconcile",
+            "Too many delivery records to reconcile"))
         val completed = entries.mapNotNull { it.verifiedId }.toSet()
         val records = entries.mapNotNull { it.pending }
-        if (records.any { it.source != source || it.place != place }) throw IOException("Delivery receipt scope mismatch")
+        if (records.any { it.source != source || it.place != place }) throw IOException(tr("local_web_dav_delivery.delivery_receipt_scope_mismatch",
+            "Delivery receipt scope mismatch"))
         val (pending, verified) = records.partition { it.id !in completed }
         return History(entries.size, pending, verified)
     }
@@ -687,7 +708,8 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
 
     private fun ensureDirectory(path: Path) {
         try { Files.createDirectory(path) } catch (_: FileAlreadyExistsException) { }
-        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("Delivery receipt directory unavailable")
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw IOException(tr("local_web_dav_delivery.delivery_receipt_directory_unavailable",
+            "Delivery receipt directory unavailable"))
         FileChannel.open(path.parent, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { it.force(true) }
     }
 
@@ -695,28 +717,36 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
 
     private fun read(file: Path): Entry {
         val id = file.fileName.toString().removeSuffix(".log").takeIf(ID::matches)
-            ?: throw IOException("Unknown delivery receipt name")
-        val lines = ExclusiveFsyncJournal.readCompleteLines(file) ?: throw IOException("Delivery receipt unreadable")
-        val wire = lines.firstOrNull()?.let(ExactRpcJson::objectBody) ?: throw IOException("Delivery receipt incomplete")
+            ?: throw IOException(tr("local_web_dav_delivery.unknown_delivery_receipt_name", "Unknown delivery receipt name"))
+        val lines = ExclusiveFsyncJournal.readCompleteLines(file) ?: throw IOException(tr("local_web_dav_delivery.delivery_receipt_unreadable",
+            "Delivery receipt unreadable"))
+        val wire = lines.firstOrNull()?.let(ExactRpcJson::objectBody) ?: throw IOException(tr("local_web_dav_delivery.delivery_receipt_incomplete",
+            "Delivery receipt incomplete"))
         require(exactWireInteger(wire.opt("v")) == 1L)
         if (wire.has("verified")) {
             require(lines.size == 1 && wire.length() == 2)
-            val prior = wire.opt("verified") as? String ?: throw IOException("Unknown delivery observation")
+            val prior = wire.opt("verified") as? String ?: throw IOException(tr("local_web_dav_delivery.unknown_delivery_observation",
+                "Unknown delivery observation"))
             require(ID.matches(prior))
             return Entry(verifiedId = prior)
         }
         require(wire.length() == 6 && lines.size in 1..3)
-        val source = wire.getString("source").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery source")
-        val place = wire.getString("place").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery destination")
-        val name = wire.getString("name").takeIf(OBJECT::matches) ?: throw IOException("Invalid delivery object name")
+        val source = wire.getString("source").takeIf(DIGEST::matches) ?: throw IOException(tr("local_web_dav_delivery.missing_delivery_source",
+            "Missing delivery source"))
+        val place = wire.getString("place").takeIf(DIGEST::matches) ?: throw IOException(tr("local_web_dav_delivery.missing_delivery_destination",
+            "Missing delivery destination"))
+        val name = wire.getString("name").takeIf(OBJECT::matches) ?: throw IOException(tr("local_web_dav_delivery.invalid_delivery_object_name",
+            "Invalid delivery object name"))
         val size = exactWireInteger(wire.opt("size"))?.takeIf { it in 1..MAX_DAV_STREAM_BYTES }
-            ?: throw IOException("Invalid delivery object size")
-        val digest = wire.getString("sha256").takeIf(DIGEST::matches) ?: throw IOException("Missing delivery digest")
+            ?: throw IOException(tr("local_web_dav_delivery.invalid_delivery_object_size", "Invalid delivery object size"))
+        val digest = wire.getString("sha256").takeIf(DIGEST::matches) ?: throw IOException(tr("local_web_dav_delivery.missing_delivery_digest",
+            "Missing delivery digest"))
         if (lines.size == 2 && lines.last() == NOT_SENT) return Entry(verifiedId = id)
         val tag = lines.getOrNull(1)?.let {
             val ack = ExactRpcJson.objectBody(it)
             require(ack.length() == 1)
-            WebDavDelivery.strongEtag(ack.opt("etag") as? String) ?: throw IOException("Invalid delivery validator")
+            WebDavDelivery.strongEtag(ack.opt("etag") as? String) ?: throw IOException(tr("local_web_dav_delivery.invalid_delivery_validator",
+                "Invalid delivery validator"))
         }
         val record = Pending(id, source, place, name, size, digest, tag)
         if (lines.size == 3) {
@@ -727,7 +757,8 @@ internal class LocalWebDavReceiptJournal(private val directory: Path) {
     }
 
     private fun <T> List<T>.singleOrNullChecked(): T? {
-        if (size > 1) throw IOException("Conflicting delivery receipts need review")
+        if (size > 1) throw IOException(tr("local_web_dav_delivery.conflicting_delivery_receipts_need_review",
+            "Conflicting delivery receipts need review"))
         return singleOrNull()
     }
 

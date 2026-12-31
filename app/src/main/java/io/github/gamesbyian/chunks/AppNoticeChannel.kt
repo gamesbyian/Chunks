@@ -5,25 +5,42 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Android's stable channel IDs and descriptions, shared by notification producers and Settings. */
 internal enum class AppNoticeChannel(
-    val id: String, val label: String, val optionsDescription: String?,
-    private val description: String? = null,
+    val id: String, private val labelMessage: Message, private val optionsDescriptionMessage: Message?,
+    private val descriptionMessage: Message? = null,
     private val defaultImportance: Int = NotificationManager.IMPORTANCE_DEFAULT
 ) {
-    STATUS("local-engine", "Downloads on this device", "The status shown while Chunks downloads or shares.",
-        "Shown while Chunks is downloading or sharing on this device", NotificationManager.IMPORTANCE_LOW),
-    FINISHED("local-finished", "Finished downloads", "Downloads you chose to be told about in Automation.",
-        "Downloads you asked Chunks to announce on this device"),
-    PROBLEMS("local-problems", "Download problems",
-        "Errors you chose to be told about, and downloads paused for space, a data limit or Android's time limit.",
-        "Errors, and downloads paused for space, a data limit or Android's time limit"),
-    REMOTE("chunks_remote_monitor", "Remote client monitoring", "Background checks you turned on for a saved client.",
-        "Finished transfers, errors and lost connections on clients you chose to monitor"),
-    WATCHED("watched_folder_arrivals", "Watched folder", "New files waiting for review."),
-    FEEDS("feed_intake_adds", "Automatic feed adds", "Transfers a feed rule added.", "Transfers that your feed rules added"),
-    DISCOVERY("chunks_discovery", "Discovery", null, "New items in sources you chose to check");
+    STATUS("local-engine", message("app_notice_channel.downloads_on_this_device", "Downloads on this device"), message("app_notice_channel.the_status_shown_while_chunks_downloads_or",
+        "The status shown while Chunks downloads or shares."),
+        message("app_notice_channel.shown_while_chunks_is_downloading_or_sharing",
+            "Shown while Chunks is downloading or sharing on this device"), NotificationManager.IMPORTANCE_LOW),
+    FINISHED("local-finished", message("app_notice_channel.finished_downloads", "Finished downloads"), message("app_notice_channel.downloads_you_chose_to_be_told_about",
+        "Downloads you chose to be told about in Automation."),
+        message("app_notice_channel.downloads_you_asked_chunks_to_announce_on", "Downloads you asked Chunks to announce on this device")),
+    PROBLEMS("local-problems", message("app_notice_channel.download_problems", "Download problems"),
+        message("app_notice_channel.errors_you_chose_to_be_told_about",
+            "Errors you chose to be told about, and downloads paused for space, a data limit or Android's time limit."),
+        message("app_notice_channel.errors_and_downloads_paused_for_space_a",
+            "Errors, and downloads paused for space, a data limit or Android's time limit")),
+    REMOTE("chunks_remote_monitor", message("app_notice_channel.remote_client_monitoring", "Remote client monitoring"), message("app_notice_channel.background_checks_you_turned_on_for_a",
+        "Background checks you turned on for a saved client."),
+        message("app_notice_channel.finished_transfers_errors_and_lost_connections_on",
+            "Finished transfers, errors and lost connections on clients you chose to monitor")),
+    WATCHED("watched_folder_arrivals", message("common.watched_folder", "Watched folder"), message("app_notice_channel.new_files_waiting_for_review",
+        "New files waiting for review.")),
+    FEEDS("feed_intake_adds", message("app_notice_channel.automatic_feed_adds", "Automatic feed adds"), message("app_notice_channel.transfers_a_feed_rule_added",
+        "Transfers a feed rule added."), message("app_notice_channel.transfers_that_your_feed_rules_added",
+        "Transfers that your feed rules added")),
+    DISCOVERY("chunks_discovery", message("common.discovery", "Discovery"), null, message("app_notice_channel.new_items_in_sources_you_chose_to",
+        "New items in sources you chose to check"));
+    val label: String get() = labelMessage.text
+    val optionsDescription: String? get() = optionsDescriptionMessage?.text
+    private val description: String? get() = descriptionMessage?.text
 
     fun register(manager: NotificationManager) = manager.createNotificationChannel(androidChannel(defaultImportance))
 
@@ -47,6 +64,15 @@ internal enum class AppNoticeChannel(
 
     companion object {
         private val localEvents = listOf(FINISHED, PROBLEMS)
+
+        /** Gives the categories that Android already lists their names in the current language. Android keeps every other setting. */
+        fun relabel(context: Context) {
+            try {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                val known = manager.notificationChannels.associateBy { it.id }
+                entries.forEach { channel -> known[channel.id]?.let { manager.createNotificationChannel(channel.androidChannel(it.importance)) } }
+            } catch (_: RuntimeException) {}
+        }
 
         /** The category of a notice about [error]. */
         fun localEvent(error: Boolean) = if (error) PROBLEMS else FINISHED
@@ -89,4 +115,5 @@ internal fun openNotificationSettings(context: Context, channel: String?): Strin
         else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
     context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
     null
-} catch (_: RuntimeException) { "Android notification settings could not be opened." }
+} catch (_: RuntimeException) { tr("app_notice_channel.android_notification_settings_could_not_be_opened",
+    "Android notification settings could not be opened.") }

@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Everything a transfer row/detail needs to present media identity. Immutable snapshot. */
 data class TransferMediaUiState(
@@ -436,7 +437,8 @@ class TransferMediaController(
             if (store.get(source) != existing || store.all().size >= 5000 || !current()) return CarriedArt.UNCONFIRMED
             val safe = TransferMediaAssignment(target, existing.state, userArtwork = imported,
                 categoryOverride = category, squareCrop = existing.squareCrop, updatedAtMs = clock(),
-                match = chosen, lastMessage = chosen?.let { "Chosen identification carried with the job" })
+                match = chosen, lastMessage = chosen?.let { tr("media.transfer_media_controller.chosen_identification_carried_with_the_job",
+                    "Chosen identification carried with the job") })
             if (!persistAssignment(targetFlow) { store.put(safe) }) return CarriedArt.UNCONFIRMED
             if (store.get(target) != safe || !current()) return CarriedArt.UNCONFIRMED
             safe
@@ -471,7 +473,8 @@ class TransferMediaController(
         true
     } catch (_: Exception) {
         flow(key)?.update { it.copy(automaticLookupEnabled = false,
-            message = "Could not save the automatic lookup preference. Background lookup is paused.") }
+            message = tr("media.transfer_media_controller.could_not_save_the_automatic_lookup_preference",
+                "Could not save the automatic lookup preference. Background lookup is paused.")) }
         false
     }
 
@@ -573,20 +576,30 @@ class TransferMediaController(
         if (a.userArtwork != null || match.artwork.isNotEmpty()) return null
         val s = settings()
         return when {
-            !s.onlineLookupConsent -> "Identified; fetching artwork requires online lookup consent"
-            !s.automaticLookup -> "Identified; automatic artwork lookup is switched off"
-            !s.showArtwork -> "Identified; artwork display is off in Options"
-            !s.downloadArtwork -> "Identified; artwork download is off in Options"
-            !network().online -> "Identified; artwork retrieval is paused while offline"
-            network().powerSaver -> "Identified; artwork retrieval is paused in power saver mode"
-            network().metered && !s.artworkOnMeteredNetwork -> "Identified; artwork retrieval is paused on a metered network"
+            !s.onlineLookupConsent -> tr("media.transfer_media_controller.identified_fetching_artwork_requires_online_lookup_conse",
+                "Identified; fetching artwork requires online lookup consent")
+            !s.automaticLookup -> tr("media.transfer_media_controller.identified_automatic_artwork_lookup_is_switched_off",
+                "Identified; automatic artwork lookup is switched off")
+            !s.showArtwork -> tr("media.transfer_media_controller.identified_artwork_display_is_off_in_options",
+                "Identified; artwork display is off in Options")
+            !s.downloadArtwork -> tr("media.transfer_media_controller.identified_artwork_download_is_off_in_options",
+                "Identified; artwork download is off in Options")
+            !network().online -> tr("media.transfer_media_controller.identified_artwork_retrieval_is_paused_while_offline",
+                "Identified; artwork retrieval is paused while offline")
+            network().powerSaver -> tr("media.transfer_media_controller.identified_artwork_retrieval_is_paused_in_power",
+                "Identified; artwork retrieval is paused in power saver mode")
+            network().metered && !s.artworkOnMeteredNetwork -> tr("media.transfer_media_controller.identified_artwork_retrieval_is_paused_on_a",
+                "Identified; artwork retrieval is paused on a metered network")
             // Mobile-data image permission never authorizes a new automatic metadata search.
             // An artless verified work must still wait for unmetered provider discovery.
             network().metered && service.hasConfiguredArtworkProvider(match.kind, s) ->
-                "Identified; searching providers for a poster waits for an unmetered connection"
+                tr("media.transfer_media_controller.identified_searching_providers_for_a_poster_waits",
+                    "Identified; searching providers for a poster waits for an unmetered connection")
             !service.hasConfiguredArtworkProvider(match.kind, s) ->
-                "Identified; no artwork provider is configured for this media"
-            else -> "Identified; no verified poster or cover was returned"
+                tr("media.transfer_media_controller.identified_no_artwork_provider_is_configured_for",
+                    "Identified; no artwork provider is configured for this media")
+            else -> tr("media.transfer_media_controller.identified_no_verified_poster_or_cover_was",
+                "Identified; no verified poster or cover was returned")
         }
     }
 
@@ -595,14 +608,22 @@ class TransferMediaController(
         val s = settings()
         val net = network()
         return when {
-            !enabledForTransfer -> "Automatic identification excluded for this transfer"
-            !s.automaticLookup -> "Automatic identification switched off in Options"
-            kind != null && !s.automaticFor(kind) -> "Automatic identification switched off for this category in Options"
-            !s.showArtwork || !s.downloadArtwork -> "Automatic artwork collection switched off in Options"
-            !s.onlineLookupConsent -> "Online identification needs your consent in Options"
-            !net.online -> "Offline; artwork lookup will resume with a connection"
-            net.powerSaver -> "Artwork lookup paused while power saver is on"
-            net.metered -> "Artwork lookup paused on a metered network"
+            !enabledForTransfer -> tr("media.transfer_media_controller.automatic_identification_excluded_for_this_transfer",
+                "Automatic identification excluded for this transfer")
+            !s.automaticLookup -> tr("media.transfer_media_controller.automatic_identification_switched_off_in_options",
+                "Automatic identification switched off in Options")
+            kind != null && !s.automaticFor(kind) -> tr("media.transfer_media_controller.automatic_identification_switched_off_for_this_category",
+                "Automatic identification switched off for this category in Options")
+            !s.showArtwork || !s.downloadArtwork -> tr("media.transfer_media_controller.automatic_artwork_collection_switched_off_in_options",
+                "Automatic artwork collection switched off in Options")
+            !s.onlineLookupConsent -> tr("media.transfer_media_controller.online_identification_needs_your_consent_in_options",
+                "Online identification needs your consent in Options")
+            !net.online -> tr("media.transfer_media_controller.offline_artwork_lookup_will_resume_with_a",
+                "Offline; artwork lookup will resume with a connection")
+            net.powerSaver -> tr("media.transfer_media_controller.artwork_lookup_paused_while_power_saver_is",
+                "Artwork lookup paused while power saver is on")
+            net.metered -> tr("media.transfer_media_controller.artwork_lookup_paused_on_a_metered_network",
+                "Artwork lookup paused on a metered network")
             else -> null
         }
     }
@@ -677,7 +698,8 @@ class TransferMediaController(
                 }
                 flow(key)?.update { cur ->
                     if (cur.assignment == previous && cur.match == null)
-                        cur.copy(automaticMessage = "Looking up artwork and metadata") else cur
+                        cur.copy(automaticMessage = tr("media.transfer_media_controller.looking_up_artwork_and_metadata",
+                            "Looking up artwork and metadata")) else cur
                 }
                 // Offscreen inventory and composed rows use the same saved-rule precedence.
                 val inherited = applyRuleIfAny(key, recognition, previous, permitted)
@@ -732,8 +754,10 @@ class TransferMediaController(
                     val updated = missingArt.copy(
                         match = if (verifiedArt != null) original.copy(artwork = verifiedArt) else original,
                         lastStatus = outcome.status, attempts = outcome.attempts,
-                        lastMessage = if (verifiedArt != null) "Artwork found for the verified identity"
-                            else "Identified, but no verified matching artwork available",
+                        lastMessage = if (verifiedArt != null) tr("media.transfer_media_controller.artwork_found_for_the_verified_identity",
+                            "Artwork found for the verified identity")
+                            else tr("media.transfer_media_controller.identified_but_no_verified_matching_artwork_available",
+                                "Identified, but no verified matching artwork available"),
                         updatedAtMs = clock())
                     if (!replaceIfUnchanged(key, previous, updated, permitted)) return
                     lastProviderAttemptRevision[key] = providerConfigurationRevision.get()
@@ -796,7 +820,7 @@ class TransferMediaController(
                         outcome.attempts.all { it.fromCache })
                         previous.updatedAtMs else clock())
                 val assignment = found.displayMatch?.let { MediaGroupImageRule.best(ruleStore.groupImages(), it) }
-                    ?.let { withUserImage(key, found, it.image, "Your image for ${it.group.label}") } ?: found
+                    ?.let { withUserImage(key, found, it.image, tr("common.your_image_for", "Your image for {groupLabel}", it.group.label)) } ?: found
                 if (!replaceIfUnchanged(key, previous, assignment, permitted)) return
                 lastProviderAttemptRevision[key] = providerConfigurationRevision.get()
                 flow(key)?.update { cur ->
@@ -903,7 +927,8 @@ class TransferMediaController(
         // A user choice always wins over automatic results; never overwrite it from a lookup.
         if (existing?.state == MediaAssignmentState.CHOSEN_BY_USER || existing?.state == MediaAssignmentState.CATEGORY_ART_BY_USER) {
             f.update { it.copy(busy = false, assignment = existing,
-                message = if (origin == MediaLookupOrigin.USER_REQUEST) "Your choice is kept. Use Reset to automatic to look up again, or search below." else it.message) }
+                message = if (origin == MediaLookupOrigin.USER_REQUEST) tr("media.transfer_media_controller.your_choice_is_kept_use_reset_to",
+                    "Your choice is kept. Use Reset to automatic to look up again, or search below.") else it.message) }
             return
         }
         val allowed = metadataRequest(key)
@@ -913,7 +938,8 @@ class TransferMediaController(
                 service.lookup(recognition, settings(), network(), origin, requestAllowed = allowed)
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) {
-                MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = "Lookup failed; try again")
+                MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = tr("common.lookup_failed_try_again",
+                    "Lookup failed; try again"))
             }
             lookedUp.also { piece.outcome = activityOutcome(it) }
         } finally { piece.end() }
@@ -967,7 +993,8 @@ class TransferMediaController(
             val permitted = metadataRequest(key)
             val r = try { service.lookup(q, settings(), network(), MediaLookupOrigin.USER_REQUEST, requestAllowed = permitted) }
                 catch (cancel: CancellationException) { throw cancel }
-                catch (_: Exception) { MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = "Search failed; try again") }
+                catch (_: Exception) { MediaLookupResult(MediaLookupStatus.ERROR_RETRYABLE, message = tr("media.transfer_media_controller.search_failed_try_again",
+                    "Search failed; try again")) }
             if (!permitted()) {
                 f.update { it.copy(busy = false, searchResults = null) }
                 return@launch
@@ -989,7 +1016,7 @@ class TransferMediaController(
                 userBannerUrl = prev?.userBannerUrl?.takeIf { sameMatch },
                 posterFocus = prev?.posterFocus?.takeIf { sameMatch },
                 bannerFocus = prev?.bannerFocus?.takeIf { sameMatch },
-                lastStatus = prev?.lastStatus, lastMessage = "Chosen by you", attempts = prev?.attempts ?: emptyList(), updatedAtMs = clock())
+                lastStatus = prev?.lastStatus, lastMessage = tr("common.chosen_by_you", "Chosen by you"), attempts = prev?.attempts ?: emptyList(), updatedAtMs = clock())
             if (!persistAssignment(f) { store.put(a) }) return@launch
             beginUndo(key, prev)
             prev?.takeIf { !sameMatch }?.let { releaseChosenArt(it); releaseDetailImages(it) }
@@ -1173,7 +1200,8 @@ class TransferMediaController(
                 poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
                 val banner = bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
                 banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
-                val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied from a related transfer",
+                val a = TransferMediaAssignment(t, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = tr("media.transfer_media_controller.applied_from_a_related_transfer",
+                    "Applied from a related transfer"),
                     userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = squareCrop, updatedAtMs = clock(),
                     posterFocus = sourceAssignment.posterFocus?.takeIf { poster != null },
                     bannerFocus = sourceAssignment.bannerFocus?.takeIf { banner != null })
@@ -1240,7 +1268,8 @@ class TransferMediaController(
                     val prev = store.get(row.key)?.takeIf { p -> p.userArtwork == null && p.userPosterUrl == null && p.userBannerUrl == null &&
                         p.squareCrop == null && p.displayMatch?.let(MediaImageGroup::of)?.any { it.ref.id == group.ref.id } == true }
                         ?: return@mapNotNull null
-                    prev to withUserImage(row.key, prev, image, "Image from a related transfer")
+                    prev to withUserImage(row.key, prev, image, tr("media.transfer_media_controller.image_from_a_related_transfer",
+                        "Image from a related transfer"))
                 }
                 if (changed.isEmpty()) return@launch
                 if (!persistAssignment(sourceFlow) { store.putAll(changed.map { it.second }) }) return@launch
@@ -1311,7 +1340,8 @@ class TransferMediaController(
         poster?.let { artwork.pin(it, ArtworkRole.POSTER) }
         val banner = rule.bannerUrl?.takeIf { c.kind != MediaKind.ADULT }?.let { u -> bannerCandidates(c).firstOrNull { it.url == u } }
         banner?.let { artwork.pin(it, ArtworkRole.BANNER) }
-        val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = "Applied by your rule",
+        val a = TransferMediaAssignment(key, MediaAssignmentState.CHOSEN_BY_USER, c, lastMessage = tr("media.transfer_media_controller.applied_by_your_rule",
+            "Applied by your rule"),
             userPosterUrl = poster?.url, userBannerUrl = banner?.url, squareCrop = rule.squareCrop, updatedAtMs = clock(),
             posterFocus = rule.posterFocus?.takeIf { poster != null },
             bannerFocus = rule.bannerFocus?.takeIf { banner != null })
@@ -1414,7 +1444,8 @@ class TransferMediaController(
                 f.update { it.copy(busy = false, message = ASSIGNMENTS_UNAVAILABLE) }
                 return@launch
             }
-            val (candidate, error) = runCatching { artwork.importLocal(bytes) }.getOrElse { null to "Image could not be used" }
+            val (candidate, error) = runCatching { artwork.importLocal(bytes) }.getOrElse { null to tr("media.transfer_media_controller.image_could_not_be_used",
+                "Image could not be used") }
             if (candidate == null) { f.update { it.copy(busy = false, message = error) }; return@launch }
             if (!applyImported(key, candidate)) releaseIfUnreferenced(candidate, except = null)
         }
@@ -1439,7 +1470,7 @@ class TransferMediaController(
     private fun applyImported(key: MediaTransferKey, candidate: ArtworkCandidate, keepSuggestion: Boolean = false): Boolean {
         val f = flow(key) ?: return false
         val prev = store.get(key)
-        val a = withUserImage(key, prev, candidate, "Your image", keepSuggestion)
+        val a = withUserImage(key, prev, candidate, tr("common.your_image", "Your image"), keepSuggestion)
         if (!persistAssignment(f) { store.put(a) }) return false
         beginUndo(key, prev)
         prev?.userArtwork?.takeIf { it != candidate }?.let { releaseIfUnreferenced(it, except = key) }
@@ -1615,7 +1646,7 @@ class TransferMediaController(
             }
             purgeDeferredImports()
             f.update { if (store.get(key) != before) it else it.copy(assignment = before, artwork = null, artworkSource = null, poster = null, banner = null,
-                searchResults = null, message = "Undone") }
+                searchResults = null, message = tr("media.transfer_media_controller.undone", "Undone")) }
             if (before != null && current() && store.get(key) == before) loadArtwork(key, pin = before.state == MediaAssignmentState.CHOSEN_BY_USER &&
                 before.stateBeforeImage != MediaAssignmentState.AUTOMATIC && before.userArtwork == null)
         }
@@ -1638,7 +1669,7 @@ class TransferMediaController(
             try { fillPicker(picker) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (_: Exception) { picker.mutable.update { s -> s.copy(sources = s.sources.map {
-                if (it.loading) it.copy(loading = false, problem = "didn't answer") else it }) } }
+                if (it.loading) it.copy(loading = false, problem = tr("common.didnt_answer", "didn't answer")) else it }) } }
         }
         return picker
     }
@@ -1669,13 +1700,20 @@ class TransferMediaController(
         val sources = if (query == null) emptyList() else service.artworkSources(kind, s)
         val net = network()
         val limit = when {
-            !s.showArtwork -> "Artwork is off in Options. You can still use your own image."
-            !s.onlineLookupConsent -> "Online lookup is off, so only saved images are shown."
-            !s.downloadArtwork -> "Artwork download is off in Options, so only saved images are shown."
-            !net.online -> "You're offline, so only saved images are shown."
-            net.metered && !s.artworkOnMeteredNetwork -> "Artwork download is paused on mobile data, so only saved images are shown."
-            query == null -> "This name gives nothing to search for. Use Identification to name it first."
-            sources.isEmpty() -> "No enabled provider has artwork for this kind of transfer."
+            !s.showArtwork -> tr("media.transfer_media_controller.artwork_is_off_in_options_you_can",
+                "Artwork is off in Options. You can still use your own image.")
+            !s.onlineLookupConsent -> tr("media.transfer_media_controller.online_lookup_is_off_so_only_saved",
+                "Online lookup is off, so only saved images are shown.")
+            !s.downloadArtwork -> tr("media.transfer_media_controller.artwork_download_is_off_in_options_so",
+                "Artwork download is off in Options, so only saved images are shown.")
+            !net.online -> tr("media.transfer_media_controller.youre_offline_so_only_saved_images_are",
+                "You're offline, so only saved images are shown.")
+            net.metered && !s.artworkOnMeteredNetwork -> tr("media.transfer_media_controller.artwork_download_is_paused_on_mobile_data",
+                "Artwork download is paused on mobile data, so only saved images are shown.")
+            query == null -> tr("media.transfer_media_controller.this_name_gives_nothing_to_search_for",
+                "This name gives nothing to search for. Use Identification to name it first.")
+            sources.isEmpty() -> tr("media.transfer_media_controller.no_enabled_provider_has_artwork_for_this",
+                "No enabled provider has artwork for this kind of transfer.")
             else -> null
         }
         picker.mutable.update { it.copy(limit = limit,
@@ -1731,9 +1769,10 @@ class TransferMediaController(
         picker.mutable.update { it.copy(adding = true, message = null) }
         picker.jobs += scope.launch(lookupDispatcher) {
             var candidate: ArtworkCandidate? = null
-            val problem = try { read().let { (image, error) -> candidate = image; error ?: "Image could not be used".takeIf { image == null } } }
+            val problem = try { read().let { (image, error) -> candidate = image; error ?: tr("media.transfer_media_controller.image_could_not_be_used",
+                "Image could not be used").takeIf { image == null } } }
                 catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { "Image could not be used" }
+                catch (_: Exception) { tr("media.transfer_media_controller.image_could_not_be_used", "Image could not be used") }
             candidate?.let { c ->
                 picker.imported += c
                 // Closed while it was read: nothing may keep the copy.
@@ -1748,10 +1787,10 @@ class TransferMediaController(
 
     fun addImageToPicker(picker: ArtworkPicker, sourceName: String, read: suspend () -> ByteArray?) = addToPicker(picker, sourceName) {
         val bytes = read()
-        if (bytes == null) null to "Image could not be read" else artwork.importLocal(bytes)
+        if (bytes == null) null to tr("media.transfer_media_controller.image_could_not_be_read", "Image could not be read") else artwork.importLocal(bytes)
     }
 
-    fun addLinkToPicker(picker: ArtworkPicker, url: String) = addToPicker(picker, "Image link") {
+    fun addLinkToPicker(picker: ArtworkPicker, url: String) = addToPicker(picker, tr("common.image_link", "Image link")) {
         val context = kotlinx.coroutines.currentCoroutineContext()
         artwork.importFromUrl(url, requestAllowed = { context.isActive && !picker.closed })
     }
@@ -1784,7 +1823,8 @@ class TransferMediaController(
             saved
         }
         picker.mutable.update { it.copy(applying = false, message = if (applied) null
-            else storageFailure ?: "This transfer's identification changed. Close this and open Artwork again. Nothing was changed.") }
+            else storageFailure ?: tr("media.transfer_media_controller.this_transfers_identification_changed_close_this_and",
+                "This transfer's identification changed. Close this and open Artwork again. Nothing was changed.")) }
         return applied
     }
 
@@ -2228,20 +2268,32 @@ class TransferMediaController(
                     val sourceConfigured = match?.artwork?.any {
                         service.isConfiguredArtworkSource(it.provider, s)
                     } == true
-                    val known = if (a.displayMatch != null) "Identified" else "Probable match"
+                    val known = if (a.displayMatch != null) tr("media.transfer_media_controller.identified", "Identified") else tr("common.probable_match", "Probable match")
                     val reason = when {
-                        !s.onlineLookupConsent -> "Image is not cached; online lookup consent is off"
-                        !net.online -> "Image is not cached; network is offline"
+                        !s.onlineLookupConsent -> tr("media.transfer_media_controller.image_is_not_cached_online_lookup_consent",
+                            "Image is not cached; online lookup consent is off")
+                        !net.online -> tr("media.transfer_media_controller.image_is_not_cached_network_is_offline",
+                            "Image is not cached; network is offline")
                         net.metered && !s.artworkOnMeteredNetwork ->
-                            "Image is not cached; artwork download is paused on mobile data"
-                        !s.downloadArtwork -> "Artwork download is switched off in Options"
+                            tr("media.transfer_media_controller.image_is_not_cached_artwork_download_is",
+                                "Image is not cached; artwork download is paused on mobile data")
+                        !s.downloadArtwork -> tr("media.transfer_media_controller.artwork_download_is_switched_off_in_options",
+                            "Artwork download is switched off in Options")
                         !manualChoice && !s.automaticLookup ->
-                            "$known; automatic artwork retrieval is switched off in Options"
+                            tr("media.transfer_media_controller.automatic_artwork_retrieval_is_switched_off_in",
+                                "{known}; automatic artwork retrieval is switched off in Options",
+                                known)
                         !manualChoice && net.powerSaver ->
-                            "$known; artwork retrieval is paused in power saver mode"
+                            tr("media.transfer_media_controller.artwork_retrieval_is_paused_in_power_saver",
+                                "{known}; artwork retrieval is paused in power saver mode",
+                                known)
                         a.userArtwork == null && match?.artwork?.isNotEmpty() == true && !sourceConfigured ->
-                            "$known; artwork source is disabled or needs configuration in Options"
-                        else -> "$known, but the image source is temporarily unavailable"
+                            tr("media.transfer_media_controller.artwork_source_is_disabled_or_needs_configuration",
+                                "{known}; artwork source is disabled or needs configuration in Options",
+                                known)
+                        else -> tr("media.transfer_media_controller.but_the_image_source_is_temporarily_unavailable",
+                            "{known}, but the image source is temporarily unavailable",
+                            known)
                     }
                     f.update { cur ->
                         if (cur.assignment == a && cur.artwork == null)

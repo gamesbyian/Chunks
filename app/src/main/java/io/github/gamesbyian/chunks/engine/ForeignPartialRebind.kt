@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Explicit, reversible adoption of user-approved foreign partial files
@@ -37,7 +38,8 @@ internal object ForeignPartialRebind {
 
     private fun rename(base: Path, from: Path, to: Path, stamp: Stamp): LocalExclusiveRename.Result {
         if (from.parent != to.parent || !withinDirectParents(base, from) || !withinDirectParents(base, to))
-            return LocalExclusiveRename.Result.Refused("The reviewed folder changed")
+            return LocalExclusiveRename.Result.Refused(tr("engine.foreign_partial_rebind.the_reviewed_folder_changed",
+                "The reviewed folder changed"))
         return LocalExclusiveRename.rename(from.parent, stamp.folder, from.fileName.toString(),
             to.fileName.toString(), stamp.file, expectedChange = stamp.changed)
     }
@@ -59,31 +61,37 @@ internal object ForeignPartialRebind {
         root: File, approved: List<ForeignPartialLayoutScanner.Candidate>, cancelled: () -> Boolean,
         scanNow: (List<String>, String?) -> ForeignPartialLayoutScanner.Result
     ): Result {
-        if (approved.isEmpty()) return Result.Refused("Nothing approved", true)
-        if (approved.any { !it.kind.importable }) return Result.Refused("Auxiliary state cannot be adopted", true)
+        if (approved.isEmpty()) return Result.Refused(tr("engine.foreign_partial_rebind.nothing_approved", "Nothing approved"), true)
+        if (approved.any { !it.kind.importable }) return Result.Refused(tr("engine.foreign_partial_rebind.auxiliary_state_cannot_be_adopted",
+            "Auxiliary state cannot be adopted"), true)
         if (approved.any { it.sharedOrUnknownLinks })
-            return Result.Refused("A partial file shares its data with another file name", true)
+            return Result.Refused(tr("engine.foreign_partial_rebind.a_partial_file_shares_its_data_with",
+                "A partial file shares its data with another file name"), true)
         val declared = approved.mapTo(LinkedHashSet()) { it.declaredPath }
         if (declared.size != approved.size)
-            return Result.Refused("Several candidates approved for one file", true)
+            return Result.Refused(tr("engine.foreign_partial_rebind.several_candidates_approved_for_one_file",
+                "Several candidates approved for one file"), true)
         // Revalidate against the live filesystem instead of trusting a stale scan.
         val custom = approved.filter { it.kind == ForeignPartialLayoutScanner.Kind.CUSTOM }
             .map { it.relativeCandidatePath.removePrefix(it.declaredPath) }.distinct()
-        if (custom.size > 1) return Result.Refused("Review one custom suffix at a time", true)
+        if (custom.size > 1) return Result.Refused(tr("engine.foreign_partial_rebind.review_one_custom_suffix_at_a_time",
+            "Review one custom suffix at a time"), true)
         val fresh = scanNow(declared.toList(), custom.singleOrNull())
         if (fresh !is ForeignPartialLayoutScanner.Result.Found)
             return Result.Refused((fresh as ForeignPartialLayoutScanner.Result.Unknown).problem, true)
         if (fresh.ambiguous.any(declared::contains))
-            return Result.Refused("Candidate set changed or is ambiguous", true)
+            return Result.Refused(tr("engine.foreign_partial_rebind.candidate_set_changed_or_is_ambiguous",
+                "Candidate set changed or is ambiguous"), true)
         val confirmed = fresh.candidates.toHashSet()
         if (approved.any { it.reviewed == null || it !in confirmed })
-            return Result.Refused("Candidate changed since review", true)
+            return Result.Refused(tr("engine.foreign_partial_rebind.candidate_changed_since_review", "Candidate changed since review"), true)
         val base = try { root.toPath().toAbsolutePath().normalize().toRealPath() }
-            catch (_: java.io.IOException) { return Result.Refused("Download root changed since review", true) }
+            catch (_: java.io.IOException) { return Result.Refused(tr("engine.foreign_partial_rebind.download_root_changed_since_review",
+                "Download root changed since review"), true) }
         val moved = ArrayList<MovedFile>(approved.size)
         fun rollback(): Boolean = rollbackMovedFiles(base, moved)
         fun withdrawn() = try { cancelled() } catch (_: Exception) { true }
-        fun cancel() = Result.Refused("Partial file reuse cancelled", rollback())
+        fun cancel() = Result.Refused(tr("engine.foreign_partial_rebind.partial_file_reuse_cancelled", "Partial file reuse cancelled"), rollback())
         for (candidate in approved) {
             if (withdrawn()) return cancel()
             val stamp = requireNotNull(candidate.reviewed)
@@ -102,12 +110,13 @@ internal object ForeignPartialRebind {
                 val after = capture(to)
                 if (after == null || after.folder != stamp.folder || after.file != stamp.file) {
                     rollback()
-                    return Result.Refused("The adopted file could not be confirmed", false)
+                    return Result.Refused(tr("engine.foreign_partial_rebind.the_adopted_file_could_not_be_confirmed",
+                        "The adopted file could not be confirmed"), false)
                 }
                 moved += MovedFile(candidate.relativeCandidatePath, candidate.declaredPath, after)
             } catch (_: Exception) {
                 rollback()
-                return Result.Refused("Rename could not be confirmed", false)
+                return Result.Refused(tr("engine.foreign_partial_rebind.rename_could_not_be_confirmed", "Rename could not be confirmed"), false)
             }
         }
         // Last cancellation point before handing ownership to the native check.

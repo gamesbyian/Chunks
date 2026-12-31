@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * Non-mutating cleanup preview only. These inputs must eventually come from a verified
  * filesystem ownership/reference graph, NOT a filename or the rTorrent RPC session list.
@@ -45,22 +47,29 @@ object StorageCleanupPreview {
         val refs = objectId.torrentReferences.size
         val (classification, reason) = when {
             !objectId.inventoryFresh ->
-                CleanupDisposition.BLOCKED to "Storage inventory is stale. Refresh and revalidate before any deletion."
+                CleanupDisposition.BLOCKED to tr("model.storage_cleanup_preview.storage_inventory_is_stale_refresh_and_revalidate",
+                    "Storage inventory is stale. Refresh and revalidate before any deletion.")
             !objectId.ownershipVerified ->
-                CleanupDisposition.BLOCKED to "File ownership is unverified; Chunks cannot safely delete it."
+                CleanupDisposition.BLOCKED to tr("model.storage_cleanup_preview.file_ownership_is_unverified_chunks_cannot_safely",
+                    "File ownership is unverified; Chunks cannot safely delete it.")
             objectId.activeWriter ->
-                CleanupDisposition.BLOCKED to "The backing object may still be written. Stop and reconcile the writer first."
+                CleanupDisposition.BLOCKED to tr("model.storage_cleanup_preview.the_backing_object_may_still_be_written",
+                    "The backing object may still be written. Stop and reconcile the writer first.")
             objectId.otherPhysicalReferences > 0 ->
-                CleanupDisposition.BLOCKED to "This physical object has other file references; reclaiming bytes is not proven."
+                CleanupDisposition.BLOCKED to tr("model.storage_cleanup_preview.this_physical_object_has_other_file_references",
+                    "This physical object has other file references; reclaiming bytes is not proven.")
             objectId.kind == CleanupObjectKind.ENGINE_BACKING && refs == 0 ->
-                CleanupDisposition.BLOCKED to "Torrent backing mapping is unknown; an empty RPC reference list cannot prove safety."
+                CleanupDisposition.BLOCKED to tr("model.storage_cleanup_preview.torrent_backing_mapping_is_unknown_an_empty",
+                    "Torrent backing mapping is unknown; an empty RPC reference list cannot prove safety.")
             refs > 0 ->
                 CleanupDisposition.SEEDING_IMPACT to
-                    "Deleting this torrent-backed data will make affected pieces unavailable for sharing. " +
-                    "Extracted copies do not replace source torrent bytes; restore or re-download to seed fully."
+                    tr("model.storage_cleanup_preview.deleting_this_torrent_backed_data_will_make",
+                        "Deleting this torrent-backed data will make affected pieces unavailable for sharing. Extracted copies do not " +
+                        "replace source torrent bytes; restore or re-download to seed fully.")
             else ->
                 CleanupDisposition.SAFE_CANDIDATE to
-                    "No known torrent dependencies; verify actual filesystem references and permissions at commit."
+                    tr("model.storage_cleanup_preview.no_known_torrent_dependencies_verify_actual_filesystem",
+                        "No known torrent dependencies; verify actual filesystem references and permissions at commit.")
         }
         return CleanupPreview(
             physicalId = objectId.physicalId,
@@ -73,7 +82,8 @@ object StorageCleanupPreview {
 
     fun inspectBatch(objects: List<CleanupPhysicalObject>): CleanupBatchPreview {
         require(objects.map { it.volumeId to it.physicalId }.toSet().size == objects.size) {
-            "Duplicate physical object identity could double-count space"
+            tr("model.storage_cleanup_preview.duplicate_physical_object_identity_could_double_count",
+                "Duplicate physical object identity could double-count space")
         }
         val previews = objects.map(::inspect)
         val total = previews.checkedByteTotal { item ->

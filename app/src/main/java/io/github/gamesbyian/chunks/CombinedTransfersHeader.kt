@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Keeps the Back action visible even when the "All clients" title
@@ -27,19 +28,19 @@ internal fun CombinedTransfersHeader(onBack: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         if (maxWidth < 380.dp || fontScale >= 1.5f) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("All clients", style = MaterialTheme.typography.headlineSmall,
+                Text(tr("common.all_clients", "All clients"), style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() })
                 OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Back")
+                    Text(tr("common.back", "Back"))
                 }
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("All clients", style = MaterialTheme.typography.headlineSmall,
+                Text(tr("common.all_clients", "All clients"), style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() })
                 OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Back")
+                    Text(tr("common.back", "Back"))
                 }
             }
         }

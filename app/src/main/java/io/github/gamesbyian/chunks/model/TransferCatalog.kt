@@ -3,19 +3,24 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.organize.Classifier
 import io.github.gamesbyian.chunks.organize.Suggestion
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
-enum class TransferFilter(val label: String) {
-    ALL("All"), ACTIVE("Start set"), TRANSFERRING("Traffic now"),
-    ZERO_DOWNLOAD("0 B/s down"), COMPLETE("Complete"), STOPPED("Stopped"),
-    NEEDS_SORTING("Needs sorting")
+enum class TransferFilter(private val labelMessage: Message) {
+    ALL(message("common.all", "All")), ACTIVE(message("common.start_set", "Start set")), TRANSFERRING(message("model.transfer_catalog.traffic_now", "Traffic now")),
+    ZERO_DOWNLOAD(message("model.transfer_catalog.0_b_s_down", "0 B/s down")), COMPLETE(message("common.complete", "Complete")), STOPPED(message("common.stopped_2", "Stopped")),
+    NEEDS_SORTING(message("model.transfer_catalog.needs_sorting", "Needs sorting"));
+    val label: String get() = labelMessage.text
 }
 
-enum class TransferOrder(val label: String, internal val kind: TransferSortOrdering.Kind) {
-    NAME("Name", TransferSortOrdering.Kind.NAME),
-    PROGRESS("Progress", TransferSortOrdering.Kind.PROGRESS),
-    SIZE("Size", TransferSortOrdering.Kind.SIZE),
+enum class TransferOrder(private val labelMessage: Message, internal val kind: TransferSortOrdering.Kind) {
+    NAME(message("common.name", "Name"), TransferSortOrdering.Kind.NAME),
+    PROGRESS(message("common.progress", "Progress"), TransferSortOrdering.Kind.PROGRESS),
+    SIZE(message("common.size", "Size"), TransferSortOrdering.Kind.SIZE),
     /** Observed download rate. */
-    SPEED("Speed", TransferSortOrdering.Kind.SPEED);
+    SPEED(message("model.transfer_catalog.speed", "Speed"), TransferSortOrdering.Kind.SPEED);
+    val label: String get() = labelMessage.text
 
     val naturalDirection: UnifiedSortDirection get() = TransferSortOrdering.naturalDirection(kind)
     fun directionLabel(direction: UnifiedSortDirection): String = TransferSortOrdering.label(kind, direction)
@@ -75,7 +80,8 @@ object TransferCatalog {
     }
 
     fun places(items: List<RemoteTransfer>): List<Pair<String, Int>> =
-        items.groupingBy { it.directory.ifBlank { "(remote location not reported)" } }
+        items.groupingBy { it.directory.ifBlank { tr("model.transfer_catalog.remote_location_not_reported",
+            "(remote location not reported)") } }
             .eachCount().toList().sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
 
     internal data class OrganizationIdeas(
@@ -123,23 +129,23 @@ object Units {
         if (remainingBytes <= 0 || rate < 1024) return null
         val seconds = 1 + (remainingBytes - 1) / rate
         if (seconds > 7L * 24 * 3600) return null
-        if (seconds < 60) return "less than 1 min left"
+        if (seconds < 60) return tr("model.transfer_catalog.less_than_1_min_left", "less than 1 min left")
         val minutes = (seconds + 59) / 60
         val text = when {
-            minutes < 60 -> "$minutes min"
+            minutes < 60 -> tr("model.transfer_catalog.min", "{minutes} min", minutes)
             minutes < 24 * 60 -> (minutes / 60).toString() + " h" +
                 (minutes % 60).let { if (it == 0L) "" else " $it min" }
             else -> (minutes / (24 * 60)).toString() + " d" +
                 ((minutes / 60) % 24).let { if (it == 0L) "" else " $it h" }
         }
-        return "about $text left"
+        return tr("model.transfer_catalog.about_left", "about {text} left", text)
     }
 
     /** A length of time in its largest unit and the next smaller one, without a zero unit. The rest is cut off, not rounded. */
     fun elapsed(seconds: Long): String {
         fun say(count: Long, name: String) = "$count $name" + if (count == 1L) "" else "s"
         val at = elapsedUnits.indexOfFirst { seconds >= it.second }
-        if (at < 0) return "under a second"
+        if (at < 0) return tr("common.under_a_second", "under a second")
         val (name, size) = elapsedUnits[at]
         val largest = say(seconds / size, name)
         val (smaller, length) = elapsedUnits.getOrNull(at + 1) ?: return largest

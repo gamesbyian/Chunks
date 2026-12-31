@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * F03.14: a v1 piece can hold the end of one file and the start of the next. libtorrent
  * downloads and verifies whole pieces, so a selected file's boundary piece also brings
@@ -110,13 +112,19 @@ internal object LocalSharedPieces {
     /** Plain words for one file's row, or null when nothing is worth saying. [name] gives a file's display name. */
     fun describe(note: Note, selected: Boolean, name: (Int) -> String): String? = when {
         !selected && note.withSelected > 0 ->
-            "Shares ${pieces(note.withSelected)} with a selected file, so that part of it is downloaded too."
+            tr("engine.local_shared_pieces.shares_with_a_selected_file_so_that",
+                "Shares {pieces} with a selected file, so that part of it is downloaded too.",
+                pieces(note.withSelected))
         selected && note.waitingOnShared > 0 ->
-            "Waiting only on ${pieces(note.waitingOnShared)} it shares with ${note.neighbours.joinToString { name(it) }}."
+            tr("engine.local_shared_pieces.waiting_only_on_it_shares_with",
+                "Waiting only on {pieces} it shares with {neighbours}.",
+                pieces(note.waitingOnShared), note.neighbours.joinToString { name(it) })
         selected && note.skippedNeighbours.any() ->
-            "Shares a piece with skipped ${note.skippedNeighbours.joinToString { name(it) }}, so a little of it is downloaded too."
+            tr("engine.local_shared_pieces.shares_a_piece_with_skipped_so_a",
+                "Shares a piece with skipped {skippedNeighbours}, so a little of it is downloaded too.",
+                note.skippedNeighbours.joinToString { name(it) })
         else -> null
     }
 
-    private fun pieces(n: Int) = if (n == 1) "1 piece" else "$n pieces"
+    private fun pieces(n: Int) = if (n == 1) "1 piece" else tr("engine.local_shared_pieces.pieces", "{n} pieces", n)
 }

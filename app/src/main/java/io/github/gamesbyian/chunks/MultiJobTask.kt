@@ -7,16 +7,20 @@ import io.github.gamesbyian.chunks.storage.writeChecksummedRecord
 import java.io.*
 import java.security.MessageDigest
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** A result Chunks itself confirmed with a fresh read. A request, an accepted command or a manual tick is never one. */
-internal enum class TaskEvidence(val label: String, private vararg val kinds: TransferActionKind) {
-    LIMIT("Limit or seeding rule applied", TransferActionKind.LIMIT, TransferActionKind.SMART_SEEDING),
-    CHOICES("File choices applied", TransferActionKind.FILE_PRIORITY),
-    MOVED("Files moved", TransferActionKind.MOVE_FILES),
-    COPIED("Job copied to this client", TransferActionKind.COPY_JOB),
-    DELIVERED("Files delivered", TransferActionKind.DELIVER),
-    PUBLISHED("Files copied to Downloads", TransferActionKind.PUBLISH),
-    EXTRACTED("Archive files extracted", TransferActionKind.EXTRACT);
+internal enum class TaskEvidence(private val labelMessage: Message, private vararg val kinds: TransferActionKind) {
+    LIMIT(message("multi_job_task.limit_or_seeding_rule_applied", "Limit or seeding rule applied"), TransferActionKind.LIMIT, TransferActionKind.SMART_SEEDING),
+    CHOICES(message("multi_job_task.file_choices_applied", "File choices applied"), TransferActionKind.FILE_PRIORITY),
+    MOVED(message("multi_job_task.files_moved", "Files moved"), TransferActionKind.MOVE_FILES),
+    COPIED(message("multi_job_task.job_copied_to_this_client", "Job copied to this client"), TransferActionKind.COPY_JOB),
+    DELIVERED(message("multi_job_task.files_delivered", "Files delivered"), TransferActionKind.DELIVER),
+    PUBLISHED(message("multi_job_task.files_copied_to_downloads", "Files copied to Downloads"), TransferActionKind.PUBLISH),
+    EXTRACTED(message("multi_job_task.archive_files_extracted", "Archive files extracted"), TransferActionKind.EXTRACT);
+    val label: String get() = labelMessage.text
 
     /** Any client can report the first four; the others are file work this device does for its own transfers. */
     fun offeredFor(key: UnifiedTransferKey) = ordinal <= COPIED.ordinal || key.environment == EnvironmentSnapshots.LOCAL
@@ -120,27 +124,34 @@ internal data class TaskJob(val key: UnifiedTransferKey, val owner: String, val 
 
 internal data class TaskCheckpoint(val job: Int, val observedAt: Long, val phase: Phase,
                                    val progress: Int?, val folder: String?) {
-    enum class Phase(val label: String) {
-        ERROR("Error"), METADATA("Waiting for metadata"), CHECKING("Checking existing data"),
-        QUEUED("Queued"), STARTED("Started"), STOPPED("Stopped"), UNKNOWN("State unknown")
+    enum class Phase(private val labelMessage: Message) {
+        ERROR(message("common.error", "Error")), METADATA(message("common.waiting_for_metadata", "Waiting for metadata")), CHECKING(message("common.checking_existing_data", "Checking existing data")),
+        QUEUED(message("multi_job_task.queued", "Queued")), STARTED(message("common.started", "Started")), STOPPED(message("common.stopped_2", "Stopped")), UNKNOWN(message("common.state_unknown", "State unknown"));
+        val label: String get() = labelMessage.text
     }
     init {
         require(job >= 0 && observedAt >= 0 && (progress == null || progress in 0..1_000_000))
         require(folder == null || folder.matches(Regex("[a-f0-9]{64}")))
     }
-    fun summary() = phase.label + (progress?.let { " · ${it / 10000}%" } ?: " · progress unavailable")
+    fun summary() = phase.label + (progress?.let { " · ${it / 10000}%" } ?: tr("multi_job_task.progress_unavailable",
+        " · progress unavailable"))
     fun change(now: TaskCheckpoint?): String = when {
-        now == null || now.job != job || now.observedAt < observedAt -> "Refresh this account to compare."
-        folder != null && now.folder == null -> "The client no longer reports the folder. Review Details."
-        folder != null && folder != now.folder -> "The reported folder changed. Review Details."
+        now == null || now.job != job || now.observedAt < observedAt -> tr("multi_job_task.refresh_this_account_to_compare",
+            "Refresh this account to compare.")
+        folder != null && now.folder == null -> tr("multi_job_task.the_client_no_longer_reports_the_folder",
+            "The client no longer reports the folder. Review Details.")
+        folder != null && folder != now.folder -> tr("multi_job_task.the_reported_folder_changed_review_details",
+            "The reported folder changed. Review Details.")
         phase != now.phase || progress != now.progress -> "Now · ${now.summary()}"
-        else -> "No reported state or progress change."
+        else -> tr("multi_job_task.no_reported_state_or_progress_change", "No reported state or progress change.")
     }
 }
 
-internal enum class ManualProgress(val label: String) {
-    OPEN("Not started"), ACTIVE("In progress"), WAITING("Waiting for input"), INTERRUPTED("Interrupted"),
-    UNCERTAIN("Uncertain"), FAILED("Failed"), NA("Not applicable"), DONE("Marked done by you");
+internal enum class ManualProgress(private val labelMessage: Message) {
+    OPEN(message("multi_job_task.not_started", "Not started")), ACTIVE(message("common.in_progress", "In progress")), WAITING(message("multi_job_task.waiting_for_input", "Waiting for input")), INTERRUPTED(message("multi_job_task.interrupted",
+        "Interrupted")),
+    UNCERTAIN(message("multi_job_task.uncertain", "Uncertain")), FAILED(message("common.failed", "Failed")), NA(message("multi_job_task.not_applicable", "Not applicable")), DONE(message("common.marked_done_by_you", "Marked done by you"));
+    val label: String get() = labelMessage.text
 
     companion object {
         fun legacy(done: Boolean) = if (done) DONE else OPEN
@@ -277,20 +288,36 @@ internal data class MultiJobTask(
     }
 
     fun receiptSummary(): String = buildString {
-        appendLine("Saved task receipts · historical observations only")
-        appendLine(if (marked) "Goal marked done by you" else "Goal open")
-        appendLine("Manual steps marked by you · ${milestones.count { it.done }} of ${milestones.size}")
-        appendLine("Data checks do not confirm delivery, import or the current state.")
+        appendLine(tr("multi_job_task.saved_task_receipts_historical_observations_only",
+            "Saved task receipts · historical observations only"))
+        appendLine(if (marked) tr("multi_job_task.goal_marked_done_by_you", "Goal marked done by you") else tr("multi_job_task.goal_open", "Goal open"))
+        appendLine(tr("multi_job_task.manual_steps_marked_by_you_of",
+            "Manual steps marked by you · {milestonesCount} of {milestonesCount2}",
+            milestones.count { it.done }, milestones.size))
+        appendLine(tr("multi_job_task.data_checks_do_not_confirm_delivery_import",
+            "Data checks do not confirm delivery, import or the current state."))
         jobs.forEachIndexed { index, job ->
-            val source = if (job.key.environment == EnvironmentSnapshots.LOCAL) "Local engine" else "Authenticated client"
+            val source = if (job.key.environment == EnvironmentSnapshots.LOCAL) tr("common.local_engine", "Local engine") else tr("multi_job_task.authenticated_client",
+                "Authenticated client")
             val requirement = if (job.requireData) "required" else "optional"
-            val evidence = job.verifiedAt?.let { "verified at ${java.time.Instant.ofEpochMilli(it)}" } ?: "no receipt"
+            val evidence = job.verifiedAt?.let { tr("multi_job_task.verified_at",
+                "verified at {ofEpochMilli}",
+                java.time.Instant.ofEpochMilli(it)) } ?: tr("multi_job_task.no_receipt",
+                "no receipt")
             appendLine("Job ${index + 1} · $source · $requirement · $evidence")
-            val listing = job.listedAt?.let { "listed at ${java.time.Instant.ofEpochMilli(it)}" } ?: "no receipt"
-            appendLine("Job ${index + 1} · inventory · " + (if (job.requireListing) "required" else "optional") + " · $listing")
+            val listing = job.listedAt?.let { tr("multi_job_task.listed_at", "listed at {ofEpochMilli}", java.time.Instant.ofEpochMilli(it)) } ?: tr("multi_job_task.no_receipt",
+                "no receipt")
+            appendLine(tr("multi_job_task.job_inventory_required",
+                "Job {index} · inventory · {requireListing, select, yes {required} other {optional}} · {listing}",
+                index + 1, job.requireListing, listing))
             job.results.toSortedMap().forEach { (evidence, result) ->
-                val confirmed = result.at?.let { "confirmed at ${java.time.Instant.ofEpochMilli(it)}" } ?: "no receipt"
-                appendLine("Job ${index + 1} · ${evidence.label} · " + (if (result.required) "required" else "optional") + " · $confirmed")
+                val confirmed = result.at?.let { tr("multi_job_task.confirmed_at",
+                    "confirmed at {ofEpochMilli}",
+                    java.time.Instant.ofEpochMilli(it)) } ?: tr("multi_job_task.no_receipt",
+                    "no receipt")
+                appendLine(tr("multi_job_task.job_required",
+                    "Job {index} · {evidenceLabel} · {required, select, yes {required} other {optional}} · {confirmed}",
+                    index + 1, evidence.label, result.required, confirmed))
             }
         }
     }.trimEnd()
@@ -413,7 +440,7 @@ internal class MultiJobStore(root: File) {
                         0 -> null
                         1 -> TaskDecision(UUID.fromString(input.readUTF()), input.readUTF(),
                             input.readLong(), ManualProgress.valueOf(input.readUTF()))
-                        else -> error("Invalid decision flag")
+                        else -> error(tr("multi_job_task.invalid_decision_flag", "Invalid decision flag"))
                     })
             }
         }.also { tasks ->

@@ -58,6 +58,7 @@ import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.sha256_hash
 import org.libtorrent4j.swig.torrent_flags_t
 import org.libtorrent4j.swig.session_handle
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read each local native handle independently. A failed JNI getter gives no
@@ -167,9 +168,11 @@ data class LocalEngineConfig(
     val sslCredentials: (String) -> LocalSslCredential? = { null }
 ) {
     init {
-        require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { "resume snapshot limit" }
+        require(resumeSnapshotLimitBytes in 1..LocalResumeDatabase.MAX_PAYLOAD_BYTES) { tr("engine.local_torrent_engine.resume_snapshot_limit",
+            "resume snapshot limit") }
         // The first slice does not compose a VPN-required route with a peer proxy: refuse rather than guess.
-        require(requiredRoute == null || peerProxy == null) { "required route with a peer proxy" }
+        require(requiredRoute == null || peerProxy == null) { tr("engine.local_torrent_engine.required_route_with_a_peer_proxy",
+            "required route with a peer proxy") }
     }
 }
 
@@ -191,9 +194,11 @@ class LocalPeerProxy(
     enum class Carries(val peers: Boolean, val trackers: Boolean) { ALL(true, true), PEERS(true, false), TRACKERS(false, true) }
 
     init {
-        require(valid(host, port)) { "invalid proxy address" }
-        require((username == null) == (password == null)) { "username and password go together" }
-        require(username == null || (username.length in 1..255 && password!!.length in 1..255)) { "credential length" }
+        require(valid(host, port)) { tr("engine.local_torrent_engine.invalid_proxy_address", "invalid proxy address") }
+        require((username == null) == (password == null)) { tr("engine.local_torrent_engine.username_and_password_go_together",
+            "username and password go together") }
+        require(username == null || (username.length in 1..255 && password!!.length in 1..255)) { tr("engine.local_torrent_engine.credential_length",
+            "credential length") }
     }
     override fun equals(other: Any?) = other is LocalPeerProxy && other.host == host && other.port == port &&
         other.username == username && other.password == password && other.kind == kind && other.carries == carries
@@ -455,15 +460,16 @@ internal data class LocalVerifiedFileInventory(
 /** F05.09: session-wide peer connections and upload (unchoke) slots, both bounded to sane values. */
 data class LocalConnectionLimits(val connections: Int, val unchokeSlots: Int, val rateBased: Boolean = false) {
     init {
-        require(connections in 2..2_000) { "connections out of range" }
-        require(unchokeSlots in 1..200) { "unchoke slots out of range" }
+        require(connections in 2..2_000) { tr("engine.local_torrent_engine.connections_out_of_range", "connections out of range") }
+        require(unchokeSlots in 1..200) { tr("engine.local_torrent_engine.unchoke_slots_out_of_range", "unchoke slots out of range") }
     }
 }
 
 /** Bytes per second; 0 is unlimited. */
 data class LocalRateLimits(val downloadBytesPerSecond: Int = 0, val uploadBytesPerSecond: Int = 0) {
     init {
-        require(downloadBytesPerSecond >= 0 && uploadBytesPerSecond >= 0) { "Speed limits cannot be negative" }
+        require(downloadBytesPerSecond >= 0 && uploadBytesPerSecond >= 0) { tr("engine.local_torrent_engine.speed_limits_cannot_be_negative",
+            "Speed limits cannot be negative") }
     }
 }
 
@@ -579,7 +585,7 @@ sealed class LocalAddResult {
     data class AddedStopped(val status: LocalTransferStatus) : LocalAddResult()
     /** A magnet is fetching only its metadata; it stops by itself before any payload download. */
     data class FetchingMetadata(val status: LocalTransferStatus) : LocalAddResult()
-    data class Refused(val reason: String) : LocalAddResult()
+    data class Refused(val reason: String, val alreadyHere: Boolean = false) : LocalAddResult()
 }
 
 class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConfig()) : AutoCloseable {
@@ -709,8 +715,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Explicit recheckStopped remains a separate user-authorized operation.
     private val stoppedVerificationRequests = ConcurrentHashMap.newKeySet<String>()
     private val checkedStartProblems = ConcurrentHashMap<String, String>()
-    private val UNCHECKED_REATTACHMENT = "Reattached files need a complete Recheck files before Start"
-    private val UNRESOLVED_RENAME = "A file rename did not finish; its file names need review before Start"
+    /** The start problems that are only a refused reservation of a restored job, which a later reservation clears. */
+    private val restoredPathProblems = ConcurrentHashMap.newKeySet<String>()
+    private val UNCHECKED_REATTACHMENT = tr("engine.local_torrent_engine.reattached_files_need_a_complete_recheck_files",
+        "Reattached files need a complete Recheck files before Start")
+    private val UNRESOLVED_RENAME = tr("engine.local_torrent_engine.a_file_rename_did_not_finish_its",
+        "A file rename did not finish; its file names need review before Start")
     private val renameJournal: LocalRenameJournal?
         get() = config.stateDirectory?.let { LocalRenameJournal(File(it, "file-renames")) }
     /** O216: the person's upload-only choices; never inferred from the native flag. */
@@ -720,10 +730,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val magnetOrderIds = ConcurrentHashMap<String, String>()
     private val pendingRequestWitnesses = ConcurrentHashMap<String, ByteArray>()
     private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
-    private val INDETERMINATE_LAYOUT = "Saving the reattachment did not confirm. Restart the app's engine before " +
-        "using this transfer; its old and new file layouts both stay reserved until then."
-    private val UNRESOLVED_BACKING = "A reattached file is no longer the file that was checked. Start is blocked. " +
-        "Review the file layout in Details."
+    private val INDETERMINATE_LAYOUT = tr("engine.local_torrent_engine.saving_the_reattachment_did_not_confirm_restart",
+        "Saving the reattachment did not confirm. Restart the app's engine before using this transfer; its old and new file layouts " +
+        "both stay reserved until then.")
+    private val UNRESOLVED_BACKING = tr("engine.local_torrent_engine.a_reattached_file_is_no_longer_the",
+        "A reattached file is no longer the file that was checked. Start is blocked. Review the file layout in Details.")
     /** Pending layouts whose backing identity no longer matches the review: read-only until a recovery choice. */
     private val unresolvedBacking = ConcurrentHashMap.newKeySet<String>()
     /** Registrations whose layout commit threw: fenced from snapshots, Start and Remove until restart. */
@@ -907,7 +918,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (alert.type() == AlertType.FILE_ERROR) {
                 // Keep the first failure; it is the one that left bytes unwritten.
                 storageFileErrors.putIfAbsent(key, handle to
-                    "Storage error: ${runCatching { alert.message() }.getOrNull() ?: "file operation failed"}")
+                    tr("engine.local_torrent_engine.storage_error",
+                        "Storage error: {getOrNull}",
+                        runCatching { alert.message() }.getOrNull() ?: tr("engine.local_torrent_engine.file_operation_failed",
+                        "file operation failed")))
                 return
             }
             if (alert.type() == AlertType.CACHE_FLUSHED) {
@@ -1074,7 +1088,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * The magnet already occupies a metadata connection. Count the other jobs before
      * releasing its payload hold, including manual starts and stalled transfers. */
     private fun magnetQueueHold(key: String): String? {
-        val unknown = "Payload Start held because queue capacity could not be confirmed. Review Start in Transfers."
+        val unknown = tr("engine.local_torrent_engine.payload_start_held_because_queue_capacity_could",
+            "Payload Start held because queue capacity could not be confirmed. Review Start in Transfers.")
         return try {
             if (session.isPaused) return unknown
             val settings = session.settings() ?: return unknown
@@ -1100,13 +1115,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 fun checkLimit(label: String, used: Int, limit: Int) {
                     if (limit != -1 && used >= limit) add("$label $used/$limit")
                 }
-                checkLimit("Downloads", downloads, settings.activeDownloads())
-                checkLimit("Overall", active, settings.activeLimit())
-                checkLimit("Checking", checking, settings.activeChecking())
+                checkLimit(tr("common.downloads", "Downloads"), downloads, settings.activeDownloads())
+                checkLimit(tr("common.overall", "Overall"), active, settings.activeLimit())
+                checkLimit(tr("common.checking_2", "Checking"), checking, settings.activeChecking())
             }
             if (session.isPaused) return unknown
-            if (full.isEmpty()) null else "Payload Start held at metadata arrival. " +
-                full.joinToString(" · ") + ". Review Start in Transfers."
+            if (full.isEmpty()) null else tr("engine.local_torrent_engine.payload_start_held_at_metadata_arrival_review",
+                "Payload Start held at metadata arrival. {full}. Review Start in Transfers.",
+                full.joinToString(" · "))
         } catch (_: Exception) { unknown }
     }
 
@@ -1118,7 +1134,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * automatic Start. Partial matches and uncertain native priorities also require review.
      */
     private fun applyMagnetSelectOnly(selected: java.util.BitSet, handle: TorrentHandle): String? {
-        val hold = "Payload Start held. The magnet’s file selection could not be confirmed. Review files in Details before starting."
+        val hold = tr("engine.local_torrent_engine.payload_start_held_the_magnets_file_selection",
+            "Payload Start held. The magnet’s file selection could not be confirmed. Review files in Details before starting.")
         return try {
             val info = handle.torrentFile()?.takeIf { it.isValid } ?: return hold
             val files = info.files()
@@ -1179,18 +1196,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private fun inspectMagnetCollision(key: String, handle: TorrentHandle): String? {
         if (!currentMagnetRequest(key, handle))
-            return "The saved magnet or its original folder changed. Payload Start is held."
+            return tr("engine.local_torrent_engine.the_saved_magnet_or_its_original_folder",
+                "The saved magnet or its original folder changed. Payload Start is held.")
         val paths = try {
-            val info = handle.torrentFile() ?: return "Metadata file layout is unavailable"
-            info.files().nativePayloadPaths() ?: return "Torrent payload path count is unsupported"
-        } catch (_: Exception) { return "Torrent file layout cannot be inspected" }
-        if (paths.isEmpty()) return "Torrent has no inspectable payload files"
+            val info = handle.torrentFile() ?: return tr("engine.local_torrent_engine.metadata_file_layout_is_unavailable",
+                "Metadata file layout is unavailable")
+            info.files().nativePayloadPaths() ?: return tr("engine.local_torrent_engine.torrent_payload_path_count_is_unsupported",
+                "Torrent payload path count is unsupported")
+        } catch (_: Exception) { return tr("engine.local_torrent_engine.torrent_file_layout_cannot_be_inspected",
+            "Torrent file layout cannot be inspected") }
+        if (paths.isEmpty()) return tr("engine.local_torrent_engine.torrent_has_no_inspectable_payload_files",
+            "Torrent has no inspectable payload files")
         val root = File(handle.savePath())
         when (val survey = LocalPayloadCollisionSurvey.inspect(root, paths)) {
             is LocalPayloadCollisionSurvey.Result.ClearAtObservation -> Unit
             is LocalPayloadCollisionSurvey.Result.ExistingPaths -> Unit
             is LocalPayloadCollisionSurvey.Result.Unknown ->
-                return "Cannot verify magnet payload paths: " + survey.problem
+                return tr("engine.local_torrent_engine.cannot_verify_magnet_payload_paths",
+                    "Cannot verify magnet payload paths: {problem}",
+                    survey.problem)
         }
         // Metadata becomes available asynchronously. The first metadata
         // callback or explicit Start MUST reserve prospective writer paths
@@ -1271,8 +1295,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             ?: return null
         for (relative in observed) {
             if (!canReadExistingPayload(root, relative)) {
-                return "Existing payload cannot be opened for reading. " +
-                    "Check access to its download folder before starting again"
+                return tr("engine.local_torrent_engine.existing_payload_cannot_be_opened_for_reading",
+                    "Existing payload cannot be opened for reading. Check access to its download folder before starting again")
             }
         }
         return null
@@ -1286,29 +1310,37 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         key: String, pending: CheckedFirstStart, handle: TorrentHandle
     ): Pair<LocalPayloadCollisionSurvey.Result?, String?> {
         if (File(handle.savePath()).absolutePath != pending.saveDirectory.absolutePath)
-            return null to "Download destination changed since Add; Start refused"
+            return null to tr("engine.local_torrent_engine.download_destination_changed_since_add_start_refused",
+                "Download destination changed since Add; Start refused")
         val currentPaths = try {
-            val storage = handle.torrentFile()?.files() ?: return null to "Native file layout unavailable before Start"
-            storage.nativePayloadPaths() ?: return null to "Native file layout unsupported before Start"
+            val storage = handle.torrentFile()?.files() ?: return null to tr("engine.local_torrent_engine.native_file_layout_unavailable_before_start",
+                "Native file layout unavailable before Start")
+            storage.nativePayloadPaths() ?: return null to tr("engine.local_torrent_engine.native_file_layout_unsupported_before_start",
+                "Native file layout unsupported before Start")
         } catch (_: Exception) {
-            return null to "Native file layout unavailable before Start"
+            return null to tr("engine.local_torrent_engine.native_file_layout_unavailable_before_start",
+                "Native file layout unavailable before Start")
         }
         if (currentPaths != pending.paths)
-            return null to "Download file layout changed since Add; Start refused"
+            return null to tr("engine.local_torrent_engine.download_file_layout_changed_since_add_start",
+                "Download file layout changed since Add; Start refused")
         val survey = LocalPayloadCollisionSurvey.inspect(pending.saveDirectory, pending.paths)
         if (survey !is LocalPayloadCollisionSurvey.Result.Unknown) {
             // The lexical save path can stay identical while a parent alias
             // changes the real directory. Never reacquire a different claim
             // or create a missing claim at the first-Start boundary.
             if (!checkedPayloadReservations.matches(key, pending.saveDirectory, currentPaths))
-                return survey to "Download path reservation changed since Add; Start refused"
+                return survey to tr("engine.local_torrent_engine.download_path_reservation_changed_since_add_start",
+                    "Download path reservation changed since Add; Start refused")
         }
         return survey to when (survey) {
             is LocalPayloadCollisionSurvey.Result.ClearAtObservation -> null
             is LocalPayloadCollisionSurvey.Result.ExistingPaths ->
                 unreadableExistingPayload(pending.saveDirectory, survey)
             is LocalPayloadCollisionSurvey.Result.Unknown ->
-                "Cannot verify file paths before Start: " + survey.problem
+                tr("engine.local_torrent_engine.cannot_verify_file_paths_before_start",
+                    "Cannot verify file paths before Start: {problem}",
+                    survey.problem)
         }
     }
 
@@ -1350,10 +1382,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun reserveRestoredJobPaths(key: String, handle: TorrentHandle): Result<LocalEffectivePayloadRoster> {
         val root = File(handle.savePath())
         val declared = try {
-            val info = requireNotNull(handle.torrentFile()) { "Restored torrent metadata is unavailable" }
+            val info = requireNotNull(handle.torrentFile()) { tr("engine.local_torrent_engine.restored_torrent_metadata_is_unavailable",
+                "Restored torrent metadata is unavailable") }
             declaredFiles(info.files())
         } catch (_: Exception) {
-            return Result.failure(IllegalStateException("Restored torrent file paths cannot be inspected"))
+            return Result.failure(IllegalStateException(tr("engine.local_torrent_engine.restored_torrent_file_paths_cannot_be_inspected",
+                "Restored torrent file paths cannot be inspected")))
         }
         // A pending layout claims both its own paths and those of the snapshot it replaced,
         // before any survey: a missing or changed file must not release either claim.
@@ -1372,14 +1406,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val native = handle.swig().get_resume_data().get_renamed_files().entries
                     .associate { (k, v) -> k as Int to v as String }
                 require(native == LocalRetainedFileMap.nativeExportForm(requireNotNull(layout).nativeOverrides,
-                    LocalRetainedFileMap.torrentFolder(declared))) { "Native file layout differs from the reviewed record" }
+                    LocalRetainedFileMap.torrentFolder(declared))) { tr("engine.local_torrent_engine.native_file_layout_differs_from_the_reviewed",
+                        "Native file layout differs from the reviewed record") }
                 reviewed
             }
             LocalEffectivePayloadRoster.surveyed(root, declared, reviewed, observed)
         } catch (failure: IllegalArgumentException) {
             return Result.failure(failure)
         } catch (_: Exception) {
-            return Result.failure(IllegalStateException("Native file layout cannot be read back"))
+            return Result.failure(IllegalStateException(tr("engine.local_torrent_engine.native_file_layout_cannot_be_read_back",
+                "Native file layout cannot be read back")))
         }
         unreadableExistingPayload(root, roster.survey)?.let {
             return Result.failure(IllegalStateException(it))
@@ -1495,12 +1531,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 holdProxy()
             }
         }
-        check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
-        check(peerTuning() == effectivePeers.copy(limitLan = limitLan)) { "Peer tuning could not be verified" }
-        check(queuePolicy() == config.queuePolicy) { "Queue policy could not be verified" }
+        check(transportStatus()?.verified == true) { tr("engine.local_torrent_engine.peer_transport_policy_could_not_be_verified",
+            "Peer transport policy could not be verified") }
+        check(peerTuning() == effectivePeers.copy(limitLan = limitLan)) { tr("engine.local_torrent_engine.peer_tuning_could_not_be_verified",
+            "Peer tuning could not be verified") }
+        check(queuePolicy() == config.queuePolicy) { tr("engine.local_torrent_engine.queue_policy_could_not_be_verified",
+            "Queue policy could not be verified") }
         if (filter != null && (filter.blocked.isNotEmpty() || filter.allowed.isNotEmpty() || filter.blocklist != null)) {
             check(applyPeerFilter(filter.blocked, filter.blocklist, filter.allowed)) {
-                "Saved peer filtering could not be verified"
+                tr("engine.local_torrent_engine.saved_peer_filtering_could_not_be_verified", "Saved peer filtering could not be verified")
             }
         }
         if (store != null) {
@@ -1565,16 +1604,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun reconcileColdRemovalIntents(store: LocalResumeStore) {
         val problems = restoreProblems.toMutableList()
         val pending = try { store.pendingRemovals() } catch (_: Exception) {
-            restoreProblems = problems + "Pending Remove state could not be inspected"
+            restoreProblems = problems + tr("engine.local_torrent_engine.pending_remove_state_could_not_be_inspected",
+                "Pending Remove state could not be inspected")
             return
         }
         for (hash in pending) {
             if (handles.containsKey(hash) || retiredNativeHandles.containsKey(hash)) {
-                problems += "Pending Remove still has a native session identity: $hash"
+                problems += tr("engine.local_torrent_engine.pending_remove_still_has_a_native_session",
+                    "Pending Remove still has a native session identity: {hash}",
+                    hash)
                 continue
             }
             try { store.removeCommit(hash) } catch (_: Exception) {
-                problems += "Pending Remove completion requires storage recovery: $hash"
+                problems += tr("engine.local_torrent_engine.pending_remove_completion_requires_storage_recovery",
+                    "Pending Remove completion requires storage recovery: {hash}",
+                    hash)
                 // SQLite marks uncertain commits unhealthy until reopened.
                 // Never reinterpret or repeatedly write such a transaction.
                 break
@@ -1593,7 +1637,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     fun setDhtEnabled(enabled: Boolean, readbackTimeoutMs: Long = 5_000): Boolean {
         val generation = synchronized(this) {
-            check(started) { "Engine not started" }
+            check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
             // F13.01: DHT is never sent through the peer proxy.
             if (enabled && appliedPeerProxy != null) return session.isDhtRunning
             val ticket = ++dhtReadbackGeneration
@@ -1604,7 +1648,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000
         while (true) {
             synchronized(this) {
-                check(started && generation == dhtReadbackGeneration) { "DHT readback was superseded" }
+                check(started && generation == dhtReadbackGeneration) { tr("engine.local_torrent_engine.dht_readback_was_superseded",
+                    "DHT readback was superseded") }
                 val running = session.isDhtRunning
                 if (running == enabled || System.nanoTime() >= deadline) return running
             }
@@ -1621,7 +1666,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     @Synchronized
     fun setRateLimits(limits: LocalRateLimits): LocalRateLimits {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         if (rateLimits() != limits) peerReview.invalidate()
         val pack = SettingsPack()
         pack.downloadRateLimit(limits.downloadBytesPerSecond)
@@ -1631,7 +1676,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     fun rateLimits(): LocalRateLimits {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         val current = session.settings()
         return LocalRateLimits(current.downloadRateLimit(), current.uploadRateLimit())
     }
@@ -1640,7 +1685,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * F05.09: the session's peer connection and upload slot limits, as libtorrent reports them now.
      */
     fun connectionLimits(): LocalConnectionLimits {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         val current = session.settings()
         return LocalConnectionLimits(current.connectionsLimit(),
             current.getInteger(settings_pack.int_types.unchoke_slots_limit.swigValue()),
@@ -1650,7 +1695,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** F05.09: apply both limits and return the read-back values; the caller compares them with what it asked. */
     @Synchronized
     fun setConnectionLimits(limits: LocalConnectionLimits): LocalConnectionLimits {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         if (connectionLimits() != limits) peerReview.invalidate()
         val pack = SettingsPack()
         pack.connectionsLimit(limits.connections)
@@ -1714,7 +1759,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** The engine may serve reads and Stop while the exact Browser Peer retirements settle. */
     private fun setBrowserSensitivePolicy(retireBrowser: Boolean, applyAndRead: () -> Boolean): Boolean {
-        val ticket = PeerNetworkReadback("Waiting for Chunks to verify peer privacy settings.")
+        val ticket = PeerNetworkReadback(tr("engine.local_torrent_engine.waiting_for_chunks_to_verify_peer_privacy",
+            "Waiting for Chunks to verify peer privacy settings."))
         try {
             val pending = synchronized(this) {
                 if (!started || pendingPeerNetworkReadback != null) return false
@@ -1778,12 +1824,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** F13.01: take the native admission and readback in one command. A direct connection
      * that is already open cannot be redirected by applying a new proxy. */
     internal fun setPeerProxy(proxy: LocalPeerProxy?): LocalPeerProxyChange {
-        val ticket = PeerNetworkReadback("Waiting for Chunks to verify the peer proxy.")
+        val ticket = PeerNetworkReadback(tr("engine.local_torrent_engine.waiting_for_chunks_to_verify_the_peer",
+            "Waiting for Chunks to verify the peer proxy."))
         var dispatched = false
         var verified = false
         try {
             val browserPending = synchronized(this) {
-                check(started) { "Engine not started" }
+                check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
                 if (pendingPeerNetworkReadback != null) return LocalPeerProxyChange.REFUSED
                 if (appliedRoute != null) return if (proxy == null) LocalPeerProxyChange.VERIFIED else LocalPeerProxyChange.REFUSED
                 if (proxy == null) {
@@ -1852,8 +1899,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (pendingPeerNetworkReadback?.vpn == true) LocalRequiredRoute.HELD else appliedRoute
 
     private fun effectiveStartHold(): String? = config.startHold() ?: pendingPeerNetworkReadback?.hold ?: when {
-        proxyReadbackHeld -> "Waiting for a verified peer proxy setting."
-        appliedRoute?.held == true -> "Waiting for a VPN. VPN required is on, and Android does not report a VPN as Chunks' network."
+        proxyReadbackHeld -> tr("engine.local_torrent_engine.waiting_for_a_verified_peer_proxy_setting",
+            "Waiting for a verified peer proxy setting.")
+        appliedRoute?.held == true -> tr("engine.local_torrent_engine.waiting_for_a_vpn_vpn_required_is",
+            "Waiting for a VPN. VPN required is on, and Android does not report a VPN as Chunks' network.")
         else -> null
     }
 
@@ -1893,11 +1942,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * connection admission stays closed while reads and Stop remain available. Failure leaves the session held.
      */
     fun setRequiredRoute(route: LocalRequiredRoute?, readbackTimeoutMs: Long = 5_000): Boolean {
-        val ticket = PeerNetworkReadback("Waiting for Chunks to verify the VPN route.", vpn = true)
+        val ticket = PeerNetworkReadback(tr("engine.local_torrent_engine.waiting_for_chunks_to_verify_the_vpn",
+            "Waiting for Chunks to verify the VPN route."), vpn = true)
         var verified = false
         try {
             val browserPending = synchronized(this) {
-                check(started) { "Engine not started" }
+                check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
                 if (appliedPeerProxy != null || pendingPeerNetworkReadback != null) return false
                 pendingPeerNetworkReadback = ticket
                 session.pause()
@@ -2304,41 +2354,49 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         peers: List<InetSocketAddress>,
         reviewedIdentity: TorrentIdentity?
     ): LocalAddResult {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
-            return LocalAddResult.Refused("Choose an existing folder for this download")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.choose_an_existing_folder_for_this_download",
+                "Choose an existing folder for this download"))
         val bytes = if (reviewedIdentity == null) torrentBytes else {
             if (reviewedIdentity.v2 == null || torrentBytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
-                return LocalAddResult.Refused("A reviewed v2 or hybrid torrent definition is required")
+                return LocalAddResult.Refused(tr("engine.local_torrent_engine.a_reviewed_v2_or_hybrid_torrent_definition",
+                    "A reviewed v2 or hybrid torrent definition is required"))
             if (reviewedIdentity.legacyLocator() in pendingVerifiedAdds)
                 throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
             if (resumeEvents !is LocalResumeDatabase)
-                return LocalAddResult.Refused("Verified resume storage is unavailable")
+                return LocalAddResult.Refused(tr("engine.local_torrent_engine.verified_resume_storage_is_unavailable",
+                    "Verified resume storage is unavailable"))
             torrentBytes.copyOf()
         }
         val info = try { TorrentInfo.bdecode(bytes) } catch (_: Exception) { null }
         if (info?.isValid != true)
-            return LocalAddResult.Refused("Torrent metadata is invalid")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_metadata_is_invalid", "Torrent metadata is invalid"))
         if (reviewedIdentity != null && LocalResumeIdentity.verifyV2Definition(bytes, info)?.identity != reviewedIdentity)
-            return LocalAddResult.Refused("The torrent definition differs from the reviewed identity or files")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_torrent_definition_differs_from_the_reviewed",
+                "The torrent definition differs from the reviewed identity or files"))
         val paths = try {
             val files = info.files()
             val count = files.numFiles()
             if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                return LocalAddResult.Refused("Torrent payload path count is unsupported. Nothing added.")
+                return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_payload_path_count_is_unsupported_nothing",
+                    "Torrent payload path count is unsupported. Nothing added."))
             (0 until count).asSequence()
                 .filterNot { files.padFileAt(it) }
                 .map { files.filePath(it) }.toList()
         } catch (_: Exception) {
-            return LocalAddResult.Refused("Torrent file paths could not be inspected. Nothing added.")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_file_paths_could_not_be_inspected",
+                "Torrent file paths could not be inspected. Nothing added."))
         }
-        if (paths.isEmpty()) return LocalAddResult.Refused("Torrent has no inspectable payload")
+        if (paths.isEmpty()) return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_has_no_inspectable_payload",
+            "Torrent has no inspectable payload"))
         when (val survey = LocalPayloadCollisionSurvey.inspect(saveDirectory, paths)) {
             is LocalPayloadCollisionSurvey.Result.ClearAtObservation -> Unit
             is LocalPayloadCollisionSurvey.Result.ExistingPaths -> Unit
             is LocalPayloadCollisionSurvey.Result.Unknown ->
-                return LocalAddResult.Refused("Cannot verify download file paths: " +
-                    survey.problem + ". Nothing added.")
+                return LocalAddResult.Refused(tr("engine.local_torrent_engine.cannot_verify_download_file_paths_nothing_added",
+                    "Cannot verify download file paths: {problem}. Nothing added.",
+                    survey.problem))
         }
         val key = identity(info)
         if (key in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
@@ -2346,7 +2404,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // a new hash. The native inventory has no handle for that durable row.
         if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
         if (handles.containsKey(key) || session.find(info.infoHash())?.isValid == true)
-            return LocalAddResult.Refused("This torrent is already in the local engine")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.this_torrent_is_already_in_the_local",
+                "This torrent is already in the local engine"), alreadyHere = true)
         if (reviewedIdentity != null || pendingVerifiedAdds.isNotEmpty()) {
             val selected = when (val backing = LocalPayloadCollisionSurvey.ownership(saveDirectory, paths,
                 requireSingleLinks = reviewedIdentity != null)) {
@@ -2368,7 +2427,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         when (val reservation = checkedPayloadReservations.reserve(key, saveDirectory, paths)) {
             LocalCheckedPayloadReservations.Result.Reserved -> Unit
             is LocalCheckedPayloadReservations.Result.Refused ->
-                return LocalAddResult.Refused(reservation.problem + ". Nothing added.")
+                return LocalAddResult.Refused(tr("engine.local_torrent_engine.nothing_added",
+                    "{problem}. Nothing added.",
+                    reservation.problem))
         }
         val admission = CheckedFirstStart(saveDirectory, paths)
         checkedFirstStarts[key] = admission
@@ -2400,13 +2461,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         recordedAdd({ definitionIdentity(torrentBytes) }) { addStoppedNow(torrentBytes, saveDirectory, peers) }
 
     private fun addStoppedNow(torrentBytes: ByteArray, saveDirectory: File, peers: List<InetSocketAddress>): LocalAddResult {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
-            return LocalAddResult.Refused("Choose an existing folder for this download")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.choose_an_existing_folder_for_this_download",
+                "Choose an existing folder for this download"))
         val info = try { TorrentInfo.bdecode(torrentBytes) } catch (_: IllegalArgumentException) {
-            return LocalAddResult.Refused("Torrent metadata is invalid")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_metadata_is_invalid", "Torrent metadata is invalid"))
         }
-        if (!info.isValid) return LocalAddResult.Refused("Torrent metadata is invalid")
+        if (!info.isValid) return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_metadata_is_invalid",
+            "Torrent metadata is invalid"))
         // The unchecked seed-copy entry point does not survey competing Place
         // claims. It cannot run while a verified registration is unresolved.
         if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
@@ -2420,24 +2483,31 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalAddResult {
         val hash = identity(info)
         if (pendingMagnets.present(hash) && !handles.containsKey(hash))
-            return LocalAddResult.Refused("A saved magnet still reserves this transfer ID. Review recovery before adding.")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.a_saved_magnet_still_reserves_this_transfer",
+                "A saved magnet still reserves this transfer ID. Review recovery before adding."))
         if (handles.containsKey(hash) || session.find(info.infoHash())?.isValid == true)
-            return LocalAddResult.Refused("This torrent is already in the local engine")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.this_torrent_is_already_in_the_local",
+                "This torrent is already in the local engine"), alreadyHere = true)
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
         if (hash in retiredNativeHandles)
             return LocalAddResult.Refused(
-                "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine restart also drains old work. Downloaded files were kept.")
+                tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
+                    "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
+                    "restart also drains old work. Downloaded files were kept."))
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
-                "The previous saved or removed state of this torrent is not ready for safe reuse. Stop local transfers and restart the app's engine before re-adding. No files were deleted.")
+                tr("engine.local_torrent_engine.the_previous_saved_or_removed_state_of",
+                    "The previous saved or removed state of this torrent is not ready for safe reuse. Stop local transfers and " +
+                    "restart the app's engine before re-adding. No files were deleted."))
         val verifiedStore = reviewedIdentity?.let { checkNotNull(resumeEvents as? LocalResumeDatabase) }
 
         val params = AddTorrentParams()
         params.setTorrentInfo(info)
         if (reviewedIdentity != null && !LocalResumeIdentity.installPieceLayers(params, torrentBytes, reviewedIdentity))
-            return LocalAddResult.Refused("The verified torrent piece layers could not be loaded. Nothing was added.")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_verified_torrent_piece_layers_could_not",
+                "The verified torrent piece layers could not be loaded. Nothing was added."))
         params.setSavePath(saveDirectory.absolutePath)
         // Stopped and unmanaged: the auto-manager must not start it behind the user.
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.PAUSED)
@@ -2468,7 +2538,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!nativeError || raw.is_valid) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
                 pendingVerifiedAdds.remove(hash)
             }
-            return LocalAddResult.Refused("The local engine refused this torrent: " + error.message())
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_local_engine_refused_this_torrent",
+                "The local engine refused this torrent: {errorMessage}",
+                error.message()))
         }
         val handle = TorrentHandle(raw)
         if (reviewedIdentity != null && verifiedStore != null) {
@@ -2483,13 +2555,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val resumeBytes = requireNotNull(params.nativeResumeBytes())
             check(LocalResumeWriteFence.writeIfCurrent(handles, hash, handle) {
                 writeResume(hash, resumeBytes)
-            }) { "Initial resume write lost its native handle" }
+            }) { tr("engine.local_torrent_engine.initial_resume_write_lost_its_native_handle",
+                "Initial resume write lost its native handle") }
         }
         val status = snapshot(hash, handle)
-            ?: return LocalAddResult.Refused("Added torrent could not be read back")
+            ?: return LocalAddResult.Refused(tr("engine.local_torrent_engine.added_torrent_could_not_be_read_back",
+                "Added torrent could not be read back"))
         if (!status.stopped) {
             handle.pause()
-            return LocalAddResult.Refused("Engine did not keep the new torrent stopped; it was paused")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.engine_did_not_keep_the_new_torrent",
+                "Engine did not keep the new torrent stopped; it was paused"))
         }
         return LocalAddResult.AddedStopped(status)
     }
@@ -2570,34 +2645,43 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         magnet: String, saveDirectory: File, peers: List<InetSocketAddress>,
         autoStartAfterMetadata: Boolean, restoring: Boolean, reviewedDigest: ByteArray? = null, orderId: String? = null
     ): LocalAddResult {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         if (!saveDirectory.isAbsolute || !saveDirectory.isDirectory)
-            return LocalAddResult.Refused("Choose an existing folder for this download")
-        val hash = magnetIdentity(magnet) ?: return LocalAddResult.Refused("Use a magnet link with exactly one v1 info hash")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.choose_an_existing_folder_for_this_download",
+                "Choose an existing folder for this download"))
+        val hash = magnetIdentity(magnet) ?: return LocalAddResult.Refused(tr("engine.local_torrent_engine.use_a_magnet_link_with_exactly_one",
+            "Use a magnet link with exactly one v1 info hash"))
         if (hash in pendingVerifiedAdds) throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         if (pendingVerifiedAdds.isNotEmpty()) return LocalAddResult.Refused(VERIFIED_ADD_UNCERTAIN)
         if (unresolvedVerifiedRestores.isNotEmpty()) return LocalAddResult.Refused(UNRESOLVED_VERIFIED_BACKING)
-        if (handles.containsKey(hash)) return LocalAddResult.Refused("This torrent is already in the local engine")
+        if (handles.containsKey(hash)) return LocalAddResult.Refused(tr("engine.local_torrent_engine.this_torrent_is_already_in_the_local",
+            "This torrent is already in the local engine"), alreadyHere = true)
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
         if (hash in retiredNativeHandles)
             return LocalAddResult.Refused(
-                "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine restart also drains old work. Downloaded files were kept.")
+                tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
+                    "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
+                    "restart also drains old work. Downloaded files were kept."))
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
-                "The previous saved or removed state of this torrent is not ready for safe reuse. Stop local transfers and restart the app's engine before re-adding. No files were deleted.")
+                tr("engine.local_torrent_engine.the_previous_saved_or_removed_state_of",
+                    "The previous saved or removed state of this torrent is not ready for safe reuse. Stop local transfers and " +
+                    "restart the app's engine before re-adding. No files were deleted."))
         // The previous handle may have been removed from the visible list
         // while native disk I/O still holds it. Its path claims are tombstoned
         // until session shutdown; do not resurrect the same hash via a magnet.
         if (checkedPayloadReservations.hasReservation(hash))
-            return LocalAddResult.Refused("A previous download still reserves this destination until the engine restarts")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.a_previous_download_still_reserves_this_destination",
+                "A previous download still reserves this destination until the engine restarts"))
         // A malformed selection must never leave an untracked native handle or
         // silently turn a reviewed subset into a full download after restart.
         val selection = LocalMagnetSelection.parse(magnet)
             ?: return LocalAddResult.Refused(LocalMagnetSelection.PROBLEM)
         val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
-            return LocalAddResult.Refused("This magnet link could not be read")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.this_magnet_link_could_not_be_read",
+                "This magnet link could not be read"))
         }
         // Compare the native parser with the reviewed topics before recording a
         // pending magnet or entering libtorrent. This does not prove their association.
@@ -2606,7 +2690,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val parsed = LocalResumeIdentity.read(params.infoHashes)
             parsed.v1 == hash && topics.btih == hash && topics.btmh == parsed.v2
         } catch (_: RuntimeException) { false }
-        if (!agreed) return LocalAddResult.Refused("The magnet's exact topics could not be confirmed")
+        if (!agreed) return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_magnets_exact_topics_could_not_be",
+            "The magnet's exact topics could not be confirmed"))
         admitNativeTrackersOnly(params)
         params.setSavePath(saveDirectory.absolutePath)
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)
@@ -2619,16 +2704,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         else effectiveStartHold()?.let { return LocalAddResult.Refused(it) }
         val request = LocalPendingMagnets.Entry(magnet, saveDirectory, orderId)
         val witness = if (pendingMagnets.durable) pendingMagnets.witness(request)
-            ?: return LocalAddResult.Refused("The magnet folder could not be verified.") else null
+            ?: return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_magnet_folder_could_not_be_verified",
+                "The magnet folder could not be verified.")) else null
         // Durable before the native Add: a restart before metadata must not silently drop this job.
         if (!restoring && !pendingMagnets.record(hash, magnet, saveDirectory, orderId))
-            return LocalAddResult.Refused("Chunks could not save this magnet so that it survives a restart. Nothing was added.")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.chunks_could_not_save_this_magnet_so",
+                "Chunks could not save this magnet so that it survives a restart. Nothing was added."))
         if (reviewedDigest != null && (witness == null || !reviewedDigest.contentEquals(witness) ||
             pendingMagnets.unopenedDigest(hash)?.contentEquals(reviewedDigest) != true))
-            return LocalAddResult.Refused("The saved magnet changed before registration")
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_saved_magnet_changed_before_registration",
+                "The saved magnet changed before registration"))
         if (witness != null && (pendingMagnets.saved(hash) != request ||
                 pendingMagnets.witness(request)?.contentEquals(witness) != true))
-            throw java.io.IOException("The saved magnet or its folder changed. Check after reopening.")
+            throw java.io.IOException(tr("engine.local_torrent_engine.the_saved_magnet_or_its_folder_changed",
+                "The saved magnet or its folder changed. Check after reopening."))
         val error = error_code()
         keepMetadataPeers(adding = true)
         val raw = session.swig().add_torrent(params.swig(), error)
@@ -2636,8 +2725,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             keepMetadataPeers()
             if (error.value() == 0 || raw.is_valid ||
                 !restoring && !pendingMagnets.clearRejected(hash, magnet, saveDirectory, orderId))
-                throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
-            return LocalAddResult.Refused("The local engine refused this magnet: " + error.message())
+                throw java.io.IOException(tr("engine.local_torrent_engine.magnet_registration_is_unconfirmed_check_after_reopening",
+                    "Magnet registration is unconfirmed. Check after reopening."))
+            return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_local_engine_refused_this_magnet",
+                "The local engine refused this magnet: {errorMessage}",
+                error.message()))
         }
         if (orderId == null) magnetOrderIds.remove(hash) else magnetOrderIds[hash] = orderId
         if (witness != null) pendingRequestWitnesses[hash] = witness
@@ -2656,7 +2748,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // batch callers that missing readback is a refusal and safe to continue.
         val status = snapshot(hash, handle)?.takeIf {
             it.savePath == saveDirectory.absolutePath && registrationCurrent(it)
-        } ?: throw java.io.IOException("Magnet registration is unconfirmed. Check after reopening.")
+        } ?: throw java.io.IOException(tr("engine.local_torrent_engine.magnet_registration_is_unconfirmed_check_after_reopening",
+            "Magnet registration is unconfirmed. Check after reopening."))
         return LocalAddResult.FetchingMetadata(status)
     }
 
@@ -2849,9 +2942,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val owner = sourceRegistration(key, handle)?.native
             if (record == null || owner == null || record.identity != owner.identity || record.place != owner.place ||
                 record.priorities.size != handle.torrentFile()?.files()?.numFiles())
-                throw StartHeld("Share mode has no matching saved file choices. Review Share mode before starting.")
+                throw StartHeld(tr("engine.local_torrent_engine.share_mode_has_no_matching_saved_file",
+                    "Share mode has no matching saved file choices. Review Share mode before starting."))
         } else if (shareRecoveryPending(key, state)) {
-            throw StartHeld("Restore the saved Share mode file choices before starting.")
+            throw StartHeld(tr("engine.local_torrent_engine.restore_the_saved_share_mode_file_choices",
+                "Restore the saved Share mode file choices before starting."))
         }
         // A stopped restored job does not inherit in-process Add claims.
         // Recheck and reacquire on every Start, including after permissions
@@ -2859,10 +2954,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (restoredNativeJobs.contains(key)) {
             val problem = reserveRestoredJobPaths(key, handle).exceptionOrNull()
             if (problem != null) {
-                checkedStartProblems[key] = "Restored path admission: ${problem.message}"
+                checkedStartProblems[key] = tr("engine.local_torrent_engine.restored_path_admission",
+                    "Restored path admission: {problemMessage}",
+                    problem.message)
+                restoredPathProblems += key
                 return null
             }
-            if (checkedStartProblems[key]?.startsWith("Restored path admission:") == true)
+            if (restoredPathProblems.remove(key))
                 checkedStartProblems.remove(key)
         }
         checkedFirstStarts[key]?.let { pending ->
@@ -2920,7 +3018,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // Native metadata can precede the Java alert. Only that transition
             // resolves so=, including out-of-range indices and trailing defaults.
             if (state.hasMetadata() && magnetSelectOnly.containsKey(key))
-                throw StartHeld("The magnet’s file selection is still being checked. Review files before starting.")
+                throw StartHeld(tr("engine.local_torrent_engine.the_magnets_file_selection_is_still_being",
+                    "The magnet’s file selection is still being checked. Review files before starting."))
             val releaseUploadMode = state.hasMetadata() &&
                 (state.flags().hasNativeFlag(org.libtorrent4j.TorrentFlags.UPLOAD_MODE) ||
                     magnetCollisionProblems.containsKey(key))
@@ -2994,14 +3093,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val paths: List<String>
         val progress: List<Long>
         try {
-            val info = handle.torrentFile() ?: return "Native metadata unavailable before Start"
+            val info = handle.torrentFile() ?: return tr("engine.local_torrent_engine.native_metadata_unavailable_before_start",
+                "Native metadata unavailable before Start")
             val files = info.files()
             val count = files.numFiles()
             if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                return "Torrent file layout unsupported before Start"
+                return tr("engine.local_torrent_engine.torrent_file_layout_unsupported_before_start",
+                    "Torrent file layout unsupported before Start")
             val nativeProgress = handle.fileProgress()
             if (nativeProgress.size != count)
-                return "Native per-file verification status unavailable before Start"
+                return tr("engine.local_torrent_engine.native_per_file_verification_status_unavailable_before",
+                    "Native per-file verification status unavailable before Start")
             val selectedPaths = ArrayList<String>(count)
             val selectedProgress = ArrayList<Long>(count)
             for (index in 0 until count) {
@@ -3012,9 +3114,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             paths = selectedPaths
             progress = selectedProgress
         } catch (_: Exception) {
-            return "Native file paths or verification status unavailable before Start"
+            return tr("engine.local_torrent_engine.native_file_paths_or_verification_status_unavailable",
+                "Native file paths or verification status unavailable before Start")
         }
-        if (paths.isEmpty()) return "Torrent has no inspectable backing paths"
+        if (paths.isEmpty()) return tr("engine.local_torrent_engine.torrent_has_no_inspectable_backing_paths",
+            "Torrent has no inspectable backing paths")
         when (val reservation = checkedPayloadReservations.reserve(
             key, root, paths, allowExistingOwner = true
         )) {
@@ -3169,9 +3273,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (offer.reusable.isEmpty()) return null
         val paths = offer.reusable.flatMap { listOf(it.relativeCandidatePath, it.declaredPath) }
         val observed = LocalPayloadCollisionSurvey.ownership(folder, paths, requireSingleLinks = true)
-            as? LocalPayloadCollisionSurvey.Ownership.Known ?: return "Partial file ownership could not be confirmed"
+            as? LocalPayloadCollisionSurvey.Ownership.Known ?: return tr("engine.local_torrent_engine.partial_file_ownership_could_not_be_confirmed",
+                "Partial file ownership could not be confirmed")
         if (observed.keys.size != paths.size || checkedPayloadReservations.claimedByOthers(owner, observed.keys))
-            return "The partial files overlap another download"
+            return tr("engine.local_torrent_engine.the_partial_files_overlap_another_download",
+                "The partial files overlap another download")
         return competingBackingProblem(owner, observed.keys)
     }
 
@@ -3179,7 +3285,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun adoptPartialsBeforeAdd(bytes: ByteArray, folder: File, review: ForeignPartialAddPlan.Offer?):
         ForeignPartialAddPlan.Adoption {
         if (review == null || review.reusable.isEmpty()) return ForeignPartialAddPlan.Adoption.NotRequested
-        if (!started || review.registration != null) return ForeignPartialAddPlan.Adoption.Refused("Review Add again")
+        if (!started || review.registration != null) return ForeignPartialAddPlan.Adoption.Refused(tr("engine.local_torrent_engine.review_add_again",
+            "Review Add again"))
         partialPlaceProblem(folder, review, "")?.let { return ForeignPartialAddPlan.Adoption.Refused(it) }
         return ForeignPartialAddPlan.adoptReviewed(bytes, folder, review)
     }
@@ -3212,22 +3319,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(handles) {
             val key = normal(infoHash)
             if (checkedPayloadReservations.isRebinding(key))
-                return ForeignPartialAddPlan.Adoption.Refused("The transfer has an unconfirmed folder change")
+                return ForeignPartialAddPlan.Adoption.Refused(tr("engine.local_torrent_engine.the_transfer_has_an_unconfirmed_folder_change",
+                    "The transfer has an unconfirmed folder change"))
             val layout = try { stoppedJobLayout(key) } catch (_: Exception) { null }
-                ?: return ForeignPartialAddPlan.Adoption.Refused("The transfer is not stopped with known files")
+                ?: return ForeignPartialAddPlan.Adoption.Refused(tr("engine.local_torrent_engine.the_transfer_is_not_stopped_with_known",
+                    "The transfer is not stopped with known files"))
             val (folder, paths) = layout
             if (unresolvedVerifiedRestores.isNotEmpty())
                 return ForeignPartialAddPlan.Adoption.Refused(UNRESOLVED_VERIFIED_BACKING)
             if (reviewed.registration == null || reviewed.registration != partialOwner(key))
-                return ForeignPartialAddPlan.Adoption.Refused("The stopped registration changed")
+                return ForeignPartialAddPlan.Adoption.Refused(tr("engine.local_torrent_engine.the_stopped_registration_changed",
+                    "The stopped registration changed"))
             partialPlaceProblem(folder, reviewed, key)?.let { return ForeignPartialAddPlan.Adoption.Refused(it) }
             val adoption = ForeignPartialAddPlan.adoptReviewedPaths(paths, folder, reviewed, cancelled)
             if (adoption is ForeignPartialAddPlan.Adoption.Renamed) {
                 val queued = try { handles[key]?.forceRecheck(); handles[key] != null } catch (_: Exception) { false }
                 if (!queued) {
                     val restored = ForeignPartialAddPlan.undo(folder, adoption)
-                    return ForeignPartialAddPlan.Adoption.Refused("The piece check could not be queued" +
-                        if (restored) "; original names restored" else "; some names could not be restored")
+                    return ForeignPartialAddPlan.Adoption.Refused(tr("engine.local_torrent_engine.the_piece_check_could_not_be_queued",
+                        "The piece check could not be queued{restored, select, yes {; original names restored} other {; some names " +
+                        "could not be restored}}",
+                        restored))
                 }
             }
             adoption
@@ -3273,10 +3385,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null } ?: return null
         if (owner != null && !layout.matches(owner)) return null
         val originalResolved = runCatching { layout.saveFolder.canonicalFile }.getOrNull()
-            ?: return LocalMovedFolderFinder.Result.Unknown("The original folder could not be resolved")
+            ?: return LocalMovedFolderFinder.Result.Unknown(tr("engine.local_torrent_engine.the_original_folder_could_not_be_resolved",
+                "The original folder could not be resolved"))
         val found = LocalMovedFolderFinder.find(layout.saveFolder, layout.entries, searchRoots, cancelled)
         if (found !is LocalMovedFolderFinder.Result.Found) return found
-        if (cancelled()) return LocalMovedFolderFinder.Result.Unknown("Search stopped")
+        if (cancelled()) return LocalMovedFolderFinder.Result.Unknown(tr("common.search_stopped", "Search stopped"))
         val candidates = found.candidates.mapNotNull { candidate ->
             val target = runCatching { candidate.saveFolder.canonicalFile }.getOrNull() ?: return@mapNotNull null
             candidate.copy(rebindReview = LocalMovedFolderFinder.RebindReview(
@@ -3289,9 +3402,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 }
             }
         }.getOrDefault(false)
-        if (cancelled()) return LocalMovedFolderFinder.Result.Unknown("Search stopped")
+        if (cancelled()) return LocalMovedFolderFinder.Result.Unknown(tr("common.search_stopped", "Search stopped"))
         if (!stillCurrent || candidates.isEmpty())
-            return LocalMovedFolderFinder.Result.Unknown("The transfer or folder changed during the search")
+            return LocalMovedFolderFinder.Result.Unknown(tr("engine.local_torrent_engine.the_transfer_or_folder_changed_during_the",
+                "The transfer or folder changed during the search"))
         return found.copy(candidates = candidates)
     }
 
@@ -3373,7 +3487,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         source: LocalTransferStatus, target: LocalTransferStatus, folder: File, name: String,
         staged: LocalExclusiveRename.Observed, current: () -> Boolean
     ): LocalMovedFolderRebind {
-        val refused = LocalMovedFolderRebind.Refused("The verified copy or its stopped owners changed")
+        val refused = LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_verified_copy_or_its_stopped_owners",
+            "The verified copy or its stopped owners changed"))
         if (config.stateDirectory == null || source.infoHash == target.infoHash || source.identityUnresolved || target.identityUnresolved ||
             name.isEmpty() || name == "." || name == ".." ||
             name.any { it == '/' || it.code == 92 } || staged.links != 1 || folder.canonicalFile != folder ||
@@ -3432,58 +3547,74 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
         val target = try { reviewed.saveFolder.canonicalFile } catch (_: Exception) {
-            return LocalMovedFolderRebind.Refused("The found folder can no longer be read")
+            return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_found_folder_can_no_longer_be",
+                "The found folder can no longer be read"))
         }
         val review = reviewed.rebindReview
-            ?: return LocalMovedFolderRebind.Refused("Scan again to review this transfer and folder")
-        val unconfirmed = "Folder change unconfirmed. Restart the Local engine before starting this transfer"
+            ?: return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.scan_again_to_review_this_transfer_and",
+                "Scan again to review this transfer and folder"))
+        val unconfirmed = tr("engine.local_torrent_engine.folder_change_unconfirmed_restart_the_local_engine",
+            "Folder change unconfirmed. Restart the Local engine before starting this transfer")
         val (handle, expectedEntries) = synchronized(this) {
             synchronized(handles) {
                 if (checkedPayloadReservations.isRebinding(key))
                     return LocalMovedFolderRebind.Refused(unconfirmed)
                 handles[key]?.takeIf { it.isValid && shareModeHeld(key, it) }?.let {
-                    return LocalMovedFolderRebind.Refused("Leave share mode before changing this transfer's folder")
+                    return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.leave_share_mode_before_changing_this_transfers",
+                        "Leave share mode before changing this transfer's folder"))
                 }
                 val layout = try { movedFolderLayout(key) } catch (_: Exception) { null }
-                    ?: return LocalMovedFolderRebind.Refused("The transfer is not stopped with known files")
+                    ?: return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_transfer_is_not_stopped_with_known",
+                        "The transfer is not stopped with known files"))
                 val (original, entries, token) = layout
                 val originalResolved = runCatching { original.canonicalFile }.getOrNull()
                 if (review.identity != layout.identity || review.nativeReviewToken != token || review.original != original ||
                     review.originalResolved != originalResolved || review.destinationResolved != target)
-                    return LocalMovedFolderRebind.Refused("The transfer or folder changed since the scan")
-                val exact = handles[key] ?: return LocalMovedFolderRebind.Refused("The transfer is no longer listed")
+                    return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_transfer_or_folder_changed_since_the",
+                        "The transfer or folder changed since the scan"))
+                val exact = handles[key] ?: return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_transfer_is_no_longer_listed",
+                    "The transfer is no longer listed"))
                 val paths = entries.map { it.path }
                 val mapped = effectiveMaps[key]
                 if (mapped != null && (originalMayRemain || key in indeterminateLayouts || promotingMaps.containsKey(key) ||
                         renameJournal?.present(key) == true || stoppedVerificationRequests.contains(key) ||
                         checkedStartProblems[key]?.let { it != UNRESOLVED_BACKING } == true))
-                    return LocalMovedFolderRebind.Refused("Finish checking or restoring the reviewed files first")
+                    return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.finish_checking_or_restoring_the_reviewed_files",
+                        "Finish checking or restoring the reviewed files first"))
                 val safeLayout = runCatching {
                     exact.hasPlainRelocationBacking() && mappedFolderMatches(key, exact, target)
                 }.getOrDefault(false)
                 if (!safeLayout || awaitingMetadata.contains(key) || startWhenMetadataArrives.contains(key))
-                    return LocalMovedFolderRebind.Refused("The stopped transfer's backing layout cannot be confirmed")
+                    return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_stopped_transfers_backing_layout_cannot_be",
+                        "The stopped transfer's backing layout cannot be confirmed"))
                 checkedFirstStarts[key]?.let { pending ->
                     if (pending.paths != paths || pending.saveDirectory.absoluteFile != original.absoluteFile)
-                        return LocalMovedFolderRebind.Refused("The transfer's original download paths changed")
+                        return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_transfers_original_download_paths_changed",
+                            "The transfer's original download paths changed"))
                 }
                 if (!originalMayRemain &&
                     entries.any { !Files.notExists(File(original, it.path).toPath(), LinkOption.NOFOLLOW_LINKS) })
-                    return LocalMovedFolderRebind.Refused("Files are back in the original folder; scan again")
+                    return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.files_are_back_in_the_original_folder",
+                        "Files are back in the original folder; scan again"))
                 val fresh = LocalMovedFolderFinder.evaluate(target, entries)
                 if (fresh == null || fresh.seen != reviewed.seen)
-                    return LocalMovedFolderRebind.Refused("The found files changed since the scan; scan again")
+                    return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_found_files_changed_since_the_scan",
+                        "The found files changed since the scan; scan again"))
                 val selected = LocalPayloadCollisionSurvey.ownershipKeys(reviewed.saveFolder, paths)
-                    ?: return LocalMovedFolderRebind.Refused("The found folder's backing paths cannot be confirmed")
+                    ?: return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_found_folders_backing_paths_cannot_be",
+                        "The found folder's backing paths cannot be confirmed"))
                 competingBackingProblem(key, selected)?.let { return LocalMovedFolderRebind.Refused(it) }
-                if (!approved()) return LocalMovedFolderRebind.Refused("The reviewed transfer or copy changed")
+                if (!approved()) return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_reviewed_transfer_or_copy_changed",
+                    "The reviewed transfer or copy changed"))
                 val hadOriginal = checkedPayloadReservations.hasReservation(key)
                 if (hadOriginal) {
                     if (!checkedPayloadReservations.matchesRebindSource(key, original, paths))
-                        return LocalMovedFolderRebind.Refused("The transfer's original download paths changed")
+                        return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_transfers_original_download_paths_changed",
+                            "The transfer's original download paths changed"))
                 } else {
                     val originalKeys = LocalPayloadCollisionSurvey.ownershipKeys(original, paths)
-                        ?: return LocalMovedFolderRebind.Refused("The original folder's backing paths cannot be confirmed")
+                        ?: return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_original_folders_backing_paths_cannot_be",
+                            "The original folder's backing paths cannot be confirmed"))
                     competingBackingProblem(key, originalKeys)?.let { return LocalMovedFolderRebind.Refused(it) }
                     when (val reserved = checkedPayloadReservations.reserve(key, original, paths)) {
                         LocalCheckedPayloadReservations.Result.Reserved -> Unit
@@ -3561,24 +3692,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Read-only: whether a stopped job's whole payload can be copied, and its total size. */
     private fun relocationLayout(key: String, independentCopy: Boolean): Pair<MovedFolderLayout, String?> {
         val layout = movedFolderLayout(key) ?: return MovedFolderLayout(File(""), emptyList(), "") to
-            "The transfer must be stopped with known files"
-        val handle = handles[key] ?: return layout to "The transfer is no longer listed"
+            tr("engine.local_torrent_engine.the_transfer_must_be_stopped_with_known", "The transfer must be stopped with known files")
+        val handle = handles[key] ?: return layout to tr("engine.local_torrent_engine.the_transfer_is_no_longer_listed",
+            "The transfer is no longer listed")
         if (checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key) ||
             awaitingMetadata.contains(key) || startWhenMetadataArrives.contains(key) ||
             unresolvedBacking.contains(key) || indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
             renameJournal?.present(key) == true)
-            return layout to "Finish checking or restoring this transfer first"
+            return layout to tr("engine.local_torrent_engine.finish_checking_or_restoring_this_transfer_first",
+                "Finish checking or restoring this transfer first")
         val plain = runCatching {
             handle.hasPlainRelocationBacking() && (independentCopy || !effectiveMaps.containsKey(key)) &&
                 mappedFolderMatches(key, handle, layout.saveFolder)
         }.getOrDefault(false)
-        if (!plain) return layout to "Transfers with renamed or reattached files cannot be moved yet"
+        if (!plain) return layout to tr("engine.local_torrent_engine.transfers_with_renamed_or_reattached_files_cannot",
+            "Transfers with renamed or reattached files cannot be moved yet")
         val complete = runCatching {
             val info = handle.torrentFile()!!.files()
             val progress = handle.fileProgress(TorrentHandle.PIECE_GRANULARITY)
             (0 until info.numFiles()).all { info.padFileAt(it) || progress[it] == info.fileSize(it) }
         }.getOrDefault(false)
-        if (!complete) return layout to "Only a complete transfer can be moved"
+        if (!complete) return layout to tr("engine.local_torrent_engine.only_a_complete_transfer_can_be_moved",
+            "Only a complete transfer can be moved")
         return layout to null
     }
 
@@ -3609,27 +3744,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val layout = synchronized(this) {
             synchronized(handles) {
                 val (layout, problem) = try { relocationLayout(key, (renamed != null || recut != null) && owner != null) } catch (_: Exception) {
-                    MovedFolderLayout(File(""), emptyList(), "") to "The transfer must be stopped with known files"
+                    MovedFolderLayout(File(""), emptyList(), "") to tr("engine.local_torrent_engine.the_transfer_must_be_stopped_with_known",
+                        "The transfer must be stopped with known files")
                 }
                 if (problem != null) return null to LocalPayloadCopy.Result.Refused(problem)
                 if (owner != null && !layout.matches(owner))
-                    return null to LocalPayloadCopy.Result.Refused("The reviewed transfer or Place changed")
+                    return null to LocalPayloadCopy.Result.Refused(tr("engine.local_torrent_engine.the_reviewed_transfer_or_place_changed",
+                        "The reviewed transfer or Place changed"))
                 val paths = layout.entries.map { it.path }
                 effectiveMaps[key]?.let { record ->
                     pins = record.identities.entries.associate { (index, id) -> record.map.getValue(index) to id }
                 }
                 if (recut != null && recut.sources.sorted() != paths.sorted())
-                    return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
+                    return null to LocalPayloadCopy.Result.Refused(tr("engine.local_torrent_engine.the_reviewed_files_changed",
+                        "The reviewed files changed"))
                 targets = if (recut != null) recut.files.map { it.first } else if (renamed == null) paths else paths.map {
-                    renamed[it] ?: return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
+                    renamed[it] ?: return null to LocalPayloadCopy.Result.Refused(tr("engine.local_torrent_engine.the_reviewed_files_changed",
+                        "The reviewed files changed"))
                 }
                 if (renamed != null && renamed.size != paths.size)
-                    return null to LocalPayloadCopy.Result.Refused("The reviewed files changed")
+                    return null to LocalPayloadCopy.Result.Refused(tr("engine.local_torrent_engine.the_reviewed_files_changed",
+                        "The reviewed files changed"))
                 val keys = LocalPayloadCollisionSurvey.ownershipKeys(destination, targets)
-                    ?: return null to LocalPayloadCopy.Result.Refused("The destination folder cannot be confirmed")
+                    ?: return null to LocalPayloadCopy.Result.Refused(tr("engine.local_torrent_engine.the_destination_folder_cannot_be_confirmed",
+                        "The destination folder cannot be confirmed"))
                 competingBackingProblem(key, keys)?.let { return null to LocalPayloadCopy.Result.Refused(it) }
                 if (checkedPayloadReservations.claimedByAnyone(keys))
-                    return null to LocalPayloadCopy.Result.Refused("Another transfer uses that folder for these files")
+                    return null to LocalPayloadCopy.Result.Refused(tr("engine.local_torrent_engine.another_transfer_uses_that_folder_for_these",
+                        "Another transfer uses that folder for these files"))
                 layout
             }
         }
@@ -3659,7 +3801,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val found = LocalMovedFolderFinder.evaluate(target, layout.entries)
         val originalResolved = runCatching { layout.saveFolder.canonicalFile }.getOrNull()
         if (found == null || found.complete != found.total || originalResolved == null) {
-            return null to LocalPayloadCopy.Result.Stopped("The copy could not be confirmed",
+            return null to LocalPayloadCopy.Result.Stopped(tr("engine.local_torrent_engine.the_copy_could_not_be_confirmed",
+                "The copy could not be confirmed"),
                 rollback(target.toPath(), result.created))
         }
         val candidate = found.copy(rebindReview = LocalMovedFolderFinder.RebindReview(
@@ -3678,13 +3821,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val files = copy.pairedFiles()
         if (files == null || copy.originals.any { !LocalPayloadCopy.originalIntact(copy.original.toPath(), it) } ||
             copy.created.any { !LocalPayloadCopy.intact(copy.destination.toPath(), it) })
-            return LocalMovedFolderRebind.Refused("The originals or copy changed before the transfer could use them")
+            return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_originals_or_copy_changed_before_the",
+                "The originals or copy changed before the transfer could use them"))
         val result = rebindStoppedFolder(copy.infoHash, copy.candidate, readbackTimeoutMs, originalMayRemain = true) {
             files.all { LocalPayloadCopy.copiedFileCurrent(copy.destination.toPath(), it) } &&
                 copy.originals.all { LocalPayloadCopy.originalCurrent(copy.original.toPath(), it) }
         }
         if (result is LocalMovedFolderRebind.Refused) {
-            return LocalMovedFolderRebind.Refused(result.reason + "; the copy was left in place for review")
+            return LocalMovedFolderRebind.Refused(tr("engine.local_torrent_engine.the_copy_was_left_in_place_for",
+                "{reason}; the copy was left in place for review",
+                result.reason))
         }
         return result
     }
@@ -3724,33 +3870,42 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val review = copy.candidate.rebindReview
         if (review == null || review.identity.legacyLocator() != key || review.original != copy.original ||
             copy.destination != copy.candidate.saveFolder)
-            return LocalOriginalRemoval.Refused("The folder review no longer matches this copy")
+            return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_folder_review_no_longer_matches_this",
+                "The folder review no longer matches this copy"))
         val copiedFiles = copy.pairedFiles()
-            ?: return LocalOriginalRemoval.Refused("The copied file list is incomplete. Originals kept")
+            ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_copied_file_list_is_incomplete_originals",
+                "The copied file list is incomplete. Originals kept"))
         val check = recheckRebound(copy.candidate, checkTimeoutMs)
         if (check.outcome != LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000)
             return LocalOriginalRemoval.Refused(
-                if (check.outcome == LocalCommandOutcome.REFUSED) "Stop the transfer to remove the original files"
-                else "Every piece of the new copy must check out first; nothing was removed")
+                if (check.outcome == LocalCommandOutcome.REFUSED) tr("engine.local_torrent_engine.stop_the_transfer_to_remove_the_original",
+                    "Stop the transfer to remove the original files")
+                else tr("engine.local_torrent_engine.every_piece_of_the_new_copy_must",
+                    "Every piece of the new copy must check out first; nothing was removed"))
         // Read outside the engine lock. Revalidate registration, paths and ownership
         // under both locks below before allowing even the first unlink.
         if (copy.originals.any { !LocalPayloadCopy.originalIntact(copy.original.toPath(), it) } ||
             copy.created.any { !LocalPayloadCopy.intact(copy.destination.toPath(), it) })
-            return LocalOriginalRemoval.Refused("The original or copied content changed; nothing was removed")
+            return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_original_or_copied_content_changed_nothing",
+                "The original or copied content changed; nothing was removed"))
         synchronized(this) {
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
-                    ?: return LocalOriginalRemoval.Refused("The transfer is no longer listed")
+                    ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_transfer_is_no_longer_listed",
+                        "The transfer is no longer listed"))
                 // O217: share mode sets every priority to skip; those files were not skipped by the person.
                 if (shareModeHeld(key, handle))
-                    return LocalOriginalRemoval.Refused("Leave share mode first. Its file choices are temporary")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.leave_share_mode_first_its_file_choices",
+                        "Leave share mode first. Its file choices are temporary"))
                 if (reboundRegistration(copy.candidate) == null)
-                    return LocalOriginalRemoval.Refused("The transfer registration changed during its check")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_transfer_registration_changed_during_its_check",
+                        "The transfer registration changed during its check"))
                 val now = runCatching { File(handle.savePath()).canonicalFile }.getOrNull()
                 val there = runCatching { copy.destination.canonicalFile }.getOrNull()
                 val original = runCatching { copy.original.canonicalFile }.getOrNull()
                 if (now == null || there == null || now != there || original == null || original != review.originalResolved || original == there)
-                    return LocalOriginalRemoval.Refused("The transfer no longer uses the copied folder")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_transfer_no_longer_uses_the_copied",
+                        "The transfer no longer uses the copied folder"))
                 // A live switch alone cannot justify deleting the only copy at
                 // the path a cold engine would use. Inspect the committed bytes.
                 val persisted = withStoredResume(key) { saved ->
@@ -3759,7 +3914,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         LocalResumeIdentity.read(saved.infoHashes) == review.identity && saved.hasDefaultBacking()
                 }
                 if (persisted != true)
-                    return LocalOriginalRemoval.Refused("The saved transfer does not confirm the copy; originals kept")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_saved_transfer_does_not_confirm_the",
+                        "The saved transfer does not confirm the copy; originals kept"))
                 // Still stopped and complete since the check just made.
                 val unchanged = runCatching {
                     handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { status ->
@@ -3767,30 +3923,39 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     }
                 }.getOrDefault(false)
                 if (!unchanged || checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key))
-                    return LocalOriginalRemoval.Refused("The transfer changed during its check; nothing was removed")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_transfer_changed_during_its_check_nothing",
+                        "The transfer changed during its check; nothing was removed"))
                 if (copiedFiles.any { !LocalPayloadCopy.copiedFileCurrent(there.toPath(), it) })
-                    return LocalOriginalRemoval.Refused("The destination changed during verification. Originals kept")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_destination_changed_during_verification_originals_ke",
+                        "The destination changed during verification. Originals kept"))
                 val paths = copy.originals.map { it.path }
                 for (item in copy.originals) {
                     if (!LocalPayloadCopy.originalCurrent(original.toPath(), item))
-                        return LocalOriginalRemoval.Refused("\"${item.path}\" changed since it was copied; nothing was removed")
+                        return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.changed_since_it_was_copied_nothing_was",
+                            "\"{path}\" changed since it was copied; nothing was removed",
+                            item.path))
                 }
                 val keys = LocalPayloadCollisionSurvey.ownershipKeys(original, paths)
-                    ?: return LocalOriginalRemoval.Refused("The original folder cannot be confirmed")
+                    ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_original_folder_cannot_be_confirmed",
+                        "The original folder cannot be confirmed"))
                 competingBackingProblem(key, keys)?.let { return LocalOriginalRemoval.Refused(it) }
                 if (checkedPayloadReservations.claimedByAnyone(keys))
-                    return LocalOriginalRemoval.Refused("A transfer still uses these files; nothing was removed")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.a_transfer_still_uses_these_files_nothing",
+                        "A transfer still uses these files; nothing was removed"))
                 var removed = 0
                 var bytes = 0L
                 for ((index, item) in copy.originals.withIndex()) {
                     val path = original.toPath().resolve(item.path)
                     if (!LocalPayloadCopy.copiedFileCurrent(there.toPath(), copiedFiles[index]))
-                        return LocalOriginalRemoval.Partial(removed, paths.size, "The destination changed")
+                        return LocalOriginalRemoval.Partial(removed, paths.size, tr("engine.local_torrent_engine.the_destination_changed",
+                            "The destination changed"))
                     // Checked again immediately before each removal.
                     if (!LocalPayloadCopy.originalCurrent(original.toPath(), item))
                         return LocalOriginalRemoval.Partial(removed, paths.size, "\"${item.path}\" changed")
                     try { Files.delete(path) } catch (_: Exception) {
-                        return LocalOriginalRemoval.Partial(removed, paths.size, "\"${item.path}\" could not be removed")
+                        return LocalOriginalRemoval.Partial(removed, paths.size, tr("engine.local_torrent_engine.could_not_be_removed",
+                            "\"{path}\" could not be removed",
+                            item.path))
                     }
                     removed++
                     bytes += item.identity.backing.size
@@ -3839,53 +4004,67 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         full: TorrentIdentity?, parents: Map<Int, LocalExclusiveRename.Folder>?
     ): LocalOriginalRemoval {
         val key = normal(infoHash)
-        if (items.isEmpty()) return LocalOriginalRemoval.Refused("Nothing was selected")
+        if (items.isEmpty()) return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.nothing_was_selected",
+            "Nothing was selected"))
         if (parents != null && parents.keys != items.keys ||
             full != null && (full.v2 == null || full.legacyLocator() != key || parents == null))
-            return LocalOriginalRemoval.Refused("The reviewed archive owner or folder is unavailable")
+            return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_reviewed_archive_owner_or_folder_is",
+                "The reviewed archive owner or folder is unavailable"))
         val expected = full ?: TorrentIdentity(key, null)
         synchronized(this) {
             synchronized(handles) {
                 val handle = handles[key]?.takeIf { started && runCatching { it.isValid }.getOrDefault(false) }
-                    ?: return LocalOriginalRemoval.Refused("The transfer is no longer listed")
+                    ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_transfer_is_no_longer_listed",
+                        "The transfer is no longer listed"))
                 // O217: share mode sets every priority to skip; those files were not skipped by the person.
                 if (shareModeHeld(key, handle))
-                    return LocalOriginalRemoval.Refused("Leave share mode first. Its file choices are temporary")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.leave_share_mode_first_its_file_choices",
+                        "Leave share mode first. Its file choices are temporary"))
                 val native = try {
                     readNativeFiles(key, handle, LocalStoppedFilePriorityReview.MAX_FILES)
-                } catch (_: Exception) { null } ?: return LocalOriginalRemoval.Refused("The transfer's files cannot be confirmed")
+                } catch (_: Exception) { null } ?: return LocalOriginalRemoval.Refused(tr("common.the_transfers_files_cannot_be_confirmed",
+                    "The transfer's files cannot be confirmed"))
                 val review = try { stoppedPriorityReview(key, handle, native.files) } catch (_: Exception) { null }
-                    ?: return LocalOriginalRemoval.Refused("Stop the transfer to delete these files")
+                    ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.stop_the_transfer_to_delete_these_files",
+                        "Stop the transfer to delete these files"))
                 if (review.registration != reviewToken || review.place != savePath ||
                     checkedPayloadReservations.isRebinding(key) || checkedStartProblems.containsKey(key) ||
                     renameJournal?.present(key) == true)
-                    return LocalOriginalRemoval.Refused("The transfer changed since review; nothing was deleted")
+                    return LocalOriginalRemoval.Refused(tr("common.the_transfer_changed_since_review_nothing_was",
+                        "The transfer changed since review; nothing was deleted"))
                 // UNCHANGED can bypass the priority writer. A live skip alone is never
                 // durable permission to discard backing that cold Start might still want.
                 if (!currentMagnetRequest(key, handle) ||
                     !savedStoppedPrioritiesMatch(key, review.copy(verifiedV2Identity = full)) ||
                     readVerifiedInfohashes(key) != LocalVerifiedInfohashes(expected, reviewToken))
-                    return LocalOriginalRemoval.Refused("The saved stopped file selection cannot be confirmed")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_saved_stopped_file_selection_cannot_be",
+                        "The saved stopped file selection cannot be confirmed"))
                 val root = File(review.place)
                 fun parentCurrent(file: LocalTransferFile) = LocalExclusiveRename.exactFolder(root.toPath(),
                     file.path.substringBeforeLast('/', ""), parents?.get(file.index)) != null
                 val chosen = items.keys.sorted().map { index ->
                     val file = native.files.singleOrNull { it.index == index }
-                        ?: return LocalOriginalRemoval.Refused("A selected file is not part of this transfer")
+                        ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.a_selected_file_is_not_part_of",
+                            "A selected file is not part of this transfer"))
                     if (file.wanted || file.priority != 0)
-                        return LocalOriginalRemoval.Refused("Only files this transfer skips can be deleted; nothing was deleted")
+                        return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.only_files_this_transfer_skips_can_be",
+                            "Only files this transfer skips can be deleted; nothing was deleted"))
                     file
                 }
                 val paths = chosen.map { it.path }
                 val keys = LocalPayloadCollisionSurvey.ownershipKeys(root, paths)
-                    ?: return LocalOriginalRemoval.Refused("The transfer's folder cannot be confirmed")
+                    ?: return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.the_transfers_folder_cannot_be_confirmed",
+                        "The transfer's folder cannot be confirmed"))
                 competingBackingProblem(key, keys)?.let { return LocalOriginalRemoval.Refused(it) }
                 if (checkedPayloadReservations.claimedByOthers(key, keys))
-                    return LocalOriginalRemoval.Refused("Another transfer uses these files; nothing was deleted")
+                    return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.another_transfer_uses_these_files_nothing_was",
+                        "Another transfer uses these files; nothing was deleted"))
                 for (file in chosen) {
                     if (!parentCurrent(file) || LocalExclusiveRename.observe(root.toPath().resolve(file.path)) !=
                         LocalExclusiveRename.Observed(items.getValue(file.index), 1))
-                        return LocalOriginalRemoval.Refused("\"${file.path}\" changed since it was checked; nothing was deleted")
+                        return LocalOriginalRemoval.Refused(tr("engine.local_torrent_engine.changed_since_it_was_checked_nothing_was",
+                            "\"{path}\" changed since it was checked; nothing was deleted",
+                            file.path))
                 }
                 var removed = 0
                 var bytes = 0L
@@ -3895,10 +4074,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     if (!parentCurrent(file) || LocalExclusiveRename.observe(path) != LocalExclusiveRename.Observed(identity, 1))
                         return LocalOriginalRemoval.Partial(removed, chosen.size, "\"${file.path}\" changed")
                     try { Files.delete(path) } catch (_: Exception) {
-                        return LocalOriginalRemoval.Partial(removed, chosen.size, "\"${file.path}\" could not be deleted")
+                        return LocalOriginalRemoval.Partial(removed, chosen.size, tr("engine.local_torrent_engine.could_not_be_deleted",
+                            "\"{path}\" could not be deleted",
+                            file.path))
                     }
                     if (!parentCurrent(file) || !LocalExclusiveRename.absent(path))
-                        return LocalOriginalRemoval.Partial(removed, chosen.size, "Archive removal could not be confirmed")
+                        return LocalOriginalRemoval.Partial(removed, chosen.size, tr("engine.local_torrent_engine.archive_removal_could_not_be_confirmed",
+                            "Archive removal could not be confirmed"))
                     removed++
                     bytes += identity.backing.size
                 }
@@ -3954,14 +4136,18 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         names: List<Pair<LocalRenameSource, String>>,
         drainTimeoutMs: Long = 5_000L, checkTimeoutMs: Long = 120_000L
     ): LocalFileRelink {
-        val owner = names.firstOrNull()?.first?.owner ?: return LocalFileRelink.Refused("Choose a file to rename")
+        val owner = names.firstOrNull()?.first?.owner ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.choose_a_file_to_rename",
+            "Choose a file to rename"))
         if (names.size > LocalRenameJournal.MAX_FILES || names.any { it.first.owner != owner } ||
             names.distinctBy { it.first.index }.size != names.size)
-            return LocalFileRelink.Refused("Choose up to ${LocalRenameJournal.MAX_FILES} different files of one transfer")
+            return LocalFileRelink.Refused(tr("engine.local_torrent_engine.choose_up_to_different_files_of_one",
+                "Choose up to {maxFILES} different files of one transfer",
+                LocalRenameJournal.MAX_FILES))
         val (identity, reviewToken, savePath) = owner
         val infoHash = identity.legacyLocator()
         if (names.any { (_, name) -> name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') })
-            return LocalFileRelink.Refused("Enter a file name without folders")
+            return LocalFileRelink.Refused(tr("engine.local_torrent_engine.enter_a_file_name_without_folders",
+                "Enter a file name without folders"))
         fileRenamePlaceProblem(savePath)?.let { return LocalFileRelink.Refused(it) }
         return replaceLayout(infoHash, reviewToken, savePath, emptyMap(), emptyMap(), LocalRenameRequest(names), drainTimeoutMs, checkTimeoutMs)
     }
@@ -3977,8 +4163,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalFileRelink {
         val (identity, reviewToken, savePath) = source.owner
         if (newName.isEmpty() || newName == "." || newName == ".." || newName.contains('/') || newName.contains('\\'))
-            return LocalFileRelink.Refused("Enter a folder name without other folders")
-        if (newName == source.path.substringAfterLast('/')) return LocalFileRelink.Refused("The new name is the current name")
+            return LocalFileRelink.Refused(tr("engine.local_torrent_engine.enter_a_folder_name_without_other_folders",
+                "Enter a folder name without other folders"))
+        if (newName == source.path.substringAfterLast('/')) return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_new_name_is_the_current_name",
+            "The new name is the current name"))
         fileRenamePlaceProblem(savePath)?.let { return LocalFileRelink.Refused(it) }
         return replaceLayout(identity.legacyLocator(), reviewToken, savePath, emptyMap(), emptyMap(),
             LocalRenameRequest(source.files.map { it to it.path.substringAfterLast('/') }, source, newName), drainTimeoutMs, checkTimeoutMs)
@@ -3988,13 +4176,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun folderRenameProblem(key: String, root: File, request: LocalRenameRequest, current: List<String>): String? {
         val source = request.folder ?: return null
         val inside = current.filterTo(HashSet()) { it.startsWith("${source.path}/") }
-        if (inside != source.files.mapTo(HashSet()) { it.path }) return "Only a folder whose files are all complete can be renamed"
+        if (inside != source.files.mapTo(HashSet()) { it.path }) return tr("engine.local_torrent_engine.only_a_folder_whose_files_are_all",
+            "Only a folder whose files are all complete can be renamed")
         val target = LocalPayloadCollisionSurvey.aliasKey(request.target)
         if (current.any { path -> LocalPayloadCollisionSurvey.aliasKey(path).let { it == target || it.startsWith("$target/") } })
-            return "This transfer already has a folder with the new name"
+            return tr("engine.local_torrent_engine.this_transfer_already_has_a_folder_with",
+                "This transfer already has a folder with the new name")
         val folder = LocalExclusiveRename.exactFolder(root.toPath(), source.path, source.folder)
         if (folder == null || LocalExclusiveRename.folder(folder.parent) != source.parent)
-            return "The folder changed since review; nothing was renamed"
+            return tr("common.the_folder_changed_since_review_nothing_was", "The folder changed since review; nothing was renamed")
         if (!LocalRenameFolderSource.holdsOnly(root.toPath(), source.path, inside)) return LocalRenameFolderSource.STRANGER
         if (!LocalExclusiveRename.absent(root.toPath().resolve(request.target))) return LocalExclusiveRename.FOLDER_EXISTS
         // Another transfer may still expect files here that it has not written yet.
@@ -4006,8 +4196,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 LocalPayloadCollisionSurvey.ownershipKeys(File(other.savePath()), (0 until files.numFiles())
                     .filterNot { files.padFileAt(it) }.map { backingPath(otherKey, files, it) })
             } catch (_: Exception) { null }
-            if (real == null || claimed == null) return "Another transfer's files cannot be confirmed"
-            if (claimed.any { it.startsWith("$real/") }) return "Another transfer uses this folder"
+            if (real == null || claimed == null) return tr("engine.local_torrent_engine.another_transfers_files_cannot_be_confirmed",
+                "Another transfer's files cannot be confirmed")
+            if (claimed.any { it.startsWith("$real/") }) return tr("engine.local_torrent_engine.another_transfer_uses_this_folder",
+                "Another transfer uses this folder")
         }
         return null
     }
@@ -4065,7 +4257,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 ) == path
             }
         }.getOrDefault(false)
-        return if (confined) null else "Renaming files requires a private Chunks download folder on this device"
+        return if (confined) null else tr("engine.local_torrent_engine.renaming_files_requires_a_private_chunks_download",
+            "Renaming files requires a private Chunks download folder on this device")
     }
 
     private fun replaceLayout(
@@ -4084,22 +4277,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalFileRelink {
         require(drainTimeoutMs in 0L..30_000L && checkTimeoutMs in 0L..MAX_CHECK_MS)
         val key = normal(infoHash)
-        if (config.stateDirectory == null) return LocalFileRelink.Refused("Reattachment needs saved engine state")
+        if (config.stateDirectory == null) return LocalFileRelink.Refused(tr("engine.local_torrent_engine.reattachment_needs_saved_engine_state",
+            "Reattachment needs saved engine state"))
         if (rename == null && (requested.isEmpty() || expected.keys != requested.keys))
-            return LocalFileRelink.Refused("Each reattached file needs the identity it was checked with")
+            return LocalFileRelink.Refused(tr("engine.local_torrent_engine.each_reattached_file_needs_the_identity_it",
+                "Each reattached file needs the identity it was checked with"))
         // Refresh the committed snapshot of the exact handle before composing its replacement.
-        val reviewed = synchronized(handles) { handles[key] } ?: return LocalFileRelink.Refused("The transfer is no longer listed")
+        val reviewed = synchronized(handles) { handles[key] } ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_transfer_is_no_longer_listed",
+            "The transfer is no longer listed"))
         if (!saveResumeDataFor(key, 3_000L, expectedHandle = reviewed))
-            return LocalFileRelink.Refused("The transfer's current state could not be saved first; nothing changed")
+            return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_transfers_current_state_could_not_be",
+                "The transfer's current state could not be saved first; nothing changed"))
         val committed = synchronized(this) relink@{
-            val store = resumeEvents ?: return LocalFileRelink.Refused("Saved engine state is unavailable")
+            val store = resumeEvents ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.saved_engine_state_is_unavailable",
+                "Saved engine state is unavailable"))
             val handle = synchronized(handles) { handles[key] }?.takeIf { started && it == reviewed && it.isValid }
-                ?: return LocalFileRelink.Refused("The transfer changed since review")
-            val current = snapshot(key, handle) ?: return LocalFileRelink.Refused("The transfer changed since review")
+                ?: return LocalFileRelink.Refused(tr("common.the_transfer_changed_since_review", "The transfer changed since review"))
+            val current = snapshot(key, handle) ?: return LocalFileRelink.Refused(tr("common.the_transfer_changed_since_review",
+                "The transfer changed since review"))
             if (current.nativeReviewToken != reviewToken || current.savePath != savePath)
-                return LocalFileRelink.Refused("The transfer changed since review")
+                return LocalFileRelink.Refused(tr("common.the_transfer_changed_since_review", "The transfer changed since review"))
             if (shareModeHeld(key, handle))
-                return LocalFileRelink.Refused("Finish leaving Share mode before changing the file layout")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.finish_leaving_share_mode_before_changing_the",
+                    "Finish leaving Share mode before changing the file layout"))
             val stoppedWithMetadata = handle.withBasicNativeStatus { state ->
                 state.runFlags().let { it.stopped && !it.stopWhenReady } && state.hasMetadata() &&
                     state.state() != TorrentStatus.State.CHECKING_FILES &&
@@ -4108,22 +4308,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!stoppedWithMetadata || awaitingMetadata.contains(key) || startWhenMetadataArrives.contains(key) ||
                 pendingNativeDeletions.containsKey(key) || indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) ||
                 checkedPayloadReservations.isRebinding(key) || stoppedVerificationRequests.contains(key))
-                return LocalFileRelink.Refused("Stop the transfer and let any check finish first")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.stop_the_transfer_and_let_any_check",
+                    "Stop the transfer and let any check finish first"))
             // A never-started checked Add still owns its first check of the declared names.
             if (checkedFirstStarts.containsKey(key))
-                return LocalFileRelink.Refused("Start this transfer and let it check its files once before reattaching a file")
-            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalFileRelink.Refused("Torrent metadata is unavailable")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.start_this_transfer_and_let_it_check",
+                    "Start this transfer and let it check its files once before reattaching a file"))
+            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.torrent_metadata_is_unavailable",
+                "Torrent metadata is unavailable"))
             val declared = try { declaredFiles(info.files()) } catch (_: Exception) {
-                return LocalFileRelink.Refused("Torrent file layout is unsupported")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.torrent_file_layout_is_unsupported",
+                    "Torrent file layout is unsupported"))
             }
             val prior = effectiveMaps[key]
             if (renameJournal?.present(key) == true) return LocalFileRelink.Refused(UNRESOLVED_RENAME)
             if (prior?.verified == false || prior?.prior != null || unresolvedBacking.contains(key))
-                return LocalFileRelink.Refused("Finish checking or restore the previous reattachment first")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.finish_checking_or_restore_the_previous_reattachment",
+                    "Finish checking or restore the previous reattachment first"))
             val root = File(handle.savePath())
             // A rename moves only complete, verified files, each within its own folder.
             val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == reviewToken }
-                ?: return LocalFileRelink.Refused("The full transfer identity could not be confirmed")
+                ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_full_transfer_identity_could_not_be",
+                    "The full transfer identity could not be confirmed"))
             if (rename != null && prior != null && !mappedFilesIntact(root, prior))
                 return LocalFileRelink.Refused(UNRESOLVED_BACKING)
             val progress = if (rename == null) null else try { handle.fileProgress(TorrentHandle.PIECE_GRANULARITY) }
@@ -4133,28 +4339,37 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val moves = rename?.files?.map { (source, name) ->
                 val index = source.index
                 if (proof.identity != source.owner.identity)
-                    return LocalFileRelink.Refused("The torrent identity changed since review")
+                    return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_torrent_identity_changed_since_review",
+                        "The torrent identity changed since review"))
                 val entry = declared.getOrNull(index)?.takeUnless { it.padding || it.symlink }
-                    ?: return LocalFileRelink.Refused("That file cannot be renamed")
+                    ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.that_file_cannot_be_renamed",
+                        "That file cannot be renamed"))
                 if (progress?.getOrNull(index) != entry.size || checkedStartProblems.containsKey(key))
-                    return LocalFileRelink.Refused("Only a complete, verified file can be renamed")
+                    return LocalFileRelink.Refused(tr("engine.local_torrent_engine.only_a_complete_verified_file_can_be",
+                        "Only a complete, verified file can be renamed"))
                 val from = prior?.map?.get(index) ?: entry.path
                 val to = rename.renamed(from, name)
-                if (to == from) return LocalFileRelink.Refused("The new name is the current name")
+                if (to == from) return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_new_name_is_the_current_name",
+                    "The new name is the current name"))
                 // The exact folder, reached through real directories only, and its identity.
                 val dir = from.substringBeforeLast('/', "")
                 val parent = LocalExclusiveRename.exactFolder(root.toPath(), dir)
-                    ?: return LocalFileRelink.Refused("The file's folder cannot be confirmed; nothing was renamed")
+                    ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_files_folder_cannot_be_confirmed_nothing",
+                        "The file's folder cannot be confirmed; nothing was renamed"))
                 val folder = LocalExclusiveRename.folder(parent)
-                    ?: return LocalFileRelink.Refused("The file's folder cannot be confirmed; nothing was renamed")
+                    ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_files_folder_cannot_be_confirmed_nothing",
+                        "The file's folder cannot be confirmed; nothing was renamed"))
                 val observed = LocalExclusiveRename.observe(parent.resolve(from.substringAfterLast('/')))
                     ?.takeIf { it.links == 1 && it.identity.backing.size == entry.size }
-                    ?: return LocalFileRelink.Refused("The file is unavailable or has shared backing")
+                    ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_file_is_unavailable_or_has_shared",
+                        "The file is unavailable or has shared backing"))
                 if (source.path != from || source.folder != folder || source.observed != observed ||
                     source.changed != LocalRenameSource.changeTime(parent.resolve(from.substringAfterLast('/'))))
-                    return LocalFileRelink.Refused("The file changed since review; nothing was renamed")
+                    return LocalFileRelink.Refused(tr("common.the_file_changed_since_review_nothing_was",
+                        "The file changed since review; nothing was renamed"))
                 if (rename.folder == null && !LocalExclusiveRename.absent(parent.resolve(name)))
-                    return LocalFileRelink.Refused("A file with the new name already exists; nothing was renamed")
+                    return LocalFileRelink.Refused(tr("common.a_file_with_the_new_name_already",
+                        "A file with the new name already exists; nothing was renamed"))
                 LocalRenameMove(LocalRenameJournal.Entry(index, from, to, observed.identity, folder, proof.identity),
                     observed, source.changed)
             }
@@ -4165,7 +4380,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             for ((index, path) in proposed) {
                 if (declared.getOrNull(index)?.path == path) {
                     if (index !in prior?.map.orEmpty() || prior?.map?.get(index) == path)
-                        return LocalFileRelink.Refused("The selected file already has its declared name")
+                        return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_selected_file_already_has_its_declared",
+                            "The selected file already has its declared name"))
                     returned.add(index)
                 } else returned.remove(index)
             }
@@ -4178,7 +4394,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val surveyed = if (moves == null) merged else prior?.map.orEmpty()
                 LocalEffectivePayloadRoster.surveyed(root, declared, surveyed, surveyed)
             } catch (failure: IllegalArgumentException) {
-                return LocalFileRelink.Refused(failure.message ?: "The selected files cannot be reattached")
+                return LocalFileRelink.Refused(failure.message ?: tr("engine.local_torrent_engine.the_selected_files_cannot_be_reattached",
+                    "The selected files cannot be reattached"))
             }
             unreadableExistingPayload(root, roster.survey)?.let { return LocalFileRelink.Refused(it) }
             // The exact files that were checked, not whatever now holds their names. A rename
@@ -4191,9 +4408,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 } == true || !reviewCurrent()
             } catch (_: Exception) { true }
             if (replacedSinceCheck())
-                return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_file_or_folder_changed_or_the",
+                    "The file or folder changed, or the review was cancelled. Nothing was reattached."))
             val selected = LocalPayloadCollisionSurvey.ownershipKeys(root, newPaths)
-                ?: return LocalFileRelink.Refused("The reattached backing paths cannot be confirmed")
+                ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_reattached_backing_paths_cannot_be_confirmed",
+                    "The reattached backing paths cannot be confirmed"))
             competingBackingProblem(key, selected)?.let { return LocalFileRelink.Refused(it) }
             // Every mapped file is bound to its reviewed identity: the selected ones to the
             // descriptor that was checked, unchanged mappings to their durable identities.
@@ -4201,12 +4420,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 val held = moves?.firstOrNull { it.entry.index == index }?.entry?.from ?: path
                 expected[index] ?: prior?.identities?.get(index)?.takeIf { index !in proposed }
                     ?: LocalBackingIdentity.of(root.toPath().resolve(held))
-                    ?: return LocalFileRelink.Refused("A reattached file cannot be identified")
+                    ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.a_reattached_file_cannot_be_identified",
+                        "A reattached file cannot be identified"))
             }
             // Compose the replacement from the snapshot just committed for this exact handle.
-            val base = store.current(key) ?: return LocalFileRelink.Refused("The saved transfer state is unavailable")
+            val base = store.current(key) ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_saved_transfer_state_is_unavailable",
+                "The saved transfer state is unavailable"))
             if (base.size > LocalRetainedFileMap.MAX_PRIOR_BYTES)
-                return LocalFileRelink.Refused("The saved transfer state is too large to keep for recovery")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_saved_transfer_state_is_too_large",
+                    "The saved transfer state is too large to keep for recovery"))
             val replacement = try {
                 requireNotNull(readNativeResume(base) { raw ->
                     val params = AddTorrentParams(raw)
@@ -4233,7 +4455,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         selectionNeedsReview = selection != null, requestedSelection = selection?.requested))
                 })
             } catch (_: Exception) {
-                return LocalFileRelink.Refused("The saved transfer state cannot carry the reviewed files; nothing changed")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_saved_transfer_state_cannot_carry_the",
+                    "The saved transfer state cannot carry the reviewed files; nothing changed"))
             }
             if (!checkedPayloadReservations.hasReservation(key)) {
                 val held = checkedPayloadReservations.reserve(key, root, oldPaths, allowExistingOwner = true)
@@ -4262,7 +4485,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (replacedSinceCheck()) {
                 synchronized(handles) { handles[key] = handle }
                 checkedPayloadReservations.abandonRebind(key)
-                return LocalFileRelink.Refused("The file or folder changed, or the review was cancelled. Nothing was reattached.")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_file_or_folder_changed_or_the",
+                    "The file or folder changed, or the review was cancelled. Nothing was reattached."))
             }
             try {
                 store.save(key, replacement)
@@ -4284,17 +4508,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             storageFileErrors.remove(key)
             // Keep the engine monitor: no Add, Start or Remove may observe the gap.
             if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs))
-                return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
+                return LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_reattachment_is_saved_restart_the_apps",
+                    "The reattachment is saved; restart the app's engine to finish it"))
             // The owner's claim becomes both layouts; neither is released here.
             if (!checkedPayloadReservations.confirmRebind(key, root, pendingClaim))
-                return LocalFileRelink.Uncertain("The reattachment is saved; restart the app's engine to finish it")
+                return LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_reattachment_is_saved_restart_the_apps",
+                    "The reattachment is saved; restart the app's engine to finish it"))
             admitStoredRecord(store, key, replacement)?.let {
-                return LocalFileRelink.Uncertain("The reattachment is saved but was not admitted: $it")
+                return LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_reattachment_is_saved_but_was_not",
+                    "The reattachment is saved but was not admitted: {value}",
+                    it))
             }
             val admitted = synchronized(handles) { handles[key] }
             if (admitted != null && unresolvedBacking.contains(key)) return LocalFileRelink.Uncertain(UNRESOLVED_BACKING)
             if (admitted == null || effectiveMaps[key]?.map != merged || checkedStartProblems[key] != UNCHECKED_REATTACHMENT)
-                return LocalFileRelink.Uncertain("The reattached layout could not be read back")
+                return LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_reattached_layout_could_not_be_read",
+                    "The reattached layout could not be read back"))
             admitted
         }
         // Independent native verification of the mapped bytes, without Start.
@@ -4322,22 +4551,29 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         require(drainTimeoutMs in 0L..30_000L)
         val key = normal(infoHash)
         return synchronized(this) restore@{
-            val store = resumeEvents ?: return LocalFileRelink.Refused("Saved engine state is unavailable")
+            val store = resumeEvents ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.saved_engine_state_is_unavailable",
+                "Saved engine state is unavailable"))
             val handle = synchronized(handles) { handles[key] }?.takeIf { started && it.isValid }
-                ?: return LocalFileRelink.Refused("The transfer is no longer listed")
-            val current = snapshot(key, handle) ?: return LocalFileRelink.Refused("The transfer changed since review")
-            if (current.nativeReviewToken != reviewToken) return LocalFileRelink.Refused("The transfer changed since review")
+                ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_transfer_is_no_longer_listed",
+                    "The transfer is no longer listed"))
+            val current = snapshot(key, handle) ?: return LocalFileRelink.Refused(tr("common.the_transfer_changed_since_review",
+                "The transfer changed since review"))
+            if (current.nativeReviewToken != reviewToken) return LocalFileRelink.Refused(tr("common.the_transfer_changed_since_review",
+                "The transfer changed since review"))
             if (!current.stopped || indeterminateLayouts.contains(key) || promotingMaps.containsKey(key) || checkedPayloadReservations.isRebinding(key) ||
                 stoppedVerificationRequests.contains(key))
-                return LocalFileRelink.Refused("Stop the transfer and let any check finish first")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.stop_the_transfer_and_let_any_check",
+                    "Stop the transfer and let any check finish first"))
             val record = effectiveMaps[key]?.takeIf { it.prior != null }
-                ?: return LocalFileRelink.Refused("This transfer has no pending reattachment")
+                ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.this_transfer_has_no_pending_reattachment",
+                    "This transfer has no pending reattachment"))
             val prior = requireNotNull(record.prior)
             val root = File(handle.savePath())
             // The nested prior snapshot is independent input. Validate it before
             // fencing the current handle or committing any replacement bytes.
             val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == reviewToken }
-                ?: return LocalFileRelink.Refused("The transfer identity changed since review")
+                ?: return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_transfer_identity_changed_since_review",
+                    "The transfer identity changed since review"))
             val matches = try {
                 readNativeResume(prior) { raw ->
                     val params = AddTorrentParams(raw)
@@ -4345,9 +4581,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         File(params.savePath).absolutePath == root.absolutePath && retainedLayout(LocalRetainedFileMap.Fields(prior), params).isSuccess
                 } == true
             } catch (_: Exception) { false }
-            if (!matches) return LocalFileRelink.Refused("The previous layout does not match this transfer and Place")
+            if (!matches) return LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_previous_layout_does_not_match_this",
+                "The previous layout does not match this transfer and Place"))
             val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) {
-                return LocalFileRelink.Refused("Torrent file layout is unsupported")
+                return LocalFileRelink.Refused(tr("engine.local_torrent_engine.torrent_file_layout_is_unsupported",
+                    "Torrent file layout is unsupported"))
             }
             val priorPaths = layoutPaths(declared, priorLayout(record).orEmpty())
             synchronized(handles) {
@@ -4371,12 +4609,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             restoredNativeJobs.remove(key)
             checkedStartProblems.remove(key)
             storageFileErrors.remove(key)
-            val restart = "The previous layout is saved; restart the app's engine to finish restoring it"
+            val restart = tr("engine.local_torrent_engine.the_previous_layout_is_saved_restart_the",
+                "The previous layout is saved; restart the app's engine to finish restoring it")
             if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs)) return LocalFileRelink.Uncertain(restart)
             // Release the abandoned layout's claim only now, keeping the prior one.
             if (!checkedPayloadReservations.narrowTo(key, root, priorPaths)) return LocalFileRelink.Uncertain(restart)
             admitStoredRecord(store, key, prior)?.let {
-                return LocalFileRelink.Uncertain("The previous layout is saved but was not admitted: $it")
+                return LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_previous_layout_is_saved_but_was",
+                    "The previous layout is saved but was not admitted: {value}",
+                    it))
             }
             val admitted = synchronized(handles) { handles[key] } ?: return LocalFileRelink.Uncertain(restart)
             LocalFileRelink.Relinked(snapshot(key, admitted), LocalCommandOutcome.VERIFIED,
@@ -4395,13 +4636,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         prior: LocalRetainedFileMap.Record?, claimedPaths: List<String>, merged: Map<Int, String>, drainTimeoutMs: Long
     ): Pair<TorrentHandle?, LocalFileRelink?> {
         val journal = requireNotNull(renameJournal)
-        val restart = "The rename did not finish; restart the app's engine to reconcile the file name"
+        val restart = tr("engine.local_torrent_engine.the_rename_did_not_finish_restart_the",
+            "The rename did not finish; restart the app's engine to reconcile the file name")
         val folder = request.folder
         if (!(if (folder == null) journal.write(key, moves.map { it.entry })
                 else journal.writeFolder(key, LocalRenameJournal.FolderEntry(folder.path, request.target, folder.folder, folder.parent, folder.owner.identity)))) {
             synchronized(handles) { handles[key] = handle }
             checkedPayloadReservations.abandonRebind(key)
-            return null to LocalFileRelink.Refused("The rename could not be recorded first; nothing was renamed")
+            return null to LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_rename_could_not_be_recorded_first",
+                "The rename could not be recorded first; nothing was renamed"))
         }
         nativeReviewTokens.remove(key)
         effectiveMaps.remove(key)
@@ -4415,14 +4658,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val intact = fileRenamePlaceProblem(root.path) == null && (prior == null || mappedFilesIntact(root, prior))
         var physical: LocalExclusiveRename.Result = LocalExclusiveRename.Result.Renamed
         if (folder != null) physical = if (!intact || moves.any { !unchanged(root, it) })
-                LocalExclusiveRename.Result.Refused("The folder changed since review; nothing was renamed")
+                LocalExclusiveRename.Result.Refused(tr("common.the_folder_changed_since_review_nothing_was",
+                    "The folder changed since review; nothing was renamed"))
             else renameReviewedFolder(root, folder, request.target)
         else for (move in moves) {
             val entry = move.entry
             renameStepFault?.invoke(entry.index)
             val parent = if (!intact) null
                 else LocalExclusiveRename.exactFolder(root.toPath(), entry.from.substringBeforeLast('/', ""), entry.folder)
-            physical = if (parent == null) LocalExclusiveRename.Result.Refused("The file's folder changed since review; nothing was renamed")
+            physical = if (parent == null) LocalExclusiveRename.Result.Refused(tr("common.the_files_folder_changed_since_review_nothing",
+                "The file's folder changed since review; nothing was renamed"))
                 else LocalExclusiveRename.rename(parent, entry.folder, entry.from.substringAfterLast('/'),
                     entry.to.substringAfterLast('/'), move.observed.identity, expectedChange = move.changed)
             // The saved snapshot still holds the old names, so admitting it below puts back any file already renamed.
@@ -4434,7 +4679,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 checkedPayloadReservations.abandonRebind(key)
                 val reopened = admitStoredRecord(store, key, base)
                 return null to if (reopened == null && !journal.present(key)) LocalFileRelink.Refused(stopped.reason)
-                    else LocalFileRelink.Uncertain("${stopped.reason}. The transfer needs review: ${reopened ?: UNRESOLVED_RENAME}")
+                    else LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_transfer_needs_review",
+                        "{reason}. The transfer needs review: {reopened}",
+                        stopped.reason, reopened ?: UNRESOLVED_RENAME))
             }
             is LocalExclusiveRename.Result.Uncertain -> {
                 checkedPayloadReservations.abandonRebind(key)
@@ -4446,12 +4693,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         try { store.save(key, replacement) } catch (_: Exception) { return null to LocalFileRelink.Uncertain(restart) }
         if (!checkedPayloadReservations.confirmRebind(key, root, claimedPaths)) return null to LocalFileRelink.Uncertain(restart)
         admitStoredRecord(store, key, replacement)?.let {
-            return null to LocalFileRelink.Uncertain("The rename is saved but was not admitted: $it")
+            return null to LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_rename_is_saved_but_was_not",
+                "The rename is saved but was not admitted: {value}",
+                it))
         }
         val admitted = synchronized(handles) { handles[key] }
         if (admitted == null || journal.present(key) || effectiveMaps[key]?.map != merged ||
             checkedStartProblems[key] != UNCHECKED_REATTACHMENT)
-            return null to LocalFileRelink.Uncertain("The renamed layout could not be read back")
+            return null to LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_renamed_layout_could_not_be_read",
+                "The renamed layout could not be read back"))
         return admitted to null
     }
 
@@ -4464,7 +4714,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         renameStepFault?.invoke(-1)
         val parent = LocalExclusiveRename.exactFolder(root.toPath(), folder.path.substringBeforeLast('/', ""), folder.parent)
         if (parent == null || !LocalRenameFolderSource.holdsOnly(root.toPath(), folder.path, folder.files.mapTo(HashSet()) { it.path }))
-            return LocalExclusiveRename.Result.Refused("The folder changed since review; nothing was renamed")
+            return LocalExclusiveRename.Result.Refused(tr("common.the_folder_changed_since_review_nothing_was",
+                "The folder changed since review; nothing was renamed"))
         return LocalExclusiveRename.renameFolder(parent, folder.parent, folder.path.substringAfterLast('/'),
             target.substringAfterLast('/'), folder.folder)
     }
@@ -4835,7 +5086,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val key = reviewed.infoHash
         val before = lifecycleStatus(reviewed)
         if (!reviewed.canToggle(before)) return LocalCommandResult(LocalCommandOutcome.REFUSED, null,
-            "The registration, identity or state needs a fresh review. No command was sent.")
+            tr("engine.local_torrent_engine.the_registration_identity_or_state_needs_a",
+                "The registration, identity or state needs a fresh review. No command was sent."))
         val result = if (reviewed.stopped) resumeWithReview(key, 5_000, reviewedStart = reviewed)
             else pauseIfMatching(reviewed) { reviewed.canToggle(it) }
         if (result.outcome == LocalCommandOutcome.REFUSED) return result
@@ -5128,7 +5380,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         review: LocalTransferStatus,
         originalTorrent: ByteArray, authorized: () -> Boolean = { true }
     ): LocalTrackerRepairOutcome {
-        check(started) { "Engine not started" }
+        check(started) { tr("engine.local_torrent_engine.engine_not_started", "Engine not started") }
         val key = normal(review.infoHash)
         val handle = handles[key]?.takeIf { it.isValid }
             ?: return LocalTrackerRepairOutcome.NOT_FOUND
@@ -5218,7 +5470,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Scheme and host of an http(s) web seed; anything else is named, never echoed. */
     internal fun redactedWebSeed(url: String): Pair<String, String> =
-        redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to "unreadable address")
+        redactedTracker(url).takeIf { it.first == "http" || it.first == "https" } ?: ("" to tr("common.unreadable_address",
+            "unreadable address"))
 
     private fun webSeedToken(url: String): String = trackerToken(-1, -1, "web-seed\u0000$url")
 
@@ -6539,7 +6792,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun checkedPriorityMutationProblem(key: String, handle: TorrentHandle): String? {
         layoutPriorityHold(key, handle)?.let { return it }
         if (unresolvedVerifiedRestores.isNotEmpty()) return UNRESOLVED_VERIFIED_BACKING
-        if (checkedPayloadReservations.isRebinding(key)) return "The transfer has an unconfirmed folder change"
+        if (checkedPayloadReservations.isRebinding(key)) return tr("engine.local_torrent_engine.the_transfer_has_an_unconfirmed_folder_change",
+            "The transfer has an unconfirmed folder change")
         if (!checkedPayloadReservations.hasReservation(key) ||
             checkedFirstStarts.containsKey(key)) return null
         val problem = inspectCheckedRestartCollision(key, handle)
@@ -6868,7 +7122,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         registration: LocalTransferStatus?, checkpoint: Boolean
     ): LocalFileBatchOutcome {
         require(requestedPriority in setOf(1, 4, 7)) {
-            "Only explicit Low, Normal and High native priorities are supported"
+            tr("engine.local_torrent_engine.only_explicit_low_normal_and_high_native",
+                "Only explicit Low, Normal and High native priorities are supported")
         }
         require(readbackTimeoutMs in 0L..60_000L)
         val key = normal(infoHash)
@@ -7799,7 +8054,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun prepareReviewedDelete(review: LocalTransferStatus): DeletePreparation {
         val full = review.verifiedV2Identity?.takeIf { it.v1 == null }
         if (full != null && !deletionOwnershipSettled())
-            return DeletePreparation.Blocked("Another removal, restore or folder change is not finished")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.another_removal_restore_or_folder_change_is",
+                "Another removal, restore or folder change is not finished"))
         return prepareDelete(review.infoHash, review.name, review.savePath, review.nativeReviewToken, full, running = true)
     }
 
@@ -7808,13 +8064,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val prepared = prepareQueueDelete(review)
         if (prepared !is DeletePreparation.Ready || prepared.owner != scope.owner ||
             review.nativeReviewToken != scope.registration)
-            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The queue owner changed")
+            return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = tr("engine.local_torrent_engine.the_queue_owner_changed",
+                "The queue owner changed"))
         // The dispatch check independently recaptures every file identity and size.
         return dispatchDelete(prepared, scope.copy(owner = null, registration = null))
     }
 
     private fun prepareQueueDelete(review: LocalTransferStatus): DeletePreparation {
-        val blocked = DeletePreparation.Blocked("Cannot verify the reviewed queue owner")
+        val blocked = DeletePreparation.Blocked(tr("engine.local_torrent_engine.cannot_verify_the_reviewed_queue_owner",
+            "Cannot verify the reviewed queue owner"))
         if (!review.metadataKnown || review.identityUnresolved || review.nativeReviewToken.isBlank()) return blocked
         val live = readVerifiedInfohashes(review.infoHash) ?: return blocked
         val owner = live.identity
@@ -7829,14 +8087,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             is DeletePreparation.Blocked -> LocalDeleteDataReceipt(prepared.dispatch, reason = prepared.reason)
             is DeletePreparation.Ready -> {
                 if (scope != null && LocalQueueDeletion.capture(prepared.targets) != scope)
-                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "Reviewed files changed")
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = tr("engine.local_torrent_engine.reviewed_files_changed",
+                        "Reviewed files changed"))
                 if (prepared.padParent?.let { !Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true ||
                     prepared.auxiliary.any { !LocalExclusiveRename.absent(it.toPath()) })
-                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A padding or part file appeared")
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = tr("engine.local_torrent_engine.a_padding_or_part_file_appeared",
+                        "A padding or part file appeared"))
                 val completion = CompletableDeferred<Boolean?>()
                 val pending = PendingDelete(prepared.owner, completion)
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, pending) != null)
-                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "A prior deletion is still unresolved")
+                    return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = tr("engine.local_torrent_engine.a_prior_deletion_is_still_unresolved",
+                        "A prior deletion is still unresolved"))
                 val before = io.github.gamesbyian.chunks.LocalDeleteSpace.volume(prepared.targets)
                 val dispatch = retireNativeTransfer(prepared.key, prepared.handle, deletePayload = true)
                 if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
@@ -7887,7 +8148,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     @Synchronized
     internal fun removeVerifiedPayload(review: LocalTransferStatus, approval: LocalVerifiedDeletion): LocalDeleteDataReceipt {
-        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = "The verified file or its owner changed")
+        val refused = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = tr("engine.local_torrent_engine.the_verified_file_or_its_owner_changed",
+            "The verified file or its owner changed"))
         if (reviewVerifiedDeletion(review) != approval) return refused
         val fresh = try { fullDeleteTargets(review) } catch (_: Exception) { null } ?: return refused
         return dispatchDelete(fresh, approval.scope)
@@ -7905,37 +8167,46 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         expectedReviewToken: String, full: TorrentIdentity? = null, running: Boolean = false): DeletePreparation {
         if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
             expectedReviewToken.isBlank())
-            return DeletePreparation.Blocked("Invalid reviewed identity")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.invalid_reviewed_identity", "Invalid reviewed identity"))
         val key = normal(infoHash)
         if (key.length != 40)
-            return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
-        val handle = handles[key] ?: return DeletePreparation.Blocked("The transfer was not found", LocalDeleteDataDispatch.NOT_FOUND)
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.only_exact_v1_deletion_alerts_are_supported",
+                "Only exact v1 deletion alerts are supported"))
+        val handle = handles[key] ?: return DeletePreparation.Blocked(tr("engine.local_torrent_engine.the_transfer_was_not_found",
+            "The transfer was not found"), LocalDeleteDataDispatch.NOT_FOUND)
         if (pendingNativeDeletions.containsKey(key))
-            return DeletePreparation.Blocked("A prior deletion is still unresolved")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.a_prior_deletion_is_still_unresolved",
+                "A prior deletion is still unresolved"))
         if (checkedPayloadReservations.isRebinding(key))
-            return DeletePreparation.Blocked("The transfer has an unconfirmed folder change")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.the_transfer_has_an_unconfirmed_folder_change",
+                "The transfer has an unconfirmed folder change"))
         // libtorrent deletes the mapped paths but reports directory cleanup as a failure,
         // and declared-name canaries need their own proof. Not offered for reattached files.
         if (effectiveMaps.containsKey(key))
-            return DeletePreparation.Blocked("Delete files is not available for reattached files. Remove and keep files instead.")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.delete_files_is_not_available_for_reattached",
+                "Delete files is not available for reattached files. Remove and keep files instead."))
         val current = try { snapshot(key, handle) } catch (_: Exception) { null }
-            ?: return DeletePreparation.Blocked("Native identity unavailable")
+            ?: return DeletePreparation.Blocked(tr("engine.local_torrent_engine.native_identity_unavailable", "Native identity unavailable"))
         if (current.infoHash != key || current.name != expectedName ||
             current.savePath != expectedSavePath ||
             current.nativeReviewToken != expectedReviewToken)
-            return DeletePreparation.Blocked("Review is stale")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.review_is_stale", "Review is stale"))
         val (owner, storage) = try {
-            val info = handle.torrentFile() ?: return DeletePreparation.Blocked("Payload metadata unavailable")
+            val info = handle.torrentFile() ?: return DeletePreparation.Blocked(tr("engine.local_torrent_engine.payload_metadata_unavailable",
+                "Payload metadata unavailable"))
             val native = LocalResumeIdentity.read(info)
             if (full == null && native.v1 != key)
-                return DeletePreparation.Blocked("Only exact v1 deletion alerts are supported")
+                return DeletePreparation.Blocked(tr("engine.local_torrent_engine.only_exact_v1_deletion_alerts_are_supported",
+                    "Only exact v1 deletion alerts are supported"))
             if (full != null && (full != native || full.legacyLocator() != key || full != current.verifiedV2Identity ||
                     !current.stopped && !running || !registrationCurrent(current)))
-                return DeletePreparation.Blocked("The verified transfer changed")
+                return DeletePreparation.Blocked(tr("engine.local_torrent_engine.the_verified_transfer_changed",
+                    "The verified transfer changed"))
             native to info.files()
-        } catch (_: Exception) { return DeletePreparation.Blocked("Payload metadata unavailable") }
+        } catch (_: Exception) { return DeletePreparation.Blocked(tr("engine.local_torrent_engine.payload_metadata_unavailable",
+            "Payload metadata unavailable")) }
         if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(storage.numFiles()))
-            return DeletePreparation.Blocked("Unsupported file count")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.unsupported_file_count", "Unsupported file count"))
         // The pinned delete_files implementation also unlinks virtual pads and the
         // part file. These names are never included in the user's payload approval.
         val nativeExtras = try {
@@ -7944,14 +8215,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 owner.v1?.let { add(".$it.parts") }
                 owner.v2?.let { add(".${it.take(40)}.parts") }
             }.toList()
-        } catch (_: Exception) { return DeletePreparation.Blocked("Padding paths unavailable") }
+        } catch (_: Exception) { return DeletePreparation.Blocked(tr("engine.local_torrent_engine.padding_paths_unavailable",
+            "Padding paths unavailable")) }
         val relatives = try {
             (0 until storage.numFiles()).asSequence().filterNot { storage.padFileAt(it) }
                 .map { storage.filePath(it) }.toList()
         } catch (_: Exception) {
-            return DeletePreparation.Blocked("Payload file list unavailable")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.payload_file_list_unavailable",
+                "Payload file list unavailable"))
         }
-        if (relatives.isEmpty()) return DeletePreparation.Blocked("No payload files")
+        if (relatives.isEmpty()) return DeletePreparation.Blocked(tr("engine.local_torrent_engine.no_payload_files", "No payload files"))
         val root = File(expectedSavePath)
         val selected = when (val observation = LocalPayloadCollisionSurvey.ownership(root, relatives, requireSingleLinks = true)) {
             is LocalPayloadCollisionSurvey.Ownership.Known -> observation.keys
@@ -7967,20 +8240,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         val padParent = if (auxiliary.size != nativeExtras.size) File(root, requireNotNull(sole)) else null
         if (padParent != null && !Files.isRegularFile(padParent.toPath(), LinkOption.NOFOLLOW_LINKS))
-            return DeletePreparation.Blocked("Cannot confirm the single payload file above the virtual pad")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.cannot_confirm_the_single_payload_file_above",
+                "Cannot confirm the single payload file above the virtual pad"))
         if (LocalPayloadCollisionSurvey.inspect(root, auxiliary) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation)
-            return DeletePreparation.Blocked("A padding or part file is present or could not be checked. Remove and keep files instead.")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.a_padding_or_part_file_is_present",
+                "A padding or part file is present or could not be checked. Remove and keep files instead."))
         val extra = LocalPayloadCollisionSurvey.ownershipKeys(root, auxiliary)
-            ?: return DeletePreparation.Blocked("Cannot confirm padding and part file ownership")
+            ?: return DeletePreparation.Blocked(tr("engine.local_torrent_engine.cannot_confirm_padding_and_part_file_ownership",
+                "Cannot confirm padding and part file ownership"))
         if (extra.any { it in selected } || checkedPayloadReservations.claimedByOthers(key, extra))
-            return DeletePreparation.Blocked("Padding or part file overlaps a download")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.padding_or_part_file_overlaps_a_download",
+                "Padding or part file overlaps a download"))
         val touched = selected + extra
         if (checkedPayloadReservations.overlapsPendingRebind(key, touched))
-            return DeletePreparation.Blocked("Payload reserved by a pending folder change")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.payload_reserved_by_a_pending_folder_change",
+                "Payload reserved by a pending folder change"))
         competingBackingProblem(key, touched)?.let { return DeletePreparation.Blocked(it) }
         if (full != null && (!checkedPayloadReservations.matches(key, root, relatives) ||
                 checkedPayloadReservations.claimedByOthers(key, selected)))
-            return DeletePreparation.Blocked("Cannot confirm exclusive ownership")
+            return DeletePreparation.Blocked(tr("engine.local_torrent_engine.cannot_confirm_exclusive_ownership",
+                "Cannot confirm exclusive ownership"))
         return DeletePreparation.Ready(key, handle, relatives.map { File(root, it) }, owner, auxiliary.map { File(root, it) }, padParent)
     }
 
@@ -8006,25 +8285,26 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (layerTarget != null && otherKey == layerTarget.key) {
                 if (handles[otherKey] !== otherHandle ||
                     stoppedRequestDigest(otherKey, layerTarget.token, layerTarget.place) == null)
-                    return "Pending metadata request changed"
+                    return tr("engine.local_torrent_engine.pending_metadata_request_changed", "Pending metadata request changed")
                 continue
             }
             val otherInfo = try { otherHandle.torrentFile()?.files() } catch (_: Exception) { null }
-                ?: return "Other transfer inventory unavailable"
+                ?: return tr("engine.local_torrent_engine.other_transfer_inventory_unavailable", "Other transfer inventory unavailable")
             if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(otherInfo.numFiles()))
-                return "Other transfer inventory unsupported"
+                return tr("engine.local_torrent_engine.other_transfer_inventory_unsupported", "Other transfer inventory unsupported")
             val otherSave = try { otherHandle.savePath() } catch (_: Exception) { null }
-                ?: return "Other transfer destination unknown"
+                ?: return tr("engine.local_torrent_engine.other_transfer_destination_unknown", "Other transfer destination unknown")
             val otherPaths = try {
                 (0 until otherInfo.numFiles()).asSequence().filterNot { otherInfo.padFileAt(it) }
                     .map { backingPath(otherKey, otherInfo, it) }.toList()
             } catch (_: Exception) {
-                return "Other transfer file list unavailable"
+                return tr("engine.local_torrent_engine.other_transfer_file_list_unavailable", "Other transfer file list unavailable")
             }
             val otherKeys = LocalPayloadCollisionSurvey.ownershipKeys(File(otherSave), otherPaths)
-                ?: return "Other transfer backing paths unavailable"
+                ?: return tr("engine.local_torrent_engine.other_transfer_backing_paths_unavailable",
+                    "Other transfer backing paths unavailable")
             if (otherKeys.any { it in selected })
-                return "Payload shared by another transfer"
+                return tr("engine.local_torrent_engine.payload_shared_by_another_transfer", "Payload shared by another transfer")
         }
         return null
     }
@@ -8034,7 +8314,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (otherKey == key) continue
             val reserved = LocalPayloadCollisionSurvey.ownershipKeys(admission.saveDirectory, admission.paths)
                 ?: return VERIFIED_ADD_UNCERTAIN
-            if (reserved.any { it in selected }) return "Download paths are held by an unconfirmed Local registration"
+            if (reserved.any { it in selected }) return tr("engine.local_torrent_engine.download_paths_are_held_by_an_unconfirmed",
+                "Download paths are held by an unconfirmed Local registration")
         }
         return null
     }
@@ -8189,7 +8470,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val settings = SettingsPack()
         field.put(settings, count)
         session.applySettings(settings)
-        check(field.read(session.settings()) == count) { "Native queue limit not confirmed" }
+        check(field.read(session.settings()) == count) { tr("engine.local_torrent_engine.native_queue_limit_not_confirmed",
+            "Native queue limit not confirmed") }
         return true
     }
 
@@ -8211,12 +8493,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun reviewedNativeQueue(): ReviewedQueueRoster = synchronized(handles) {
         if (handles.size > ReviewedQueueRoster.MAX_ROWS ||
             hasUndrainedNativeRetirement() || completeIdentityInventory() == null)
-            throw java.io.IOException("This device could not confirm the full native queue")
+            throw java.io.IOException(tr("engine.local_torrent_engine.this_device_could_not_confirm_the_full",
+                "This device could not confirm the full native queue"))
         val rows = handles.map { (hash, handle) ->
             val metadata = handle.torrentFile()?.takeIf { it.isValid }
-                ?: throw java.io.IOException("One Local transfer has no verified definition")
+                ?: throw java.io.IOException(tr("engine.local_torrent_engine.one_local_transfer_has_no_verified_definition",
+                    "One Local transfer has no verified definition"))
             val observed = snapshot(hash, handle, readTrackers = false, readAvailability = false)
-                ?: throw java.io.IOException("One Local transfer was not observable")
+                ?: throw java.io.IOException(tr("engine.local_torrent_engine.one_local_transfer_was_not_observable",
+                    "One Local transfer was not observable"))
             val identity = LocalResumeIdentity.read(metadata)
             val position = handle.queuePosition()
             val seed = position == -1 && observed.state == LocalTransferState.SEEDING &&
@@ -8227,7 +8512,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 !seed && (position < 0 || observed.state != LocalTransferState.DOWNLOADING) ||
                 checkedPayloadReservations.isRebinding(hash) || observed.nativeReviewToken.isBlank() ||
                 !observed.savePath.startsWith("/") || observed.doneBytes < 0)
-                throw java.io.IOException("This device's queue needs verified downloads or complete seeds")
+                throw java.io.IOException(tr("engine.local_torrent_engine.this_devices_queue_needs_verified_downloads_or",
+                    "This device's queue needs verified downloads or complete seeds"))
             ReviewedQueueRoster.LocalRow(position, hash, observed.nativeReviewToken,
                 observed.state.name, observed.savePath, observed.doneBytes, observed.stopped, identity)
         }
@@ -8241,8 +8527,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         local: LocalFolderOwner? = null, authorize: () -> Unit
     ) = synchronized(handles) {
         if (reviewed.move(hash, direction, local) == null || reviewedNativeQueue() != reviewed)
-            throw java.io.IOException("This device's queue changed. Review it again.")
-        val handle = handles[hash] ?: throw java.io.IOException("The transfer left the queue")
+            throw java.io.IOException(tr("engine.local_torrent_engine.this_devices_queue_changed_review_it_again",
+                "This device's queue changed. Review it again."))
+        val handle = handles[hash] ?: throw java.io.IOException(tr("engine.local_torrent_engine.the_transfer_left_the_queue",
+            "The transfer left the queue"))
         authorize()
         when (direction) {
             is QueuePositionTarget -> handle.queuePositionSet(direction.position - 1)
@@ -8256,15 +8544,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** A missing native snapshot for a registered hash cannot prove absence. */
     @Synchronized
     internal fun exactStatus(infoHash: String): LocalTransferStatus? {
-        if (!started) throw java.io.IOException("The local engine is not running")
+        if (!started) throw java.io.IOException(tr("common.the_local_engine_is_not_running", "The local engine is not running"))
         val key = normal(infoHash)
         if (key in pendingVerifiedAdds || key in unresolvedVerifiedRestores)
             throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
         val handle = synchronized(handles) { handles[key] } ?: return null
-        val row = snapshot(key, handle) ?: throw java.io.IOException("The local transfer is not observable")
+        val row = snapshot(key, handle) ?: throw java.io.IOException(tr("engine.local_torrent_engine.the_local_transfer_is_not_observable",
+            "The local transfer is not observable"))
         val info = handle.torrentFile()
         if (info != null && identity(info) != key)
-            throw java.io.IOException("The local transfer identity changed")
+            throw java.io.IOException(tr("engine.local_torrent_engine.the_local_transfer_identity_changed",
+                "The local transfer identity changed"))
         return row
     }
 
@@ -8273,10 +8563,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun exactStatus(
         reviewed: TorrentIdentity, readAvailability: Boolean = true, readTrackers: Boolean = true
     ): LocalTransferStatus? {
-        val fullV2 = requireNotNull(reviewed.v2) { "A full v2 digest is required" }
-        if (!started) throw java.io.IOException("The local engine is not running")
+        val fullV2 = requireNotNull(reviewed.v2) { tr("engine.local_torrent_engine.a_full_v2_digest_is_required",
+            "A full v2 digest is required") }
+        if (!started) throw java.io.IOException(tr("common.the_local_engine_is_not_running", "The local engine is not running"))
         val store = resumeEvents as? LocalResumeDatabase
-            ?: throw java.io.IOException("Verified resume storage is unavailable")
+            ?: throw java.io.IOException(tr("engine.local_torrent_engine.verified_resume_storage_is_unavailable",
+                "Verified resume storage is unavailable"))
         val key = reviewed.legacyLocator()
         if (key in pendingVerifiedAdds || key in unresolvedVerifiedRestores)
             throw java.io.IOException(VERIFIED_ADD_UNCERTAIN)
@@ -8293,7 +8585,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             try {
                 val candidate = session.swig().find_torrent(locator)
                 try {
-                    if (candidate.is_valid) throw java.io.IOException("The Local identity has a conflicting native locator")
+                    if (candidate.is_valid) throw java.io.IOException(tr("engine.local_torrent_engine.the_local_identity_has_a_conflicting_native",
+                        "The Local identity has a conflicting native locator"))
                 } finally { candidate.delete() }
             } finally { locator.delete() }
             return null
@@ -8301,17 +8594,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         requireRetainedIdentity(store, key, reviewed)
         requireReviewedNativeIdentity(handle, reviewed)
         return snapshot(key, handle, readTrackers = readTrackers, readAvailability = readAvailability)
-            ?: throw java.io.IOException("The local transfer is not observable")
+            ?: throw java.io.IOException(tr("engine.local_torrent_engine.the_local_transfer_is_not_observable",
+                "The local transfer is not observable"))
     }
 
     private fun requireRetainedIdentity(store: LocalResumeDatabase, key: String, reviewed: TorrentIdentity) {
         if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
-            throw java.io.IOException("The local transfer does not have the reviewed resume identity")
+            throw java.io.IOException(tr("engine.local_torrent_engine.the_local_transfer_does_not_have_the",
+                "The local transfer does not have the reviewed resume identity"))
     }
 
     private fun requireReviewedNativeIdentity(handle: TorrentHandle, reviewed: TorrentIdentity) {
         val actual = handle.torrentFile()?.takeIf { it.isValid }?.let(LocalResumeIdentity::read)
-        if (actual != reviewed) throw java.io.IOException("The local transfer identity differs from review")
+        if (actual != reviewed) throw java.io.IOException(tr("engine.local_torrent_engine.the_local_transfer_identity_differs_from_review",
+            "The local transfer identity differs from review"))
     }
 
     /** Return a detached, untrusted info section. Never hold a native handle during file hashing. */
@@ -9350,15 +9646,20 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private fun restorePendingMagnets() {
         val pending = pendingMagnets.inventory()
         if (pending == null) {
-            restoreProblems = restoreProblems + "Saved pending magnets could not be inspected. Their records were kept."
+            restoreProblems = restoreProblems + tr("engine.local_torrent_engine.saved_pending_magnets_could_not_be_inspected",
+                "Saved pending magnets could not be inspected. Their records were kept.")
             return
         }
         if (pending.isEmpty()) return
         val problems = restoreProblems.toMutableList()
         for ((key, entry) in pending) {
-            val label = "Magnet still fetching details (${key.take(12)}…)"
+            val label = tr("engine.local_torrent_engine.magnet_still_fetching_details",
+                "Magnet still fetching details ({key}…)",
+                key.take(12))
             if (entry == null || magnetIdentity(entry.magnet) != key) {
-                val problem = "$label: its saved record could not be verified"
+                val problem = tr("engine.local_torrent_engine.its_saved_record_could_not_be_verified",
+                    "{label}: its saved record could not be verified",
+                    label)
                 problems += problem
                 if (entry == null && !handles.containsKey(key)) {
                     pendingMagnets.unopenedDigest(key)?.let { unopenedMagnets[key] = UnopenedMagnet(it, problem) }
@@ -9377,12 +9678,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         bareLegacy = entry.orderId == null && entry.magnet == "magnet:?xt=urn:btih:$key") &&
                         pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info), File(existing.savePath()), digest)
                 } catch (_: Exception) { false }
-                if (!cleared) problems += "$label: saved magnet conflicts with a restored registration"
+                if (!cleared) problems += tr("engine.local_torrent_engine.saved_magnet_conflicts_with_a_restored_registration",
+                    "{label}: saved magnet conflicts with a restored registration",
+                    label)
                 continue
             }
             val result = try {
                 admitMagnet(entry.magnet, entry.saveDirectory, emptyList(), autoStartAfterMetadata = false, restoring = true, orderId = entry.orderId)
-            } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: "could not be added") }
+            } catch (failure: Exception) { LocalAddResult.Refused(failure.message ?: tr("engine.local_torrent_engine.could_not_be_added",
+                "could not be added")) }
             if (result is LocalAddResult.Refused) problems += "$label: ${result.reason}"
         }
         restoreProblems = problems
@@ -9461,7 +9765,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // export, becomes the effective layout. Anything else stays refused.
         val fields = LocalRetainedFileMap.Fields(bytes)
         val retained = try { retainedLayout(fields, params) } catch (failure: Exception) { Result.failure(failure) }
-        if (retained.isFailure) return "${store.savedSourceName(key)} (native file layout is unsupported)"
+        if (retained.isFailure) return tr("engine.local_torrent_engine.native_file_layout_is_unsupported",
+            "{savedSourceName} (native file layout is unsupported)",
+            store.savedSourceName(key))
         val record = retained.getOrNull()
         var unresolvedRename: String? = null
         record?.let { params.swig().replaceRenamedFiles(it.nativeOverrides) }
@@ -9514,8 +9820,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         if (wanted.count { it } == bits.cardinality()) null else LocalMagnetSelection.mismatch(bits, wanted, restored = true)
                     }.getOrNull()
                 }
-                deferredStartNotices[key] = StartNotice(detail ?: ("The magnet’s file selection could not be confirmed. " +
-                    "Starting could download all files. Review files in Details before starting."), true, requested)
+                deferredStartNotices[key] = StartNotice(detail ?: (tr("engine.local_torrent_engine.the_magnets_file_selection_could_not_be",
+                    "The magnet’s file selection could not be confirmed. Starting could download all files. Review files in Details " +
+                    "before starting.")), true, requested)
             }
             // Install the recovery hold before publishing the handle, including when the
             // private directory is inaccessible or replaced by a link.
@@ -9532,7 +9839,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // and visible, with a refusal until the conflict is resolved.
             admission = reserveRestoredJobPaths(key, restored)
             if (admission.isFailure) {
-                checkedStartProblems[key] = "Restored path admission: ${admission.exceptionOrNull()?.message}"
+                checkedStartProblems[key] = tr("engine.local_torrent_engine.restored_path_admission_2",
+                    "Restored path admission: {exceptionOrNullMessage}",
+                    admission.exceptionOrNull()?.message)
+                restoredPathProblems += key
             }
             // An unverified reviewed map carries no trusted pieces and Start stays refused
             // until an explicit stopped Recheck files promotes it (promoteCheckedMap).
@@ -9608,23 +9918,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val record = fields.readMap()
         if (record == null) {
             return if (native.isEmpty() && !fields.hasRetainedMap) Result.success(null)
-                else Result.failure(IllegalStateException("Unreviewed native file layout"))
+                else Result.failure(IllegalStateException(tr("engine.local_torrent_engine.unreviewed_native_file_layout",
+                    "Unreviewed native file layout")))
         }
         if (!params.swig().getPart_file_dir().isEmpty())
-            return Result.failure(IllegalStateException("Mapped layout with a part-file folder"))
+            return Result.failure(IllegalStateException(tr("engine.local_torrent_engine.mapped_layout_with_a_part_file_folder",
+                "Mapped layout with a part-file folder")))
         val info = params.torrentInfo?.takeIf { it.isValid }
-            ?: return Result.failure(IllegalStateException("Mapped layout without metadata"))
+            ?: return Result.failure(IllegalStateException(tr("engine.local_torrent_engine.mapped_layout_without_metadata",
+                "Mapped layout without metadata")))
         val declared = declaredFiles(info.files())
         LocalRetainedFileMap.problem(record.map, declared, record.returned)?.let { return Result.failure(IllegalStateException(it)) }
         val folder = LocalRetainedFileMap.torrentFolder(declared)
         return if (native.isEmpty() || native == record.nativeOverrides ||
             native == LocalRetainedFileMap.nativeExportForm(record.nativeOverrides, folder)) Result.success(record)
-            else Result.failure(IllegalStateException("Native file layout differs from the reviewed record"))
+            else Result.failure(IllegalStateException(tr("engine.local_torrent_engine.native_file_layout_differs_from_the_reviewed",
+                "Native file layout differs from the reviewed record")))
     }
 
     private fun declaredFiles(files: org.libtorrent4j.FileStorage): List<LocalEffectivePayloadRoster.DeclaredFile> {
         val count = files.numFiles()
-        require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) { "Torrent file count is unsupported" }
+        require(LocalPayloadCollisionSurvey.supportsNativeFileCount(count)) { tr("engine.local_torrent_engine.torrent_file_count_is_unsupported",
+            "Torrent file count is unsupported") }
         return List(count) { index ->
             LocalEffectivePayloadRoster.DeclaredFile(
                 files.filePath(index), files.fileOffset(index), files.fileSize(index), files.padFileAt(index),
@@ -9714,7 +10029,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     private fun armRestoredRecheck(key: String, handle: TorrentHandle) {
         if (StoppedCheck.begin(handle.stoppedCheck(), queueCheck = true)) restoredPayloadRechecks += key
-        else checkedStartProblems[key] = "Restored files are shorter than their saved progress and could not be rechecked"
+        else checkedStartProblems[key] = tr("engine.local_torrent_engine.restored_files_are_shorter_than_their_saved",
+            "Restored files are shorter than their saved progress and could not be rechecked")
     }
 
     /** Append through an exclusive original descriptor; never replace a known path. */
@@ -9767,7 +10083,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (config.stateDirectory == null) return
         // The durable record may already hold a different layout than this handle's.
         if (indeterminateLayouts.contains(key)) return
-        checkNotNull(resumeEvents) { "Resume store is not initialized" }.save(key, bytes)
+        checkNotNull(resumeEvents) { tr("engine.local_torrent_engine.resume_store_is_not_initialized", "Resume store is not initialized") }.save(key, bytes)
     }
 
     private fun observedIdentity(hash: String, hashes: org.libtorrent4j.InfoHash): TorrentIdentity? = try {
@@ -9806,7 +10122,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         hash: String, status: TorrentStatus, flags: NativeObservedRunFlags = status.runFlags()
     ): String? =
         LocalCompletionEvidence.hold(status, flags.shareMode) ?: if (shareRecoveryPending(hash, status))
-            "Share mode recovery is pending. Check the recorded file choices before starting." else null
+            tr("engine.local_torrent_engine.share_mode_recovery_is_pending_check_the",
+                "Share mode recovery is pending. Check the recorded file choices before starting.") else null
 
     private fun transferError(
         hash: String, handle: TorrentHandle, status: TorrentStatus, nativeError: String?, completionHold: String?
@@ -9814,7 +10131,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         ?: storageFileErrors[hash]?.takeIf { it.first == handle }?.second
         ?: completionHold
         ?: if (!status.hasMetadata() && hash in rejectedMetadata)
-            "Peer metadata failed verification. Waiting for matching metadata before downloading." else null
+            tr("engine.local_torrent_engine.peer_metadata_failed_verification_waiting_for_matching",
+                "Peer metadata failed verification. Waiting for matching metadata before downloading.") else null
 
     private fun projectTransferStatus(
         hash: String,
@@ -9988,14 +10306,17 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun normal(infoHash: String): String {
-        require(infoHash.matches(Regex("^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$"))) { "Invalid torrent identity" }
+        require(infoHash.matches(Regex("^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$"))) { tr("common.invalid_torrent_identity",
+            "Invalid torrent identity") }
         return infoHash.lowercase(Locale.ROOT)
     }
 
     private companion object {
-        const val UNRESOLVED_VERIFIED_BACKING =
-            "A saved Local torrent could not be verified. Its download files are still reserved."
-        const val VERIFIED_ADD_UNCERTAIN = "Local registration is unconfirmed. Restart the Local engine to check its outcome."
+        val UNRESOLVED_VERIFIED_BACKING: String get() =
+            tr("engine.local_torrent_engine.a_saved_local_torrent_could_not_be",
+                "A saved Local torrent could not be verified. Its download files are still reserved.")
+        val VERIFIED_ADD_UNCERTAIN: String get() = tr("engine.local_torrent_engine.local_registration_is_unconfirmed_restart_the_local",
+            "Local registration is unconfirmed. Restart the Local engine to check its outcome.")
         const val READBACK_SAMPLES = 20_000
         const val MANUAL_TRACKER_REQUEST_SPACING_MS = 60_000L
         const val MAX_WEB_SEEDS = 20

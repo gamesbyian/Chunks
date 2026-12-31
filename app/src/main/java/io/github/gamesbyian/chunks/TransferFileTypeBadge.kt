@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** An explicitly unverified name-derived format hint, not file inspection or metadata. */
 internal data class TransferNameFormatHint(val badge: String, val explanation: String)
@@ -38,11 +39,13 @@ internal fun transferNameFormatHint(name: String): TransferNameFormatHint {
     val extension = leaf.substringAfterLast('.', missingDelimiterValue = "")
         .lowercase(Locale.ROOT)
     if (extension !in fileNameExtensions) return TransferNameFormatHint(
-        "BT", "Generic transfer; file type not verified"
+        "BT", tr("transfer_file_type_badge.generic_transfer_file_type_not_verified", "Generic transfer; file type not verified")
     )
     return TransferNameFormatHint(
         extension.uppercase(Locale.ROOT).take(4),
-        "Name suggests .$extension; actual file type not verified"
+        tr("transfer_file_type_badge.name_suggests_actual_file_type_not_verified",
+            "Name suggests .{extension}; actual file type not verified",
+            extension)
     )
 }
 

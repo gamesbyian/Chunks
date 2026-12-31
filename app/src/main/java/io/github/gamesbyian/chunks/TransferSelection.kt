@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.tr
 
 
 /** The tick on a card while selecting. The whole card is the control, so this only shows the choice. */
@@ -73,7 +74,7 @@ internal fun TransferToolButtons(
     // Just enough room at the sides to keep the row whole at slightly larger text on a narrow phone.
     val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
     for (fileMode in listOf(false, true)) {
-        val label = if (fileMode) "Files" else "Transfers"
+        val label = if (fileMode) tr("common.files", "Files") else tr("common.transfers", "Transfers")
         val selected = files == fileMode
         val shape = MouldedButtonShape("search mode $label", 12.dp)
         val fill = if (selected) ColourRole.ACCENT.color else ChunksColors.Text.copy(alpha = .1f)
@@ -88,13 +89,14 @@ internal fun TransferToolButtons(
         modifier = place.layoutId(Stretch).testTag("transfers-discover")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ChunksGlyph(R.drawable.chunks_glyph_feed, 18.dp.withText())
-            Text("Discover", style = MaterialTheme.typography.labelMedium)
+            Text(tr("common.discover", "Discover"), style = MaterialTheme.typography.labelMedium)
         }
     }
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }, contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.size(48.dp).testTag("transfers-list-menu").semantics { contentDescription = "Pinned, recent and list tools" }) {
+            modifier = Modifier.size(48.dp).testTag("transfers-list-menu").semantics { contentDescription = tr("transfer_selection.pinned_recent_and_list_tools",
+                "Pinned, recent and list tools") }) {
             Text("⋮", style = MaterialTheme.typography.titleLarge)
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
@@ -102,11 +104,11 @@ internal fun TransferToolButtons(
                 if (act != null) DropdownMenuItem({ Text(label) }, onClick = { open = false; act() },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(tag))
             }
-            tool("Saved tasks and Smart Routing", "transfers-saved-tasks", onTasks)
-            tool("Pinned and recent transfers", "transfers-shortcuts", onShortcuts)
-            tool("Select transfer text", "transfers-select-text", onSelectText)
-            tool("Review names", "transfers-review-names", onNames)
-            tool("Device transfer controls", "transfers-device-controls", onDevice)
+            tool(tr("transfer_selection.saved_tasks_and_smart_routing", "Saved tasks and Smart Routing"), "transfers-saved-tasks", onTasks)
+            tool(tr("transfer_selection.pinned_and_recent_transfers", "Pinned and recent transfers"), "transfers-shortcuts", onShortcuts)
+            tool(tr("common.select_transfer_text", "Select transfer text"), "transfers-select-text", onSelectText)
+            tool(tr("transfer_selection.review_names", "Review names"), "transfers-review-names", onNames)
+            tool(tr("transfer_selection.device_transfer_controls", "Device transfer controls"), "transfers-device-controls", onDevice)
         }
     }
 }
@@ -152,8 +154,8 @@ private fun FilledRows(gap: Dp, content: @Composable () -> Unit) = Layout(conten
 internal fun TransferShortcutsModal(resolve: (Collection<UnifiedTransferKey>) -> Map<UnifiedTransferKey, UnifiedTransferObservation>,
                                     label: (EnvironmentId) -> String,
                                     onDismiss: () -> Unit, onOpen: (UnifiedTransferKey) -> Unit) =
-    ChunksModal("Pinned and recent transfers", onDismiss, tall = false, footer = {
-        OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Close") }
+    ChunksModal(tr("transfer_selection.pinned_and_recent_transfers", "Pinned and recent transfers"), onDismiss, tall = false, footer = {
+        OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.close", "Close")) }
     }) { place ->
         Column(place.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             TransferShortcutControls(resolve, label, onOpen)

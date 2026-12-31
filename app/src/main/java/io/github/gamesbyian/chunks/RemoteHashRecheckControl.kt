@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The existing exact-target scheduling command, shared by All and server Details.
  * A scheduling ACK or an idle sample never certifies data. Recovery only reads;
@@ -86,7 +87,8 @@ internal fun RemoteHashRecheckControl(
                         if (!eligible || pendingIdentity == identity || readingIdentity == identity || attemptedIdentity == identity)
                             false
                         else onMutationStarted().also {
-                            if (!it) refusal = "Recheck was not submitted. Refresh this remote client and wait for its current operation to finish."
+                            if (!it) refusal = tr("remote_hash_recheck_control.recheck_was_not_submitted_refresh_this_remote",
+                                "Recheck was not submitted. Refresh this remote client and wait for its current operation to finish.")
                         }
                     },
                     settle = onSettled
@@ -109,54 +111,79 @@ internal fun RemoteHashRecheckControl(
                         }
                         if (ownsResult(ticket, generation)) feedback = when (result) {
                             is RemoteHashRecheckOutcome.AlreadyChecking ->
-                                "The remote client reported this exact transfer already checking. No new Recheck was scheduled."
+                                tr("remote_hash_recheck_control.the_remote_client_reported_this_exact_transfer",
+                                    "The remote client reported this exact transfer already checking. No new Recheck was scheduled.")
                             is RemoteHashRecheckOutcome.AlreadyQueued ->
-                                "The remote client reported a pending hash check for this exact transfer. No new Recheck was scheduled."
+                                tr("remote_hash_recheck_control.the_remote_client_reported_a_pending_hash",
+                                    "The remote client reported a pending hash check for this exact transfer. No new Recheck was " +
+                                    "scheduled.")
                             is RemoteHashRecheckOutcome.HashingObserved ->
-                                "Hash checking observed for this exact transfer. Completion and file integrity are not yet verified."
+                                tr("remote_hash_recheck_control.hash_checking_observed_for_this_exact_transfer",
+                                    "Hash checking observed for this exact transfer. Completion and file integrity are not yet " +
+                                    "verified.")
                             is RemoteHashRecheckOutcome.SubmittedUnobserved ->
-                                "Recheck acknowledged; checking was not observed. It may be queued or already finished. File integrity is not verified."
+                                tr("remote_hash_recheck_control.recheck_acknowledged_checking_was_not_observed_it",
+                                    "Recheck acknowledged; checking was not observed. It may be queued or already finished. File " +
+                                    "integrity is not verified.")
                             is RemoteHashRecheckOutcome.Uncertain ->
-                                "Recheck outcome uncertain. The remote client may have scheduled it. Check status; no request will be repeated."
+                                tr("remote_hash_recheck_control.recheck_outcome_uncertain_the_remote_client_may",
+                                    "Recheck outcome uncertain. The remote client may have scheduled it. Check status; no request " +
+                                    "will be repeated.")
                         }
                     } catch (cancel: CancellationException) {
                         if (ownsResult(ticket, generation))
-                            feedback = "Recheck was interrupted or timed out. Check status; no request will be repeated."
+                            feedback = tr("remote_hash_recheck_control.recheck_was_interrupted_or_timed_out_check",
+                                "Recheck was interrupted or timed out. Check status; no request will be repeated.")
                         throw cancel
                     } catch (failure: Exception) {
                         if (ownsResult(ticket, generation)) feedback =
                             if (failure is RpcHttpStatusException && failure.status in setOf(401, 403, 407))
-                                "This account refused Recheck preflight access. Reconnect and review its permissions. No Recheck command was sent."
-                            else "This exact transfer's preflight could not be verified. Refresh its name and location. No Recheck command was sent."
+                                tr("remote_hash_recheck_control.this_account_refused_recheck_preflight_access_reconnect",
+                                    "This account refused Recheck preflight access. Reconnect and review its permissions. No Recheck " +
+                                    "command was sent.")
+                            else tr("remote_hash_recheck_control.this_exact_transfers_preflight_could_not_be",
+                                "This exact transfer's preflight could not be verified. Refresh its name and location. No Recheck " +
+                                "command was sent.")
                     } finally {
                         if (pendingIdentity == ticket && pendingGeneration == generation) pendingIdentity = null
                     }
                 }
             }
             DashboardAction(DetailsAction.RECHECK, Modifier.fillMaxWidth()) { cell ->
-                if (onDashboard) ActionTile("Recheck", ChunksColors.Yellow, onClick = recheck, enabled = eligible && !pending && !reading,
+                if (onDashboard) ActionTile(tr("common.recheck", "Recheck"), ChunksColors.Yellow, onClick = recheck, enabled = eligible && !pending && !reading,
                     modifier = cell.testTag(ChunksSemantics.DETAILS_REMOTE_RECHECK), icon = R.drawable.chunks_glyph_refresh, compact = true)
                 else OutlinedButton(onClick = recheck, enabled = eligible && !pending && !reading,
-                    modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_REMOTE_RECHECK)) { Text("Recheck files") }
+                    modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_REMOTE_RECHECK)) { Text(tr("common.recheck_files",
+                        "Recheck files")) }
             }
-            if (onDashboard) { if (eligible) Text("Recheck reads every file. rTorrent may pause this transfer while it checks.",
+            if (onDashboard) { if (eligible) Text(tr("remote_hash_recheck_control.recheck_reads_every_file_rtorrent_may_pause",
+                "Recheck reads every file. rTorrent may pause this transfer while it checks."),
                 style = MaterialTheme.typography.bodySmall) }
-            else Text("Ask this remote client to hash the transfer's existing files. rTorrent may pause activity while checking; this does not repair storage access.",
+            else Text(tr("remote_hash_recheck_control.ask_this_remote_client_to_hash_the",
+                "Ask this remote client to hash the transfer's existing files. rTorrent may pause activity while checking; this does " +
+                "not repair storage access."),
                 style = MaterialTheme.typography.bodySmall)
             refusal?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (!eligible && !(onDashboard && snapshotStale)) Text(when {
-                snapshotStale -> "Refresh this stale transfer before Recheck."
+                snapshotStale -> tr("remote_hash_recheck_control.refresh_this_stale_transfer_before_recheck",
+                    "Refresh this stale transfer before Recheck.")
                 !mainView || aliasScope != remote.addAccountScope() ->
-                    "Recheck requires the exact authenticated account and its main client view."
+                    tr("remote_hash_recheck_control.recheck_requires_the_exact_authenticated_account_and",
+                        "Recheck requires the exact authenticated account and its main client view.")
                 !transfer.hash.matches(Regex("[0-9a-fA-F]{40}")) ->
-                    "Recheck is available only for an exact v1 torrent identity."
+                    tr("remote_hash_recheck_control.recheck_is_available_only_for_an_exact",
+                        "Recheck is available only for an exact v1 torrent identity.")
                 !transfer.directory.startsWith('/') ->
-                    "The remote client has not exposed an absolute location for this transfer. Inspect its folder in ruTorrent before Recheck."
-                else -> "This transfer has no usable exact name or location for Recheck."
+                    tr("remote_hash_recheck_control.the_remote_client_has_not_exposed_an",
+                        "The remote client has not exposed an absolute location for this transfer. Inspect its folder in ruTorrent " +
+                        "before Recheck.")
+                else -> tr("remote_hash_recheck_control.this_transfer_has_no_usable_exact_name",
+                    "This transfer has no usable exact name or location for Recheck.")
             }, style = MaterialTheme.typography.bodySmall)
         } else {
-            Text(if (pending) "Recheck request in progress." else feedback ?:
-                "An earlier Recheck may have reached the remote client. Inspect its current status.",
+            Text(if (pending) tr("remote_hash_recheck_control.recheck_request_in_progress", "Recheck request in progress.") else feedback ?:
+                tr("remote_hash_recheck_control.an_earlier_recheck_may_have_reached_the",
+                    "An earlier Recheck may have reached the remote client. Inspect its current status."),
                 modifier = Modifier.testTag(ChunksSemantics.REMOTE_RECHECK_STATUS).semantics {
                     liveRegion = LiveRegionMode.Polite
                 })
@@ -179,27 +206,41 @@ internal fun RemoteHashRecheckControl(
                                     idleIdentity = ticket.takeIf { result == RemoteHashRecheckObservation.NotChecking }
                                     feedback = when (result) {
                                         RemoteHashRecheckObservation.Checking ->
-                                            "Last read: this exact transfer was hash checking. File integrity is not yet verified."
+                                            tr("remote_hash_recheck_control.last_read_this_exact_transfer_was_hash",
+                                                "Last read: this exact transfer was hash checking. File integrity is not yet " +
+                                                "verified.")
                                         RemoteHashRecheckObservation.Queued ->
-                                            "Last read: rTorrent reported a pending hash check. Active checking was not observed."
+                                            tr("remote_hash_recheck_control.last_read_rtorrent_reported_a_pending_hash",
+                                                "Last read: rTorrent reported a pending hash check. Active checking was not observed.")
                                         RemoteHashRecheckObservation.NotChecking ->
-                                            "Last read: this exact transfer was neither checking nor queued. This does not prove the request completed or that files are intact."
+                                            tr("remote_hash_recheck_control.last_read_this_exact_transfer_was_neither",
+                                                "Last read: this exact transfer was neither checking nor queued. This does not prove " +
+                                                "the request completed or that files are intact.")
                                         RemoteHashRecheckObservation.Changed ->
-                                            "The transfer identity or location changed. Reopen its current Details before another action."
+                                            tr("remote_hash_recheck_control.the_transfer_identity_or_location_changed_reopen",
+                                                "The transfer identity or location changed. Reopen its current Details before another " +
+                                                "action.")
                                         RemoteHashRecheckObservation.Unavailable ->
-                                            "The exact transfer status could not be read. Reconnect and refresh; no Recheck was repeated."
+                                            tr("remote_hash_recheck_control.the_exact_transfer_status_could_not_be",
+                                                "The exact transfer status could not be read. Reconnect and refresh; no Recheck was " +
+                                                "repeated.")
                                         RemoteHashRecheckObservation.AuthenticationRequired ->
-                                            "This exact account requires authentication. Reconnect before checking status; no Recheck was repeated."
+                                            tr("remote_hash_recheck_control.this_exact_account_requires_authentication_reconnect_bef",
+                                                "This exact account requires authentication. Reconnect before checking status; no " +
+                                                "Recheck was repeated.")
                                     }
                                 }
                             } catch (_: TimeoutCancellationException) {
                                 if (ownsRead(ticket, generation, readGeneration))
-                                    feedback = "The status read timed out. The earlier result is not a current observation. No Recheck was repeated."
+                                    feedback = tr("remote_hash_recheck_control.the_status_read_timed_out_the_earlier",
+                                        "The status read timed out. The earlier result is not a current observation. No Recheck was " +
+                                        "repeated.")
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
                                 if (ownsRead(ticket, generation, readGeneration))
-                                    feedback = "The exact transfer status could not be read. No Recheck was repeated."
+                                    feedback = tr("remote_hash_recheck_control.the_exact_transfer_status_could_not_be_2",
+                                        "The exact transfer status could not be read. No Recheck was repeated.")
                             } finally {
                                 if (readingIdentity == ticket && readingGeneration == readGeneration) readingIdentity = null
                             }
@@ -208,7 +249,8 @@ internal fun RemoteHashRecheckControl(
                 },
                 enabled = eligible && !pending && !reading,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text(if (reading) "Reading Recheck status…" else "Check Recheck status (read-only)") }
+            ) { Text(if (reading) tr("remote_hash_recheck_control.reading_recheck_status", "Reading Recheck status…") else tr("remote_hash_recheck_control.check_recheck_status_read_only",
+                "Check Recheck status (read-only)")) }
             if (idleIdentity == identity) {
                 OutlinedButton(
                     onClick = {
@@ -223,7 +265,7 @@ internal fun RemoteHashRecheckControl(
                     },
                     enabled = eligible && !pending && !reading,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Review a new Recheck") }
+                ) { Text(tr("remote_hash_recheck_control.review_a_new_recheck", "Review a new Recheck")) }
             }
         }
     }

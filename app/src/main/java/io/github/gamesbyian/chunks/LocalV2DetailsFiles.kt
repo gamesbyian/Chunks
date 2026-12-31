@@ -24,6 +24,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The short Local ID locates a candidate. The full digest, native generation and Place own this review. */
 internal fun LocalTorrentEngine.reviewV2Files(expected: UnifiedTransferObservation): LocalVerifiedFileInventory? {
@@ -87,8 +88,8 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
     var unavailable by remember(refresh, scope, expanded, revision, locked, expected.localRegistration) { mutableStateOf(false) }
     if (!startOpen) OutlinedButton(onClick = { expanded = !expanded },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_LOCAL_FILES)
-            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }) {
-        Text(if (expanded) "Hide files & priorities" else "Files & priorities…")
+            .semantics { stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }) {
+        Text(if (expanded) tr("common.hide_files_priorities", "Hide files & priorities") else tr("common.files_priorities", "Files & priorities…"))
     }
     if (!expanded) return
     LaunchedEffect(refresh, scope, engine, expected.key, expected.localRegistration, expected.reportedSaveFolder,
@@ -98,18 +99,21 @@ internal fun LocalV2DetailsFiles(expected: UnifiedTransferObservation, locked: B
         review = inventory
         unavailable = inventory == null
     }
-    if (locked) { Text("Waiting for fresh Local status…"); return }
+    if (locked) { Text(tr("local_v2_details_files.waiting_for_fresh_local_status", "Waiting for fresh Local status…")); return }
     OutlinedButton(onClick = { refresh++ }, modifier = Modifier.heightIn(min = 48.dp)) {
-        GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh file progress")
+        GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_v2_details_files.refresh_file_progress", "Refresh file progress"))
     }
     val inventory = review
     if (inventory == null) {
-        Text(if (unavailable) "The current v2 file list could not be verified. If a stopped check is pending, use Recheck files first." else "Loading files…")
+        Text(if (unavailable) tr("local_v2_details_files.the_current_v2_file_list_could_not",
+            "The current v2 file list could not be verified. If a stopped check is pending, use Recheck files first.") else tr("common.loading_files",
+            "Loading files…"))
         return
     }
     val row = inventory.status
     val editable = expected.started == false && row.stopped && !row.automaticallyManaged && !row.waitingForSlot
-    if (!editable) Text("Stop this transfer outside the automatic queue to change its files.")
+    if (!editable) Text(tr("local_v2_details_files.stop_this_transfer_outside_the_automatic_queue",
+        "Stop this transfer outside the automatic queue to change its files."))
     fun change(action: () -> String) {
         if (!editable || locked || review !== inventory) return
         LocalDetailsRuns.run(digest) {

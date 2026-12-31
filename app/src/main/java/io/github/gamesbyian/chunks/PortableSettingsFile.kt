@@ -51,17 +51,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The saved remote clients, by exact ID, for naming and choosing them; [address] is null when it is not portable. */
 internal data class SavedClientName(val id: String, val client: RemoteBackendKind, val label: String, val address: String?) {
     override fun toString() = "SavedClientName(private)"
 }
 
-internal class PortableClients(val clients: List<SavedClientName>, val targets: List<SmartRoutingTargetChoice>,
-                               /** Clients read from a file continue in Connections, where each one needs a fresh sign-in. */
-                               val setup: SetupImportReview?)
+internal class PortableClients(val clients: List<SavedClientName>, val targets: List<SmartRoutingTargetChoice>)
 
-internal val LocalPortableClients = compositionLocalOf { PortableClients(emptyList(), emptyList(), null) }
+internal val LocalPortableClients = compositionLocalOf { PortableClients(emptyList(), emptyList()) }
 
 /**
  * O087/O098: everything Chunks can move to another device, in one document. Each part keeps its own existing format and
@@ -86,7 +87,14 @@ internal object PortableSettingsFile {
     data class Contents(val preferences: PortableDevicePreferences.Parsed.Ok?, val setup: PortableSetup.Parsed.Ok?, val seeding: List<PortableSeedingRules.Entry>,
                         val routes: List<Route>, val unknownParts: Int, val proxies: List<PortableProxies.Entry> = emptyList(),
                         val discovery: PortableDiscovery.Contents? = null,
-                        val templates: List<LocalCompletionWatches.Rule> = emptyList())
+                        val templates: List<LocalCompletionWatches.Rule> = emptyList(),
+                        /** The file's advice on where to find each sign-in. Always about [setup]. */
+                        val guidance: List<SetupGuidance> = emptyList())
+
+    /** A file with one kind of part, for a document that has a format of its own. */
+    fun only(setup: PortableSetup.Parsed.Ok? = null, seeding: List<PortableSeedingRules.Entry> = emptyList(),
+             templates: List<LocalCompletionWatches.Rule> = emptyList()) =
+        Contents(null, setup, seeding, emptyList(), 0, templates = templates)
 
     data class Export(val text: String, val notes: List<String>)
 
@@ -96,10 +104,13 @@ internal object PortableSettingsFile {
                templates: List<LocalCompletionTemplates.Template>? = null): Export? {
         val parts = JSONObject()
         val notes = mutableListOf<String>()
-        fun left(count: Int, what: String) { if (count > 0) notes += "$count $what left out." }
+        fun left(count: Int, what: String) { if (count > 0) notes += tr("portable_settings_file.left_out",
+            "{count} {what} left out.",
+            count, what) }
         preferences?.takeIf { it.isNotEmpty() }?.let {
             parts.put("devicePreferences", PortableDevicePreferences.export(it))
-            left(DevicePreferences.all.size - it.size, "preferences that could not be read were")
+            left(DevicePreferences.all.size - it.size, tr("portable_settings_file.preferences_that_could_not_be_read_were",
+                "preferences that could not be read were"))
         }
         clients?.let { rows ->
             val entries = mutableListOf<PortableSetup.Entry>()
@@ -111,12 +122,14 @@ internal object PortableSettingsFile {
             }
             val plan = PortableSetup.savedExportPlan(entries, ids)
             if (plan.entries.isNotEmpty()) parts.put("clients", plan.document())
-            left(rows.size - plan.entries.size, "clients without a portable HTTPS address were")
+            left(rows.size - plan.entries.size, tr("portable_settings_file.clients_without_a_portable_https_address_were",
+                "clients without a portable HTTPS address were"))
         }
         seeding?.let { rules ->
             val rows = PortableSeedingRules.encode(rules)
             if (rows != null) parts.put("seedingRules", JSONObject(rows.text))
-            left(rows?.left ?: rules.size, "seeding rules without a portable condition were")
+            left(rows?.left ?: rules.size, tr("portable_settings_file.seeding_rules_without_a_portable_condition_were",
+                "seeding rules without a portable condition were"))
         }
         routing?.let { rules ->
             val rows = JSONArray()
@@ -133,25 +146,30 @@ internal object PortableSettingsFile {
                     .put("minimumConfidence", rule.minimumConfidence).put("conditions", conditions).put("sendTo", target))
             }
             if (rows.length() > 0) parts.put("routingRules", rows)
-            left(rules.size - rows.length(), "routing rules for a client that is no longer saved were")
+            left(rules.size - rows.length(), tr("portable_settings_file.routing_rules_for_a_client_that_is",
+                "routing rules for a client that is no longer saved were"))
         }
         proxies?.let { saved ->
             val (peers, others) = saved.entries.partition { it.peers }
             peers.singleOrNull()?.let { parts.put("peerProxy", it.text) }
             val rows = PortableProxies.encode(others)
             if (rows != null) parts.put("proxies", rows)
-            left(saved.unreadable + if (rows == null) others.size else 0, "proxies that could not be read were")
+            left(saved.unreadable + if (rows == null) others.size else 0, tr("portable_settings_file.proxies_that_could_not_be_read_were",
+                "proxies that could not be read were"))
         }
         discovery?.let { saved ->
             PortableDiscovery.encode(saved.contents)?.let { parts.put("discovery", it) }
-            left(saved.left, "feeds or indexers with private or unclear addresses were")
-            left(saved.unreadable, "Discover lists that could not be read were")
+            left(saved.left, tr("portable_settings_file.feeds_or_indexers_with_private_or_unclear",
+                "feeds or indexers with private or unclear addresses were"))
+            left(saved.unreadable, tr("portable_settings_file.discover_lists_that_could_not_be_read",
+                "Discover lists that could not be read were"))
         }
         templates?.let { saved ->
             // A file selection belongs to one job on this device, so a restricted template is never widened by moving it.
             val rows = saved.filter { it.selection == null }.map { PortableCompletionTemplate.document(it.rule) }
             if (rows.isNotEmpty()) parts.put("completionTemplates", JSONArray(rows))
-            left(saved.size - rows.size, "download templates limited to one file selection were")
+            left(saved.size - rows.size, tr("portable_settings_file.download_templates_limited_to_one_file_selection",
+                "download templates limited to one file selection were"))
         }
         if (parts.length() == 0) return null
         val text = JSONObject().put("format", FORMAT).put("version", VERSION).put("parts", parts).toString(2)
@@ -167,14 +185,15 @@ internal object PortableSettingsFile {
                 root.opt("version") == VERSION.toLong())
             val parts = root.getJSONObject("parts")
             val known = setOf("devicePreferences", "clients", "seedingRules", "routingRules", "proxies", "peerProxy", "discovery",
-                "completionTemplates")
+                "completionTemplates", SetupGuidance.PART)
             fun part(name: String): JSONObject? = if (parts.has(name)) parts.getJSONObject(name) else null
             val preferences = if (parts.has("devicePreferences")) {
                 PortableDevicePreferences.parse(parts.get("devicePreferences") as String) as? PortableDevicePreferences.Parsed.Ok
                     ?: return null
             } else null
+            val setup = part("clients")?.let { PortableSetup.parse(it.toString()) as PortableSetup.Parsed.Ok }
             Contents(preferences,
-                part("clients")?.let { PortableSetup.parse(it.toString()) as PortableSetup.Parsed.Ok },
+                setup,
                 part("seedingRules")?.let { requireNotNull(PortableSeedingRules.decode(it.toString())) }.orEmpty(),
                 if (parts.has("routingRules")) routes(parts.getJSONArray("routingRules")) else emptyList(),
                 parts.keys().asSequence().count { it !in known },
@@ -182,7 +201,8 @@ internal object PortableSettingsFile {
                     .also { requireNotNull(PortableProxies.peerProxy(it)) })) else emptyList()) +
                     if (parts.has("proxies")) PortableProxies.decode(parts.getJSONArray("proxies")) else emptyList(),
                 part("discovery")?.let(PortableDiscovery::decode),
-                if (parts.has("completionTemplates")) templates(parts.getJSONArray("completionTemplates")) else emptyList())
+                if (parts.has("completionTemplates")) templates(parts.getJSONArray("completionTemplates")) else emptyList(),
+                if (parts.has(SetupGuidance.PART)) SetupGuidance.decode(parts.getJSONArray(SetupGuidance.PART), setup?.entries.orEmpty()) else emptyList())
         } catch (_: Exception) { null }
     }
 
@@ -230,20 +250,25 @@ internal object PortableSettingsFile {
         }
         return rows.mapIndexed { index, rule -> rule.copy(priority = rows.size - index) }
     }
-
-    /** Bounded, strict UTF-8; null when the document is too large or is not text. */
-    fun readText(input: java.io.InputStream, checkActive: () -> Unit = {}): String? =
-        (readPortableUtf8(input, MAX_CHARS, checkActive) as? PortableTextInput.Text)?.value
 }
 
-private enum class FilePart(val label: String, val detail: String) {
-    PREFERENCES("Device preferences", "Settings of this device, without proxies or folders"),
-    CLIENTS("Remote clients", "Type, name and HTTPS address. No sign-ins"),
-    SEEDING("Seeding rules", "Names, tracker hosts and limits. No clients or assignments"),
-    ROUTING("Smart Routing rules", "Conditions, and the type and name of each client"),
-    PROXIES("Proxies", "Addresses for web traffic, clients and this device's peers, and any fixed host addresses. No sign-ins"),
-    DISCOVERY("Discover feeds, filters and searches", "Public feed addresses and your saved words. No indexers, sign-ins or private addresses"),
-    TEMPLATES("Download templates", "Conditions only. No downloads or file selections, and nothing is turned on")
+private enum class FilePart(private val labelMessage: Message, private val detailMessage: Message) {
+    PREFERENCES(message("common.device_preferences", "Device preferences"), message("portable_settings_file.settings_of_this_device_without_proxies_or",
+        "Settings of this device, without proxies or folders")),
+    CLIENTS(message("common.remote_clients", "Remote clients"), message("portable_settings_file.type_name_and_https_address_no_sign",
+        "Type, name and HTTPS address. No sign-ins")),
+    SEEDING(message("common.seeding_rules_2", "Seeding rules"), message("portable_settings_file.names_tracker_hosts_and_limits_no_clients",
+        "Names, tracker hosts and limits. No clients or assignments")),
+    ROUTING(message("portable_settings_file.smart_routing_rules", "Smart Routing rules"), message("portable_settings_file.conditions_and_the_type_and_name_of",
+        "Conditions, and the type and name of each client")),
+    PROXIES(message("portable_settings_file.proxies", "Proxies"), message("portable_settings_file.addresses_for_web_traffic_clients_and_this",
+        "Addresses for web traffic, clients and this device's peers, and any fixed host addresses. No sign-ins")),
+    DISCOVERY(message("portable_settings_file.discover_feeds_filters_and_searches", "Discover feeds, filters and searches"), message("portable_settings_file.public_feed_addresses_and_your_saved_words",
+        "Public feed addresses and your saved words. No indexers, sign-ins or private addresses")),
+    TEMPLATES(message("common.download_templates", "Download templates"), message("portable_settings_file.conditions_only_no_downloads_or_file_selections",
+        "Conditions only. No downloads or file selections, and nothing is turned on"));
+    val label: String get() = labelMessage.text
+    val detail: String get() = detailMessage.text
 }
 
 @Composable
@@ -265,6 +290,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
     var importing by remember { mutableStateOf(false) }
     var pasted by remember { mutableStateOf("") }
     var contents by remember { mutableStateOf<PortableSettingsFile.Contents?>(null) }
+    var language by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
 
@@ -274,32 +300,38 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
         notice = ""
         scope.launch {
             try { block() } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { notice = "That did not work, and nothing was changed." }
+            catch (_: Exception) { notice = tr("portable_settings_file.that_did_not_work_and_nothing_was",
+                "That did not work, and nothing was changed.") }
             finally { busy = false }
         }
     }
-    suspend fun review(text: String?) {
-        contents = text?.let { withContext(Dispatchers.Default) { PortableSettingsFile.parse(it) } }
-        if (contents == null) notice = "This is not a usable Chunks settings file, so none of it was used."
-        else { importing = false; pasted = "" }
+    suspend fun review(read: suspend () -> ReturnedFile) {
+        contents = null
+        language = false
+        when (val file = withContext(Dispatchers.Default) { read() }) {
+            is ReturnedFile.Settings -> contents = file.contents
+            is ReturnedFile.Language -> { LanguageImport.check(context, file.text); language = true }
+            is ReturnedFile.Problem -> { notice = file.message; return }
+        }
+        importing = false; pasted = ""
     }
     val picker = rememberLauncherForActivityResult(remember { androidx.activity.result.contract.ActivityResultContracts.OpenDocument() }) { uri ->
         if (uri != null) work {
-            val text = ProviderDocumentRead.read<String?>(context.contentResolver, uri, { null }, { null }) { input, read ->
-                PortableSettingsFile.readText(input, read.checkActive)
-            }
-            review(text)
+            review { ReturnedFile.read(context, uri) }
         }
     }
 
     Column(modifier.fillMaxWidth().testTag(SETTINGS_FILE_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("One settings file", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-        Text("Move your preferences, client list and rules to another device in one file. It has no usernames, passwords or " +
-            "transfers. The other device reviews each part before anything changes.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("portable_settings_file.one_settings_file", "One settings file"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(tr("portable_settings_file.move_your_preferences_client_list_and_rules",
+            "Move your preferences, client list and rules to another device in one file. It has no usernames, passwords or transfers. " +
+            "The other device reviews each part before anything changes."), style = MaterialTheme.typography.bodySmall)
         OutlinedButton({
             chosen = if (chosen == null) FilePart.entries.toSet() - FilePart.PROXIES - FilePart.DISCOVERY else null
             exported = null; importing = false; contents = null; notice = ""
-        }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, if (chosen == null) "Export a settings file" else "Cancel export") }
+        }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, if (chosen == null) tr("portable_settings_file.export_a_settings_file",
+            "Export a settings file") else tr("portable_settings_file.cancel_export",
+            "Cancel export")) }
         chosen?.let { parts ->
             FilePart.entries.forEach { part ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$SETTINGS_FILE_TAG.${part.name}")
@@ -322,56 +354,78 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                         if (FilePart.PROXIES in parts) PortableProxies.read(context) else null,
                         if (FilePart.DISCOVERY in parts) PortableDiscovery.read(context) else null, templates)
                         ?.let { if (FilePart.TEMPLATES in parts && templates == null)
-                            it.copy(notes = it.notes + "Download templates could not be read and were left out.") else it }
+                            it.copy(notes = it.notes + tr("portable_settings_file.download_templates_could_not_be_read_and",
+                                "Download templates could not be read and were left out.")) else it }
                 }
                 exported = next
-                if (next == null) notice = "There is nothing to export in the chosen parts, or it is too large for one file."
-            } }, target, enabled = !busy && parts.isNotEmpty()) { GlyphLabel(R.drawable.chunks_glyph_preview, "Review settings file") }
+                if (next == null) notice = tr("portable_settings_file.there_is_nothing_to_export_in_the",
+                    "There is nothing to export in the chosen parts, or it is too large for one file.")
+            } }, target, enabled = !busy && parts.isNotEmpty()) { GlyphLabel(R.drawable.chunks_glyph_preview, tr("portable_settings_file.review_settings_file",
+                "Review settings file")) }
             exported?.let { export ->
                 export.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Text("Names, addresses and tracker hosts can be private. Share this only with a device or app you trust.")
+                Text(tr("portable_settings_file.names_addresses_and_tracker_hosts_can_be",
+                    "Names, addresses and tracker hosts can be private. Share this only with a device or app you trust."))
                 val clipboard = rememberInformationClipboard(export.text, sensitive = true) { exported === export && current() }
                 SelectableInformation(clipboard) {
                     Text(export.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$SETTINGS_FILE_TAG.text"))
                 }
                 ResponsiveActionGroup(maxColumns = 2) { place ->
-                    OutlinedButton({ clipboard.copy(export.text) }, place) { Text("Copy settings") }
+                    OutlinedButton({ clipboard.copy(export.text) }, place) { Text(tr("portable_settings_file.copy_settings",
+                        "Copy settings")) }
                     OutlinedButton({ if (current()) SaveFile.start(context, "chunks-settings.json", "application/json", export.text.toByteArray(Charsets.UTF_8)) },
-                        place, enabled = !busy) { Text("Save file") }
+                        place, enabled = !busy) { Text(tr("common.save_file", "Save file")) }
                 }
                 SaveFileNotice("chunks-settings.json")
                 OutlinedButton({ work {
                     OwnedDiagnosticShare.shareReviewed(context, "chunks-settings.json", export.text.toByteArray(Charsets.UTF_8),
-                        "application/json", "settings file") { exported === export && current() }
-                    notice = "Opened sharing. Saving depends on the receiving app."
-                } }, target, enabled = !busy) { Text("Share settings file") }
+                        "application/json", tr("portable_settings_file.settings_file", "settings file")) { exported === export && current() }
+                    notice = tr("common.opened_sharing_saving_depends_on_the_receiving",
+                        "Opened sharing. Saving depends on the receiving app.")
+                } }, target, enabled = !busy) { Text(tr("portable_settings_file.share_settings_file", "Share settings file")) }
             }
         }
         OutlinedButton({
             importing = !importing; pasted = ""; chosen = null; exported = null; contents = null; notice = ""
-        }, target, enabled = !busy) { Text(if (importing) "Cancel settings import" else "Import a settings file") }
+        }, target, enabled = !busy) { Text(if (importing) tr("portable_settings_file.cancel_settings_import", "Cancel settings import") else tr("portable_settings_file.import_a_settings_file",
+            "Import a settings file")) }
         if (importing) {
             OutlinedButton({
                 try { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-                catch (_: android.content.ActivityNotFoundException) { notice = "No document picker available." }
-            }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Open settings file") }
+                catch (_: android.content.ActivityNotFoundException) { notice = tr("common.no_document_picker_available",
+                    "No document picker available.") }
+            }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_browse_file, tr("portable_settings_file.open_settings_file",
+                "Open settings file")) }
             OutlinedTextField(pasted, { pasted = it.take(PortableSettingsFile.MAX_CHARS + 1) }, Modifier.fillMaxWidth(),
-                enabled = !busy, label = { Text("Or paste a settings file") }, maxLines = 6)
-            Button({ val text = pasted; work { review(text) } }, target, enabled = !busy && pasted.isNotBlank()) { GlyphLabel(R.drawable.chunks_glyph_preview, "Read settings") }
+                enabled = !busy, label = { Text(tr("portable_settings_file.or_paste_a_settings_file", "Or paste a settings file")) }, maxLines = 6)
+            Button({ val text = pasted; work { review { ReturnedFile.open(text, context.packageName) } } }, target, enabled = !busy && pasted.isNotBlank()) { GlyphLabel(R.drawable.chunks_glyph_preview, tr("portable_settings_file.read_settings",
+                "Read settings")) }
         }
+        ConfigureWithAgent(tr("portable_settings_file.one_settings_file", "One settings file"))
+        if (language) LanguageImportReview(busy, ::work) { notice = it }
         contents?.let { file ->
-            if (file.unknownParts > 0) Text("${file.unknownParts} parts are from a newer Chunks version and are not used.")
-            file.preferences?.let { PreferencePart(it) }
-            file.setup?.let { ClientPart(it, known) }
-            if (file.seeding.isNotEmpty()) SeedingPart(file.seeding)
-            if (file.routes.isNotEmpty()) RoutingPart(file.routes, known)
-            if (file.proxies.isNotEmpty()) ProxyPart(file.proxies)
-            file.discovery?.let { DiscoveryPart(it) }
-            if (file.templates.isNotEmpty()) TemplatePart(file.templates)
-            OutlinedButton({ contents = null; notice = "" }, target, enabled = !busy) { Text("Close settings file") }
+            PortableSettingsParts(file)
+            OutlinedButton({ contents = null; notice = "" }, target, enabled = !busy) { Text(tr("portable_settings_file.close_settings_file",
+                "Close settings file")) }
         }
         if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
+}
+
+/** Each part of a file with its own review and its own button. Showing it changes nothing. */
+@Composable
+internal fun PortableSettingsParts(file: PortableSettingsFile.Contents, onComplete: (() -> Unit)? = null) {
+    val known = LocalPortableClients.current
+    if (file.unknownParts > 0) Text(tr("portable_settings_file.parts_are_from_a_newer_chunks_version",
+        "{unknownParts} parts are from a newer Chunks version and are not used.",
+        file.unknownParts))
+    file.preferences?.let { PreferencePart(it) }
+    file.setup?.let { ClientPart(it, file.guidance, onComplete) }
+    if (file.seeding.isNotEmpty()) SeedingPart(file.seeding)
+    if (file.routes.isNotEmpty()) RoutingPart(file.routes, known)
+    if (file.proxies.isNotEmpty()) ProxyPart(file.proxies)
+    file.discovery?.let { DiscoveryPart(it) }
+    if (file.templates.isNotEmpty()) TemplatePart(file.templates)
 }
 
 @Composable
@@ -385,7 +439,7 @@ private fun PreferencePart(parsed: PortableDevicePreferences.Parsed.Ok) {
     var busy by remember(parsed) { mutableStateOf(false) }
     var comparison by remember(parsed) { mutableStateOf<PreferenceComparison?>(null) }
     var results by remember(parsed) { mutableStateOf<List<String>>(emptyList()) }
-    PartHeading("Device preferences in the file")
+    PartHeading(tr("portable_settings_file.device_preferences_in_the_file", "Device preferences in the file"))
     val shown = comparison
     if (shown == null) OutlinedButton({
         busy = true
@@ -394,7 +448,8 @@ private fun PreferencePart(parsed: PortableDevicePreferences.Parsed.Ok) {
                 comparison = preferenceComparison(parsed, DevicePreferences.read(context, parsed.values.keys))
             } finally { busy = false }
         }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Compare with this device") }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text(tr("portable_settings_file.compare_with_this_device",
+        "Compare with this device")) }
     else PreferenceDifferences(shown, busy) { chosen ->
         if (busy || comparison !== shown) return@PreferenceDifferences
         busy = true
@@ -410,16 +465,13 @@ private fun PreferencePart(parsed: PortableDevicePreferences.Parsed.Ok) {
 }
 
 @Composable
-private fun ClientPart(setup: PortableSetup.Parsed.Ok, known: PortableClients) {
-    val review = known.setup
-    PartHeading("Remote clients in the file")
+private fun ClientPart(setup: PortableSetup.Parsed.Ok, guidance: List<SetupGuidance>, onComplete: (() -> Unit)?) {
+    PartHeading(tr("portable_settings_file.remote_clients_in_the_file", "Remote clients in the file"))
     setup.entries.forEach { Text("${it.label} · ${RemoteProtocolLabels.kind(it.client)} · ${it.address}") }
-    if (setup.skipped > 0) Text("${setup.skipped} unusable or repeated entries were skipped.")
-    if (review == null) return
-    if (review.templates == setup) Text("Ready in Connections > More offline tools. Each client needs its own sign-in, and " +
-        "leaving the app clears the list.", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    else OutlinedButton({ review.templates = setup }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        enabled = setup.entries.isNotEmpty()) { Text("Set these up in Connections") }
+    if (setup.skipped > 0) Text(tr("portable_settings_file.unusable_or_repeated_entries_were_skipped",
+        "{skipped} unusable or repeated entries were skipped.",
+        setup.skipped))
+    CompleteSetupAction(setup.entries, guidance, onComplete)
 }
 
 @Composable
@@ -428,7 +480,7 @@ private fun SeedingPart(entries: List<PortableSeedingRules.Entry>) {
     val scope = rememberCoroutineScope()
     var busy by remember(entries) { mutableStateOf(false) }
     var said by remember(entries) { mutableStateOf<String?>(null) }
-    PartHeading("Seeding rules in the file")
+    PartHeading(tr("portable_settings_file.seeding_rules_in_the_file", "Seeding rules in the file"))
     entries.forEach { entry ->
         val rule = remember(entry) { entry.rule(emptySet()) }
         Text("${rule.name}\n${rule.trackerDomains.sorted().joinToString(", ")} · ${rule.policy.describe()}")
@@ -445,16 +497,21 @@ private fun SeedingPart(entries: List<PortableSeedingRules.Entry>) {
                     val added = entries.filterNot { entry -> saved.rules.any(entry::matches) }.distinctBy { it.template }
                         .map { it.rule(emptySet()).copy(environments = emptySet(), includeFutureEnvironments = false) }
                     when {
-                        saved.unreadable -> "The saved seeding rules could not be read, so nothing was added."
-                        added.isEmpty() -> "These rules are already saved."
+                        saved.unreadable -> tr("portable_settings_file.the_saved_seeding_rules_could_not_be",
+                            "The saved seeding rules could not be read, so nothing was added.")
+                        added.isEmpty() -> tr("portable_settings_file.these_rules_are_already_saved", "These rules are already saved.")
                         store.save(saved.copy(rules = saved.rules + added)) ->
-                            "Added ${added.size} rules that apply to no client yet. Edit each one in Smart Seeding to choose clients."
-                        else -> "The rules could not be saved."
+                            tr("portable_settings_file.added_rules_that_apply_to_no_client",
+                                "Added {addedCount} rules that apply to no client yet. Edit each one in Smart Seeding to choose " +
+                                "clients.",
+                                added.size)
+                        else -> tr("portable_settings_file.the_rules_could_not_be_saved", "The rules could not be saved.")
                     }
                 }
             } finally { busy = false }
         }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add seeding rules, applying to no client") }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text(tr("portable_settings_file.add_seeding_rules_applying_to_no_client",
+        "Add seeding rules, applying to no client")) }
 }
 
 @Composable
@@ -463,13 +520,14 @@ private fun DiscoveryPart(contents: PortableDiscovery.Contents) {
     val scope = rememberCoroutineScope()
     var busy by remember(contents) { mutableStateOf(false) }
     var said by remember(contents) { mutableStateOf<String?>(null) }
-    PartHeading("Discover lists in the file")
-    contents.feeds.forEach { Text("Feed: ${it.name} · ${it.host}") }
-    contents.filters.forEach { Text("Filter: $it") }
-    contents.searches.forEach { Text("Search: $it") }
+    PartHeading(tr("portable_settings_file.discover_lists_in_the_file", "Discover lists in the file"))
+    contents.feeds.forEach { Text(tr("portable_settings_file.feed", "Feed: {name} · {host}", it.name, it.host)) }
+    contents.filters.forEach { Text(tr("portable_settings_file.filter", "Filter: {value}", it)) }
+    contents.searches.forEach { Text(tr("portable_settings_file.search", "Search: {value}", it)) }
     val done = said
     if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
-    Text("Adding them does not turn Discover on. If feeds are already checked in the background, new ones are checked too.",
+    Text(tr("portable_settings_file.adding_them_does_not_turn_discover_on",
+        "Adding them does not turn Discover on. If feeds are already checked in the background, new ones are checked too."),
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton({
         busy = true
@@ -478,14 +536,18 @@ private fun DiscoveryPart(contents: PortableDiscovery.Contents) {
                 val added = withContext(Dispatchers.IO) { PortableDiscovery.add(context, contents) }
                 val count = added.feeds + added.filters + added.searches
                 said = when {
-                    count > 0 -> "Added ${added.feeds} feeds, ${added.filters} filters and ${added.searches} searches." +
-                        if (added.problem) " Some could not be saved, or a list is full." else ""
-                    added.problem -> "These could not be saved, or a list is full. Your saved lists were not changed."
-                    else -> "These are already saved."
+                    count > 0 -> tr("portable_settings_file.added_feeds_filters_and_searches_some_could",
+                        "Added {feeds} feeds, {filters} filters and {searches} searches.{problem, select, yes { Some could not be " +
+                        "saved, or a list is full.} other {}}",
+                        added.feeds, added.filters, added.searches, added.problem)
+                    added.problem -> tr("portable_settings_file.these_could_not_be_saved_or_a",
+                        "These could not be saved, or a list is full. Your saved lists were not changed.")
+                    else -> tr("portable_settings_file.these_are_already_saved", "These are already saved.")
                 }
             } finally { busy = false }
         }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add to Discover") }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text(tr("portable_settings_file.add_to_discover",
+        "Add to Discover")) }
 }
 
 @Composable
@@ -494,11 +556,12 @@ private fun TemplatePart(rules: List<LocalCompletionWatches.Rule>) {
     val scope = rememberCoroutineScope()
     var busy by remember(rules) { mutableStateOf(false) }
     var said by remember(rules) { mutableStateOf<String?>(null) }
-    PartHeading("Download templates in the file")
+    PartHeading(tr("portable_settings_file.download_templates_in_the_file", "Download templates in the file"))
     rules.forEach { Text(it.templateDescription()) }
     val done = said
     if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
-    Text("A template does nothing until you choose it for a download.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("portable_settings_file.a_template_does_nothing_until_you_choose",
+        "A template does nothing until you choose it for a download."), style = MaterialTheme.typography.bodySmall)
     OutlinedButton({
         busy = true
         scope.launch {
@@ -506,16 +569,20 @@ private fun TemplatePart(rules: List<LocalCompletionWatches.Rule>) {
                 said = withContext(Dispatchers.IO) { addTemplates(context, rules) }
             } finally { busy = false }
         }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text("Add download templates") }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { Text(tr("portable_settings_file.add_download_templates",
+        "Add download templates")) }
 }
 
 private fun addTemplates(context: Context, rules: List<LocalCompletionWatches.Rule>): String {
     val (requested, added) = LocalCompletionTemplates.addPortable(context, rules)
-        ?: return "The saved templates could not be read, so nothing was added."
+        ?: return tr("portable_settings_file.the_saved_templates_could_not_be_read",
+            "The saved templates could not be read, so nothing was added.")
     return when {
-        requested == 0 -> "These templates are already saved."
-        added == requested -> "Added $added download templates."
-        else -> "Added $added of $requested download templates. The others could not be saved, or the list is full."
+        requested == 0 -> tr("portable_settings_file.these_templates_are_already_saved", "These templates are already saved.")
+        added == requested -> tr("portable_settings_file.added_download_templates", "Added {added} download templates.", added)
+        else -> tr("portable_settings_file.added_of_download_templates_the_others_could",
+            "Added {added} of {requested} download templates. The others could not be saved, or the list is full.",
+            added, requested)
     }
 }
 
@@ -529,16 +596,21 @@ private fun RoutingPart(routes: List<PortableSettingsFile.Route>, known: Portabl
     var chosen by remember(routes, known.targets) {
         mutableStateOf(targets.mapNotNull { t -> PortableSettingsFile.suggested(t, known)?.let { t to it } }.toMap())
     }
-    PartHeading("Smart Routing rules in the file")
+    PartHeading(tr("portable_settings_file.smart_routing_rules_in_the_file", "Smart Routing rules in the file"))
     routes.forEach { route ->
-        Text(listOfNotNull(route.kind?.name?.lowercase()?.replaceFirstChar(Char::uppercase)?.let { "$it, ${route.minimumConfidence}% sure" })
+        Text(tr("portable_settings_file.sends_to",
+            "{plus}\nSends to {targetName}",
+            listOfNotNull(route.kind?.name?.lowercase()?.replaceFirstChar(Char::uppercase)?.let { "$it, ${route.minimumConfidence}% sure" })
             .plus(route.conditions.mapNotNull { SmartRoutingConditionInput.from(it)?.let { (type, value) -> "${type.label}: $value" } })
-            .joinToString(" · ") + "\nSends to ${route.target.name ?: "This device"}")
+            .joinToString(" · "), route.target.name ?: tr("common.this_device_2", "This device")))
     }
     val done = said
     if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
     targets.forEach { target ->
-        Text("Use which client here for ${target.name?.let { "$it (${RemoteProtocolLabels.kind(requireNotNull(target.client))})" } ?: "This device"}?")
+        Text(tr("portable_settings_file.use_which_client_here_for",
+            "Use which client here for {targetName}?",
+            target.name?.let { "$it (${RemoteProtocolLabels.kind(requireNotNull(target.client))})" } ?: tr("common.this_device_2",
+            "This device")))
         known.targets.forEach { choice ->
             FilterChip(selected = chosen[target] == choice.environmentId, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp),
                 onClick = { chosen = if (chosen[target] == choice.environmentId) chosen - target else chosen + (target to choice.environmentId) },
@@ -546,8 +618,9 @@ private fun RoutingPart(routes: List<PortableSettingsFile.Route>, known: Portabl
         }
     }
     val ready = routes.count { it.target in chosen }
-    Text("Added rules rank after your own. They only suggest a client in Add, and only while Smart Routing is on. " +
-        "Changing the rules ends any saved automatic job copy.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("portable_settings_file.added_rules_rank_after_your_own_they",
+        "Added rules rank after your own. They only suggest a client in Add, and only while Smart Routing is on. Changing the rules " +
+        "ends any saved automatic job copy."), style = MaterialTheme.typography.bodySmall)
     OutlinedButton({
         val picked = chosen
         busy = true
@@ -556,17 +629,19 @@ private fun RoutingPart(routes: List<PortableSettingsFile.Route>, known: Portabl
                 said = withContext(Dispatchers.IO) {
                     val store = SmartRoutingPolicyStore(context)
                     val read = store.read() as? SmartRoutingPolicyStore.Read.Ready
-                        ?: return@withContext "The saved routing rules could not be read, so nothing was added."
+                        ?: return@withContext tr("portable_settings_file.the_saved_routing_rules_could_not_be",
+                            "The saved routing rules could not be read, so nothing was added.")
                     val rules = PortableSettingsFile.merged(read.policy.rules, routes, picked)
                     val added = rules.size - read.policy.rules.size
-                    if (added == 0) "These rules are already saved."
+                    if (added == 0) tr("portable_settings_file.these_rules_are_already_saved", "These rules are already saved.")
                     else if (store.save(read.revision, read.policy.copy(rules = rules)) == SmartRoutingPolicyStore.Save.SAVED)
-                        "Added $added routing rules." else "The rules could not be saved."
+                        tr("portable_settings_file.added_routing_rules", "Added {added} routing rules.", added) else tr("portable_settings_file.the_rules_could_not_be_saved",
+                            "The rules could not be saved.")
                 }
             } finally { busy = false }
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy && ready > 0) {
-        Text("Add $ready of ${routes.size} routing rules")
+        Text(tr("portable_settings_file.add_of_routing_rules", "Add {ready} of {routesCount} routing rules", ready, routes.size))
     }
 }
 

@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O218: whether one rTorrent registration takes peer addresses from its other peers. rTorrent never allows it for a
@@ -18,7 +19,8 @@ internal class RTorrentPeerExchangeEditor(private val remote: RTorrentRemote, pr
     private val family = object : ClientSettingFamily<RTorrentPeerExchange, Unit, Boolean> {
         override suspend fun read() = remote.peerExchange(job)
         override fun representable(reviewed: RTorrentPeerExchange, field: Unit, target: Boolean) =
-            if (reviewed.private) "This torrent is private, so its peers may come only from its own tracker." else null
+            if (reviewed.private) tr("common.this_torrent_is_private_so_its_peers",
+                "This torrent is private, so its peers may come only from its own tracker.") else null
         override suspend fun write(reviewed: RTorrentPeerExchange, field: Unit, target: Boolean) {
             remote.call("d.peer_exchange.set", listOf(job.hash, if (target) 1L else 0L))
         }

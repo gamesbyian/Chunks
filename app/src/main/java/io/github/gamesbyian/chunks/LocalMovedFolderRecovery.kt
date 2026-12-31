@@ -30,6 +30,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * "Find files to restore transfer" (TRANSFER-FILE-RECOVERY), Local whole-folder case, for a
@@ -59,7 +60,7 @@ internal fun LocalMovedFolderRecovery(
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth().testTag(ChunksSemantics.DETAILS_MOVED_FOLDER),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Files moved outside Chunks?", style = MaterialTheme.typography.titleSmall,
+        Text(tr("local_moved_folder_recovery.files_moved_outside_chunks", "Files moved outside Chunks?"), style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
         OutlinedButton(
             onClick = {
@@ -73,7 +74,8 @@ internal fun LocalMovedFolderRecovery(
                             val scan = currentCoroutineContext()
                             val searchRoots = roots?.invoke(context) ?: LocalDownloadPlaces.searchRoots(context)
                             find(searchRoots) { !scan.isActive }
-                        } ?: LocalMovedFolderFinder.Result.Unknown("This transfer must be stopped with known files")
+                        } ?: LocalMovedFolderFinder.Result.Unknown(tr("local_moved_folder_recovery.this_transfer_must_be_stopped_with_known",
+                            "This transfer must be stopped with known files"))
                     } finally {
                         scanJob = null
                         busy = false
@@ -82,29 +84,38 @@ internal fun LocalMovedFolderRecovery(
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_MOVED_FOLDER_FIND)
-        ) { Text(if (busy && chosen == null) "Looking for moved files…" else "Find moved files (read-only)") }
+        ) { Text(if (busy && chosen == null) tr("local_moved_folder_recovery.looking_for_moved_files", "Looking for moved files…") else tr("local_moved_folder_recovery.find_moved_files_read_only",
+            "Find moved files (read-only)")) }
         scanJob?.let { activeScan ->
             OutlinedButton(
                 onClick = {
                     activeScan.cancel()
-                    result = LocalMovedFolderFinder.Result.Unknown("Search stopped")
+                    result = LocalMovedFolderFinder.Result.Unknown(tr("common.search_stopped", "Search stopped"))
                 },
                 enabled = activeScan.isActive,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) { Text("Cancel search") }
+            ) { Text(tr("common.cancel_search", "Cancel search")) }
         }
-        Text("Looks in Chunks' download folders for this transfer's files under another folder. " +
-            "Only folder listings and file sizes are read.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_moved_folder_recovery.looks_in_chunks_download_folders_for_this",
+            "Looks in Chunks' download folders for this transfer's files under another folder. Only folder listings and file sizes " +
+            "are read."), style = MaterialTheme.typography.bodySmall)
         when (val found = result) {
             null -> Unit
             is LocalMovedFolderFinder.Result.NotMoved -> Fact(
-                "${found.presentAtOriginal} of ${found.total} files are still in this transfer's folder, so it was not " +
-                    "moved as a whole. Recheck files shows which pieces are there.")
-            is LocalMovedFolderFinder.Result.NoneFound -> Fact("No moved copy of this transfer's files was found." +
-                if (found.truncated) " Only part of the folders could be searched." else "")
-            is LocalMovedFolderFinder.Result.Unknown -> Fact(found.reason + ". Nothing was changed.")
+                tr("local_moved_folder_recovery.of_files_are_still_in_this_transfers",
+                    "{presentAtOriginal} of {total} files are still in this transfer's folder, so it was not moved as a whole. " +
+                    "Recheck files shows which pieces are there.",
+                    found.presentAtOriginal, found.total))
+            is LocalMovedFolderFinder.Result.NoneFound -> Fact(tr("local_moved_folder_recovery.no_moved_copy_of_this_transfers_files",
+                "No moved copy of this transfer's files was found.{truncated, select, yes { Only part of the folders could be " +
+                "searched.} other {}}",
+                found.truncated))
+            is LocalMovedFolderFinder.Result.Unknown -> Fact(tr("common.nothing_was_changed",
+                "{reason}. Nothing was changed.",
+                found.reason))
             is LocalMovedFolderFinder.Result.Found -> {
-                if (found.truncated) Fact("Only part of the folders could be searched.")
+                if (found.truncated) Fact(tr("local_moved_folder_recovery.only_part_of_the_folders_could_be",
+                    "Only part of the folders could be searched."))
                 found.candidates.forEach { candidate ->
                     Text(candidateText(candidate), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(
@@ -112,32 +123,39 @@ internal fun LocalMovedFolderRecovery(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .testTag(ChunksSemantics.DETAILS_MOVED_FOLDER_CANDIDATE)
-                    ) { Text("Use this folder…") }
+                    ) { Text(tr("local_moved_folder_recovery.use_this_folder", "Use this folder…")) }
                 }
             }
         }
         chosen?.let { candidate ->
-            Text("Chunks will point this transfer at ${candidate.saveFolder.path} and then check every piece. " +
-                "No file is moved, renamed or deleted, and the transfer stays stopped. Names and sizes are not " +
-                "proof: only pieces that pass the check count.", style = MaterialTheme.typography.bodySmall)
+            Text(tr("local_moved_folder_recovery.chunks_will_point_this_transfer_at_and",
+                "Chunks will point this transfer at {path} and then check every piece. No file is moved, renamed or deleted, and the " +
+                "transfer stays stopped. Names and sizes are not proof: only pieces that pass the check count.",
+                candidate.saveFolder.path), style = MaterialTheme.typography.bodySmall)
             Button(
                 onClick = {
                     busy = true
                     scope.launch {
                         outcome = try {
                             if (!LocalMutationFence.revision.beginMutation())
-                                "Another change to this device's transfers is in progress. Nothing was changed."
+                                tr("common.another_change_to_this_devices_transfers_is_2",
+                                    "Another change to this device's transfers is in progress. Nothing was changed.")
                             else try {
                                 withContext(Dispatchers.IO) {
                                     when (val done = rebind(candidate)) {
-                                        null -> "This transfer is no longer on this device. Nothing was changed."
-                                        is LocalMovedFolderRebind.Refused -> done.reason + ". Nothing was changed."
-                                        is LocalMovedFolderRebind.Uncertain -> done.reason +
-                                            ". Reopen Details to see which folder the transfer uses."
-                                        is LocalMovedFolderRebind.Rebound -> "Now using ${done.saveFolder.path}. " +
-                                            (if (done.persisted) "" else "The new folder may not be remembered after a restart. ") +
-                                            recheckOutcomeText(true, if (recheck != null) recheck()
-                                                else LocalEngineHolder.current()?.recheckRebound(candidate))
+                                        null -> tr("common.this_transfer_is_no_longer_on_this_2",
+                                            "This transfer is no longer on this device. Nothing was changed.")
+                                        is LocalMovedFolderRebind.Refused -> tr("common.nothing_was_changed",
+                                            "{reason}. Nothing was changed.",
+                                            done.reason)
+                                        is LocalMovedFolderRebind.Uncertain -> tr("local_moved_folder_recovery.reopen_details_to_see_which_folder_the",
+                                            "{reason}. Reopen Details to see which folder the transfer uses.",
+                                            done.reason)
+                                        is LocalMovedFolderRebind.Rebound -> tr("local_moved_folder_recovery.now_using",
+                                            "Now using {path}. {persisted, select, yes {} other {The new folder may not be remembered " +
+                                            "after a restart. }}{recheckOutcomeText}",
+                                            done.saveFolder.path, done.persisted, recheckOutcomeText(true, if (recheck != null) recheck()
+                                                else LocalEngineHolder.current()?.recheckRebound(candidate)))
                                     }
                                 }
                             } finally { LocalMutationFence.revision.settledMutation() }
@@ -146,7 +164,8 @@ internal fun LocalMovedFolderRecovery(
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.DETAILS_MOVED_FOLDER_CONFIRM)
-            ) { Text(if (busy) "Changing folder and checking…" else "Use folder and check pieces") }
+            ) { Text(if (busy) tr("local_moved_folder_recovery.changing_folder_and_checking", "Changing folder and checking…") else tr("local_moved_folder_recovery.use_folder_and_check_pieces",
+                "Use folder and check pieces")) }
         }
         outcome?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier
@@ -161,5 +180,6 @@ private fun Fact(text: String) = Text(text, style = MaterialTheme.typography.bod
     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 
 internal fun candidateText(candidate: LocalMovedFolderFinder.Candidate): String =
-    "${candidate.saveFolder.path}: ${candidate.present} of ${candidate.total} files found, " +
-        "${candidate.complete} at full size."
+    tr("local_moved_folder_recovery.of_files_found_at_full_size",
+        "{path}: {present} of {total} files found, {complete} at full size.",
+        candidate.saveFolder.path, candidate.present, candidate.total, candidate.complete)

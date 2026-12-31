@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A shared, monotonic deadline for post-Stop fast-resume persistence.
@@ -33,7 +34,9 @@ internal class LocalStoppedCheckpointBudget(
     companion object {
         fun warning(unconfirmed: Int): String =
             if (unconfirmed <= 0) "" else
-                " $unconfirmed stopped local transfer recovery checkpoint(s) could not be " +
-                    "confirmed. Keep Chunks open for the next save; downloaded files remain untouched."
+                tr("model.local_stopped_checkpoint_budget.stopped_local_transfer_recovery_checkpoint_s_could",
+                    " {unconfirmed} stopped local transfer recovery checkpoint(s) could not be confirmed. Keep Chunks open for the " +
+                    "next save; downloaded files remain untouched.",
+                    unconfirmed)
     }
 }

@@ -91,7 +91,9 @@ class LocalPartialResumeDurabilityTest {
     private fun runPhase(root: File, phase: String): String {
         val classpath = listOf(LocalPartialResumeWitness::class.java,
             LocalTorrentEngine::class.java, LocalResumeSaveRequests::class.java,
-            DesktopLibtorrent::class.java, TorrentHandle::class.java, Unit::class.java).map {
+            DesktopLibtorrent::class.java, TorrentHandle::class.java, Unit::class.java,
+            // The engine words its own refusals, and the language in use is observable state.
+            android.system.ErrnoException::class.java, androidx.compose.runtime.State::class.java).map {
             File(it.protectionDomain.codeSource.location.toURI()).absolutePath
         }.toMutableList()
         val native = DesktopLibtorrent::class.java.classLoader

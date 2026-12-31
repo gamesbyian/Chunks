@@ -43,6 +43,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * User-selected .chunksnap -> validated original-identity comparison against a
@@ -115,12 +117,16 @@ internal data class SnapshotRestoreTarget(
     val supportsLowPriority: Boolean
 ) {
     companion object {
-        val LOCAL = SnapshotRestoreTarget("local", "Local", "local-engine",
-            "a native operation", "Already on this device (skip)",
-            "Review original .torrent in local Add", supportsLowPriority = true)
-        val SERVER = SnapshotRestoreTarget("rTorrent client", "rTorrent client",
-            "rTorrent client (all-transfers view)", "a remote operation",
-            "Already on this remote client (skip)", "Review original .torrent in remote Add", supportsLowPriority = false)
+        val LOCAL by localized { SnapshotRestoreTarget("local", tr("common.local", "Local"), "local-engine",
+            tr("snapshots.local_snapshot_restore_preview_panel.a_native_operation", "a native operation"), tr("snapshots.local_snapshot_restore_preview_panel.already_on_this_device_skip",
+                "Already on this device (skip)"),
+            tr("snapshots.local_snapshot_restore_preview_panel.review_original_torrent_in_local_add",
+                "Review original .torrent in local Add"), supportsLowPriority = true) }
+        val SERVER by localized { SnapshotRestoreTarget(tr("common.rtorrent_client", "rTorrent client"), tr("common.rtorrent_client", "rTorrent client"),
+            tr("snapshots.local_snapshot_restore_preview_panel.rtorrent_client_all_transfers_view", "rTorrent client (all-transfers view)"), tr("snapshots.local_snapshot_restore_preview_panel.a_remote_operation",
+                "a remote operation"),
+            tr("snapshots.local_snapshot_restore_preview_panel.already_on_this_remote_client_skip", "Already on this remote client (skip)"), tr("snapshots.local_snapshot_restore_preview_panel.review_original_torrent_in_remote_add",
+                "Review original .torrent in remote Add"), supportsLowPriority = false) }
     }
 }
 
@@ -237,7 +243,9 @@ internal fun SnapshotRestorePreviewPanel(
         // A changed comparison revokes an unconfirmed bulk review, but not a
         // series already separately confirmed and executing on its own lease.
         if (!remoteBatchBusy) remoteBatchDraft = null
-        if (!targetReady) error = "A fresh, complete ${target.noun} transfer list is required before comparison."
+        if (!targetReady) error = tr("snapshots.local_snapshot_restore_preview_panel.a_fresh_complete_transfer_list_is_required",
+            "A fresh, complete {noun} transfer list is required before comparison.",
+            target.noun)
     }
 
     fun <T> prepareComparedRow(
@@ -266,7 +274,8 @@ internal fun SnapshotRestorePreviewPanel(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failed: Exception) {
-                if (current()) error = failurePrefix + (failed.message ?: "Refresh and compare the archive again.")
+                if (current()) error = failurePrefix + (failed.message ?: tr("snapshots.local_snapshot_restore_preview_panel.refresh_and_compare_the_archive_again",
+                    "Refresh and compare the archive again."))
             } finally {
                 preparingRow = false
             }
@@ -287,7 +296,9 @@ internal fun SnapshotRestorePreviewPanel(
                 result = null
                 verifiedSource = null
                 comparedHashes = null
-                error = "${target.title} transfer inventory became stale. Refresh before trying again."
+                error = tr("snapshots.local_snapshot_restore_preview_panel.transfer_inventory_became_stale_refresh_before_trying",
+                    "{targetTitle} transfer inventory became stale. Refresh before trying again.",
+                    target.title)
             } else {
                 reading = true
                 result = null
@@ -311,14 +322,18 @@ internal fun SnapshotRestorePreviewPanel(
                             comparedLocal = frozenLocal
                             comparedGeneration = frozenGeneration
                         } else {
-                            error = "${target.title} torrent identities changed during review. " +
-                                "The comparison was discarded; reopen the snapshot."
+                            error = tr("snapshots.local_snapshot_restore_preview_panel.torrent_identities_changed_during_review_the_comparison",
+                                "{targetTitle} torrent identities changed during review. The comparison was discarded; reopen the " +
+                                "snapshot.",
+                                target.title)
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (failure: Exception) {
-                        error = "Cannot verify this snapshot against the ${target.noun}: " +
-                            (failure.message ?: "Unsupported or unsafe archive")
+                        error = tr("snapshots.local_snapshot_restore_preview_panel.cannot_verify_this_snapshot_against_the",
+                            "Cannot verify this snapshot against the {noun}: {failureMessage}",
+                            target.noun, (failure.message ?: tr("snapshots.local_snapshot_restore_preview_panel.unsupported_or_unsafe_archive",
+                                "Unsupported or unsafe archive")))
                     } finally {
                         reading = false
                     }
@@ -356,31 +371,42 @@ internal fun SnapshotRestorePreviewPanel(
                 enabled = !reading && !remoteBatchBusy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
-                GlyphLabel(R.drawable.chunks_glyph_preview, if (expanded) "Close ${target.noun} restore comparison"
-                    else "Compare saved snapshot with ${target.noun}")
+                GlyphLabel(R.drawable.chunks_glyph_preview, if (expanded) tr("snapshots.local_snapshot_restore_preview_panel.close_restore_comparison",
+                    "Close {noun} restore comparison",
+                    target.noun)
+                    else tr("snapshots.local_snapshot_restore_preview_panel.compare_saved_snapshot_with",
+                        "Compare saved snapshot with {noun}",
+                        target.noun))
             }
             if (expanded) {
                 Text(if (onReviewOneRestore != null || onReviewPreviousRestore != null ||
                     remoteDefinitionRestore != null)
-                    "Compare snapshot and review stopped restore"
-                    else "Snapshot restore comparison (read-only)",
+                    tr("snapshots.local_snapshot_restore_preview_panel.compare_snapshot_and_review_stopped_restore",
+                        "Compare snapshot and review stopped restore")
+                    else tr("snapshots.local_snapshot_restore_preview_panel.snapshot_restore_comparison_read_only",
+                        "Snapshot restore comparison (read-only)"),
                     style = MaterialTheme.typography.titleMedium)
-                Text("Compares a verified .chunksnap against every torrent in a " +
-                    "fresh, complete ${target.observation} observation. It can identify " +
-                    "missing definitions. An explicitly confirmed stopped restore adds " +
-                    "only a stopped transfer definition: no downloaded payload " +
-                    "files are migrated.")
-                Text("Comparison leaves existing ${target.noun} transfers untouched. A match means " +
-                    "the exact torrent identity already exists here; it does not " +
-                    "prove its payload is complete or correctly seeded.",
+                Text(tr("snapshots.local_snapshot_restore_preview_panel.compares_a_verified_chunksnap_against_every_torrent",
+                    "Compares a verified .chunksnap against every torrent in a fresh, complete {observation} observation. It can " +
+                    "identify missing definitions. An explicitly confirmed stopped restore adds only a stopped transfer definition: " +
+                    "no downloaded payload files are migrated.",
+                    target.observation))
+                Text(tr("snapshots.local_snapshot_restore_preview_panel.comparison_leaves_existing_transfers_untouched_a_match",
+                    "Comparison leaves existing {noun} transfers untouched. A match means the exact torrent identity already exists " +
+                    "here; it does not prove its payload is complete or correctly seeded.",
+                    target.noun),
                     style = MaterialTheme.typography.bodySmall)
                 if (!targetReady) {
-                    Text("${target.title} inventory is not yet confirmed, is stale, or " +
-                        "${target.busyOperation} is in progress. Wait for a fresh full read.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.inventory_is_not_yet_confirmed_is_stale",
+                        "{targetTitle} inventory is not yet confirmed, is stale, or {busyOperation} is in progress. Wait for a fresh " +
+                        "full read.",
+                        target.title, target.busyOperation),
                         color = MaterialTheme.colorScheme.error)
                 } else {
-                    Text("Current verified ${target.noun} queue: ${observedHashes.size} transfer " +
-                        "identities. Comparisons are discarded if this list changes.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.current_verified_queue_transfer_identities_comparisons_a",
+                        "Current verified {noun} queue: {observedHashesCount} transfer identities. Comparisons are discarded if this " +
+                        "list changes.",
+                        target.noun, observedHashes.size),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(
@@ -404,8 +430,9 @@ internal fun SnapshotRestorePreviewPanel(
                     enabled = targetReady && !reading && !remoteDefinitionBusy && !remoteBatchBusy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                 ) {
-                    Text(if (reading) "Inspecting snapshot…"
-                        else "Choose .chunksnap to compare")
+                    Text(if (reading) tr("snapshots.local_snapshot_restore_preview_panel.inspecting_snapshot", "Inspecting snapshot…")
+                        else tr("snapshots.local_snapshot_restore_preview_panel.choose_chunksnap_to_compare",
+                            "Choose .chunksnap to compare"))
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 aliasNotice?.let {
@@ -421,54 +448,67 @@ internal fun SnapshotRestorePreviewPanel(
                     Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 remotePreviousReport?.let { previous ->
-                    Text("Previous rTorrent restore journals: ${previous.items.size} originals, " +
-                        "${previous.verifiedCount} independently verified stopped at this Place, " +
-                        "${previous.unresolvedCount} requiring individual investigation.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.previous_rtorrent_restore_journals_originals_independent",
+                        "Previous rTorrent restore journals: {itemsCount} originals, {verifiedCount} independently verified stopped " +
+                        "at this Place, {unresolvedCount} requiring individual investigation.",
+                        previous.items.size, previous.verifiedCount, previous.unresolvedCount),
                         style = MaterialTheme.typography.bodyMedium)
                     val grouped = previous.items.groupingBy { it.state }.eachCount()
                     val neverSubmitted = grouped[
                         SnapshotRemoteDefinitionRestore.PreviousState.NO_SUBMISSION_IN_THIS_JOURNAL] ?: 0
-                    if (neverSubmitted > 0) Text("$neverSubmitted with no submission recorded in " +
-                        "this exact journal. This does not authorize another Add.",
+                    if (neverSubmitted > 0) Text(tr("snapshots.local_snapshot_restore_preview_panel.with_no_submission_recorded_in_this_exact",
+                        "{neverSubmitted} with no submission recorded in this exact journal. This does not authorize another Add.",
+                        neverSubmitted),
                         style = MaterialTheme.typography.bodySmall)
                     previous.items.filter {
                         it.state != SnapshotRemoteDefinitionRestore.PreviousState.VERIFIED_STOPPED
                     }.take(8).forEach { item ->
                         val explanation = when (item.state) {
-                            SnapshotRemoteDefinitionRestore.PreviousState.VERIFIED_STOPPED -> "Verified stopped"
+                            SnapshotRemoteDefinitionRestore.PreviousState.VERIFIED_STOPPED -> tr("snapshots.local_snapshot_restore_preview_panel.verified_stopped",
+                                "Verified stopped")
                             SnapshotRemoteDefinitionRestore.PreviousState.NO_SUBMISSION_IN_THIS_JOURNAL ->
-                                "No Add recorded in this journal"
+                                tr("snapshots.local_snapshot_restore_preview_panel.no_add_recorded_in_this_journal",
+                                    "No Add recorded in this journal")
                             SnapshotRemoteDefinitionRestore.PreviousState.JOURNAL_UNAVAILABLE ->
-                                "Journal unavailable; previous Add unknown"
+                                tr("snapshots.local_snapshot_restore_preview_panel.journal_unavailable_previous_add_unknown",
+                                    "Journal unavailable; previous Add unknown")
                             SnapshotRemoteDefinitionRestore.PreviousState.DIFFERENT_REVIEWED_PLACE ->
-                                "Previously reviewed Place differs"
+                                tr("snapshots.local_snapshot_restore_preview_panel.previously_reviewed_place_differs",
+                                    "Previously reviewed Place differs")
                             SnapshotRemoteDefinitionRestore.PreviousState.UNRESOLVED ->
-                                "No exact stopped/Place verification"
+                                tr("snapshots.local_snapshot_restore_preview_panel.no_exact_stopped_place_verification",
+                                    "No exact stopped/Place verification")
                         }
                         Text(item.name + " · " + item.hash.take(12) + ": " + explanation,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (previous.items.count {
                             it.state != SnapshotRemoteDefinitionRestore.PreviousState.VERIFIED_STOPPED
-                        } > 8) Text("Additional unresolved journal entries are not shown. " +
-                        "Use individual read-only checks for their identities.",
+                        } > 8) Text(tr("snapshots.local_snapshot_restore_preview_panel.additional_unresolved_journal_entries_are_not_shown",
+                            "Additional unresolved journal entries are not shown. Use individual read-only checks for their " +
+                            "identities."),
                         style = MaterialTheme.typography.bodySmall)
-                    Text("Read-only on the remote client. This check did not submit, start or retry " +
-                        "a torrent. Journal verification may update only Chunks-owned local receipts.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.read_only_on_the_remote_client_this",
+                        "Read-only on the remote client. This check did not submit, start or retry a torrent. Journal verification " +
+                        "may update only Chunks-owned local receipts."),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 if (remoteDefinitionRestore != null && remoteDefinitionFolderAccount != null &&
                     remoteDefinitionAccountLabel != null && target == SnapshotRestoreTarget.SERVER) {
                     Text(if (remoteSelectedPlace == null)
-                        "Stopped restore uses this remote client's current default folder."
-                    else "Selected restore folder: $remoteSelectedPlace. Chunks will check this " +
-                        "exact remote folder again before restoring.",
+                        tr("snapshots.local_snapshot_restore_preview_panel.stopped_restore_uses_this_remote_clients_current",
+                            "Stopped restore uses this remote client's current default folder.")
+                    else tr("snapshots.local_snapshot_restore_preview_panel.selected_restore_folder_chunks_will_check_this",
+                        "Selected restore folder: {remoteSelectedPlace}. Chunks will check this exact remote folder again before " +
+                        "restoring.",
+                        remoteSelectedPlace),
                         style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { chooseRemotePlace = true },
                             enabled = !remoteDefinitionBusy && !remoteBatchBusy && !reading,
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            GlyphLabel(R.drawable.chunks_glyph_folder, "Choose restore folder")
+                            GlyphLabel(R.drawable.chunks_glyph_folder, tr("snapshots.local_snapshot_restore_preview_panel.choose_restore_folder",
+                                "Choose restore folder"))
                         }
                         if (remoteSelectedPlace != null) OutlinedButton(onClick = {
                             remoteSelectedPlace = null
@@ -479,7 +519,7 @@ internal fun SnapshotRestorePreviewPanel(
                             remoteDefinitionNotice = null
                         }, enabled = !remoteDefinitionBusy && !remoteBatchBusy && !reading,
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Use remote default")
+                            Text(tr("snapshots.local_snapshot_restore_preview_panel.use_remote_default", "Use remote default"))
                         }
                     }
                     if (chooseRemotePlace) RemoteFolderPicker(
@@ -512,39 +552,42 @@ internal fun SnapshotRestorePreviewPanel(
                                 latestGeneration == comparedGeneration) {
                                 remoteBatchBusy = true
                                 remoteBatchNotice =
-                                    "Checking all restore journals before stopped remote Adds…"
+                                    tr("snapshots.local_snapshot_restore_preview_panel.checking_all_restore_journals_before_stopped_remote",
+                                        "Checking all restore journals before stopped remote Adds…")
                                 scope.launch {
                                     try {
                                         val report = remoteBatchStoppedRestore.execute(
                                             bulkReview, confirmed = true)
                                         remoteBatchNotice = if (report.complete) {
-                                            "${report.verified}/${report.total} stopped remote " +
-                                                "definitions independently verified. No Start or " +
-                                                "payload copy. Refresh the comparison to review " +
-                                                "saved priorities."
+                                            tr("snapshots.local_snapshot_restore_preview_panel.stopped_remote_definitions_independently_verified_no_sta",
+                                                "{verified}/{total} stopped remote definitions independently verified. No Start or " +
+                                                "payload copy. Refresh the comparison to review saved priorities.",
+                                                report.verified, report.total)
                                         } else {
-                                            "${report.verified}/${report.total} definitions " +
-                                                "verified before the group stopped" +
-                                                (report.stoppedAtHash?.let {
-                                                    " at infohash " + it.take(12)
-                                                } ?: "") + ". Reason: " +
-                                                (report.stop?.name ?: "unknown") +
-                                                ". No automatic retry or rollback. Check previous " +
-                                                "remote restores before considering another Add."
+                                            tr("snapshots.local_snapshot_restore_preview_panel.definitions_verified_before_the_group_stopped_reason",
+                                                "{verified}/{total} definitions verified before the group stopped{stoppedAtHash}. " +
+                                                "Reason: {stopName}. No automatic retry or rollback. Check previous remote restores " +
+                                                "before considering another Add.",
+                                                report.verified, report.total, (report.stoppedAtHash?.let {
+                                                    tr("snapshots.local_snapshot_restore_preview_panel.at_infohash",
+                                                        " at infohash {value}",
+                                                        it.take(12))
+                                                } ?: ""), (report.stop?.name ?: tr("common.unknown", "unknown")))
                                         }
                                     } catch (cancel: CancellationException) {
                                         throw cancel
                                     } catch (_: Exception) {
                                         remoteBatchNotice =
-                                            "The group outcome could not be verified. No automatic " +
-                                                "retry. Check previous remote restores."
+                                            tr("snapshots.local_snapshot_restore_preview_panel.the_group_outcome_could_not_be_verified",
+                                                "The group outcome could not be verified. No automatic retry. Check previous remote " +
+                                                "restores.")
                                     } finally {
                                         remoteBatchBusy = false
                                     }
                                 }
                             } else {
-                                remoteBatchNotice = "The remote comparison changed. " +
-                                    "No group submission was authorized."
+                                remoteBatchNotice = tr("snapshots.local_snapshot_restore_preview_panel.the_remote_comparison_changed_no_group_submission",
+                                    "The remote comparison changed. No group submission was authorized.")
                             }
                         }
                     )
@@ -561,7 +604,9 @@ internal fun SnapshotRestorePreviewPanel(
                                 latestGeneration == comparedGeneration) {
                                 remoteDefinitionBusy = true
                                 remoteDefinitionNotice = if (definitionReview.recoveryOnly)
-                                    "Checking the previous restore…" else "Restoring one stopped definition…"
+                                    tr("snapshots.local_snapshot_restore_preview_panel.checking_the_previous_restore",
+                                        "Checking the previous restore…") else tr("snapshots.local_snapshot_restore_preview_panel.restoring_one_stopped_definition",
+                                        "Restoring one stopped definition…")
                                 remoteDefinitionActionScope.launch {
                                     try {
                                         val outcome = if (definitionReview.recoveryOnly)
@@ -569,19 +614,24 @@ internal fun SnapshotRestorePreviewPanel(
                                         else remoteDefinitionRestore.restore(definitionReview, confirmed = true)
                                         remoteDefinitionNotice = when (outcome) {
                                             SnapshotRemoteDefinitionRestore.Outcome.VERIFIED ->
-                                                "Stopped at the reviewed Place. To restore saved priorities, " +
-                                                    "compare this snapshot again and check the transfer’s current priorities."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.stopped_at_the_reviewed_place_to_restore",
+                                                    "Stopped at the reviewed Place. To restore saved priorities, compare this " +
+                                                    "snapshot again and check the transfer’s current priorities.")
                                             SnapshotRemoteDefinitionRestore.Outcome.OBSERVED_STOPPED ->
-                                                "The exact transfer is stopped at the reviewed Place. " +
-                                                    "The origin of the registration could not be confirmed."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.the_exact_transfer_is_stopped_at_the",
+                                                    "The exact transfer is stopped at the reviewed Place. The origin of the " +
+                                                    "registration could not be confirmed.")
                                             SnapshotRemoteDefinitionRestore.Outcome.STALE ->
-                                                "The rTorrent account or comparison changed. Review again."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.the_rtorrent_account_or_comparison_changed_review",
+                                                    "The rTorrent account or comparison changed. Review again.")
                                             SnapshotRemoteDefinitionRestore.Outcome.BLOCKED ->
-                                                "No Add was sent by this action. Check a previous stopped " +
-                                                    "restore or refresh the comparison and review again."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.no_add_was_sent_by_this_action",
+                                                    "No Add was sent by this action. Check a previous stopped restore or refresh the " +
+                                                    "comparison and review again.")
                                             SnapshotRemoteDefinitionRestore.Outcome.UNCERTAIN ->
-                                                "Restore not verified. Compare again and check the previous " +
-                                                    "stopped restore. Chunks did not retry the Add."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.restore_not_verified_compare_again_and_check",
+                                                    "Restore not verified. Compare again and check the previous stopped restore. " +
+                                                    "Chunks did not retry the Add.")
                                         }
                                     } finally {
                                         remoteDefinitionBusy = false
@@ -599,17 +649,20 @@ internal fun SnapshotRestorePreviewPanel(
                             remotePriorityReview = null
                             if (latestReady && latestHashes == comparedHashes &&
                                 latestGeneration == comparedGeneration) {
-                                priorityNotice = "Applying reviewed priorities…"
+                                priorityNotice = tr("snapshots.local_snapshot_restore_preview_panel.applying_reviewed_priorities",
+                                    "Applying reviewed priorities…")
                                 onApplyPriorities(review, comparedGeneration) { priorityNotice = it }
-                            } else priorityNotice = "The Local inventory changed. Compare the snapshot again."
+                            } else priorityNotice = tr("common.the_local_inventory_changed_compare_the_snapshot",
+                                "The Local inventory changed. Compare the snapshot again.")
                         },
                         onDismiss = { priorityReview = null }
                     )
                 }
                 remotePriorityReview?.let { review ->
-                    Text("Current rTorrent priorities independently checked. " +
-                        "Changed: ${review.changeCount}; unsupported Low choices: ${review.unsupportedCount}. " +
-                        "No remote priority was changed during review.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.current_rtorrent_priorities_independently_checked_change",
+                        "Current rTorrent priorities independently checked. Changed: {changeCount}; unsupported Low choices: " +
+                        "{unsupportedCount}. No remote priority was changed during review.",
+                        review.changeCount, review.unsupportedCount),
                         style = MaterialTheme.typography.bodySmall)
                     val changes = review.rows.filter { it.saved != it.current }
                     changes.take(8).forEach { row ->
@@ -618,14 +671,18 @@ internal fun SnapshotRestorePreviewPanel(
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (changes.size > 8) Text(
-                        "${changes.size - 8} additional file differences. None applied yet.",
+                        tr("snapshots.local_snapshot_restore_preview_panel.additional_file_differences_none_applied_yet",
+                            "{changesCount} additional file differences. None applied yet.",
+                            changes.size - 8),
                         style = MaterialTheme.typography.bodySmall)
                     if (onApplyRemotePriorities != null && remotePriorityEntry != null &&
                         review.changeCount > 0 && review.unsupportedCount == 0) {
                         OutlinedButton(onClick = { confirmRemotePriorities = true },
                             enabled = !remoteApplying && latestReady,
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Review applying ${review.changeCount} saved priorities")
+                            Text(tr("snapshots.local_snapshot_restore_preview_panel.review_applying_saved_priorities",
+                                "Review applying {changeCount} saved priorities",
+                                review.changeCount))
                         }
                     }
                     val reviewedEntry = remotePriorityEntry
@@ -641,14 +698,16 @@ internal fun SnapshotRestorePreviewPanel(
                                 if (latestReady && latestHashes == comparedHashes &&
                                     latestGeneration == comparedGeneration && !remoteApplying) {
                                     remoteApplying = true
-                                    priorityNotice = "Submitting confirmed rTorrent priorities…"
+                                    priorityNotice = tr("snapshots.local_snapshot_restore_preview_panel.submitting_confirmed_rtorrent_priorities",
+                                        "Submitting confirmed rTorrent priorities…")
                                     onApplyRemotePriorities(reviewedEntry, review, comparedGeneration) { notice ->
                                         remoteApplying = false
                                         priorityNotice = notice
                                     }
                                 } else {
                                     priorityNotice =
-                                        "The rTorrent session inventory changed. Compare again."
+                                        tr("snapshots.local_snapshot_restore_preview_panel.the_rtorrent_session_inventory_changed_compare_again",
+                                            "The rTorrent session inventory changed. Compare again.")
                                 }
                             }
                         )
@@ -656,22 +715,29 @@ internal fun SnapshotRestorePreviewPanel(
                 }
                 result?.let { preview ->
                     // A sentence, not a heading: the readable sans (see ChunksTypography).
-                    Text("Compared with ${preview.targetInventoryCount} current ${target.noun} transfers.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.compared_with_current_transfers",
+                        "Compared with {targetInventoryCount} current {noun} transfers.",
+                        preview.targetInventoryCount, target.noun),
                         style = MaterialTheme.typography.titleSmall)
-                    Text("Already present: ${preview.alreadyPresentCount}. " +
-                        "Missing definitions needing individual review: " +
-                        "${preview.candidateCount}. " +
-                        "Not recoverable from this file: ${preview.unavailableCount}.")
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.already_present_missing_definitions_needing_individual_r",
+                        "Already present: {alreadyPresentCount}. Missing definitions needing individual review: {candidateCount}. Not " +
+                        "recoverable from this file: {unavailableCount}.",
+                        preview.alreadyPresentCount, preview.candidateCount, preview.unavailableCount))
                     if (preview.bep52Count > 0) {
-                        Text("V2 and hybrid records excluded from automatic restore: ${preview.bep52Count}. " +
-                            (preview.bep52Matches?.let { "Full Local identity matches: $it." }
-                                ?: "Full identities could not be compared on this target."))
+                        Text(tr("snapshots.local_snapshot_restore_preview_panel.v2_and_hybrid_records_excluded_from_automatic",
+                            "V2 and hybrid records excluded from automatic restore: {bep52Count}. {bep52Matches}",
+                            preview.bep52Count, (preview.bep52Matches?.let { tr("snapshots.local_snapshot_restore_preview_panel.full_local_identity_matches",
+                                "Full Local identity matches: {value}.",
+                                it) }
+                                ?: tr("snapshots.local_snapshot_restore_preview_panel.full_identities_could_not_be_compared_on",
+                                    "Full identities could not be compared on this target."))))
                     }
                     fun checkLocalPriorities(read: suspend () -> LocalSnapshotPriorityRestore?) {
                         if (checkingPriorities) return
                         val generation = comparedGeneration
                         checkingPriorities = true
-                        priorityNotice = "Checking the stopped transfer’s files…"
+                        priorityNotice = tr("snapshots.local_snapshot_restore_preview_panel.checking_the_stopped_transfers_files",
+                            "Checking the stopped transfer’s files…")
                         scope.launch {
                             try {
                                 val review = read()
@@ -679,13 +745,18 @@ internal fun SnapshotRestorePreviewPanel(
                                 priorityNotice = when {
                                     !latestReady || latestHashes != comparedHashes ||
                                         latestGeneration != generation || latestLocal != comparedLocal ->
-                                        "The Local inventory changed. Compare the snapshot again."
+                                        tr("common.the_local_inventory_changed_compare_the_snapshot",
+                                            "The Local inventory changed. Compare the snapshot again.")
                                     review == null ->
-                                        "Could not verify a stopped Local transfer with matching files and no partial-piece sidecar."
+                                        tr("snapshots.local_snapshot_restore_preview_panel.could_not_verify_a_stopped_local_transfer",
+                                            "Could not verify a stopped Local transfer with matching files and no partial-piece " +
+                                            "sidecar.")
                                     review.wouldReselectSkippedFile ->
-                                        "The snapshot would reselect skipped files. Use transfer Details to review those files."
+                                        tr("snapshots.local_snapshot_restore_preview_panel.the_snapshot_would_reselect_skipped_files_use",
+                                            "The snapshot would reselect skipped files. Use transfer Details to review those files.")
                                     review.changeCount == 0 ->
-                                        "The stopped Local transfer already has these file priorities."
+                                        tr("common.the_stopped_local_transfer_already_has_these",
+                                            "The stopped Local transfer already has these file priorities.")
                                     else -> {
                                         priorityReview = review
                                         null
@@ -695,7 +766,8 @@ internal fun SnapshotRestorePreviewPanel(
                                 throw cancel
                             } catch (_: Exception) {
                                 if (result === preview)
-                                    priorityNotice = "Could not verify the stopped Local transfer’s files."
+                                    priorityNotice = tr("snapshots.local_snapshot_restore_preview_panel.could_not_verify_the_stopped_local_transfers",
+                                        "Could not verify the stopped Local transfer’s files.")
                             } finally {
                                 checkingPriorities = false
                             }
@@ -715,12 +787,14 @@ internal fun SnapshotRestorePreviewPanel(
                             })
                     }
                     if (preview.blockedLocators > 0) {
-                        Text("${preview.blockedLocators} v1 records share a Local ID with another or " +
-                            "unverified identity. Restore and settings are unavailable for these records.")
+                        Text(tr("snapshots.local_snapshot_restore_preview_panel.v1_records_share_a_local_id_with",
+                            "{blockedLocators} v1 records share a Local ID with another or unverified identity. Restore and settings " +
+                            "are unavailable for these records.",
+                            preview.blockedLocators))
                     }
-                    Text("This comparison made no changes. " +
-                        "Separately confirmed file-priority or saved-alias actions " +
-                        "can modify an already-present transfer.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.this_comparison_made_no_changes_separately_confirmed",
+                        "This comparison made no changes. Separately confirmed file-priority or saved-alias actions can modify an " +
+                        "already-present transfer."),
                         color = MaterialTheme.colorScheme.primary)
                     val batchReady = preview.entries.filter {
                         it.decision == SnapshotRestorePreviewV1.Decision.METADATA_NEEDS_REVIEW
@@ -748,8 +822,8 @@ internal fun SnapshotRestorePreviewPanel(
                                     latestGeneration == generation) {
                                     remoteBatchDraft = null
                                     remoteBatchBusy = true
-                                    remoteBatchNotice = "Preflighting each selected original, " +
-                                        "the remote roster and all previous Add journals…"
+                                    remoteBatchNotice = tr("snapshots.local_snapshot_restore_preview_panel.preflighting_each_selected_original_the_remote_roster",
+                                        "Preflighting each selected original, the remote roster and all previous Add journals…")
                                     scope.launch {
                                         try {
                                             val draft = remoteBatchStoppedRestore.prepare(
@@ -762,17 +836,17 @@ internal fun SnapshotRestorePreviewPanel(
                                                 remoteSelectedPlace == selected) {
                                                 remoteBatchDraft = draft
                                                 remoteBatchNotice = if (draft == null)
-                                                    "Could not verify every original, journal, " +
-                                                        "exact account and chosen folder. " +
-                                                        "No remote Add was sent."
+                                                    tr("snapshots.local_snapshot_restore_preview_panel.could_not_verify_every_original_journal_exact",
+                                                        "Could not verify every original, journal, exact account and chosen folder. " +
+                                                        "No remote Add was sent.")
                                                 else null
                                             }
                                         } catch (cancel: CancellationException) {
                                             throw cancel
                                         } catch (_: Exception) {
                                             remoteBatchNotice =
-                                                "Stopped batch review failed safely. " +
-                                                    "No remote Add was sent."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.stopped_batch_review_failed_safely_no_remote",
+                                                    "Stopped batch review failed safely. No remote Add was sent.")
                                         } finally {
                                             remoteBatchBusy = false
                                         }
@@ -787,10 +861,12 @@ internal fun SnapshotRestorePreviewPanel(
                                 try {
                                     check(latestReady && latestHashes == comparedHashes &&
                                         latestGeneration == comparedGeneration) {
-                                        "Current local inventory changed"
+                                        tr("snapshots.local_snapshot_restore_preview_panel.current_local_inventory_changed",
+                                            "Current local inventory changed")
                                     }
                                     val verified = requireNotNull(verifiedSource) {
-                                        "Verified snapshot has expired"
+                                        tr("snapshots.local_snapshot_restore_preview_panel.verified_snapshot_has_expired",
+                                            "Verified snapshot has expired")
                                     }
                                     check(batchReady.all { item ->
                                         verified.manifest.items.any { source ->
@@ -801,18 +877,22 @@ internal fun SnapshotRestorePreviewPanel(
                                     onReviewBatchRestore(
                                         verified, batchReady.toList(),
                                         requireNotNull(comparedHashes).toList(), comparedGeneration)
-                                    manualNotice = "Batch is awaiting a separate Local Place " +
-                                        "and explicit stopped-restore confirmation. Nothing was added."
+                                    manualNotice = tr("snapshots.local_snapshot_restore_preview_panel.batch_is_awaiting_a_separate_local_place",
+                                        "Batch is awaiting a separate Local Place and explicit stopped-restore confirmation. Nothing " +
+                                        "was added.")
                                     error = null
                                 } catch (_: Exception) {
                                     manualNotice = null
-                                    error = "Batch review could not be prepared. Refresh the " +
-                                        "local inventory and compare the snapshot again."
+                                    error = tr("snapshots.local_snapshot_restore_preview_panel.batch_review_could_not_be_prepared_refresh",
+                                        "Batch review could not be prepared. Refresh the local inventory and compare the snapshot " +
+                                        "again.")
                                 }
                             },
                             enabled = targetReady && !reading,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        ) { Text("Review ${batchReady.size} missing stopped restores") }
+                        ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.review_missing_stopped_restores",
+                            "Review {batchReadyCount} missing stopped restores",
+                            batchReady.size)) }
                     }
                     // Read-only recovery must include exact metainfo identities
                     // already present in the target: a previous batch may have
@@ -833,26 +913,30 @@ internal fun SnapshotRestorePreviewPanel(
                                 try {
                                     check(latestReady && latestHashes == comparedHashes &&
                                         latestGeneration == comparedGeneration) {
-                                        "Current local inventory changed"
+                                        tr("snapshots.local_snapshot_restore_preview_panel.current_local_inventory_changed",
+                                            "Current local inventory changed")
                                     }
                                     onReviewBatchRecovery(
                                         requireNotNull(verifiedSource),
                                         previousCandidates.toList(),
                                         requireNotNull(comparedHashes).toList(),
                                         comparedGeneration)
-                                    manualNotice = "Previous group check is awaiting an explicit " +
-                                        "read-only review of the original Local destination. " +
-                                        "No transfer was changed."
+                                    manualNotice = tr("snapshots.local_snapshot_restore_preview_panel.previous_group_check_is_awaiting_an_explicit",
+                                        "Previous group check is awaiting an explicit read-only review of the original Local " +
+                                        "destination. No transfer was changed.")
                                     error = null
                                 } catch (_: Exception) {
                                     manualNotice = null
-                                    error = "The previous batch check could not be prepared. " +
-                                        "Refresh the Local inventory and compare again."
+                                    error = tr("snapshots.local_snapshot_restore_preview_panel.the_previous_batch_check_could_not_be",
+                                        "The previous batch check could not be prepared. Refresh the Local inventory and compare " +
+                                        "again.")
                                 }
                             },
                             enabled = targetReady && !reading,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        ) { Text("Check ${previousCandidates.size} previous restores (read-only)") }
+                        ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.check_previous_restores_read_only",
+                            "Check {previousCandidatesCount} previous restores (read-only)",
+                            previousCandidates.size)) }
                     }
                     if (remoteDefinitionRestore != null && remoteDefinitionAccountLabel != null &&
                         previousCandidates.size >= 2) {
@@ -869,7 +953,8 @@ internal fun SnapshotRestorePreviewPanel(
                                     remotePreviousReport = null
                                     remoteDefinitionBusy = true
                                     remoteDefinitionNotice =
-                                        "Reading existing journals and current stopped remote transfers…"
+                                        tr("snapshots.local_snapshot_restore_preview_panel.reading_existing_journals_and_current_stopped_remote",
+                                            "Reading existing journals and current stopped remote transfers…")
                                     scope.launch {
                                         try {
                                             val report = remoteDefinitionRestore.inspectPreviousBatch(
@@ -880,15 +965,17 @@ internal fun SnapshotRestorePreviewPanel(
                                                 remoteSelectedPlace == selected) {
                                                 remotePreviousReport = report
                                                 remoteDefinitionNotice = if (report == null)
-                                                    "Could not establish a complete, current authenticated " +
-                                                        "remote and journal comparison. No Add was sent."
+                                                    tr("snapshots.local_snapshot_restore_preview_panel.could_not_establish_a_complete_current_authenticated",
+                                                        "Could not establish a complete, current authenticated remote and journal " +
+                                                        "comparison. No Add was sent.")
                                                 else null
                                             }
                                         } catch (cancel: CancellationException) {
                                             throw cancel
                                         } catch (_: Exception) {
                                             remoteDefinitionNotice =
-                                                "Previous remote batch could not be verified. No Add was sent."
+                                                tr("snapshots.local_snapshot_restore_preview_panel.previous_remote_batch_could_not_be_verified",
+                                                    "Previous remote batch could not be verified. No Add was sent.")
                                         } finally {
                                             remoteDefinitionBusy = false
                                         }
@@ -897,12 +984,15 @@ internal fun SnapshotRestorePreviewPanel(
                             },
                             enabled = targetReady && !reading && !remoteDefinitionBusy && !remoteBatchBusy,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        ) { Text("Check ${previousCandidates.size} previous remote restores (read-only)") }
+                        ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.check_previous_remote_restores_read_only",
+                            "Check {previousCandidatesCount} previous remote restores (read-only)",
+                            previousCandidates.size)) }
                     }
                     io.github.gamesbyian.chunks.ClearableTransferSearchField(
                         value = search,
                         onValueChange = { search = it; pageIndex = 0 },
-                        label = "Search compared names or infohashes"
+                        label = tr("snapshots.local_snapshot_restore_preview_panel.search_compared_names_or_infohashes",
+                            "Search compared names or infohashes")
                     )
                     // Wrap so every decision filter is reachable without sideways scrolling.
                     FlowRow(
@@ -913,7 +1003,7 @@ internal fun SnapshotRestorePreviewPanel(
                         FilterChip(
                             selected = chosenDecision == null,
                             onClick = { chosenDecision = null; pageIndex = 0 },
-                            label = { Text("All") },
+                            label = { Text(tr("common.all", "All")) },
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                         SnapshotRestorePreviewV1.Decision.entries.forEach { choice ->
@@ -929,45 +1019,57 @@ internal fun SnapshotRestorePreviewPanel(
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
                     if (preview.containsSettings) Text(
-                        "Restore and Add actions below do not apply saved settings. " +
+                        tr("snapshots.local_snapshot_restore_preview_panel.restore_and_add_actions_below_do_not",
+                            "Restore and Add actions below do not apply saved settings. {detail}",
                             when {
                                 onApplyPriorities != null ->
-                                    "To apply priorities, review a stopped Local transfer separately."
+                                    tr("snapshots.local_snapshot_restore_preview_panel.to_apply_priorities_review_a_stopped_local",
+                                        "To apply priorities, review a stopped Local transfer separately.")
                                 onApplyRemotePriorities != null ->
-                                    "To apply priorities, review the current files and confirm separately."
-                                else -> "File priorities are shown for review."
-                            },
+                                    tr("snapshots.local_snapshot_restore_preview_panel.to_apply_priorities_review_the_current_files",
+                                        "To apply priorities, review the current files and confirm separately.")
+                                else -> tr("snapshots.local_snapshot_restore_preview_panel.file_priorities_are_shown_for_review",
+                                    "File priorities are shown for review.")
+                            }),
                         style = MaterialTheme.typography.bodySmall
                     )
                     if (onApplyAlias != null && target == SnapshotRestoreTarget.SERVER &&
                         preview.containsSettings) Text(
-                        "Applying a saved display alias only changes this device's Chunks label. " +
-                            "It never renames the remote torrent or any files.",
+                        tr("snapshots.local_snapshot_restore_preview_panel.applying_a_saved_display_alias_only_changes",
+                            "Applying a saved display alias only changes this device's Chunks label. It never renames the remote " +
+                            "torrent or any files."),
                         style = MaterialTheme.typography.bodySmall
                     )
                     val shown = SnapshotRestoreCompareCatalogV1.select(
                         preview.entries, search, chosenDecision, pageIndex)
-                    Text("Showing ${shown.first}–${shown.last} of ${shown.matches} " +
-                        "matching records (${shown.total} compared).",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.showing_of_matching_records_compared",
+                        "Showing {shownFirst}–{shownLast} of {matches} matching records ({total} compared).",
+                        shown.first, shown.last, shown.matches, shown.total),
                         style = MaterialTheme.typography.bodySmall)
                     shown.entries.forEach { entry ->
                         val category = when (entry.decision) {
                             SnapshotRestorePreviewV1.Decision.ALREADY_PRESENT ->
                                 target.presentLabel
                             SnapshotRestorePreviewV1.Decision.METADATA_NEEDS_REVIEW ->
-                                "Missing: verified torrent metadata needs Add review"
+                                tr("snapshots.local_snapshot_restore_preview_panel.missing_verified_torrent_metadata_needs_add_review",
+                                    "Missing: verified torrent metadata needs Add review")
                             SnapshotRestorePreviewV1.Decision.MAGNET_NEEDS_REVIEW ->
-                                "Missing: magnet needs metadata discovery and Add review"
+                                tr("snapshots.local_snapshot_restore_preview_panel.missing_magnet_needs_metadata_discovery_and_add",
+                                    "Missing: magnet needs metadata discovery and Add review")
                             SnapshotRestorePreviewV1.Decision.INVENTORY_ONLY ->
-                                "Inventory only: no recovery definition"
+                                tr("snapshots.local_snapshot_restore_preview_panel.inventory_only_no_recovery_definition",
+                                    "Inventory only: no recovery definition")
                             SnapshotRestorePreviewV1.Decision.SOURCE_FAILED ->
-                                "Source failed: no recovery definition"
+                                tr("snapshots.local_snapshot_restore_preview_panel.source_failed_no_recovery_definition",
+                                    "Source failed: no recovery definition")
                         }
                         Text(entry.originalName + " · " + category,
                             style = MaterialTheme.typography.bodySmall)
                         if (preview.containsSettings) {
                             if (entry.displayAlias != null || entry.fileMappings.isNotEmpty()) {
-                                Text("Infohash ${entry.infoHashV1}",
+                                Text(tr("snapshots.local_snapshot_restore_preview_panel.infohash",
+                                    "Infohash {infoHashV1}",
+                                    entry.infoHashV1),
                                     style = MaterialTheme.typography.bodySmall)
                             }
                             SnapshotSettingsPreview(entry, target)
@@ -980,7 +1082,8 @@ internal fun SnapshotRestorePreviewPanel(
                                         remotePriorityReview = null
                                         remotePriorityEntry = null
                                         checkingPriorities = true
-                                        priorityNotice = "Reading this remote client's current file priorities…"
+                                        priorityNotice = tr("snapshots.local_snapshot_restore_preview_panel.reading_this_remote_clients_current_file_priorities",
+                                            "Reading this remote client's current file priorities…")
                                         scope.launch {
                                             try {
                                                 val checked = readRemotePriorityReview(entry)
@@ -988,27 +1091,35 @@ internal fun SnapshotRestorePreviewPanel(
                                                 priorityNotice = when {
                                                     !latestReady || latestHashes != comparedHashes ||
                                                         latestGeneration != generation ->
-                                                        "The remote inventory changed. Compare the snapshot again."
+                                                        tr("snapshots.local_snapshot_restore_preview_panel.the_remote_inventory_changed_compare_the_snapshot",
+                                                            "The remote inventory changed. Compare the snapshot again.")
                                                     checked == null ->
-                                                        "The exact remote transfer, original file layout or priorities could not be confirmed. No changes were made."
+                                                        tr("snapshots.local_snapshot_restore_preview_panel.the_exact_remote_transfer_original_file_layout",
+                                                            "The exact remote transfer, original file layout or priorities could not " +
+                                                            "be confirmed. No changes were made.")
                                                     else -> {
                                                         remotePriorityReview = checked
                                                         remotePriorityEntry = entry
-                                                        "Current rTorrent priorities checked. ${checked.changeCount} differ; " +
-                                                            "${checked.unsupportedCount} saved Low choices are unsupported. " +
-                                                            (if (onApplyRemotePriorities == null ||
+                                                        tr("snapshots.local_snapshot_restore_preview_panel.current_rtorrent_priorities_checked_differ_saved_low",
+                                                            "Current rTorrent priorities checked. {changeCount} differ; " +
+                                                            "{unsupportedCount} saved Low choices are unsupported. {detail}",
+                                                            checked.changeCount, checked.unsupportedCount, (if (onApplyRemotePriorities == null ||
                                                                 checked.unsupportedCount > 0)
-                                                                "This review cannot apply changes."
+                                                                tr("snapshots.local_snapshot_restore_preview_panel.this_review_cannot_apply_changes",
+                                                                    "This review cannot apply changes.")
                                                             else if (checked.changeCount == 0)
-                                                                "No changes are needed."
-                                                            else "Apply only after separate confirmation.")
+                                                                tr("snapshots.local_snapshot_restore_preview_panel.no_changes_are_needed",
+                                                                    "No changes are needed.")
+                                                            else tr("snapshots.local_snapshot_restore_preview_panel.apply_only_after_separate_confirmation",
+                                                                "Apply only after separate confirmation.")))
                                                     }
                                                 }
                                             } catch (cancel: CancellationException) {
                                                 throw cancel
                                             } catch (_: Exception) {
                                                 if (result === preview)
-                                                    priorityNotice = "Could not check this remote client's current file priorities."
+                                                    priorityNotice = tr("snapshots.local_snapshot_restore_preview_panel.could_not_check_this_remote_clients_current",
+                                                        "Could not check this remote client's current file priorities.")
                                             } finally {
                                                 checkingPriorities = false
                                             }
@@ -1016,7 +1127,8 @@ internal fun SnapshotRestorePreviewPanel(
                                     },
                                     enabled = !checkingPriorities && !remoteApplying,
                                     modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("Check current rTorrent file priorities") }
+                                ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.check_current_rtorrent_file_priorities",
+                                    "Check current rTorrent file priorities")) }
                             }
                             if (readPriorityReview != null && onApplyPriorities != null &&
                                 entry.fileMappings.isNotEmpty() &&
@@ -1027,7 +1139,8 @@ internal fun SnapshotRestorePreviewPanel(
                                     },
                                     enabled = !checkingPriorities,
                                     modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("Check Local files for priority restore") }
+                                ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.check_local_files_for_priority_restore",
+                                    "Check Local files for priority restore")) }
                             }
 
                             if (onApplyAlias != null && entry.displayAlias != null &&
@@ -1037,16 +1150,22 @@ internal fun SnapshotRestorePreviewPanel(
                                     onClick = {
                                         if (latestReady && latestHashes == comparedHashes &&
                                             latestGeneration == comparedGeneration) {
-                                            aliasNotice = "Checking the ${target.title} display alias…"
+                                            aliasNotice = tr("snapshots.local_snapshot_restore_preview_panel.checking_the_display_alias",
+                                                "Checking the {targetTitle} display alias…",
+                                                target.title)
                                             onApplyAlias(entry, comparedGeneration) { aliasNotice = it }
                                         } else {
-                                            error = "The ${target.noun} inventory changed. Compare the snapshot again."
+                                            error = tr("snapshots.local_snapshot_restore_preview_panel.the_inventory_changed_compare_the_snapshot_again",
+                                                "The {noun} inventory changed. Compare the snapshot again.",
+                                                target.noun)
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("Apply saved alias if this transfer has none") }
+                                ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.apply_saved_alias_if_this_transfer_has",
+                                    "Apply saved alias if this transfer has none")) }
                             } else if (entry.displayAlias != null) {
-                                Text("Alias application is unavailable for this target transfer.",
+                                Text(tr("snapshots.local_snapshot_restore_preview_panel.alias_application_is_unavailable_for_this_target",
+                                    "Alias application is unavailable for this target transfer."),
                                     style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -1066,7 +1185,8 @@ internal fun SnapshotRestorePreviewPanel(
                                         check(latestReady &&
                                             latestHashes == comparedHashes &&
                                             latestGeneration == comparedGeneration) {
-                                            "Current local inventory changed"
+                                            tr("snapshots.local_snapshot_restore_preview_panel.current_local_inventory_changed",
+                                                "Current local inventory changed")
                                         }
                                         val source = requireNotNull(verifiedSource)
                                         SnapshotVerifiedTorrentDocumentV1.prepare(
@@ -1075,18 +1195,19 @@ internal fun SnapshotRestorePreviewPanel(
                                             source, entry,
                                             requireNotNull(comparedHashes).toList(),
                                             comparedGeneration)
-                                        manualNotice = "Previous restore check is ready for " +
-                                            "a separate read-only destination review. No Add occurred."
+                                        manualNotice = tr("snapshots.local_snapshot_restore_preview_panel.previous_restore_check_is_ready_for_a",
+                                            "Previous restore check is ready for a separate read-only destination review. No Add " +
+                                            "occurred.")
                                         error = null
                                     } catch (_: Exception) {
                                         manualNotice = null
-                                        error = "The previous restore check could not be prepared. " +
-                                            "Refresh this snapshot comparison."
+                                        error = tr("snapshots.local_snapshot_restore_preview_panel.the_previous_restore_check_could_not_be",
+                                            "The previous restore check could not be prepared. Refresh this snapshot comparison.")
                                     }
                                 },
                                 enabled = targetReady && !reading,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Check previous stopped restore") }
+                            ) { Text(tr("common.check_previous_stopped_restore", "Check previous stopped restore")) }
                         }
                         if (remoteDefinitionRestore != null && remoteDefinitionAccountLabel != null &&
                             entry.decision in setOf(
@@ -1109,7 +1230,8 @@ internal fun SnapshotRestorePreviewPanel(
                                                 latestReady && latestHashes == hashes &&
                                                 latestGeneration == comparedGeneration) {
                                                 remoteDefinitionBusy = true
-                                                remoteDefinitionNotice = "Checking the rTorrent account and Place…"
+                                                remoteDefinitionNotice = tr("snapshots.local_snapshot_restore_preview_panel.checking_the_rtorrent_account_and_place",
+                                                    "Checking the rTorrent account and Place…")
                                                 scope.launch {
                                                     try {
                                                         val review = remoteDefinitionRestore.review(
@@ -1120,8 +1242,9 @@ internal fun SnapshotRestorePreviewPanel(
                                                             verifiedSource === source) {
                                                             remoteDefinitionReview = review
                                                             remoteDefinitionNotice = if (review == null)
-                                                                "Could not verify this rTorrent account, stopped Add " +
-                                                                    "capability, or selected remote folder. No Add was sent."
+                                                                tr("snapshots.local_snapshot_restore_preview_panel.could_not_verify_this_rtorrent_account_stopped",
+                                                                    "Could not verify this rTorrent account, stopped Add capability, " +
+                                                                    "or selected remote folder. No Add was sent.")
                                                             else null
                                                         }
                                                     } finally {
@@ -1133,8 +1256,9 @@ internal fun SnapshotRestorePreviewPanel(
                                         enabled = targetReady && !reading && !remoteDefinitionBusy && !remoteBatchBusy,
                                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     ) {
-                                        Text(if (recoveryOnly) "Check previous remote restore"
-                                            else "Review stopped remote restore")
+                                        Text(if (recoveryOnly) tr("common.check_previous_remote_restore", "Check previous remote restore")
+                                            else tr("snapshots.local_snapshot_restore_preview_panel.review_stopped_remote_restore",
+                                                "Review stopped remote restore"))
                                     }
                                 }
                             }
@@ -1143,7 +1267,8 @@ internal fun SnapshotRestorePreviewPanel(
                             onPrepareAdd != null) {
                             OutlinedButton(
                                 onClick = {
-                                    prepareComparedRow(entry, "Cannot prepare this torrent: ",
+                                    prepareComparedRow(entry, tr("snapshots.local_snapshot_restore_preview_panel.cannot_prepare_this_torrent",
+                                        "Cannot prepare this torrent: "),
                                         prepare = { source, row, hashes, generation ->
                                             SnapshotManualAddReviewV1.prepareDocument(
                                                 source, row, hashes, hashes, generation, generation, true
@@ -1151,8 +1276,10 @@ internal fun SnapshotRestorePreviewPanel(
                                         },
                                         use = { _, bytes, _, _ ->
                                             onPrepareAdd(bytes)
-                                            "Original torrent prepared for ${target.noun} Add review. " +
-                                                "Choose its Place and confirm Add separately. No restore occurred."
+                                            tr("snapshots.local_snapshot_restore_preview_panel.original_torrent_prepared_for_add_review_choose",
+                                                "Original torrent prepared for {noun} Add review. Choose its Place and confirm Add " +
+                                                "separately. No restore occurred.",
+                                                target.noun)
                                         })
                                 },
                                 enabled = targetReady && !reading && !preparingRow,
@@ -1163,41 +1290,51 @@ internal fun SnapshotRestorePreviewPanel(
                             onReviewOneRestore != null) {
                             OutlinedButton(
                                 onClick = {
-                                    prepareComparedRow(entry, "Restore preparation failed: ",
+                                    prepareComparedRow(entry, tr("snapshots.local_snapshot_restore_preview_panel.restore_preparation_failed",
+                                        "Restore preparation failed: "),
                                         prepare = { source, row, hashes, generation ->
                                             SnapshotManualAddReviewV1.prepareDocument(
                                                 source, row, hashes, hashes, generation, generation, true)
                                         },
                                         use = { source, original, hashes, generation ->
                                             onReviewOneRestore(source, original, hashes.toList(), generation)
-                                            "Stopped restore is awaiting a separate destination and action review. Nothing was added."
+                                            tr("snapshots.local_snapshot_restore_preview_panel.stopped_restore_is_awaiting_a_separate_destination",
+                                                "Stopped restore is awaiting a separate destination and action review. Nothing was " +
+                                                "added.")
                                         })
                                 },
                                 enabled = targetReady && !reading && !preparingRow,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Review journalled stopped restore") }
+                            ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.review_journalled_stopped_restore",
+                                "Review journalled stopped restore")) }
                         }
                         if (entry.decision == SnapshotRestorePreviewV1.Decision.MAGNET_NEEDS_REVIEW &&
                             onPrepareMagnet != null) {
                             OutlinedButton(
                                 onClick = {
-                                    prepareComparedRow(entry, "Cannot prepare this magnet: ",
+                                    prepareComparedRow(entry, tr("snapshots.local_snapshot_restore_preview_panel.cannot_prepare_this_magnet",
+                                        "Cannot prepare this magnet: "),
                                         prepare = { source, row, hashes, generation ->
                                             SnapshotManualAddReviewV1.prepareMagnet(
                                                 source, row, hashes, hashes, generation, generation, true)
                                         },
                                         use = { _, link, _, _ ->
                                             onPrepareMagnet(link)
-                                            "Magnet prepared for ${target.noun} Add review. Confirm Add separately. No restore occurred."
+                                            tr("snapshots.local_snapshot_restore_preview_panel.magnet_prepared_for_add_review_confirm_add",
+                                                "Magnet prepared for {noun} Add review. Confirm Add separately. No restore occurred.",
+                                                target.noun)
                                         })
                                 },
                                 enabled = targetReady && !reading && !preparingRow,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text("Review magnet in ${target.noun} Add") }
+                            ) { Text(tr("snapshots.local_snapshot_restore_preview_panel.review_magnet_in_add",
+                                "Review magnet in {noun} Add",
+                                target.noun)) }
                         }
                     }
                     if (shown.entries.isEmpty()) {
-                        Text("No records match these filters. No restore action was attempted.")
+                        Text(tr("snapshots.local_snapshot_restore_preview_panel.no_records_match_these_filters_no_restore",
+                            "No records match these filters. No restore action was attempted."))
                     }
                     if (shown.hasPrevious || shown.hasNext) {
                         Row(Modifier.fillMaxWidth(),
@@ -1206,17 +1343,19 @@ internal fun SnapshotRestorePreviewPanel(
                                 OutlinedButton(
                                     onClick = { pageIndex = (shown.page - 1).coerceAtLeast(0) },
                                     enabled = shown.hasPrevious,
-                                    modifier = place) { Text("Previous comparisons") }
+                                    modifier = place) { Text(tr("snapshots.local_snapshot_restore_preview_panel.previous_comparisons",
+                                        "Previous comparisons")) }
                                 OutlinedButton(
                                     onClick = { pageIndex = shown.page + 1 },
                                     enabled = shown.hasNext,
-                                    modifier = place) { Text("Next comparisons") }
+                                    modifier = place) { Text(tr("snapshots.local_snapshot_restore_preview_panel.next_comparisons",
+                                        "Next comparisons")) }
                             }
                         }
                     }
-                    Text("Next steps are explicit Place remapping, a durable per-item " +
-                        "import journal and exact-hash readback. A preview alone " +
-                        "cannot authorize restoration.",
+                    Text(tr("snapshots.local_snapshot_restore_preview_panel.next_steps_are_explicit_place_remapping_a",
+                        "Next steps are explicit Place remapping, a durable per-item import journal and exact-hash readback. A " +
+                        "preview alone cannot authorize restoration."),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }

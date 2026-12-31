@@ -42,6 +42,9 @@ import io.github.gamesbyian.chunks.model.UnifiedSortDirection
 import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Whether a choice in the Filter tab leaves transfers out of the list. Sorting, grouping and display never do. The
@@ -76,7 +79,10 @@ internal class TransferViewDraft(query: UnifiedTransferQuery, val session: Combi
     }
 }
 
-internal enum class TransferViewTab(val label: String) { FILTER("Filter"), SORT("Sort"), DISPLAY("Display"), SAVED("Saved") }
+internal enum class TransferViewTab(private val labelMessage: Message) { FILTER(message("transfer_view_modal.filter", "Filter")), SORT(message("transfer_view_modal.sort", "Sort")), DISPLAY(message("transfer_view_modal.display",
+    "Display")), SAVED(message("common.saved_2",
+    "Saved"));
+    val label: String get() = labelMessage.text }
 
 /**
  * Filter, sorting, display and saved views in one window. Nothing changes until Apply, which hands the whole draft over
@@ -96,10 +102,11 @@ internal fun TransferViewModal(
 ) {
     val draft = rememberSaveable(saver = TransferViewDraft.Saver) { TransferViewDraft.of(query, session) }
     var tab by rememberSaveable { mutableStateOf(TransferViewTab.FILTER) }
-    ChunksModal("Filter, sort and display", onDismiss, status = { ViewTabs(tab, draft.filtered) { tab = it } }, footer = {
+    ChunksModal(tr("common.filter_sort_and_display", "Filter, sort and display"), onDismiss, status = { ViewTabs(tab, draft.filtered) { tab = it } }, footer = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = draft::clearFilters, enabled = draft.filtered,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("transfers-view-clear")) { Text("Clear filters") }
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("transfers-view-clear")) { Text(tr("transfer_view_modal.clear_filters",
+                    "Clear filters")) }
             Button(onClick = {
                 val wanted = draft.query
                 // A saved view's clients may have locked or gone since it was picked.
@@ -109,7 +116,8 @@ internal fun TransferViewModal(
                 session.label = draft.session.label
                 session.byType = draft.session.byType
                 onApply(wanted.copy(scope = scope, environmentOrder = query.environmentOrder))
-            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(ChunksSemantics.MODAL_APPLY)) { Text("Apply") }
+            }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(ChunksSemantics.MODAL_APPLY)) { Text(tr("transfer_view_modal.apply",
+                "Apply")) }
         }
     }) { place ->
         androidx.compose.runtime.key(tab) {
@@ -143,10 +151,11 @@ private fun ViewTabs(chosen: TransferViewTab, filtered: Boolean, choose: (Transf
             Tab(tab == chosen, onClick = { choose(tab) }, selectedContentColor = ColourRole.ACCENT.color,
                 unselectedContentColor = ChunksColors.Text, modifier = Modifier.testTag("transfers-view-tab.${tab.name}")) {
                 // Material's own tab text keeps 16 dp on both sides, which cuts a word off on a narrow screen.
-                Text(if (tab == TransferViewTab.FILTER && filtered) "Filter •" else tab.label, maxLines = 1,
+                Text(if (tab == TransferViewTab.FILTER && filtered) tr("transfer_view_modal.filter_2", "Filter •") else tab.label, maxLines = 1,
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp).semantics {
-                        if (tab == TransferViewTab.FILTER && filtered) contentDescriptionOf("Filter, filters chosen")
+                        if (tab == TransferViewTab.FILTER && filtered) contentDescriptionOf(tr("transfer_view_modal.filter_filters_chosen",
+                            "Filter, filters chosen"))
                     })
             }
         }
@@ -164,7 +173,7 @@ private fun androidx.compose.ui.semantics.SemanticsPropertyReceiver.contentDescr
 @Composable
 private fun FilterChoices(draft: TransferViewDraft, shown: UnifiedTransferQuery, types: Map<UnifiedTransferKey, MediaTypeGroup>?,
                           collections: Map<UnifiedTransferKey, List<String>>?, sources: List<EnvironmentTransferSnapshot>, clients: Int) {
-    ChoiceChips("Status", UnifiedTransferFilter.entries, draft.query.filter, { it.label() }) {
+    ChoiceChips(tr("transfer_view_modal.status", "Status"), UnifiedTransferFilter.entries, draft.query.filter, { it.label() }) {
         draft.query = draft.query.copy(filter = it)
     }
     CombinedTypeChips(types, draft.session.type) { draft.session.type = it }
@@ -172,16 +181,16 @@ private fun FilterChoices(draft: TransferViewDraft, shown: UnifiedTransferQuery,
     CombinedLabelChips(sources, draft.session.label) { draft.session.label = it }
     // What else keeps transfers out of the list, set above it. Turning one off here widens the view with Apply.
     val scope = shown.scope as? EnvironmentViewScope.Only
-    if (scope != null || shown.search.isNotBlank()) ChoiceGroup("Also hiding transfers") {
+    if (scope != null || shown.search.isNotBlank()) ChoiceGroup(tr("transfer_view_modal.also_hiding_transfers", "Also hiding transfers")) {
         if (scope != null) {
             val on = draft.query.scope != EnvironmentViewScope.All
             FilterChip(on, { draft.query = draft.query.copy(scope = if (on) EnvironmentViewScope.All else scope) },
-                { Text("${scope.ids.size} of $clients clients") }, Modifier.heightIn(min = 48.dp))
+                { Text(tr("transfer_view_modal.of_clients", "{idsCount} of {clients} clients", scope.ids.size, clients)) }, Modifier.heightIn(min = 48.dp))
         }
         if (shown.search.isNotBlank()) {
             val on = draft.query.search.isNotBlank()
             FilterChip(on, { draft.query = draft.query.copy(search = if (on) "" else shown.search) },
-                { Text("Search text") }, Modifier.heightIn(min = 48.dp))
+                { Text(tr("transfer_view_modal.search_text", "Search text")) }, Modifier.heightIn(min = 48.dp))
         }
     }
 }
@@ -189,24 +198,25 @@ private fun FilterChoices(draft: TransferViewDraft, shown: UnifiedTransferQuery,
 @Composable
 private fun SortChoices(draft: TransferViewDraft) {
     val query = draft.query
-    ChoiceChips("Sort by", CombinedSortChoices, CombinedSortChoices.firstOrNull { it.first == query.sortKey }, { it.second }) { (key, _) ->
+    ChoiceChips(tr("common.sort_by", "Sort by"), CombinedSortChoices, CombinedSortChoices.firstOrNull { it.first == query.sortKey }, { it.second }) { (key, _) ->
         if (query.sortKey != key) draft.query = query.copy(sortKey = key,
             direction = TransferSortOrdering.naturalDirection(key.orderingKind()))
     }
-    ChoiceChips("Order", UnifiedSortDirection.entries, query.direction, { TransferSortOrdering.label(query.sortKey.orderingKind(), it) }) {
+    ChoiceChips(tr("transfer_view_modal.order", "Order"), UnifiedSortDirection.entries, query.direction, { TransferSortOrdering.label(query.sortKey.orderingKind(), it) }) {
         draft.query = query.copy(direction = it)
     }
     // The type comes from this device's media identity, so grouping by it lasts for the session and is never saved
     // with a view. It leaves the saved client or status grouping as it was.
-    ChoiceChips("Group", TransferGrouping.entries, TransferGrouping.of(query, draft.session.byType), { it.label }) { chosen ->
+    ChoiceChips(tr("transfer_view_modal.group", "Group"), TransferGrouping.entries, TransferGrouping.of(query, draft.session.byType), { it.label }) { chosen ->
         draft.session.byType = chosen == TransferGrouping.TYPE
         if (chosen != TransferGrouping.TYPE) draft.query = query.copy(groupByEnvironment = chosen == TransferGrouping.CLIENT,
             groupByStatus = chosen == TransferGrouping.STATUS)
     }
 }
 
-internal enum class TransferGrouping(val label: String) {
-    NONE("Together"), CLIENT("By client"), STATUS("By status"), TYPE("By type");
+internal enum class TransferGrouping(private val labelMessage: Message) {
+    NONE(message("common.together", "Together")), CLIENT(message("common.by_client", "By client")), STATUS(message("common.by_status", "By status")), TYPE(message("common.by_type", "By type"));
+    val label: String get() = labelMessage.text
 
     companion object {
         fun of(query: UnifiedTransferQuery, byType: Boolean) = when {
@@ -221,13 +231,13 @@ internal enum class TransferGrouping(val label: String) {
 /** How a transfer's card looks in the list. Size, artwork and any further facts it always shows. */
 @Composable
 internal fun CombinedRowPresentationControls(presentation: TransferRowPresentation, onChange: (TransferRowPresentation) -> Unit) {
-    ChoiceChips("Card size", TransferRowDensity.entries, presentation.density, { it.label() }) {
+    ChoiceChips(tr("transfer_view_modal.card_size", "Card size"), TransferRowDensity.entries, presentation.density, { it.label() }) {
         onChange(presentation.copy(density = it))
     }
-    ChoiceChips("Picture", listOf(false, true), presentation.textOnly, { if (it) "Text only" else "With artwork" }) {
+    ChoiceChips(tr("transfer_view_modal.picture", "Picture"), listOf(false, true), presentation.textOnly, { if (it) tr("common.text_only", "Text only") else tr("common.with_artwork", "With artwork") }) {
         onChange(presentation.copy(textOnly = it))
     }
-    ChoiceGroup("Always show on cards") {
+    ChoiceGroup(tr("transfer_view_modal.always_show_on_cards", "Always show on cards")) {
         TransferRowField.entries.forEach { field ->
             val shown = field in presentation.fields
             FilterChip(shown, { onChange(presentation.copy(fields = if (shown) presentation.fields - field else presentation.fields + field)) },

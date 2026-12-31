@@ -9,6 +9,7 @@ import io.github.gamesbyian.chunks.storage.WebDavDelivery.Entry
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The WebDAV counterpart of [SftpFolderDelivery], recording the same [State]: it creates one folder itself, gives a
@@ -27,20 +28,26 @@ internal class WebDavFolderDelivery(
         override fun held(path: List<String>, expected: Long): Held? {
             active()
             val at = listOf(name) + path
-            if ((entry(at) ?: return null) != Entry.FILE) throw Conflict("${path.joinToString("/")} is not a file.")
+            if ((entry(at) ?: return null) != Entry.FILE) throw Conflict(tr("common.is_not_a_file_2",
+                "{path} is not a file.",
+                path.joinToString("/")))
             // Some servers do not report a size.
             val size = server.size(place, at, current) ?: expected
             return Held(size, server.digest(place, at, size, current)
-                ?: throw Conflict("The server's copy of ${path.joinToString("/")} is different or still changing."))
+                ?: throw Conflict(tr("storage.web_dav_folder_delivery.the_servers_copy_of_is_different_or",
+                    "The server's copy of {path} is different or still changing.",
+                    path.joinToString("/"))))
         }
         override fun move(from: List<String>, to: List<String>) {
             active()
             if (!server.move(place, listOf(name) + from, listOf(name) + to, current))
-                throw IOException("The server did not move the earlier file.")
+                throw IOException(tr("storage.web_dav_folder_delivery.the_server_did_not_move_the_earlier",
+                    "The server did not move the earlier file."))
         }
         override fun remove(path: List<String>) {
             active()
-            if (!server.delete(place, listOf(name) + path, current)) throw IOException("The replaced file was not removed.")
+            if (!server.delete(place, listOf(name) + path, current)) throw IOException(tr("storage.web_dav_folder_delivery.the_replaced_file_was_not_removed",
+                "The replaced file was not removed."))
         }
     }, { state }, ::record)
 
@@ -50,7 +57,9 @@ internal class WebDavFolderDelivery(
     fun discard(from: State) {
         from.part?.let { discard(from, listOf(name, it)) }
         state = from
-        if (!names.restore()) throw Conflict("A replaced copy of ${from.asideOf} is still there as ${from.aside}.")
+        if (!names.restore()) throw Conflict(tr("common.a_replaced_copy_of_is_still_there",
+            "A replaced copy of {asideOf} is still there as {aside}.",
+            from.asideOf, from.aside))
     }
 
     private fun discard(from: State, path: List<String>) {
@@ -58,22 +67,33 @@ internal class WebDavFolderDelivery(
         when (entry(path)) {
             // The server may have been joining them just now. Without its pieces it cannot finish, but the end of an
             // almost finished one could still appear, so only the next look can say that nothing is left.
-            null -> if (dropped && from.joining) throw IOException("The unfinished file may still appear.")
-            Entry.FILE -> if (!server.delete(place, path, current)) throw IOException("The unfinished file was not removed.")
-            Entry.FOLDER -> throw Conflict("${from.part} is no longer the file Chunks was writing.")
+            null -> if (dropped && from.joining) throw IOException(tr("storage.web_dav_folder_delivery.the_unfinished_file_may_still_appear",
+                "The unfinished file may still appear."))
+            Entry.FILE -> if (!server.delete(place, path, current)) throw IOException(tr("storage.web_dav_folder_delivery.the_unfinished_file_was_not_removed",
+                "The unfinished file was not removed."))
+            Entry.FOLDER -> throw Conflict(tr("common.is_no_longer_the_file_chunks_was_2",
+                "{part} is no longer the file Chunks was writing.",
+                from.part))
         }
     }
 
     fun run(members: List<Member>, from: State, progress: (Long) -> Unit): State {
         require(members.isNotEmpty() && members.map { it.key }.toSet().size == members.size)
         state = from
-        if (entry(emptyList()) != Entry.FOLDER) throw Conflict("The folder ${place.collection} is not on the server.")
+        if (entry(emptyList()) != Entry.FOLDER) throw Conflict(tr("storage.web_dav_folder_delivery.the_folder_is_not_on_the_server",
+            "The folder {collection} is not on the server.",
+            place.collection))
         if (state.folder != Folder.CREATED) {
-            if (entry(listOf(name)) != null) throw Conflict("$name already exists there. Nothing in it was changed.")
+            if (entry(listOf(name)) != null) throw Conflict(tr("storage.web_dav_folder_delivery.already_exists_there_nothing_in_it_was",
+                "{name} already exists there. Nothing in it was changed.",
+                name))
             record(state.copy(folder = Folder.INTENDED))
-            if (!server.makeFolder(place, listOf(name), current)) throw IOException("The folder was not created.")
+            if (!server.makeFolder(place, listOf(name), current)) throw IOException(tr("storage.web_dav_folder_delivery.the_folder_was_not_created",
+                "The folder was not created."))
             record(state.copy(folder = Folder.CREATED))
-        } else if (entry(listOf(name)) != Entry.FOLDER) throw Conflict("$name is no longer on the server.")
+        } else if (entry(listOf(name)) != Entry.FOLDER) throw Conflict(tr("storage.web_dav_folder_delivery.is_no_longer_on_the_server",
+            "{name} is no longer on the server.",
+            name))
         // An unfinished file is kept only where it can be continued and its member still has to be sent.
         val waiting = names.remainingPart(members)
         if (!state.appends || waiting == null ||
@@ -93,9 +113,10 @@ internal class WebDavFolderDelivery(
         val dropped = state.pieces && pieces.drop(listOf(name, old))
         val found = entry(listOf(name, old))
         // As in [discard]: its name is forgotten only after a second look.
-        if (found == null && dropped && state.joining) throw IOException("The unfinished file may still appear.")
+        if (found == null && dropped && state.joining) throw IOException(tr("storage.web_dav_folder_delivery.the_unfinished_file_may_still_appear",
+            "The unfinished file may still appear."))
         if (found == Entry.FILE && !server.delete(place, listOf(name, old), current))
-            throw IOException("An unfinished upload could not be removed.")
+            throw IOException(tr("common.an_unfinished_upload_could_not_be_removed", "An unfinished upload could not be removed."))
         record(state.copy(part = null, partOf = null, appends = false, pieces = false, joining = false))
     }
 
@@ -124,7 +145,7 @@ internal class WebDavFolderDelivery(
             val input = FolderDelivery.Learned(source, sha256, member.size)
             active()
             if (!server.put(place, listOf(name, requireNotNull(state.part)), input, member.size, progress, current))
-                throw IOException("The server did not accept the upload.")
+                throw IOException(tr("common.the_server_did_not_accept_the_upload_2", "The server did not accept the upload."))
             named(member, target, input.sha256())
         }
     }
@@ -134,7 +155,8 @@ internal class WebDavFolderDelivery(
         record(state.copy(sent = state.sent + (member.key to sha256)))
         names.makeRoom(member)
         if (!server.move(place, listOf(name, requireNotNull(state.part)), target, current))
-            throw IOException("The server did not give the file its name.")
+            throw IOException(tr("storage.web_dav_folder_delivery.the_server_did_not_give_the_file",
+                "The server did not give the file its name."))
         record(state.copy(part = null, partOf = null, appends = false, pieces = false, joining = false))
     }
 
@@ -171,9 +193,12 @@ internal class WebDavFolderDelivery(
             val path = target.take(depth)
             if (path in known) continue
             when (entry(path)) {
-                null -> if (!server.makeFolder(place, path, current)) throw IOException("A folder was not created.")
+                null -> if (!server.makeFolder(place, path, current)) throw IOException(tr("storage.web_dav_folder_delivery.a_folder_was_not_created",
+                    "A folder was not created."))
                 Entry.FOLDER -> Unit
-                Entry.FILE -> throw Conflict("${path.drop(1).joinToString("/")} is not a folder.")
+                Entry.FILE -> throw Conflict(tr("storage.web_dav_folder_delivery.is_not_a_folder",
+                    "{drop} is not a folder.",
+                    path.drop(1).joinToString("/")))
             }
             known.add(path)
         }
@@ -184,7 +209,7 @@ internal class WebDavFolderDelivery(
         return server.entry(place, path, current)
     }
 
-    private fun active() { if (!current()) throw IOException("Delivery paused") }
+    private fun active() { if (!current()) throw IOException(tr("common.delivery_paused", "Delivery paused")) }
 
     companion object {
         /** Nextcloud always refuses names ending in `.part`, which it uses itself. */

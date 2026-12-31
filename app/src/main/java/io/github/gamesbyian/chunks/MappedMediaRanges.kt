@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.IOException
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** In-memory witnesses recorded during the covering-piece check, never from a sampled mapping. */
 internal class MappedMediaRanges {
@@ -34,12 +35,12 @@ internal class MappedMediaRanges {
                 while (at < count) {
                     check()
                     val n = input.read(bytes, at, count - at)
-                    if (n !in 1..(count - at)) throw IOException("Short media block")
+                    if (n !in 1..(count - at)) throw IOException(tr("mapped_media_ranges.short_media_block", "Short media block"))
                     at += n
                 }
             }
             if (!MessageDigest.getInstance("SHA-256").digest(bytes).contentEquals(hashes.getOrNull(index)))
-                throw IOException("Mapped media changed")
+                throw IOException(tr("mapped_media_ranges.mapped_media_changed", "Mapped media changed"))
             bytes
         }
 }
@@ -61,7 +62,7 @@ internal class VerifiedMediaReader(
     private fun checkAccess() {
         if (!current() || Thread.currentThread().isInterrupted) {
             cache.clear()
-            throw IOException("Media review expired")
+            throw IOException(tr("common.media_review_expired", "Media review expired"))
         }
     }
 
@@ -70,12 +71,13 @@ internal class VerifiedMediaReader(
         cache[index]?.let { return it }
         val start = index.toLong() * blockSize
         val count = minOf(blockSize.toLong(), total - start).toInt()
-        if (count > remaining) throw IOException("Media review read limit reached")
+        if (count > remaining) throw IOException(tr("mapped_media_ranges.media_review_read_limit_reached",
+            "Media review read limit reached"))
         remaining -= count
         // Make room first, so a large block is never held twice.
         if (cache.size >= capacity) cache.remove(cache.keys.first())
         val bytes = load(index, start, count, ::checkAccess)
-        if (bytes.size != count) throw IOException("Incomplete media block")
+        if (bytes.size != count) throw IOException(tr("mapped_media_ranges.incomplete_media_block", "Incomplete media block"))
         checkAccess()
         cache[index] = bytes
         return bytes
@@ -96,10 +98,11 @@ internal class VerifiedMediaReader(
     }
 
     private fun readableCount(offset: Long, length: Int): Int {
-        if (offset < 0 || length < 0) throw IOException("Invalid media range")
+        if (offset < 0 || length < 0) throw IOException(tr("mapped_media_ranges.invalid_media_range", "Invalid media range"))
         if (offset >= size || length == 0) return 0
         val count = minOf(length.toLong(), size - offset).toInt()
-        if (count > RemotePathMapper.SNAPSHOT_BYTES) throw IOException("Media range too large")
+        if (count > RemotePathMapper.SNAPSHOT_BYTES) throw IOException(tr("mapped_media_ranges.media_range_too_large",
+            "Media range too large"))
         return count
     }
 
@@ -116,7 +119,7 @@ internal class VerifiedMediaReader(
             }
             checkAccess()
         } catch (denied: SecurityException) {
-            throw IOException("Mapped media unavailable", denied)
+            throw IOException(tr("mapped_media_ranges.mapped_media_unavailable", "Mapped media unavailable"), denied)
         }
     }
 }

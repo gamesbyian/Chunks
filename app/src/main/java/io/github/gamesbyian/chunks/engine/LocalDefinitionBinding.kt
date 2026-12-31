@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.engine
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** A reviewed file can prove an existing stopped registration. It never supplies a new job or resume state. */
 internal class LocalDefinitionBinding private constructor(
@@ -14,10 +16,14 @@ internal class LocalDefinitionBinding private constructor(
     val sha256 = MessageDigest.getInstance("SHA-256").digest(definition).toHexString()
     fun bytes() = definition.copyOf()
 
-    enum class Outcome(val message: String) {
-        VERIFIED("Saved and verified the full identity and definition. The transfer remains stopped."),
-        BLOCKED("This registration, folder or saved state cannot be confirmed. No definition was saved by this request."),
-        UNKNOWN("The saved identity could not be confirmed. Check the full infohashes after reopening. Nothing was repeated.")
+    enum class Outcome(private val messageMessage: Message) {
+        VERIFIED(message("engine.local_definition_binding.saved_and_verified_the_full_identity_and",
+            "Saved and verified the full identity and definition. The transfer remains stopped.")),
+        BLOCKED(message("engine.local_definition_binding.this_registration_folder_or_saved_state_cannot",
+            "This registration, folder or saved state cannot be confirmed. No definition was saved by this request.")),
+        UNKNOWN(message("engine.local_definition_binding.the_saved_identity_could_not_be_confirmed",
+            "The saved identity could not be confirmed. Check the full infohashes after reopening. Nothing was repeated."));
+        val message: String get() = messageMessage.text
     }
 
     companion object {

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.rpc.RemoteAddFileSkips
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A Finish in Order arrangement reviewed on the Add form, for every client. The form keeps it as [encoded] text
@@ -67,13 +68,14 @@ internal data class AddFinishOrder(val mode: FinishInOrderPlanner.Mode, val file
         /** The arrangement if there is one, otherwise the detected order; a refusal says why there is neither. */
         fun plan(files: List<LocalTransferFile>, reviewed: AddFinishOrder?): Plan {
             if (reviewed != null) return reviewed.policy(files)?.let { Plan(it, null) }
-                ?: Plan(null, "Finish in Order was not set up: the files differ from the ones reviewed before adding.")
+                ?: Plan(null, tr("add_finish_order.finish_in_order_was_not_set_up",
+                    "Finish in Order was not set up: the files differ from the ones reviewed before adding."))
             val found = FinishInOrderPlanner.suggest(files.filterNot(::padding)) ?: return Plan(null, NO_ORDER)
             return Plan(FinishInOrderPlanner.policyFor(FinishInOrderPlanner.Mode.BALANCED, files, found.order), null)
         }
 
-        const val NO_ORDER = "Finish in Order was not set up: no episode or numbered order was found. " +
-            "You can arrange one from the transfer's files."
+        val NO_ORDER: String get() = tr("add_finish_order.finish_in_order_was_not_set_up_2",
+            "Finish in Order was not set up: no episode or numbered order was found. You can arrange one from the transfer's files.")
     }
 
     data class Plan(val policy: FinishInOrderPlanner.Policy?, val refusal: String?)
@@ -93,9 +95,14 @@ internal fun AddFinishOrderChoice(
         val first = chosen?.files?.first()?.let { RemoteAddFileSkips.withinRoot(it.path) }
             ?: found?.order?.firstOrNull()?.let { index -> files.first { it.index == index }.path }
         Text(when {
-            chosen != null -> "Your order: ${chosen.files.size} files, starting with $first."
-            found != null -> "Detected order: ${found.order.size} files, starting with $first."
-            else -> "No episode or numbered order was found. Arrange one, or Finish in Order will not be set up."
+            chosen != null -> tr("add_finish_order.your_order_files_starting_with",
+                "Your order: {filesCount} files, starting with {first}.",
+                chosen.files.size, first)
+            found != null -> tr("add_finish_order.detected_order_files_starting_with",
+                "Detected order: {orderCount} files, starting with {first}.",
+                found.order.size, first)
+            else -> tr("add_finish_order.no_episode_or_numbered_order_was_found",
+                "No episode or numbered order was found. Arrange one, or Finish in Order will not be set up.")
         }, style = MaterialTheme.typography.bodySmall)
         if (reviewing) FinishInOrderReview(files,
             chosen?.files?.map { it.index } ?: found?.order ?: files.filter { it.wanted && it.sizeBytes > 0 }
@@ -107,14 +114,14 @@ internal fun AddFinishOrderChoice(
             },
             onCancel = { reviewing = false },
             initialMode = chosen?.mode ?: FinishInOrderPlanner.Mode.BALANCED,
-            confirmLabel = "Use this order", sequentialSupported = sequentialSupported, twoBands = twoBands)
+            confirmLabel = tr("common.use_this_order", "Use this order"), sequentialSupported = sequentialSupported, twoBands = twoBands)
         else {
             ResponsiveActionGroup(maxColumns = 2) { cell ->
                 OutlinedButton(onClick = { reviewing = true }, enabled = enabled,
-                    modifier = cell) { Text("Arrange the order…") }
+                    modifier = cell) { Text(tr("add_finish_order.arrange_the_order", "Arrange the order…")) }
                 if (chosen != null) OutlinedButton(onClick = { onArranged(null) }, enabled = enabled,
                     modifier = cell) {
-                    Text(if (found != null) "Use the detected order" else "Clear this order")
+                    Text(if (found != null) tr("add_finish_order.use_the_detected_order", "Use the detected order") else tr("add_finish_order.clear_this_order", "Clear this order"))
             }
             }
         }

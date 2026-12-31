@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.produceState
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun MediaManagerConnectionPanel() {
@@ -46,24 +47,35 @@ internal fun MediaManagerConnectionPanel() {
     var revision by remember { mutableIntStateOf(0) }
     val setups = rememberMediaManagerSetups(revision)
     val confirm = rememberSensitiveActionGate()
-    ToolGroup("Sonarr and Radarr") {
-        Text("They import finished downloads by themselves from the category they watch on your torrent client. " +
-            "Set one up here to pick that category when you add, or to ask for an import by hand.", style = MaterialTheme.typography.bodySmall)
+    ToolGroup(tr("media_manager_connection_panel.sonarr_and_radarr", "Sonarr and Radarr")) {
+        Text(tr("media_manager_connection_panel.they_import_finished_downloads_by_themselves_from",
+            "They import finished downloads by themselves from the category they watch on your torrent client. Set one up here to " +
+            "pick that category when you add, or to ask for an import by hand."), style = MaterialTheme.typography.bodySmall)
         setups.orEmpty().forEach { (kind, setup) -> Text(mediaManagerSetupLine(kind, setup)) }
         ResponsiveActionGroup(maxColumns = 2) { cell ->
             MediaManagerKind.entries.forEach { kind ->
                 val known = setups?.containsKey(kind) == true
-                OutlinedButton(onClick = { if (known) confirm("Change a saved media manager") { changing = kind } else changing = kind },
-                    enabled = setups != null, modifier = cell) { Text(if (known) "Change ${kind.title}" else "Set up ${kind.title}") }
+                OutlinedButton(onClick = { if (known) confirm(tr("media_manager_connection_panel.change_a_saved_media_manager",
+                    "Change a saved media manager")) { changing = kind } else changing = kind },
+                    enabled = setups != null, modifier = cell) { Text(if (known) tr("media_manager_connection_panel.change",
+                        "Change {kindTitle}",
+                        kind.title) else tr("media_manager_connection_panel.set_up",
+                        "Set up {kindTitle}",
+                        kind.title)) }
             }
             MediaManagerKind.entries.forEach { kind ->
-                OutlinedButton(onClick = { manager = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_scan, "Check ${kind.title}") }
+                OutlinedButton(onClick = { manager = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_scan, tr("media_manager_connection_panel.check",
+                    "Check {kindTitle}",
+                    kind.title)) }
             }
             MediaManagerKind.entries.forEach { kind ->
-                OutlinedButton(onClick = { importer = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_transfers, "Import to ${kind.title}") }
+                OutlinedButton(onClick = { importer = kind }, modifier = cell) { GlyphLabel(R.drawable.chunks_glyph_transfers, tr("media_manager_connection_panel.import_to",
+                    "Import to {kindTitle}",
+                    kind.title)) }
             }
         }
-        Text("Rules that do this by themselves are in each client's settings.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("media_manager_connection_panel.rules_that_do_this_by_themselves_are",
+            "Rules that do this by themselves are in each client's settings."), style = MaterialTheme.typography.bodySmall)
         MediaCompletionHandoffSection()
     }
     changing?.let { kind -> MediaManagerSetupDialog(kind, setups?.get(kind)) { changing = null; revision++ } }
@@ -72,7 +84,8 @@ internal fun MediaManagerConnectionPanel() {
 }
 
 internal fun mediaManagerSetupLine(kind: MediaManagerKind, setup: MediaManagerSetups.Setup) =
-    listOfNotNull(kind.title, setup.category?.let { "category “$it”" }, "import by hand".takeIf { setup.address != null }).joinToString(" · ")
+    listOfNotNull(kind.title, setup.category?.let { tr("media_manager_connection_panel.category", "category “{value}”", it) }, tr("media_manager_connection_panel.import_by_hand",
+        "import by hand").takeIf { setup.address != null }).joinToString(" · ")
 
 /**
  * F12.08 from Details: a complete remote transfer suggests its own payload path (the folder the
@@ -94,11 +107,13 @@ internal fun MediaManagerImportActions(kinds: Set<MediaManagerKind>, reportedFol
     var importer by remember { mutableStateOf<MediaManagerKind?>(null) }
     val suggestion = remember(reportedFolder, torrentName) { mediaManagerPathSuggestion(reportedFolder, torrentName) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Media import", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        Text(tr("media_manager_connection_panel.media_import", "Media import"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         ResponsiveActionGroup(maxColumns = 2) { cell ->
             MediaManagerKind.entries.filter { it in kinds }.forEach { kind ->
                 OutlinedButton(onClick = { importer = kind }, modifier = cell,
-                    contentPadding = CompactButtonPadding) { Text("Import to ${kind.title}") }
+                    contentPadding = CompactButtonPadding) { Text(tr("media_manager_connection_panel.import_to",
+                        "Import to {kindTitle}",
+                        kind.title)) }
             }
         }
     }
@@ -152,7 +167,9 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
             try {
                 val secret = if (known == null) requested.second
                     else withContext(Dispatchers.IO) { MediaManagerSetups(appContext).key(kind, known) }
-                outcome = if (secret == null) MediaManagerImport.Outcome.Refused("The saved key cannot be opened. Set up $name again under Connections, Media managers.")
+                outcome = if (secret == null) MediaManagerImport.Outcome.Refused(tr("media_manager_connection_panel.the_saved_key_cannot_be_opened_set",
+                    "The saved key cannot be opened. Set up {name} again under Connections, Media managers.",
+                    name))
                     else if (check) adapter.check(requested.first, secret, requested.third)
                     else adapter.request(requested.first, secret, requested.third, infoHash)
             } finally { job = null }
@@ -172,36 +189,46 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dismiss() }
     ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text("Ask $name to import") },
+        title = { Text(tr("media_manager_connection_panel.ask_to_import", "Ask {name} to import", name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$name scans one completed download folder and copies what it imports. " +
-                    "Chunks sends one request and never moves or deletes the seeding files. " +
-                    "Enter the folder exactly as $name sees it.")
-                Text("If the reply is lost, you can check for a matching scan. Without a confirmed command ID, Chunks keeps another request for this folder blocked.")
+                Text(tr("media_manager_connection_panel.scans_one_completed_download_folder_and_copies",
+                    "{name} scans one completed download folder and copies what it imports. Chunks sends one request and never moves " +
+                    "or deletes the seeding files. Enter the folder exactly as {name} sees it.",
+                    name))
+                Text(tr("media_manager_connection_panel.if_the_reply_is_lost_you_can",
+                    "If the reply is lost, you can check for a matching scan. Without a confirmed command ID, Chunks keeps another " +
+                    "request for this folder blocked."))
                 setup?.category?.takeIf { category -> labels.orEmpty().any { it.equals(category, ignoreCase = true) } }?.let {
-                    Text("This transfer is in $name’s category “$it”, so $name may import it by itself. Look there first.",
+                    Text(tr("media_manager_connection_panel.this_transfer_is_in_s_category_so",
+                        "This transfer is in {name}’s category “{value}”, so {name} may import it by itself. Look there first.",
+                        name, it),
                         style = MaterialTheme.typography.titleSmall) }
                 if (saved != null) {
-                    Text("Uses the $name you set up.")
+                    Text(tr("media_manager_connection_panel.uses_the_you_set_up", "Uses the {name} you set up.", name))
                     androidx.compose.material3.TextButton(onClick = { other = true; outcome = null }, enabled = job == null,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Use another $name") }
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_manager_connection_panel.use_another",
+                            "Use another {name}",
+                            name)) }
                 } else {
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; outcome = null } },
-                    label = { Text("$name HTTPS address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
+                    label = { Text(tr("common.https_address", "{name} HTTPS address", name)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
                 SecurePasswordInput(key, { if (it.length <= 128) { key = it; outcome = null } },
-                    label = "$name API key", enabled = job == null)
+                    label = tr("common.api_key", "{name} API key", name), enabled = job == null)
                 }
                 OutlinedTextField(path, { if (it.length <= 4096) { path = it; outcome = null } },
-                    label = { Text("Completed folder as $name sees it") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
+                    label = { Text(tr("media_manager_connection_panel.completed_folder_as_sees_it",
+                        "Completed folder as {name} sees it",
+                        name)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
-                if (initialPath.isNotEmpty()) Text("Suggested from the folder the client reports and the torrent's name. " +
-                    "Check that it is the path $name sees.", style = MaterialTheme.typography.bodySmall)
+                if (initialPath.isNotEmpty()) Text(tr("media_manager_connection_panel.suggested_from_the_folder_the_client_reports",
+                    "Suggested from the folder the client reports and the torrent's name. Check that it is the path {name} sees.",
+                    name), style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { run(check = true) }, modifier = Modifier.heightIn(min = 48.dp),
                     enabled = ready) {
-                    Text("Check the earlier request")
+                    Text(tr("media_manager_connection_panel.check_the_earlier_request", "Check the earlier request"))
                 }
                 outcome?.let { observed ->
                     val report = mediaManagerImportReport(name, observed)
@@ -210,49 +237,64 @@ internal fun MediaManagerImportDialog(kind: MediaManagerKind, initialPath: Strin
                         Text(report, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Copy $name import result")
+                        Text(tr("media_manager_connection_panel.copy_import_result", "Copy {name} import result", name))
                     }
                 }
-                if (job != null) Text("Waiting for $name…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (job != null) Text(tr("media_manager_connection_panel.waiting_for", "Waiting for {name}…", name), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         },
         dismissButton = {
             OutlinedButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (job == null) "Close" else "Stop waiting")
+                Text(if (job == null) tr("common.close", "Close") else tr("media_manager_connection_panel.stop_waiting", "Stop waiting"))
             }
         },
         confirmButton = {
             OutlinedButton(onClick = { run(check = false) },
                 enabled = ready,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Send one import request") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_manager_connection_panel.send_one_import_request",
+                    "Send one import request")) }
         }
     )
 }
 
 internal fun mediaManagerImportReport(name: String, outcome: MediaManagerImport.Outcome): String = when (outcome) {
-    is MediaManagerImport.Outcome.Refused -> outcome.reason + " Nothing was queued."
+    is MediaManagerImport.Outcome.Refused -> tr("media_manager_connection_panel.nothing_was_queued",
+        "{reason} Nothing was queued.",
+        outcome.reason)
     MediaManagerImport.Outcome.Uncertain ->
-        "$name may have received the request, but Chunks could not confirm it. It will not be sent again. " +
-            "Use Check the earlier request."
+        tr("media_manager_connection_panel.may_have_received_the_request_but_chunks",
+            "{name} may have received the request, but Chunks could not confirm it. It will not be sent again. Use Check the earlier " +
+            "request.",
+            name)
     is MediaManagerImport.Outcome.Candidate ->
-        "$name command ${outcome.commandId} is a Copy scan for this folder (status: ${outcome.state.name.lowercase()}). " +
-            "It may be an earlier scan. Chunks cannot confirm which request it belongs to and will not resend."
+        tr("media_manager_connection_panel.command_is_a_copy_scan_for_this",
+            "{name} command {commandId} is a Copy scan for this folder (status: {stateName}). It may be an earlier scan. Chunks " +
+            "cannot confirm which request it belongs to and will not resend.",
+            name, outcome.commandId, outcome.state.name.lowercase())
     is MediaManagerImport.Outcome.AlreadyRequested ->
-        "An import request for this folder was already recorded on this device" +
-            (outcome.commandId?.let { " ($name command $it)" } ?: "") + ". Use Check the earlier request; nothing was sent."
+        tr("media_manager_connection_panel.an_import_request_for_this_folder_was",
+            "An import request for this folder was already recorded on this device{commandId}. Use Check the earlier request; nothing " +
+            "was sent.",
+            (outcome.commandId?.let { tr("media_manager_connection_panel.command", " ({name} command {value})", name, it) } ?: ""))
     is MediaManagerImport.Outcome.Observed -> buildString {
-        append("$name command ${outcome.commandId}: ")
+        append(tr("media_manager_connection_panel.command_2", "{name} command {commandId}: ", name, outcome.commandId))
         append(when (outcome.state) {
-            MediaManagerImport.CommandState.QUEUED -> "queued, still waiting."
-            MediaManagerImport.CommandState.STARTED -> "scanning, still running."
-            MediaManagerImport.CommandState.COMPLETED -> "the scan finished."
-            MediaManagerImport.CommandState.FAILED -> "the scan failed. You can send a new request."
-            MediaManagerImport.CommandState.ABORTED -> "the scan was aborted. You can send a new request."
-            MediaManagerImport.CommandState.CANCELLED -> "the scan was cancelled. You can send a new request."
-            MediaManagerImport.CommandState.UNKNOWN -> "state not recognised."
+            MediaManagerImport.CommandState.QUEUED -> tr("media_manager_connection_panel.queued_still_waiting", "queued, still waiting.")
+            MediaManagerImport.CommandState.STARTED -> tr("media_manager_connection_panel.scanning_still_running",
+                "scanning, still running.")
+            MediaManagerImport.CommandState.COMPLETED -> tr("media_manager_connection_panel.the_scan_finished", "the scan finished.")
+            MediaManagerImport.CommandState.FAILED -> tr("media_manager_connection_panel.the_scan_failed_you_can_send_a",
+                "the scan failed. You can send a new request.")
+            MediaManagerImport.CommandState.ABORTED -> tr("media_manager_connection_panel.the_scan_was_aborted_you_can_send",
+                "the scan was aborted. You can send a new request.")
+            MediaManagerImport.CommandState.CANCELLED -> tr("media_manager_connection_panel.the_scan_was_cancelled_you_can_send",
+                "the scan was cancelled. You can send a new request.")
+            MediaManagerImport.CommandState.UNKNOWN -> tr("media_manager_connection_panel.state_not_recognised", "state not recognised.")
         })
-        outcome.message?.let { append(" $name reports: $it") }
-        append(" Chunks did not check which files $name imported.")
+        outcome.message?.let { append(tr("media_manager_connection_panel.reports", " {name} reports: {value}", name, it)) }
+        append(tr("media_manager_connection_panel.chunks_did_not_check_which_files_imported",
+            " Chunks did not check which files {name} imported.",
+            name))
     }
 }
 
@@ -293,41 +335,56 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { dismiss() }
     ReviewableAlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text("Check $name connection") },
+        title = { Text(tr("media_manager_connection_panel.check_connection", "Check {name} connection", name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Read $name v${kind.major} over HTTPS using a temporary API key.")
+                Text(tr("media_manager_connection_panel.read_v_over_https_using_a_temporary",
+                    "Read {name} v{major} over HTTPS using a temporary API key.",
+                    name, kind.major))
                 OutlinedTextField(address, { if (it.length <= 2048) { address = it; result = null } },
-                    label = { Text("$name HTTPS address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
+                    label = { Text(tr("common.https_address", "{name} HTTPS address", name)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = job == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
                 HomeServiceAccess(address, HomeServices.Use.MEDIA, enabled = job == null)
                 SecurePasswordInput(key, { if (it.length <= 128) { key = it; result = null } },
-                    label = "$name API key", enabled = job == null)
+                    label = tr("common.api_key", "{name} API key", name), enabled = job == null)
                 OutlinedButton(onClick = { request(library = true) }, modifier = Modifier.heightIn(min = 48.dp),
-                    enabled = job == null && address.isNotBlank() && key.isNotBlank()) { Text("Read configured library folders") }
+                    enabled = job == null && address.isNotBlank() && key.isNotBlank()) { Text(tr("media_manager_connection_panel.read_configured_library_folders",
+                        "Read configured library folders")) }
                 val checked = result
                 if (checked != null) {
                     val viewedPage = page
                     val first = viewedPage * 8
                     val report = when (checked) {
                         is MediaManagerCheckResult.Checked -> listOf(
-                            "$name ${checked.version}", "Authenticated version and health check",
+                            "$name ${checked.version}", tr("media_manager_connection_panel.authenticated_version_and_health_check",
+                                "Authenticated version and health check"),
                             "Notices · ${checked.notices}", "Warnings · ${checked.warnings}", "Errors · ${checked.errors}"
                         ).joinToString("\n")
                         is MediaManagerCheckResult.LibraryFolders -> buildList {
-                            add("$name ${checked.version} library folders")
-                            if (checked.rows.isEmpty()) add("The service reports no configured library folders.")
+                            add(tr("media_manager_connection_panel.library_folders",
+                                "{name} {version} library folders",
+                                name, checked.version))
+                            if (checked.rows.isEmpty()) add(tr("media_manager_connection_panel.the_service_reports_no_configured_library_folders",
+                                "The service reports no configured library folders."))
                             else {
                                 val shown = checked.rows.drop(first).take(8)
-                                add("Folders ${first + 1}–${first + shown.size} of ${checked.rows.size}")
+                                add(tr("media_manager_connection_panel.folders_of",
+                                    "Folders {first}–{first2} of {rowsCount}",
+                                    first + 1, first + shown.size, checked.rows.size))
                                 shown.forEach { folder ->
                                     add(folder.path)
                                     add(when (folder.accessible) {
-                                        true -> "The service reports access."
-                                        false -> "The service reports this folder is inaccessible."
-                                        null -> "The service did not report access."
+                                        true -> tr("media_manager_connection_panel.the_service_reports_access",
+                                            "The service reports access.")
+                                        false -> tr("media_manager_connection_panel.the_service_reports_this_folder_is_inaccessible",
+                                            "The service reports this folder is inaccessible.")
+                                        null -> tr("media_manager_connection_panel.the_service_did_not_report_access",
+                                            "The service did not report access.")
                                     })
-                                    add(folder.freeBytes?.let { "Free space reported · $it bytes" } ?: "Free space unavailable")
+                                    add(folder.freeBytes?.let { tr("media_manager_connection_panel.free_space_reported_bytes",
+                                        "Free space reported · {value} bytes",
+                                        it) } ?: tr("media_manager_connection_panel.free_space_unavailable",
+                                        "Free space unavailable"))
                                 }
                             }
                         }.joinToString("\n")
@@ -340,29 +397,34 @@ private fun MediaManagerCheckDialog(kind: MediaManagerKind, close: () -> Unit) {
                         Text(report, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     OutlinedButton(onClick = { clipboard.copy(report) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(if (checked is MediaManagerCheckResult.LibraryFolders) "Copy displayed library folders" else "Copy $name check")
+                        Text(if (checked is MediaManagerCheckResult.LibraryFolders) tr("media_manager_connection_panel.copy_displayed_library_folders",
+                            "Copy displayed library folders") else tr("media_manager_connection_panel.copy_check",
+                            "Copy {name} check",
+                            name))
                     }
                     if (checked is MediaManagerCheckResult.LibraryFolders && checked.rows.size > 8) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { page = (page - 1).coerceAtLeast(0) }, enabled = page > 0, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text("Previous folders")
+                                Text(tr("common.previous_folders", "Previous folders"))
                             }
                             OutlinedButton(onClick = { page = (page + 1).coerceAtMost(checked.rows.lastIndex / 8) }, enabled = first + 8 < checked.rows.size,
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text("Next folders") }
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_manager_connection_panel.next_folders",
+                                    "Next folders")) }
                         }
                     }
                 }
-                if (job != null) Text("Reading $name…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (job != null) Text(tr("media_manager_connection_panel.reading", "Reading {name}…", name), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         },
         dismissButton = {
             OutlinedButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (job == null) "Close" else "Cancel check")
+                Text(if (job == null) tr("common.close", "Close") else tr("common.cancel_check", "Cancel check"))
             }
         },
         confirmButton = {
             OutlinedButton(onClick = { request(library = false) }, enabled = job == null && address.isNotBlank() && key.isNotBlank(),
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Read version and health") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("media_manager_connection_panel.read_version_and_health",
+                    "Read version and health")) }
         }
     )
 }

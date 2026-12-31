@@ -55,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
+import io.github.gamesbyian.chunks.l10n.tr
 
 private val SnapshotManifestV1.Item.canMatchSeparateDocument: Boolean
     get() = recovery == SnapshotManifestV1.Recovery.INVENTORY || recovery == SnapshotManifestV1.Recovery.MAGNET
@@ -126,8 +127,10 @@ internal object SnapshotDocumentReaderV1 {
     suspend fun inspect(resolver: ContentResolver, uri: Uri): SnapshotManifestV1.Verified =
         ProviderDocumentRead.read<Result<SnapshotManifestV1.Verified>>(
             resolver, uri,
-            unavailable = { Result.failure(IOException("Android could not open this document")) },
-            busy = { Result.failure(IOException("Another document is still being read")) }
+            unavailable = { Result.failure(IOException(tr("snapshots.snapshot_document_inspect_screen.android_could_not_open_this_document",
+                "Android could not open this document"))) },
+            busy = { Result.failure(IOException(tr("snapshots.snapshot_document_inspect_screen.another_document_is_still_being_read",
+                "Another document is still being read"))) }
         ) { stream, read ->
             try {
                 Result.success(SnapshotManifestV1.decode(stream, read.checkActive))
@@ -177,14 +180,18 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     }
                 }
                 if (inspected !== source || !witness.current() || selection != Triple(search, pageIndex, recoveryFilter))
-                    saveNotice = "The selection changed. Review the definition again."
+                    saveNotice = tr("snapshots.snapshot_document_inspect_screen.the_selection_changed_review_the_definition_again",
+                        "The selection changed. Review the definition again.")
                 else if (!latest.value(draft))
-                    saveNotice = "Check the current Add draft and any pending requests before opening this definition."
+                    saveNotice = tr("snapshots.snapshot_document_inspect_screen.check_the_current_add_draft_and_any",
+                        "Check the current Add draft and any pending requests before opening this definition.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                saveNotice = if (fallback == null) "Could not verify the original definition again."
-                    else "Review requires a single matching v1 magnet with only an optional name and trackers."
+                saveNotice = if (fallback == null) tr("snapshots.snapshot_document_inspect_screen.could_not_verify_the_original_definition_again",
+                    "Could not verify the original definition again.")
+                    else tr("snapshots.snapshot_document_inspect_screen.review_requires_a_single_matching_v1_magnet",
+                        "Review requires a single matching v1 magnet with only an optional name and trackers.")
             } finally { savingTorrent = false }
         }
     }
@@ -203,7 +210,8 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     }
                 }
                 if (inspected !== source) {
-                    saveNotice = "Torrent selection expired or the source changed."
+                    saveNotice = tr("snapshots.snapshot_document_inspect_screen.torrent_selection_expired_or_the_source_changed",
+                        "Torrent selection expired or the source changed.")
                 } else {
                     withContext(Dispatchers.Default) {
                         require(source.verifiedMetainfo(hash)?.contentEquals(bytes) == true)
@@ -211,12 +219,14 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     if (inspected !== source) return@launch
                     OwnedDiagnosticShare.shareReviewed(context, "chunks-original-$hash.torrent", bytes,
                         "application/x-bittorrent", "original .torrent") { inspected === source }
-                    saveNotice = "The verified .torrent is available as a read-only share. Saving is unconfirmed. No transfer changed."
+                    saveNotice = tr("snapshots.snapshot_document_inspect_screen.the_verified_torrent_is_available_as_a",
+                        "The verified .torrent is available as a read-only share. Saving is unconfirmed. No transfer changed.")
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (inspected === source) saveNotice = "Could not share the verified definition. Check the snapshot and try again."
+                if (inspected === source) saveNotice = tr("snapshots.snapshot_document_inspect_screen.could_not_share_the_verified_definition_check",
+                    "Could not share the verified definition. Check the snapshot and try again.")
             } finally { savingTorrent = false }
         }
     }
@@ -236,8 +246,10 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (failure: Exception) {
-                    problem = "Chunks couldn't open or verify this backup: " +
-                        (failure.message ?: "Invalid or unavailable document")
+                    problem = tr("snapshots.snapshot_document_inspect_screen.chunks_couldnt_open_or_verify_this_backup",
+                        "Chunks couldn't open or verify this backup: {failureMessage}",
+                        (failure.message ?: tr("snapshots.snapshot_document_inspect_screen.invalid_or_unavailable_document",
+                            "Invalid or unavailable document")))
                 } finally { busy = false }
             }
         }
@@ -248,70 +260,86 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Back")
+            Text(tr("common.back", "Back"))
         }
-        Text("Inspect transfer snapshot", style = MaterialTheme.typography.headlineMedium)
-        Text("Open a .chunksnap file saved from Chunks. Inspect it offline, or " +
-            "separately share a verified original .torrent definition for another app to save. " +
-            "No transfer is added, started, stopped, deleted or altered.")
+        Text(tr("snapshots.snapshot_document_inspect_screen.inspect_transfer_snapshot", "Inspect transfer snapshot"), style = MaterialTheme.typography.headlineMedium)
+        Text(tr("snapshots.snapshot_document_inspect_screen.open_a_chunksnap_file_saved_from_chunks",
+            "Open a .chunksnap file saved from Chunks. Inspect it offline, or separately share a verified original .torrent " +
+            "definition for another app to save. No transfer is added, started, stopped, deleted or altered."))
         Button(
             onClick = { if (!busy && !savingTorrent) choose.launch(arrayOf("*/*")) },
             enabled = !busy && !savingTorrent,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-        ) { GlyphLabel(R.drawable.chunks_glyph_folder, if (busy) "Checking snapshot…" else "Choose .chunksnap file") }
+        ) { GlyphLabel(R.drawable.chunks_glyph_folder, if (busy) tr("common.checking_snapshot", "Checking snapshot…") else tr("snapshots.snapshot_document_inspect_screen.choose_chunksnap_file",
+            "Choose .chunksnap file")) }
         if (problem != null) Text(problem.orEmpty(),
             color = MaterialTheme.colorScheme.error)
         val checked = inspected
         if (checked != null) {
             val items = checked.manifest.items
             val manual = checked.manifest.bep52.count { it.hasDefinition }
-            Text("Archive verified", style = MaterialTheme.typography.titleLarge)
+            Text(tr("snapshots.snapshot_document_inspect_screen.archive_verified", "Archive verified"), style = MaterialTheme.typography.titleLarge)
             SnapshotCard {
-            Text("Created: " + checked.manifest.createdAtUtc)
-            Text("Source: " + checked.manifest.source.wire)
-            Text("Total transfer records: " + checked.manifest.size)
-            Text("Definitions with verified complete v1 .torrent metainfo: " +
-                items.count { it.recovery == SnapshotManifestV1.Recovery.METAINFO })
-            if (manual > 0) Text("Verified v2 or hybrid definitions for manual Add: $manual")
-            Text("Magnet fallbacks requiring network metadata discovery: " +
-                items.count { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
-            Text("Inventory only (can't restore from a hash alone): " +
-                (checked.manifest.bep52.size - manual + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY }))
-            Text("Failed source records: " +
-                items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED })
+            Text(tr("snapshots.snapshot_document_inspect_screen.created", "Created: {createdAtUtc}", checked.manifest.createdAtUtc))
+            Text(tr("snapshots.snapshot_document_inspect_screen.source", "Source: {wire}", checked.manifest.source.wire))
+            Text(tr("snapshots.snapshot_document_inspect_screen.total_transfer_records",
+                "Total transfer records: {manifestCount}",
+                checked.manifest.size))
+            Text(tr("snapshots.snapshot_document_inspect_screen.definitions_with_verified_complete_v1_torrent_metainfo",
+                "Definitions with verified complete v1 .torrent metainfo: {itemsCount}",
+                items.count { it.recovery == SnapshotManifestV1.Recovery.METAINFO }))
+            if (manual > 0) Text(tr("snapshots.snapshot_document_inspect_screen.verified_v2_or_hybrid_definitions_for_manual",
+                "Verified v2 or hybrid definitions for manual Add: {manual}",
+                manual))
+            Text(tr("snapshots.snapshot_document_inspect_screen.magnet_fallbacks_requiring_network_metadata_discovery",
+                "Magnet fallbacks requiring network metadata discovery: {itemsCount}",
+                items.count { it.recovery == SnapshotManifestV1.Recovery.MAGNET }))
+            Text(tr("snapshots.snapshot_document_inspect_screen.inventory_only_cant_restore_from_a_hash",
+                "Inventory only (can't restore from a hash alone): {bep52Count}",
+                (checked.manifest.bep52.size - manual + items.count { it.recovery == SnapshotManifestV1.Recovery.INVENTORY })))
+            Text(tr("snapshots.snapshot_document_inspect_screen.failed_source_records",
+                "Failed source records: {itemsCount}",
+                items.count { it.recovery == SnapshotManifestV1.Recovery.FAILED }))
             }
             if (checked.manifest.source.inventoryOnly ||
                 checked.manifest.source.listsInventory && !checked.requiresSensitiveExportWarning) {
-                Text("Names and hashes can identify private transfers. This inventory has no restore data.",
+                Text(tr("snapshots.snapshot_document_inspect_screen.names_and_hashes_can_identify_private_transfers",
+                    "Names and hashes can identify private transfers. This inventory has no restore data."),
                     color = MaterialTheme.colorScheme.error)
             } else if (checked.requiresSensitiveExportWarning) {
-                Text("Sensitive backup warning: embedded torrent definitions or " +
-                    "magnet trackers may contain private tracker passkeys. " +
-                    "Keep this document private.",
+                Text(tr("snapshots.snapshot_document_inspect_screen.sensitive_backup_warning_embedded_torrent_definitions_or",
+                    "Sensitive backup warning: embedded torrent definitions or magnet trackers may contain private tracker passkeys. " +
+                    "Keep this document private."),
                     color = MaterialTheme.colorScheme.error)
             }
-            Text("No payload files are included. A historical completion percentage " +
-                "does not prove bytes exist on a replacement remote client.")
+            Text(tr("snapshots.snapshot_document_inspect_screen.no_payload_files_are_included_a_historical",
+                "No payload files are included. A historical completion percentage does not prove bytes exist on a replacement remote " +
+                "client."))
             if (manual > 0 || items.any { it.recovery == SnapshotManifestV1.Recovery.METAINFO }) {
-                Text("Review in Add opens one original definition on this device. It may contain private tracker passkeys. " +
-                    "Choose a client, folder and Start option there. Adding to a remote client sends it the definition. " +
-                    "You can review compatible saved file choices in Files to download. Paths stay in the snapshot. A saved Chunks name is optional.")
+                Text(tr("snapshots.snapshot_document_inspect_screen.review_in_add_opens_one_original_definition",
+                    "Review in Add opens one original definition on this device. It may contain private tracker passkeys. Choose a " +
+                    "client, folder and Start option there. Adding to a remote client sends it the definition. You can review " +
+                    "compatible saved file choices in Files to download. Paths stay in the snapshot. A saved Chunks name is optional."))
             }
             if (items.any { it.recovery == SnapshotManifestV1.Recovery.MAGNET })
-                Text("Review magnet in Add opens one link on this device. Trackers can contain private keys. " +
-                    "Adding it can contact trackers and peers to discover metadata. Choose the client and folder, " +
-                    "then confirm separately. Saved paths and file choices stay in the backup.")
+                Text(tr("snapshots.snapshot_document_inspect_screen.review_magnet_in_add_opens_one_link",
+                    "Review magnet in Add opens one link on this device. Trackers can contain private keys. Adding it can contact " +
+                    "trackers and peers to discover metadata. Choose the client and folder, then confirm separately. Saved paths and " +
+                    "file choices stay in the backup."))
             if (manual < checked.manifest.bep52.size || items.any { it.canMatchSeparateDocument })
-                Text("Have a separate .torrent? Choose it beside an inventory or magnet record to review in Add. " +
-                    "The name and full hashes must match. Use a trusted file. Trackers and private keys in it " +
-                    "are outside the info hash. The separate file replaces the whole link, including trackers. Choose a client and folder and confirm separately.")
+                Text(tr("snapshots.snapshot_document_inspect_screen.have_a_separate_torrent_choose_it_beside",
+                    "Have a separate .torrent? Choose it beside an inventory or magnet record to review in Add. The name and full " +
+                    "hashes must match. Use a trusted file. Trackers and private keys in it are outside the info hash. The separate " +
+                    "file replaces the whole link, including trackers. Choose a client and folder and confirm separately."))
             saveNotice?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
             io.github.gamesbyian.chunks.ClearableTransferSearchField(
                 value = search,
                 onValueChange = { search = it; pageIndex = 0 },
-                label = if (checked.manifest.bep52.isEmpty()) "Find original name or v1 infohash" else "Find original name or full infohash"
+                label = if (checked.manifest.bep52.isEmpty()) tr("snapshots.snapshot_document_inspect_screen.find_original_name_or_v1_infohash",
+                    "Find original name or v1 infohash") else tr("snapshots.snapshot_document_inspect_screen.find_original_name_or_full_infohash",
+                    "Find original name or full infohash")
             )
             // Wrap so every recovery filter is reachable without sideways scrolling.
             FlowRow(
@@ -322,7 +350,7 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                 FilterChip(
                     selected = recoveryFilter == null,
                     onClick = { recoveryFilter = null; pageIndex = 0 },
-                    label = { Text("All") },
+                    label = { Text(tr("common.all", "All")) },
                     modifier = Modifier.heightIn(min = 48.dp)
                 )
                 SnapshotManifestV1.Recovery.entries.forEach { option ->
@@ -337,9 +365,9 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
             val result = SnapshotInspectCatalogV1.select(
                 items, search, recoveryFilter, pageIndex, checked.manifest.bep52
             )
-            Text("Showing " + result.firstIndex + "–" + result.lastIndex +
-                " of " + result.matchingCount + " matching records (" +
-                result.totalCount + " in archive).",
+            Text(tr("snapshots.snapshot_document_inspect_screen.showing_of_matching_records_in_archive",
+                "Showing {firstIndex}–{lastIndex} of {matchingCount} matching records ({totalCount} in archive).",
+                result.firstIndex, result.lastIndex, result.matchingCount, result.totalCount),
                 style = MaterialTheme.typography.bodySmall)
             result.items.forEach { item -> SnapshotCard {
                 Text(recordTitle(item.originalName, "\n" + item.infoHashV1 + " · " + item.recovery.wire),
@@ -362,31 +390,39 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                         onClick = { reviewDefinition(checked, item.infoHashV1, fallback = item) },
                         enabled = !busy && !savingTorrent,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { GlyphLabel(R.drawable.chunks_glyph_magnet, "Review magnet in Add") }
+                    ) { GlyphLabel(R.drawable.chunks_glyph_magnet, tr("snapshots.snapshot_document_inspect_screen.review_magnet_in_add",
+                        "Review magnet in Add")) }
                 }
                 if (item.recovery == SnapshotManifestV1.Recovery.METAINFO) {
-                    item.settings?.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
+                    item.settings?.filePriorities?.let { Text(tr("snapshots.snapshot_document_inspect_screen.saved_file_priorities_files",
+                        "Saved file priorities · {count} files",
+                        it.size)) }
                     SnapshotAddButton(!busy && !savingTorrent) { reviewDefinition(checked, item.infoHashV1) }
                     OutlinedButton(
                         onClick = { shareDefinition(checked, item.infoHashV1) },
                         enabled = !busy && !savingTorrent,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { GlyphLabel(R.drawable.chunks_glyph_save, "Share or save original .torrent") }
+                    ) { GlyphLabel(R.drawable.chunks_glyph_save, tr("snapshots.snapshot_document_inspect_screen.share_or_save_original_torrent",
+                        "Share or save original .torrent")) }
                 }
             } }
             result.bep52.forEach { row -> SnapshotCard {
                 Text(recordTitle(row.originalName, "\n" + buildString {
                     row.identity.v1?.let { appendLine("v1 $it") }
                     appendLine("v2 ${row.identity.v2}")
-                    append(if (row.hasDefinition) "Verified definition available for Add."
-                        else "Inventory only. No definition or restore permission.")
+                    append(if (row.hasDefinition) tr("snapshots.snapshot_document_inspect_screen.verified_definition_available_for_add",
+                        "Verified definition available for Add.")
+                        else tr("snapshots.snapshot_document_inspect_screen.inventory_only_no_definition_or_restore_permission",
+                            "Inventory only. No definition or restore permission."))
                 }), style = MaterialTheme.typography.bodySmall)
                 if (!row.hasDefinition) key(checked, row, search, pageIndex, recoveryFilter) {
                     MatchInventoryDocument(!busy && !savingTorrent, { inspected === checked }, onReview) {
                         SnapshotAddDraft.Definition.matchInventory(checked, it, row = row)
                     }
                 }
-                row.filePriorities?.let { Text("Saved file priorities · ${it.size} files") }
+                row.filePriorities?.let { Text(tr("snapshots.snapshot_document_inspect_screen.saved_file_priorities_files",
+                    "Saved file priorities · {count} files",
+                    it.size)) }
                 row.displayAlias?.let { alias ->
                     SnapshotAliasButton(alias, !busy && !savingTorrent) {
                         reviewDefinition(checked, requireNotNull(row.identity.v2), row, includeAlias = true)
@@ -398,10 +434,12 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                     onClick = { shareDefinition(checked, requireNotNull(row.identity.v2), row) },
                     enabled = !busy && !savingTorrent,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { GlyphLabel(R.drawable.chunks_glyph_save, "Share or save verified .torrent") }
+                ) { GlyphLabel(R.drawable.chunks_glyph_save, tr("snapshots.snapshot_document_inspect_screen.share_or_save_verified_torrent",
+                    "Share or save verified .torrent")) }
             } }
             if (result.matchingCount == 0) {
-                Text("No records match your filters. The backup hasn't changed.")
+                Text(tr("snapshots.snapshot_document_inspect_screen.no_records_match_your_filters_the_backup",
+                    "No records match your filters. The backup hasn't changed."))
             }
             if (result.hasPrevious || result.hasNext) {
                 Row(
@@ -413,16 +451,17 @@ internal fun SnapshotDocumentInspectScreen(onReview: (SnapshotAddDraft) -> Boole
                             onClick = { pageIndex = (result.pageIndex - 1).coerceAtLeast(0) },
                             enabled = result.hasPrevious,
                             modifier = place
-                        ) { Text("Previous") }
+                        ) { Text(tr("common.previous", "Previous")) }
                         OutlinedButton(
                             onClick = { pageIndex = result.pageIndex + 1 },
                             enabled = result.hasNext,
                             modifier = place
-                        ) { Text("Next") }
+                        ) { Text(tr("common.next", "Next")) }
                     }
                 }
             }
-            Text("Inspection is read-only. No torrent definitions were changed.",
+            Text(tr("snapshots.snapshot_document_inspect_screen.inspection_is_read_only_no_torrent_definitions",
+                "Inspection is read-only. No torrent definitions were changed."),
                 style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -444,16 +483,18 @@ private fun SnapshotCard(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun SnapshotAddButton(enabled: Boolean, review: () -> Unit) {
     OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        onClick = review) { GlyphLabel(R.drawable.chunks_glyph_add, "Review in Add") }
+        onClick = review) { GlyphLabel(R.drawable.chunks_glyph_add, tr("common.review_in_add", "Review in Add")) }
 }
 
 @Composable
 private fun SnapshotAliasButton(alias: String, enabled: Boolean, review: () -> Unit) {
-    Text("Saved display alias · $alias")
-    Text("You can edit this Chunks name in Add. It can affect routing suggestions. It won’t rename files.",
+    Text(tr("snapshots.snapshot_document_inspect_screen.saved_display_alias", "Saved display alias · {alias}", alias))
+    Text(tr("snapshots.snapshot_document_inspect_screen.you_can_edit_this_chunks_name_in",
+        "You can edit this Chunks name in Add. It can affect routing suggestions. It won’t rename files."),
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        onClick = review) { GlyphLabel(R.drawable.chunks_glyph_rename, "Review in Add with saved display name") }
+        onClick = review) { GlyphLabel(R.drawable.chunks_glyph_rename, tr("snapshots.snapshot_document_inspect_screen.review_in_add_with_saved_display_name",
+            "Review in Add with saved display name")) }
 }
 
 /** No persistent URI grant. Only the pending picker survives its foreground transition. */
@@ -481,11 +522,13 @@ private fun MatchInventoryDocument(
                     match(SharedTorrentDocument.readPickedCandidate(context.contentResolver, uri))
                 }
                 if (witness.current() && !latest.value(draft))
-                    notice = "Check the current Add draft and pending requests first."
+                    notice = tr("snapshots.snapshot_document_inspect_screen.check_the_current_add_draft_and_pending",
+                        "Check the current Add draft and pending requests first.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                notice = "Choose a readable .torrent up to 10 MiB with the same original name and full hashes."
+                notice = tr("snapshots.snapshot_document_inspect_screen.choose_a_readable_torrent_up_to_10",
+                    "Choose a readable .torrent up to 10 MiB with the same original name and full hashes.")
             } finally { reading = false }
         }
     }
@@ -497,11 +540,12 @@ private fun MatchInventoryDocument(
                 picker.launch(arrayOf("*/*"))
             } catch (_: Exception) {
                 awaiting = false
-                notice = "Could not open the document picker."
+                notice = tr("common.could_not_open_the_document_picker", "Could not open the document picker.")
             }
         }
     }, enabled = enabled && !reading && !awaiting, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        GlyphLabel(R.drawable.chunks_glyph_folder, if (reading) "Checking definition…" else "Choose matching .torrent for Add")
+        GlyphLabel(R.drawable.chunks_glyph_folder, if (reading) tr("common.checking_definition", "Checking definition…") else tr("snapshots.snapshot_document_inspect_screen.choose_matching_torrent_for_add",
+            "Choose matching .torrent for Add"))
     }
     if (notice.isNotEmpty()) Text(notice)
 }

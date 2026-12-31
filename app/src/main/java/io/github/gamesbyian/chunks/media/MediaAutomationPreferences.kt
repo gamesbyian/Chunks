@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.media
 
 import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Explicit opt-outs are independent of the evictable assignment/artwork caches. Call off main. */
 interface MediaAutomationPreferences {
@@ -72,7 +73,8 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
     @Synchronized override fun isExcluded(key: MediaTransferKey) = !readable || rules.blocked(key)
     @Synchronized override fun setExcluded(key: MediaTransferKey, excluded: Boolean) {
         try {
-            check(readable) { "Automatic lookup preferences need recovery" }
+            check(readable) { tr("media.media_automation_preferences.automatic_lookup_preferences_need_recovery",
+                "Automatic lookup preferences need recovery") }
             val next = LookupRules(rules.excluded.toMutableSet(), rules.exceptions.toMutableSet())
             next.change(key, excluded)
             val text = Json.obj("v" to Json.num(2),

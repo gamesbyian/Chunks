@@ -20,6 +20,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun TransferOutcomeReceiptCopy(
@@ -27,8 +29,9 @@ internal fun TransferOutcomeReceiptCopy(
 ) {
     OutcomeClipboardReview(receipt, owner, RECEIPT_LABELS) {
         store.reviewReceipt(scope, infoHash, receipt)?.let { saved ->
-            val text = "Data verified: complete. " + saved.receipt.source.label + ", " +
-                outcomeTime(saved.receipt.observedAtMillis) + "."
+            val text = tr("common.data_verified_complete",
+                "Data verified: complete. {sourceLabel}, {outcomeTime}.",
+                saved.receipt.source.label, outcomeTime(saved.receipt.observedAtMillis))
             ReviewedOutcomeText(text, saved.revision)
         }
     }
@@ -46,10 +49,15 @@ internal fun TransferNextStepCopy(
 private data class ReviewedOutcomeText(val text: String, val revision: Long)
 private data class OutcomeCopyLabels(val title: String, val review: String, val copy: String, val close: String, val subject: String)
 
-private val RECEIPT_LABELS = OutcomeCopyLabels(
-    "Verified data receipt", "Review copy of data receipt", "Copy verified data receipt", "Close receipt review", "saved receipt")
-private val NEXT_STEP_LABELS = OutcomeCopyLabels(
-    "Private next step", "Review copy of next step", "Copy next step", "Close next step review", "saved next step")
+private val RECEIPT_LABELS by localized { OutcomeCopyLabels(
+    tr("transfer_outcome_receipt_copy.verified_data_receipt", "Verified data receipt"), tr("transfer_outcome_receipt_copy.review_copy_of_data_receipt", "Review copy of data receipt"), tr("transfer_outcome_receipt_copy.copy_verified_data_receipt",
+        "Copy verified data receipt"), tr("common.close_receipt_review",
+        "Close receipt review"), tr("transfer_outcome_receipt_copy.saved_receipt",
+        "saved receipt")) }
+private val NEXT_STEP_LABELS by localized { OutcomeCopyLabels(
+    tr("transfer_outcome_receipt_copy.private_next_step", "Private next step"), tr("transfer_outcome_receipt_copy.review_copy_of_next_step", "Review copy of next step"), tr("transfer_outcome_receipt_copy.copy_next_step", "Copy next step"), tr("transfer_outcome_receipt_copy.close_next_step_review",
+        "Close next step review"), tr("transfer_outcome_receipt_copy.saved_next_step",
+        "saved next step")) }
 
 @Composable
 private fun OutcomeClipboardReview(
@@ -66,7 +74,9 @@ private fun OutcomeClipboardReview(
     LaunchedEffect(revision, viewed) {
         if (viewed != null && viewed.revision != revision) {
             review = null
-            notice = "The ${labels.subject} changed. Review it again."
+            notice = tr("transfer_outcome_receipt_copy.the_changed_review_it_again",
+                "The {subject} changed. Review it again.",
+                labels.subject)
         }
     }
     if (viewed != null && viewed.revision == revision) {
@@ -97,11 +107,13 @@ private fun OutcomeClipboardReview(
                 if (prepared != null && activeOwner.generation == owner.generation && activeOwner.current() &&
                     activeExpected == expected && TransferOutcomeStore.receiptRevision.value == prepared.revision) {
                     review = prepared
-                } else notice = "The ${labels.subject} could not be confirmed."
+                } else notice = tr("transfer_outcome_receipt_copy.the_could_not_be_confirmed",
+                    "The {subject} could not be confirmed.",
+                    labels.subject)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: RuntimeException) {
-                notice = "The ${labels.subject} is unavailable."
+                notice = tr("transfer_outcome_receipt_copy.the_is_unavailable", "The {subject} is unavailable.", labels.subject)
             } finally {
                 reading = false
             }

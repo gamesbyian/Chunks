@@ -13,6 +13,7 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Prepare the public single-file v1 definition used by external WebTorrent seeders.
  * No signaling configuration crosses into the native engine. */
@@ -91,45 +92,57 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
                 } finally { busy = false }
             }
         }
-    }) { Text(if (checked) "Hide browser compatibility" else "Check browser compatibility") }
+    }) { Text(if (checked) tr("create.browser_seeder_export.hide_browser_compatibility", "Hide browser compatibility") else tr("create.browser_seeder_export.check_browser_compatibility",
+        "Check browser compatibility")) }
     if (!checked) return
-    Text("Torrent app link available. Browser sharing needs a WebRTC seeder and reachable signaling. " +
-        "Chunks cannot confirm either here. The LAN tracker cannot serve browser peers. To let this device's " +
-        "Local seed serve them, open it in Details and choose Share with browsers.")
+    Text(tr("create.browser_seeder_export.torrent_app_link_available_browser_sharing_needs",
+        "Torrent app link available. Browser sharing needs a WebRTC seeder and reachable signaling. Chunks cannot confirm either " +
+        "here. The LAN tracker cannot serve browser peers. To let this device's Local seed serve them, open it in Details and choose " +
+        "Share with browsers."))
     val plan = export
     if (plan == null) {
-        Text("External seeder export requires a public single-file V1 torrent without collection or related torrent metadata.")
+        Text(tr("create.browser_seeder_export.external_seeder_export_requires_a_public_single",
+            "External seeder export requires a public single-file V1 torrent without collection or related torrent metadata."))
         return
     }
-    Text("For a separate WebTorrent seeder you trust, provide this definition and the original file. " +
-        "Configure the same trusted WSS signaling service on both peers. Signaling services and peers may learn your IP and torrent identity.")
-    Text("Definition only · ${plan.name} · ${plan.size} bytes\nV1 · ${plan.hash}")
-    Text("Includes the filename, length and piece hashes. Excludes trackers, web seeds, comments, nodes and file contents.")
+    Text(tr("create.browser_seeder_export.for_a_separate_webtorrent_seeder_you_trust",
+        "For a separate WebTorrent seeder you trust, provide this definition and the original file. Configure the same trusted WSS " +
+        "signaling service on both peers. Signaling services and peers may learn your IP and torrent identity."))
+    Text(tr("create.browser_seeder_export.definition_only_bytes_v1",
+        "Definition only · {planName} · {planCount} bytes\nV1 · {hash}",
+        plan.name, plan.size, plan.hash))
+    Text(tr("create.browser_seeder_export.includes_the_filename_length_and_piece_hashes",
+        "Includes the filename, length and piece hashes. Excludes trackers, web seeds, comments, nodes and file contents."))
     val clipboard = rememberInformationClipboard(plan, sensitive = true) { authorized() && export === plan }
     val peerCode = plan.peerCode()
     if (peerCode != null) {
-        Text("Chunks browser peer · Open a trusted copy of the Chunks browser peer page on both devices. " +
-            "Paste this code or choose the exported definition. Compare the V1 hash and enter the same trusted " +
-            "WSS tracker on both. Choose Seed and select the original file on one device, then Receive on the other.")
-        Text("The code contains the public definition. Anyone with it can join the swarm. " +
-            "Both browser tabs must stay visible. A copied code does not confirm a connection.")
+        Text(tr("create.browser_seeder_export.chunks_browser_peer_open_a_trusted_copy",
+            "Chunks browser peer · Open a trusted copy of the Chunks browser peer page on both devices. Paste this code or choose the " +
+            "exported definition. Compare the V1 hash and enter the same trusted WSS tracker on both. Choose Seed and select the " +
+            "original file on one device, then Receive on the other."))
+        Text(tr("create.browser_seeder_export.the_code_contains_the_public_definition_anyone",
+            "The code contains the public definition. Anyone with it can join the swarm. Both browser tabs must stay visible. A " +
+            "copied code does not confirm a connection."))
         OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = {
-            message = if (clipboard.copy(peerCode)) "Browser code copied." else "Could not copy browser code."
-        }) { Text("Copy browser peer code") }
+            message = if (clipboard.copy(peerCode)) tr("create.browser_seeder_export.browser_code_copied", "Browser code copied.") else tr("create.browser_seeder_export.could_not_copy_browser_code",
+                "Could not copy browser code.")
+        }) { Text(tr("create.browser_seeder_export.copy_browser_peer_code", "Copy browser peer code")) }
         plan.fileSha256?.let { digest ->
-            Text("File SHA-256 at creation · $digest")
-            Text("Compare this with the verified file in the browser over a trusted channel. A match cannot confirm delivery.")
+            Text(tr("create.browser_seeder_export.file_sha_256_at_creation", "File SHA-256 at creation · {digest}", digest))
+            Text(tr("create.browser_seeder_export.compare_this_with_the_verified_file_in",
+                "Compare this with the verified file in the browser over a trusted channel. A match cannot confirm delivery."))
             OutlinedButton(enabled = enabled && !busy, modifier = button, onClick = { clipboard.copy(digest) }) {
-                Text("Copy file SHA-256")
+                Text(tr("create.browser_seeder_export.copy_file_sha_256", "Copy file SHA-256"))
             }
             if (enabled && !busy) BrowserReceiptReview(plan) { authorized() && export === plan }
         }
         if (enabled && !busy) BrowserDefinitionQr(peerCode) { authorized() && export === plan }
         if (enabled && !busy) BrowserReceiver(plan) { authorized() && export === plan && !busy }
-    } else Text("The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename.")
+    } else Text(tr("create.browser_seeder_export.the_chunks_browser_peer_supports_a_single",
+        "The Chunks browser peer supports a single public file up to 64 MiB with a compatible filename."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(enabled = enabled && !busy, modifier = place, onClick = { clipboard.copy(plan.hash) }) {
-            Text("Copy V1 hash for receiver setup")
+            Text(tr("create.browser_seeder_export.copy_v1_hash_for_receiver_setup", "Copy V1 hash for receiver setup"))
         }
         OutlinedButton(enabled = enabled && !busy, modifier = place, onClick = {
             if (!authorized() || busy) return@OutlinedButton
@@ -138,16 +151,20 @@ internal fun BrowserSeederOptions(created: TorrentMetainfoBuilder.Created, reque
                 try {
                     withContext(Dispatchers.Main.immediate) {
                         OwnedDiagnosticShare.shareReviewed(context, "chunks-created-${plan.hash}.torrent", plan.bytes,
-                            "application/x-bittorrent", "tracker-free definition") { authorized() && export === plan }
+                            "application/x-bittorrent", tr("create.browser_seeder_export.tracker_free_definition",
+                                "tracker-free definition")) { authorized() && export === plan }
                     }
-                    message = "Definition handed to Android. Browser delivery remains unverified."
+                    message = tr("create.browser_seeder_export.definition_handed_to_android_browser_delivery_remains",
+                        "Definition handed to Android. Browser delivery remains unverified.")
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    message = "Could not confirm definition handoff."
+                    message = tr("create.browser_seeder_export.could_not_confirm_definition_handoff",
+                        "Could not confirm definition handoff.")
                 } finally { busy = false }
             }
-        }) { Text("Export tracker-free .torrent for external seeder") }
+        }) { Text(tr("create.browser_seeder_export.export_tracker_free_torrent_for_external_seeder",
+            "Export tracker-free .torrent for external seeder")) }
     }
     message?.let { Text(it) }
 }

@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.seeding.SeedingRule
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O098: every seeding rule's conditions and limits in one document, each in the single-rule template
@@ -19,7 +20,7 @@ import org.json.JSONObject
  * until the person edits it and chooses one.
  */
 internal object PortableSeedingRules {
-    private const val FORMAT = "chunks-seeding-rules-v1"
+    const val FORMAT = "chunks-seeding-rules-v1"
     const val MAX_CHARS = 200_000
     private const val MAX_RULES = 200
 
@@ -77,18 +78,23 @@ internal fun ExportSeedingRules(rules: List<SeedingRule>) {
     var open by remember(export, privacy, TransferPrivacyRuntime.visibilityRevision, credential) { mutableStateOf(false) }
     val touch = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { open = !open }, modifier = touch) {
-        GlyphLabel(R.drawable.chunks_glyph_save, if (open) "Hide all rules export" else "Review all rules export")
+        GlyphLabel(R.drawable.chunks_glyph_save, if (open) tr("portable_seeding_rules.hide_all_rules_export", "Hide all rules export") else tr("portable_seeding_rules.review_all_rules_export",
+            "Review all rules export"))
     }
     if (!open) return
-    Text("${export.included} rules with their names, tracker host names and limits. Tracker hosts and names may be " +
-        "private. No clients, assignments, defaults, URLs or credentials." +
-        if (export.left > 0) " ${export.left} rules without a portable condition are left out." else "")
+    Text(tr("portable_seeding_rules.rules_with_their_names_tracker_host_names",
+        "{included} rules with their names, tracker host names and limits. Tracker hosts and names may be private. No clients, " +
+        "assignments, defaults, URLs or credentials.{detail}",
+        export.included, if (export.left > 0) tr("portable_seeding_rules.rules_without_a_portable_condition_are_left",
+            " {left} rules without a portable condition are left out.",
+            export.left) else ""))
     val clipboard = rememberInformationClipboard(listOf(export.text, privacy, lifecycle, credential), sensitive = true) {
         open && privacy == TransferPrivacyPolicyStore.revision &&
             lifecycle == TransferPrivacyRuntime.lifecycleRevision && RemoteCredentialLock.current(credential)
     }
     SelectableInformation(clipboard) { Text(export.text) }
-    OutlinedButton(onClick = { clipboard.copy(export.text) }, modifier = touch) { Text("Copy all rules") }
+    OutlinedButton(onClick = { clipboard.copy(export.text) }, modifier = touch) { Text(tr("portable_seeding_rules.copy_all_rules",
+        "Copy all rules")) }
 }
 
 /** [add] receives only the rules not already saved, after the person has seen them. */
@@ -105,30 +111,34 @@ internal fun ImportSeedingRules(enabled: Boolean, saved: List<SeedingRule>,
         input = ""
         invalid = false
         reviewed = null
-    }) { GlyphLabel(R.drawable.chunks_glyph_restore, if (open) "Cancel rules import" else "Import a set of rules") }
+    }) { GlyphLabel(R.drawable.chunks_glyph_restore, if (open) tr("portable_seeding_rules.cancel_rules_import", "Cancel rules import") else tr("portable_seeding_rules.import_a_set_of_rules",
+        "Import a set of rules")) }
     if (!open) return
     val entries = reviewed
     if (entries == null) {
-        Text("Imported rules apply to no client until you edit each one and choose clients.")
+        Text(tr("portable_seeding_rules.imported_rules_apply_to_no_client_until",
+            "Imported rules apply to no client until you edit each one and choose clients."))
         OutlinedTextField(input, { input = it.take(PortableSeedingRules.MAX_CHARS + 1); invalid = false },
-            enabled = enabled, maxLines = 6, isError = invalid, label = { Text("Seeding rules text") })
-        if (invalid) Text("Invalid or unsupported seeding rules.")
+            enabled = enabled, maxLines = 6, isError = invalid, label = { Text(tr("portable_seeding_rules.seeding_rules_text",
+                "Seeding rules text")) })
+        if (invalid) Text(tr("portable_seeding_rules.invalid_or_unsupported_seeding_rules", "Invalid or unsupported seeding rules."))
         OutlinedButton(enabled = enabled && input.isNotBlank(), modifier = touch, onClick = {
             reviewed = PortableSeedingRules.decode(input)
             invalid = reviewed == null
             if (reviewed != null) input = ""
-        }) { Text("Review imported rules") }
+        }) { Text(tr("portable_seeding_rules.review_imported_rules", "Review imported rules")) }
         return
     }
     val fresh = entries.filterNot { entry -> saved.any(entry::matches) }.distinctBy { it.template }
     entries.forEach { entry ->
         val rule = remember(entry) { entry.rule(emptySet()) }
-        Text("${rule.name}\n${rule.trackerDomains.sorted().joinToString(", ")} · ${rule.policy.describe()}" +
-            if (saved.any(entry::matches)) "\nAlready saved" else "")
+        Text(tr("portable_seeding_rules.already_saved",
+            "{ruleName}\n{trackerDomains} · {policyDescribe}{any, select, yes {\nAlready saved} other {}}",
+            rule.name, rule.trackerDomains.sorted().joinToString(", "), rule.policy.describe(), saved.any(entry::matches)))
     }
     OutlinedButton(enabled = enabled && fresh.isNotEmpty(), modifier = touch, onClick = {
         open = false
         reviewed = null
         add(fresh)
-    }) { Text("Add ${fresh.size} rules, applying to no client") }
+    }) { Text(tr("portable_seeding_rules.add_rules_applying_to_no_client", "Add {freshCount} rules, applying to no client", fresh.size)) }
 }

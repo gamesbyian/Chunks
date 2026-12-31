@@ -8,6 +8,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Only bytes received from the server enter the private checkpoint and Downloads. */
 internal object SftpRetrieval {
@@ -64,32 +65,38 @@ internal object SftpRetrieval {
         val target = DeliveryFolderCheck(LocalWebDavReceiptJournal(context), to.place.scope)
         val planned = target.plan(reviews.map { DeliveryFolderCheck.Member(it.source.scope, it.source.size) })
         val results = mutableListOf<String>()
-        fun summary(reason: String) = "${results.size} of ${rows.size} verified at the destination. $reason" +
-            results.joinToString("") { "\n$it" }
+        fun summary(reason: String) = tr("sftp_retrieval.of_verified_at_the_destination",
+            "{resultsCount} of {rowsCount} verified at the destination. {reason}{results}",
+            results.size, rows.size, reason, results.joinToString("") { "\n$it" })
         for ((index, member) in rows.withIndex()) {
             val prior = planned[index]
             val source = member.review.source
             val proof = requireNotNull(member.verified)
             fun active() = current() && LocalWebDavDelivery.matches(source) && current()
             if (!sameRoster() || !target.unchanged(listOf(prior)) || !active())
-                return summary("Review changed. Check receipts before continuing.")
+                return summary(tr("sftp_retrieval.review_changed_check_receipts_before_continuing",
+                    "Review changed. Check receipts before continuing."))
             if (!prior.missing) {
                 val existing = prior.receipt
                 if (existing == null || existing.digest != proof.digest ||
                     !to.owner.verify(to, existing.name, existing.size, existing.digest, existing.etag, current = ::active) ||
                     !target.unchanged(listOf(prior)) || !active())
-                    return summary("Review pending or conflicting destination receipts before continuing.")
-                results += "${source.memberPath} → ${existing.name} · already present"
+                    return summary(tr("sftp_retrieval.review_pending_or_conflicting_destination_receipts_befor",
+                        "Review pending or conflicting destination receipts before continuing."))
+                results += tr("common.already_present", "{memberPath} → {existingName} · already present", source.memberPath, existing.name)
                 continue
             }
             when (val outcome = relay(context, member.review, proof, password, to, current = ::active)) {
                 is LocalWebDavDelivery.Outcome.Verified -> results += "${source.memberPath} → ${outcome.name}"
                 is LocalWebDavDelivery.Outcome.Held ->
-                    return summary("Check ${outcome.name} at the destination before continuing. Do not resend.")
-                else -> return summary("Copy stopped. Review both folders and sign-ins.")
+                    return summary(tr("common.check_at_the_destination_before_continuing_do",
+                        "Check {outcomeName} at the destination before continuing. Do not resend.",
+                        outcome.name))
+                else -> return summary(tr("sftp_retrieval.copy_stopped_review_both_folders_and_sign",
+                    "Copy stopped. Review both folders and sign-ins."))
             }
         }
-        return summary("No files replaced.")
+        return summary(tr("common.no_files_replaced", "No files replaced."))
     }
 
     @Synchronized
@@ -98,7 +105,8 @@ internal object SftpRetrieval {
               progress: (Long) -> Unit = {}, current: () -> Boolean): LocalWebDavDelivery.Outcome {
         val source = review.source
         val journal = LocalWebDavReceiptJournal(context)
-        val refused = LocalWebDavDelivery.Outcome.Refused("Check the SFTP receipt and destination history before continuing.")
+        val refused = LocalWebDavDelivery.Outcome.Refused(tr("sftp_retrieval.check_the_sftp_receipt_and_destination_history",
+            "Check the SFTP receipt and destination history before continuing."))
         fun active() = current() && LocalWebDavDelivery.matches(source) && current()
         fun authorized() = active() && record in LocalSftpDelivery.history(context, review) && active()
         if (!to.place.relayDestination() || !authorized() || journal.hasDelivery(source.scope, to.place.scope)) return refused

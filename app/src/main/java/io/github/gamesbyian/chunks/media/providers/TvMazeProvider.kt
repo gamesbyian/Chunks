@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.MediaProviderOutcome
 import io.github.gamesbyian.chunks.media.ProviderHttp
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * TVmaze public API: no key, CC BY-SA 4.0 with attribution/link-back, "at least 20 calls / 10 s"
@@ -24,13 +25,15 @@ class TvMazeProvider : MediaMetadataProvider {
     override val info = MediaProviderInfo(
         id = ID, displayName = "TVmaze",
         kinds = setOf(MediaKind.TV_SERIES, MediaKind.TV_SEASON, MediaKind.TV_EPISODE),
-        license = "CC BY-SA 4.0", attribution = "TV data and images from TVmaze (CC BY-SA)",
+        license = "CC BY-SA 4.0", attribution = tr("providers.tv_maze_provider.tv_data_and_images_from_tvmaze_cc",
+            "TV data and images from TVmaze (CC BY-SA)"),
         termsUrl = "https://www.tvmaze.com/api", minIntervalMs = 600,
         apiHosts = setOf("api.tvmaze.com"), artworkHosts = setOf("static.tvmaze.com"))
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         return ProviderHttp.searchJson(http, info, "https://api.tvmaze.com/search/shows?q=${ProviderHttp.enc(query.title)}") { json ->
-            val items = (json as? Json.Arr)?.items ?: return@searchJson MediaProviderOutcome.BadSchema("Expected array")
+            val items = (json as? Json.Arr)?.items ?: return@searchJson MediaProviderOutcome.BadSchema(tr("providers.tv_maze_provider.expected_array",
+                "Expected array"))
             // TVmaze "weight" (0..100 popularity) is a better tiebreaker than its fuzzy search score.
             val candidates = items.mapNotNull { item -> item["show"]?.let { show(it, it["weight"]?.double?.div(100.0)) } }
             if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)

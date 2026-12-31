@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.rpc
 import java.io.IOException
 import org.json.JSONArray
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal class UnqualifiedAdmissionVersion : IOException()
 
@@ -160,13 +161,14 @@ internal class RemoteAdmission private constructor(
                     "Downloading" -> State.ACTIVE.also { require(!seed) }
                     "Seeding" -> State.ACTIVE.also { require(seed) }
                     "Queued" -> State.WAITING
-                    else -> throw IOException("This Deluge queue is changing")
+                    else -> throw IOException(tr("rpc.remote_admission.this_deluge_queue_is_changing", "This Deluge queue is changing"))
                 }
                 val key = Key(id, name, number("time_added").also { require(it > 0) }, rank + 1, place, "", size)
-                val ratio = exactWireDecimal(row.opt("ratio"))?.takeIf { it.signum() >= 0 } ?: "unknown"
+                val ratio = exactWireDecimal(row.opt("ratio"))?.takeIf { it.signum() >= 0 } ?: tr("common.unknown", "unknown")
                 fun rate(field: String) = number(field).also { require(it >= 0) }
-                Job(key, state, "${(100.0 * done / size).toInt()}% · Down ${rate("download_payload_rate")} B/s · " +
-                    "Up ${rate("upload_payload_rate")} B/s · Ratio $ratio")
+                Job(key, state, tr("rpc.remote_admission.down_b_s_up_b_s_ratio",
+                    "{value}% · Down {value2} B/s · Up {value3} B/s · Ratio {ratio}",
+                    (100.0 * done / size).toInt(), rate("download_payload_rate"), rate("upload_payload_rate"), ratio))
             }.sortedWith(compareBy<Job> { it.key.priority }.thenBy { it.hash }).toList()
             jobs.filterNot { it.seed }.forEachIndexed { i, row -> require(row.key.priority == i + 1L) }
             return RemoteAdmission(owner, generation, limits, countsSlow, jobs, jobs.single { it.hash == hash }, version = version)
@@ -197,7 +199,8 @@ internal class RemoteAdmission private constructor(
                     0L -> State.STOPPED
                     running - 1 -> State.WAITING
                     running -> State.ACTIVE
-                    else -> throw IOException("Inconsistent Transmission activity")
+                    else -> throw IOException(tr("rpc.remote_admission.inconsistent_transmission_activity",
+                        "Inconsistent Transmission activity"))
                 }
                 // 4.0.5 reports isStalled even on a never-started stopped job. Only
                 // a running download can be exempted from active slot accounting.
@@ -213,9 +216,11 @@ internal class RemoteAdmission private constructor(
                 val key = Key(row.exactFilePath("hashString"), name, row.number("addedDate").also { require(it > 0) },
                     row.number("queuePosition") + 1, place, "", size, row.number("id"), seed)
                 val progress = 100.0 * (size - row.number("leftUntilDone")) / size
-                val ratio = exactWireDecimal(row.opt("uploadRatio"))?.takeIf { it.signum() >= 0 } ?: "unknown"
+                val ratio = exactWireDecimal(row.opt("uploadRatio"))?.takeIf { it.signum() >= 0 } ?: tr("common.unknown", "unknown")
                 fun rate(field: String) = row.number(field).also { require(it >= 0) }
-                Job(key, state, "${progress.toInt()}% · Down ${rate("rateDownload")} B/s · Up ${rate("rateUpload")} B/s · Ratio $ratio")
+                Job(key, state, tr("rpc.remote_admission.down_b_s_up_b_s_ratio_2",
+                    "{progress}% · Down {value} B/s · Up {value2} B/s · Ratio {ratio}",
+                    progress.toInt(), rate("rateDownload"), rate("rateUpload"), ratio))
             }.sortedBy { it.key.priority }
             return RemoteAdmission(owner, generation, limits, true, jobs, jobs.single { it.hash == hash }, stalledMinutes, version)
         }
@@ -241,7 +246,8 @@ internal class RemoteAdmission private constructor(
                     "downloading", "stalledDL", "uploading", "stalledUP" -> State.ACTIVE
                     "queuedDL", "queuedUP" -> State.WAITING
                     "forcedDL", "forcedUP" -> State.FORCED
-                    else -> throw IOException("This queue includes other transfer states")
+                    else -> throw IOException(tr("rpc.remote_admission.this_queue_includes_other_transfer_states",
+                        "This queue includes other transfer states"))
                 }
                 // qBittorrent can update force_start before publishing its new native state.
                 val forced = requireNotNull(row.opt("force_start") as? Boolean)
@@ -255,10 +261,13 @@ internal class RemoteAdmission private constructor(
                 val key = Key(id, name, requireNotNull(row.exactFileInteger("added_on")),
                     requireNotNull(row.exactFileInteger("priority")), row.exactFilePath("save_path"),
                     row.getString("download_path"), size, registration = full[id])
-                val progress = exactProgressFraction(row.opt("progress"))?.let { "${(it * 100).toInt()}%" } ?: "Unknown progress"
+                val progress = exactProgressFraction(row.opt("progress"))?.let { "${(it * 100).toInt()}%" } ?: tr("rpc.remote_admission.unknown_progress",
+                    "Unknown progress")
                 fun rate(field: String) = row.exactFileInteger(field)?.takeIf { it >= 0 }?.let { "$it B/s" } ?: "unknown"
-                val ratio = exactWireDecimal(row.opt("ratio"))?.takeIf { it.signum() >= 0 }?.toString() ?: "unknown"
-                Job(key, state, "$progress · Down ${rate("dlspeed")} · Up ${rate("upspeed")} · Ratio $ratio")
+                val ratio = exactWireDecimal(row.opt("ratio"))?.takeIf { it.signum() >= 0 }?.toString() ?: tr("common.unknown", "unknown")
+                Job(key, state, tr("rpc.remote_admission.down_up_ratio",
+                    "{progress} · Down {value} · Up {value2} · Ratio {ratio}",
+                    progress, rate("dlspeed"), rate("upspeed"), ratio))
             }.sortedWith(compareBy<Job> { it.key.priority }.thenBy { it.hash })
             require(rows.map { it.hash }.toSet().size == rows.size)
             return RemoteAdmission(owner, session, limits, countsSlow, rows, rows.single { it.hash == hash }, version = version)
@@ -278,12 +287,14 @@ internal suspend fun applyReviewedAdmissionStep(review: RemoteAdmission, mode: R
     val hash = next ?: review.target.hash
     val boundary = kotlinx.coroutines.currentCoroutineContext()[ClientOperationWriteBoundary]
     if (boundary == null || !review.permits(mode, selected, remove) || targets.take(completed.size).toSet() != completed)
-        return ClientOperationOutcome.Refused(hash, "Review all selected jobs again")
+        return ClientOperationOutcome.Refused(hash, tr("rpc.remote_admission.review_all_selected_jobs_again",
+            "Review all selected jobs again"))
     var sent = false
     return try {
         val beforeStep = snapshot(null)
         if (beforeStep == null || !review.matches(beforeStep, completed, removed = remove.intersect(completed)))
-            return ClientOperationOutcome.Refused(hash, "Queue or account changed. Review again")
+            return ClientOperationOutcome.Refused(hash, tr("rpc.remote_admission.queue_or_account_changed_review_again",
+                "Queue or account changed. Review again"))
         send(hash, next != null, next != null && next in remove) {
             boundary.beforeWrite()
             sent = true
@@ -297,10 +308,12 @@ internal suspend fun applyReviewedAdmissionStep(review: RemoteAdmission, mode: R
             consecutive = if (review.matches(observed, held, mode.takeIf { next == null }, remove.intersect(held))) consecutive + 1 else 0
             if (consecutive == 2) return ClientOperationOutcome.Verified(hash, null)
         }
-        ClientOperationOutcome.Pending(hash, null, "Queue outcome unconfirmed")
+        ClientOperationOutcome.Pending(hash, null, tr("rpc.remote_admission.queue_outcome_unconfirmed", "Queue outcome unconfirmed"))
     } catch (cancel: CancellationException) { throw cancel }
     catch (_: Exception) {
-        if (sent) ClientOperationOutcome.Uncertain(hash, "Refresh the full queue before continuing")
-        else ClientOperationOutcome.Refused(hash, "Could not confirm the complete reviewed queue")
+        if (sent) ClientOperationOutcome.Uncertain(hash, tr("rpc.remote_admission.refresh_the_full_queue_before_continuing",
+            "Refresh the full queue before continuing"))
+        else ClientOperationOutcome.Refused(hash, tr("rpc.remote_admission.could_not_confirm_the_complete_reviewed_queue",
+            "Could not confirm the complete reviewed queue"))
     }
 }

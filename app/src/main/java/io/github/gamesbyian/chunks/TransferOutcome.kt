@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * MF02 first slice (docs/TASK-OUTCOMES-AND-CONTINUITY.md):
@@ -15,9 +18,10 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
  * Nothing here is a command: tracking, marking or removing an outcome never stops, moves or deletes a job or
  * its files, and never sends anything to a client or tracker.
  */
-internal enum class OutcomeEvidenceSource(val label: String) {
-    LOCAL_ENGINE("Local engine piece check"),
-    CLIENT_READ("Authenticated client read");
+internal enum class OutcomeEvidenceSource(private val labelMessage: Message) {
+    LOCAL_ENGINE(message("transfer_outcome.local_engine_piece_check", "Local engine piece check")),
+    CLIENT_READ(message("transfer_outcome.authenticated_client_read", "Authenticated client read"));
+    val label: String get() = labelMessage.text
 }
 
 /** What the canonical Details route currently observes for the exact transfer. */
@@ -96,7 +100,7 @@ internal data class TransferOutcome(
     }
 
     fun markGoalDone(done: Boolean, now: Long): TransferOutcome {
-        check(ownGoal != null) { "No goal to mark" }
+        check(ownGoal != null) { tr("transfer_outcome.no_goal_to_mark", "No goal to mark") }
         return copy(ownGoalMarkedAtMillis = if (done) now else null, updatedAtMillis = maxOf(updatedAtMillis, now))
     }
 

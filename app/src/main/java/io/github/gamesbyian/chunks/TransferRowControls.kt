@@ -38,6 +38,9 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
 import java.text.DateFormat
 import java.util.Date
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * A request to open one transfer's Details at one view, from a control of its card. It holds presentation only: the
@@ -55,15 +58,21 @@ internal object DetailsShortcut {
 }
 
 /** The views an expanded card opens directly. */
-private enum class CardShortcut(val label: String, val section: DetailsSection, @DrawableRes val icon: Int, val spoken: String,
+private enum class CardShortcut(private val labelMessage: Message, val section: DetailsSection, @DrawableRes val icon: Int, private val spokenMessage: Message,
                                 /** Needs its own client connected. Without it the tile turns neutral and the view says why. */
                                 val live: Boolean) {
-    LIMITS("Limits", DetailsSection.SPEED, R.drawable.chunks_glyph_speed, "Speed and seeding limits of", true),
-    PRIORITY("Priority", DetailsSection.PRIORITY, R.drawable.chunks_glyph_queue, "Priority and queue of", true),
-    FILES("Files", DetailsSection.FILES, R.drawable.chunks_glyph_folder, "Files of", false),
-    ORGANIZE("Organize", DetailsSection.COLLECTIONS, R.drawable.chunks_glyph_collection, "Collections and labels of", false),
+    LIMITS(message("transfer_row_controls.limits", "Limits"), DetailsSection.SPEED, R.drawable.chunks_glyph_speed, message("transfer_row_controls.speed_and_seeding_limits_of",
+        "Speed and seeding limits of"), true),
+    PRIORITY(message("common.priority", "Priority"), DetailsSection.PRIORITY, R.drawable.chunks_glyph_queue, message("transfer_row_controls.priority_and_queue_of",
+        "Priority and queue of"), true),
+    FILES(message("common.files", "Files"), DetailsSection.FILES, R.drawable.chunks_glyph_folder, message("transfer_row_controls.files_of", "Files of"), false),
+    ORGANIZE(message("common.organize", "Organize"), DetailsSection.COLLECTIONS, R.drawable.chunks_glyph_collection, message("transfer_row_controls.collections_and_labels_of",
+        "Collections and labels of"), false),
     /** Takes the place of Organize while the client reports an error. */
-    DIAGNOSE("Diagnose", DetailsSection.DIAGNOSTICS, R.drawable.chunks_glyph_info, "Find the problem with", false);
+    DIAGNOSE(message("common.diagnose", "Diagnose"), DetailsSection.DIAGNOSTICS, R.drawable.chunks_glyph_info, message("transfer_row_controls.find_the_problem_with",
+        "Find the problem with"), false);
+    val label: String get() = labelMessage.text
+    val spoken: String get() = spokenMessage.text
 
     val colour: Color get() = when (this) {
         LIMITS -> ChunksColors.Blue
@@ -105,12 +114,14 @@ internal fun TransferRowControls(
                     modifier = cell.semantics { contentDescription = "${shortcut.spoken} ${row.displayName}" },
                     icon = shortcut.icon, compact = true, unavailable = shortcut.live && !connected) }
             }
-            add { cell -> ActionTile(if (recheck == RowRecheck.Running) "Checking…" else "Recheck", ChunksColors.Yellow,
+            add { cell -> ActionTile(if (recheck == RowRecheck.Running) tr("common.checking", "Checking…") else tr("common.recheck", "Recheck"), ChunksColors.Yellow,
                 onClick = { if (recheck is RowRecheck.Blocked) explained = true else onRecheck() },
                 enabled = recheck == RowRecheck.Ready || recheck is RowRecheck.Blocked,
-                modifier = cell.semantics { contentDescription = "Recheck the files of ${row.displayName}" },
+                modifier = cell.semantics { contentDescription = tr("transfer_row_controls.recheck_the_files_of",
+                    "Recheck the files of {displayName}",
+                    row.displayName) },
                 icon = R.drawable.chunks_glyph_refresh, compact = true, unavailable = recheck is RowRecheck.Blocked,
-                identity = "Recheck") }
+                identity = tr("common.recheck", "Recheck")) }
         })
         if (explained && recheck is RowRecheck.Blocked) Text(recheck.reason, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -120,7 +131,7 @@ internal fun TransferRowControls(
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
     // A collapsed card keeps its height: the activity strip already says so.
-    if (expanded && TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING) Text("Removing…",
+    if (expanded && TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING) Text(tr("common.removing", "Removing…"),
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
@@ -144,11 +155,11 @@ internal val statisticsFields = setOf(TransferRowField.ADDED_DATE, TransferRowFi
 @Composable
 private fun TransferRowStatistics(row: UnifiedTransferObservation, fresh: Boolean) = WrapRow(gap = 14.dp, lineGap = 4.dp) {
     val added = row.addedAtEpochMillis?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) }
-    CardFact("Added", added, Modifier.exactValues { time("Added", row.addedAtEpochMillis) })
-    CardFact("Size", row.sizeBytes?.let(Units::bytes), Modifier.exactValues { bytes("Size", row.sizeBytes) })
-    CardFact("Uploaded", row.uploadedBytes?.let(Units::bytes), Modifier.exactValues { bytes("Uploaded", row.uploadedBytes) })
-    CardFact("Peers", row.peers?.toString())
-    row.finishedIn?.let { CardFact("Finished in", it) }
+    CardFact(tr("common.added", "Added"), added, Modifier.exactValues { time(tr("common.added", "Added"), row.addedAtEpochMillis) })
+    CardFact(tr("common.size", "Size"), row.sizeBytes?.let(Units::bytes), Modifier.exactValues { bytes(tr("common.size", "Size"), row.sizeBytes) })
+    CardFact(tr("common.uploaded", "Uploaded"), row.uploadedBytes?.let(Units::bytes), Modifier.exactValues { bytes(tr("common.uploaded", "Uploaded"), row.uploadedBytes) })
+    CardFact(tr("common.peers_2", "Peers"), row.peers?.toString())
+    row.finishedIn?.let { CardFact(tr("transfer_row_controls.finished_in", "Finished in"), it) }
     combinedTimeLeft(row, fresh)?.let { CardFact("ETA", it.removeSuffix(" left")) }
 }
 
@@ -170,7 +181,7 @@ private fun CardFact(name: String, value: String?, modifier: Modifier = Modifier
     Text(buildAnnotatedString {
         append("$name ")
         withStyle(SpanStyle(color = ChunksColors.Text, fontWeight = if (value == null) null else FontWeight.SemiBold)) {
-            append(value ?: "not reported") }
+            append(value ?: tr("common.not_reported", "not reported")) }
     }, modifier, color = ChunksColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
 
 /** The swipe's actions for a screen reader, on the card itself. Each opens exactly what the swipe's own tile opens. */
@@ -185,11 +196,16 @@ internal fun rowRecheck(row: UnifiedTransferObservation, connected: Boolean, run
     val owner = if (local) localRecheckOwner(row) else null
     return when {
         running || row.checkingExistingData == true || owner != null && LocalDetailsRuns.checking(owner) -> RowRecheck.Running
-        !connected -> RowRecheck.Blocked(if (local) "Open transfers on this device first, then recheck its files."
-            else "Connect to this remote client in Connections to recheck its files.")
-        row.metadataPending == true -> RowRecheck.Blocked("The file list has not arrived yet, so there is nothing to check.")
-        local && row.started != false -> RowRecheck.Blocked("Stop this transfer first, then recheck its files.")
-        local && owner == null -> RowRecheck.Blocked("This transfer's files are not known yet. Refresh the list first.")
+        !connected -> RowRecheck.Blocked(if (local) tr("transfer_row_controls.open_transfers_on_this_device_first_then",
+            "Open transfers on this device first, then recheck its files.")
+            else tr("transfer_row_controls.connect_to_this_remote_client_in_connections",
+                "Connect to this remote client in Connections to recheck its files."))
+        row.metadataPending == true -> RowRecheck.Blocked(tr("transfer_row_controls.the_file_list_has_not_arrived_yet",
+            "The file list has not arrived yet, so there is nothing to check."))
+        local && row.started != false -> RowRecheck.Blocked(tr("common.stop_this_transfer_first_then_recheck_its",
+            "Stop this transfer first, then recheck its files."))
+        local && owner == null -> RowRecheck.Blocked(tr("transfer_row_controls.this_transfers_files_are_not_known_yet",
+            "This transfer's files are not known yet. Refresh the list first."))
         busy -> RowRecheck.Busy
         else -> RowRecheck.Ready
     }

@@ -16,6 +16,9 @@ import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import java.io.File
 import kotlinx.coroutines.delay
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The second job of a cross-seed: the verified independent copy, registered through the one Local Add sequence and
@@ -24,13 +27,20 @@ import kotlinx.coroutines.delay
 internal object LocalCandidateSeed {
     class Copy(val definition: ByteArray, val identity: TorrentIdentity, val folder: File)
 
-    enum class Result(val message: String) {
-        SEEDING("The second transfer matched every piece and is seeding from its own copy. The original was not changed."),
-        VERIFIED("The second transfer matched every piece and is stopped. Start it in Transfers when you want."),
-        HELD("The second transfer matched every piece but was not started. The queue is full or its folder needs review in Transfers."),
-        INCOMPLETE("The second transfer was added stopped, but not every piece matched. Nothing was downloaded. Review it in Transfers."),
-        REFUSED("The second transfer was not added. The copied files are kept."),
-        UNCERTAIN("The second transfer could not be confirmed. Check Transfers before trying again.")
+    enum class Result(private val messageMessage: Message) {
+        SEEDING(message("local_candidate_seed.the_second_transfer_matched_every_piece_and",
+            "The second transfer matched every piece and is seeding from its own copy. The original was not changed.")),
+        VERIFIED(message("local_candidate_seed.the_second_transfer_matched_every_piece_and_2",
+            "The second transfer matched every piece and is stopped. Start it in Transfers when you want.")),
+        HELD(message("local_candidate_seed.the_second_transfer_matched_every_piece_but",
+            "The second transfer matched every piece but was not started. The queue is full or its folder needs review in Transfers.")),
+        INCOMPLETE(message("local_candidate_seed.the_second_transfer_was_added_stopped_but",
+            "The second transfer was added stopped, but not every piece matched. Nothing was downloaded. Review it in Transfers.")),
+        REFUSED(message("local_candidate_seed.the_second_transfer_was_not_added_the",
+            "The second transfer was not added. The copied files are kept.")),
+        UNCERTAIN(message("local_candidate_seed.the_second_transfer_could_not_be_confirmed",
+            "The second transfer could not be confirmed. Check Transfers before trying again."));
+        val message: String get() = messageMessage.text
     }
 
     /** Verified copies waiting for a decision about their first registration. */
@@ -86,12 +96,18 @@ internal fun LocalCandidateSeedReview(row: UnifiedTransferObservation, gate: Det
             LocalCandidateSeed.run(engine, copy, start).message
         }
     }
-    Text("A verified copy for ${listOfNotNull(copy.identity.v1, copy.identity.v2).joinToString(" / ")} is in ${copy.folder.path}.")
-    Text("Add it as a second transfer on this device. Chunks checks every piece again and never downloads here. " +
-        "Seeding contacts that torrent's own trackers and peers. This transfer and its files stay as they are.")
+    Text(tr("local_candidate_seed.a_verified_copy_for_is_in",
+        "A verified copy for {listOfNotNull} is in {path}.",
+        listOfNotNull(copy.identity.v1, copy.identity.v2).joinToString(" / "), copy.folder.path))
+    Text(tr("local_candidate_seed.add_it_as_a_second_transfer_on",
+        "Add it as a second transfer on this device. Chunks checks every piece again and never downloads here. Seeding contacts that " +
+        "torrent's own trackers and peers. This transfer and its files stay as they are."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
-        OutlinedButton(modifier = place, onClick = { confirm(true) }) { Text("Add, verify and seed the copy") }
-        OutlinedButton(modifier = place, onClick = { confirm(false) }) { Text("Add and verify, keep it stopped") }
-        OutlinedButton(modifier = place, onClick = { LocalCandidateSeed.ready.remove(owner) }) { Text("Not now, keep the files") }
+        OutlinedButton(modifier = place, onClick = { confirm(true) }) { Text(tr("local_candidate_seed.add_verify_and_seed_the_copy",
+            "Add, verify and seed the copy")) }
+        OutlinedButton(modifier = place, onClick = { confirm(false) }) { Text(tr("local_candidate_seed.add_and_verify_keep_it_stopped",
+            "Add and verify, keep it stopped")) }
+        OutlinedButton(modifier = place, onClick = { LocalCandidateSeed.ready.remove(owner) }) { Text(tr("local_candidate_seed.not_now_keep_the_files",
+            "Not now, keep the files")) }
     }
 }

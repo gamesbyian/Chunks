@@ -20,13 +20,14 @@ import io.github.gamesbyian.chunks.QrAddSourceButton
 import io.github.gamesbyian.chunks.create.PublicReleaseListing
 import io.github.gamesbyian.chunks.rememberInformationClipboard
 import kotlinx.coroutines.*
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSource) -> Unit) {
     var permission by remember(gate) { mutableStateOf<DiscoveryGate.Ticket?>(null) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(modifier = button, onClick = { permission = gate.begin() }) {
-        Text("Check a public Chunks release")
+        Text(tr("discovery.public_release_review.check_a_public_chunks_release", "Check a public Chunks release"))
     }
     val ticket = permission?.takeIf(gate::stillAllowed) ?: return
     val scope = rememberCoroutineScope()
@@ -46,9 +47,11 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
         checked = false
     }
     val found = result
-    ReviewableAlertDialog(onDismissRequest = { permission = null }, title = { Text("Check a shared release") }, text = {
+    ReviewableAlertDialog(onDismissRequest = { permission = null }, title = { Text(tr("discovery.public_release_review.check_a_shared_release",
+        "Check a shared release")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Scan or paste a checked GitHub or Gitea release URL from the sender. Confirm the expected author separately.")
+            Text(tr("discovery.public_release_review.scan_or_paste_a_checked_github_or",
+                "Scan or paste a checked GitHub or Gitea release URL from the sender. Confirm the expected author separately."))
             if (url.isEmpty()) QrAddSourceButton(
                 enabled = !checking, publicQr = PublicQr.RELEASE,
                 captureSource = {
@@ -62,14 +65,19 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                 }
             )
             OutlinedTextField(url, { url = it; clear() }, enabled = !checking, singleLine = true,
-                label = { Text("Public HTTPS release URL") }, modifier = Modifier.fillMaxWidth())
+                label = { Text(tr("discovery.public_release_review.public_https_release_url", "Public HTTPS release URL")) }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(login, { login = it; clear() }, enabled = !checking, singleLine = true,
-                label = { Text("Expected author login") }, modifier = Modifier.fillMaxWidth())
+                label = { Text(tr("discovery.public_release_review.expected_author_login", "Expected author login")) }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(expected, { expected = it.take(65) }, enabled = !checking, singleLine = true,
-                label = { Text("Expected release SHA-256 (optional)") }, modifier = Modifier.fillMaxWidth())
-            Text("Use all 64 characters from a trusted sender. This comparison stays on your device.")
-            val host = if (url.startsWith("https://github.com/")) "api.github.com" else "the Gitea host in the URL"
-            Text("Checking contacts $host without signing in. It sees your IP, repository, tag and release ID.")
+                label = { Text(tr("discovery.public_release_review.expected_release_sha_256_optional",
+                    "Expected release SHA-256 (optional)")) }, modifier = Modifier.fillMaxWidth())
+            Text(tr("discovery.public_release_review.use_all_64_characters_from_a_trusted",
+                "Use all 64 characters from a trusted sender. This comparison stays on your device."))
+            val host = if (url.startsWith("https://github.com/")) "api.github.com" else tr("discovery.public_release_review.the_gitea_host_in_the_url",
+                "the Gitea host in the URL")
+            Text(tr("discovery.public_release_review.checking_contacts_without_signing_in_it_sees",
+                "Checking contacts {host} without signing in. It sees your IP, repository, tag and release ID.",
+                host))
             OutlinedButton(enabled = !checking && url.isNotBlank() && login.isNotBlank(), modifier = button, onClick = {
                 if (!current() || checking) return@OutlinedButton
                 val target = url
@@ -95,32 +103,41 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                         if (unchanged()) checked = true
                     } finally { checking = false }
                 }
-            }) { Text(if (checking) "Checking…" else if (first != null) "Check release again" else "Check release") }
+            }) { Text(if (checking) tr("common.checking", "Checking…") else if (first != null) tr("discovery.public_release_review.check_release_again",
+                "Check release again") else tr("discovery.public_release_review.check_release",
+                "Check release")) }
             if (found != null) {
-                Text("Release SHA-256 · ${found.revision}")
-                if (expected.isNotEmpty()) Text(if (found.accepts(expected)) "Release revision matches."
-                    else "Release revision differs or is incomplete. Check the sender’s SHA-256 before Add.")
+                Text(tr("discovery.public_release_review.release_sha_256", "Release SHA-256 · {revision}", found.revision))
+                if (expected.isNotEmpty()) Text(if (found.accepts(expected)) tr("discovery.public_release_review.release_revision_matches",
+                    "Release revision matches.")
+                    else tr("discovery.public_release_review.release_revision_differs_or_is_incomplete_check",
+                        "Release revision differs or is incomplete. Check the sender’s SHA-256 before Add."))
                 first?.takeUnless { it === found }?.let { original ->
                     Text(found.changesSince(original))
-                    if (original.revision != found.revision) Text("First release SHA-256 · ${original.revision}")
+                    if (original.revision != found.revision) Text(tr("discovery.public_release_review.first_release_sha_256",
+                        "First release SHA-256 · {revision}",
+                        original.revision))
                 }
                 val clipboard = rememberInformationClipboard(found, sensitive = true) {
                     current() && result === found && found.accepts(expected)
                 }
                 OutlinedButton({ clipboard.copy(found.revision) }, modifier = button, enabled = found.accepts(expected)) {
-                    Text("Copy release SHA-256")
+                    Text(tr("common.copy_release_sha_256", "Copy release SHA-256"))
                 }
                 Text(found.title)
                 if (found.description.isNotBlank()) {
-                    Text("Publisher description")
+                    Text(tr("discovery.public_release_review.publisher_description", "Publisher description"))
                     Text(found.description)
                 }
                 Text(found.magnet)
                 OutlinedButton({ clipboard.copy(found.magnet) }, modifier = button, enabled = found.accepts(expected)) {
-                    Text("Copy release magnet")
+                    Text(tr("discovery.public_release_review.copy_release_magnet", "Copy release magnet"))
                 }
-                Text("Tag and release details agreed at last check. Compare the hash with the sender. Availability and contents are unverified.")
-            } else if (checked) Text("No matching Chunks release confirmed. Check the URL, login and public access.")
+                Text(tr("discovery.public_release_review.tag_and_release_details_agreed_at_last",
+                    "Tag and release details agreed at last check. Compare the hash with the sender. Availability and contents are " +
+                    "unverified."))
+            } else if (checked) Text(tr("discovery.public_release_review.no_matching_chunks_release_confirmed_check_the",
+                "No matching Chunks release confirmed. Check the URL, login and public access."))
         }
     }, confirmButton = {
         if (found != null) TextButton(modifier = button, enabled = found.accepts(expected), onClick = {
@@ -130,8 +147,8 @@ internal fun PublicReleaseReview(gate: DiscoveryGate, onReview: (ExternalAddSour
                     onReview(ExternalAddSource.Magnet(found.magnet))
                 }
             }
-        }) { Text("Review in Add") }
+        }) { Text(tr("common.review_in_add", "Review in Add")) }
     }, dismissButton = {
-        TextButton(modifier = button, onClick = { permission = null }) { Text("Close") }
+        TextButton(modifier = button, onClick = { permission = null }) { Text(tr("common.close", "Close")) }
     })
 }

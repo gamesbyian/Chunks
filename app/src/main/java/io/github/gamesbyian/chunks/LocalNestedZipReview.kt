@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.zip.ZipFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Bounded ZIP integrity review and readback of explicitly selected, verified nested files. */
 internal object LocalNestedZipReview {
@@ -64,7 +65,8 @@ internal object LocalNestedZipReview {
         Pair<Report, Map<FileChoice, ByteArray>> {
         val length = staged.length()
         if (length !in 1..MAX_ROOT_BYTES) {
-            return Report(listOf(Level(emptyList(), problem = "The outer ZIP exceeds the input limit or is empty.")), false) to emptyMap()
+            return Report(listOf(Level(emptyList(), problem = tr("local_nested_zip_review.the_outer_zip_exceeds_the_input_limit",
+                "The outer ZIP exceeds the input limit or is empty."))), false) to emptyMap()
         }
         val deadline = System.nanoTime() + REVIEW_NANOS
         val stopped = { cancelled() || Thread.currentThread().isInterrupted || System.nanoTime() - deadline >= 0L }
@@ -90,10 +92,14 @@ internal object LocalNestedZipReview {
 
         fun visit(file: File, path: List<String>) {
             val stopReason = when {
-                stopped() -> "The review stopped or reached its time limit."
-                levels.size >= MAX_ARCHIVES -> "The shared archive count limit was reached."
-                path.size >= MAX_LEVELS -> "The nested ZIP depth limit was reached."
-                bytes <= 0 || entries <= 0 -> "The shared ZIP review budget was exhausted."
+                stopped() -> tr("local_nested_zip_review.the_review_stopped_or_reached_its_time",
+                    "The review stopped or reached its time limit.")
+                levels.size >= MAX_ARCHIVES -> tr("local_nested_zip_review.the_shared_archive_count_limit_was_reached",
+                    "The shared archive count limit was reached.")
+                path.size >= MAX_LEVELS -> tr("local_nested_zip_review.the_nested_zip_depth_limit_was_reached",
+                    "The nested ZIP depth limit was reached.")
+                bytes <= 0 || entries <= 0 -> tr("local_nested_zip_review.the_shared_zip_review_budget_was_exhausted",
+                    "The shared ZIP review budget was exhausted.")
                 else -> null
             }
             if (stopReason != null) {
@@ -105,7 +111,8 @@ internal object LocalNestedZipReview {
                 maxInputBytes = if (path.isEmpty()) MAX_ROOT_BYTES else MAX_MEMBER_INPUT, cancelled = stopped)
             val preview = observation.inventory
             if (preview.status == ZipPreflightStatus.BLOCKED) {
-                levels += Level(path, problem = preview.reasons.firstOrNull() ?: "This ZIP could not be verified.")
+                levels += Level(path, problem = preview.reasons.firstOrNull() ?: tr("local_nested_zip_review.this_zip_could_not_be_verified",
+                    "This ZIP could not be verified."))
                 return
             }
             entries -= preview.names.size
@@ -113,7 +120,8 @@ internal object LocalNestedZipReview {
             val actual = verified.actualOutputBytes
             if (verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY || actual == null) {
                 levels += Level(path, preview.fileCount, preview.declaredOutputBytes,
-                    problem = verified.reason ?: "This ZIP could not be verified.")
+                    problem = verified.reason ?: tr("local_nested_zip_review.this_zip_could_not_be_verified",
+                        "This ZIP could not be verified."))
                 return
             }
             levels += Level(path, preview.fileCount, preview.declaredOutputBytes, actual)
@@ -131,7 +139,8 @@ internal object LocalNestedZipReview {
                             choices += choice
                             if (choice in selection) {
                                 if (choice in selectedBytes || member.size > bytes)
-                                    throw IOException("The selected nested member exceeds its remaining read budget")
+                                    throw IOException(tr("local_nested_zip_review.the_selected_nested_member_exceeds_its_remaining",
+                                        "The selected nested member exceeds its remaining read budget"))
                                 selectedBytes[choice] = LocalSingleZipMediaStoreExport.readChecked(zip, member, stopped)
                                 bytes -= member.size
                             }
@@ -140,16 +149,22 @@ internal object LocalNestedZipReview {
                         if (member.isDirectory || !candidateName(member.name)) continue
                         val name = member.name
                         if (ZipEntryPreflight.canonicalPath(name, directory = false, maxDepth = limits.maxDepth) == null)
-                            throw IOException("Nested ZIP path could not be confirmed")
+                            throw IOException(tr("local_nested_zip_review.nested_zip_path_could_not_be_confirmed",
+                                "Nested ZIP path could not be confirmed"))
                         // The path is evidence shown to the person. Opening a member uses the exact ZipEntry below.
                         val child = path + name
                         val refusal = when {
-                            stopped() -> "The review stopped or reached its time limit."
-                            levels.size >= MAX_ARCHIVES -> "The shared archive count limit was reached."
-                            path.size + 1 >= MAX_LEVELS -> "The nested ZIP depth limit was reached."
-                            mimeExtension != "zip" -> "This nested archive format is unavailable in ZIP review."
+                            stopped() -> tr("local_nested_zip_review.the_review_stopped_or_reached_its_time",
+                                "The review stopped or reached its time limit.")
+                            levels.size >= MAX_ARCHIVES -> tr("local_nested_zip_review.the_shared_archive_count_limit_was_reached",
+                                "The shared archive count limit was reached.")
+                            path.size + 1 >= MAX_LEVELS -> tr("local_nested_zip_review.the_nested_zip_depth_limit_was_reached",
+                                "The nested ZIP depth limit was reached.")
+                            mimeExtension != "zip" -> tr("local_nested_zip_review.this_nested_archive_format_is_unavailable_in",
+                                "This nested archive format is unavailable in ZIP review.")
                             member.size !in 1..minOf(bytes, MAX_MEMBER_INPUT) ->
-                                "This member exceeds the remaining shared staging budget or is empty."
+                                tr("local_nested_zip_review.this_member_exceeds_the_remaining_shared_staging",
+                                    "This member exceeds the remaining shared staging budget or is empty.")
                             else -> null
                         }
                         if (refusal != null) {
@@ -161,7 +176,8 @@ internal object LocalNestedZipReview {
                         // Charge the second inflation separately. The first verifies the outer
                         // archive; this bounded read stages the child for independent checks.
                         AnonymousZipReviewStage.stage(cache, member.size, stopped) { zip.getInputStream(member) }.use {
-                            if (it.copiedBytes != member.size) throw IOException("Nested ZIP size changed during staging")
+                            if (it.copiedBytes != member.size) throw IOException(tr("local_nested_zip_review.nested_zip_size_changed_during_staging",
+                                "Nested ZIP size changed during staging"))
                             bytes -= it.copiedBytes
                             visit(it.file, child)
                         }
@@ -169,9 +185,11 @@ internal object LocalNestedZipReview {
                     }
                 }
             } catch (_: IOException) {
-                levels += Level(path, problem = "A nested member could not be staged or indexed safely.")
+                levels += Level(path, problem = tr("local_nested_zip_review.a_nested_member_could_not_be_staged",
+                    "A nested member could not be staged or indexed safely."))
             } catch (_: SecurityException) {
-                levels += Level(path, problem = "Permission to read a nested member could not be verified.")
+                levels += Level(path, problem = tr("local_nested_zip_review.permission_to_read_a_nested_member_could",
+                    "Permission to read a nested member could not be verified."))
             }
         }
     }

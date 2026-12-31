@@ -15,6 +15,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Complete one independently verifiable file. A native layout checkpoint owns recovery
  * after dispatch. Before dispatch even an interrupted copy cannot change a registration. */
@@ -152,17 +153,23 @@ internal object LocalMemberRecovery {
             val pin = LocalPinnedReadIdentity.from(Os.lstat(path.path))
             if (lines.getOrNull(1) != "ATTACH " + stamp(lines.first(), path.canonicalPath, file.index, pin)) return@mapNotNull null
             if (lines.size == 3 && lines.last() == "VERIFIED")
-                return@mapNotNull "${file.path} · $gain recovered bytes from " + donors.joinToString { it.encode() }
+                return@mapNotNull tr("local_member_recovery.recovered_bytes_from",
+                    "{path} · {gain} recovered bytes from {donors}",
+                    file.path, gain, donors.joinToString { it.encode() })
             if (lines.size != 2) return@mapNotNull null
             val witness = "CHECKPOINT " + stamp(lines.joinToString("\n"), path.canonicalPath, file.index, pin)
             val directory = confirmations(root)
             val saved = File(directory, "$id.log")
             if (directory.canonicalFile == directory && saved.isFile &&
                 ExclusiveFsyncJournal.readCompleteLines(saved.toPath()) == listOf(witness))
-                return@mapNotNull "${file.path} · Saved after a separate recheck. No recovery credit confirmed."
+                return@mapNotNull tr("local_member_recovery.saved_after_a_separate_recheck_no_recovery",
+                    "{path} · Saved after a separate recheck. No recovery credit confirmed.",
+                    file.path)
             if (current.stopped &&
                 LocalExclusiveRename.absent(saved.toPath())) offers += Interrupted(id, file, witness)
-            "Recovery of ${file.path} was interrupted. No recovery credit confirmed."
+            tr("local_member_recovery.recovery_of_was_interrupted_no_recovery_credit",
+                "Recovery of {path} was interrupted. No recovery credit confirmed.",
+                file.path)
         }
         if (!engine.registrationCurrent(current)) return emptyList()
         offers.forEach(pending)
@@ -178,9 +185,12 @@ internal object LocalMemberRecovery {
         var created = false
         var sent = false
         fun stopped() = LocalStoppedReconstruction.Result(0, when {
-            sent -> "The mapping or recheck is uncertain. Refresh Details and check the stopped layout. No retry occurred."
-            created -> "The transfer was not switched. An independent copy may remain at ${plan.copy}."
-            else -> "No copy made. Check the files and available space again."
+            sent -> tr("local_member_recovery.the_mapping_or_recheck_is_uncertain_refresh",
+                "The mapping or recheck is uncertain. Refresh Details and check the stopped layout. No retry occurred.")
+            created -> tr("local_member_recovery.the_transfer_was_not_switched_an_independent",
+                "The transfer was not switched. An independent copy may remain at {copy}.",
+                plan.copy)
+            else -> tr("local_member_recovery.no_copy_made_check_the_files_and", "No copy made. Check the files and available space again.")
         })
         return try {
             if (job.member != plan.file || !review.completeTarget || !plan.originalsCurrent() ||
@@ -259,9 +269,11 @@ internal object LocalMemberRecovery {
                     !matches() || !review.originalsIntact()) return@use stopped()
                 journal.append("VERIFIED")
                 LocalStoppedReconstruction.Result(review.evidence.compatible.toLong(),
-                    "Recovered ${review.evidence.compatible} bytes in ${plan.relative}. " +
-                        (if (left == 0) "All files verified." else "That file is verified. $left other file${if (left == 1) " is" else "s are"} still incomplete.") +
-                        " Transfer stopped. Existing files were kept.")
+                    tr("local_member_recovery.recovered_bytes_in_transfer_stopped_existing_files",
+                        "Recovered {compatible} bytes in {relative}. {detail} Transfer stopped. Existing files were kept.",
+                        review.evidence.compatible, plan.relative, (if (left == 0) tr("local_member_recovery.all_files_verified", "All files verified.") else tr("local_member_recovery.that_file_is_verified_other_file_is",
+                            "That file is verified. {left} other file{left, plural, one { is} other {s are}} still incomplete.",
+                            left))))
             }
             } ?: stopped()
         } catch (_: Exception) { stopped() }

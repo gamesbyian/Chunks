@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media.artwork
 import io.github.gamesbyian.chunks.media.Json
 import io.github.gamesbyian.chunks.media.MediaFiles
 import java.io.File
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * App-private, bounded LRU store of *processed* artwork derivatives (never original payload files).
@@ -40,7 +41,7 @@ class ArtworkDiskCache(
     }
 
     private fun file(key: String): File {
-        require(digestKey.matches(key)) { "Cache keys are digests" }
+        require(digestKey.matches(key)) { tr("artwork.artwork_disk_cache.cache_keys_are_digests", "Cache keys are digests") }
         return File(dir, "$key.img")
     }
 
@@ -99,7 +100,7 @@ class ArtworkDiskCache(
     /** Pinned (user-chosen/imported) derivatives survive eviction and restarts until unpinned. */
     @Synchronized fun pin(key: String) {
         ensureLoaded()
-        require(digestKey.matches(key)) { "Cache keys are digests" }
+        require(digestKey.matches(key)) { tr("artwork.artwork_disk_cache.cache_keys_are_digests", "Cache keys are digests") }
         if (key in pinned) return
         savePins(pinned + key)
         pinned.add(key)

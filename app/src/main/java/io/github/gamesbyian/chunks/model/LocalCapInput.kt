@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
 import java.math.BigDecimal
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Decimal GiB input for an OPTIONAL, advisory-only local download-folder limit.
@@ -15,10 +16,16 @@ object LocalCapInput {
 
     fun warningStatus(cap: Long?, used: Long?, percent: Int?): String? {
         if (cap == null || cap <= 0 || percent == null || percent !in 1..99) return null
-        if (used == null || used < 0) return "Custom warning at $percent% · usage unknown"
+        if (used == null || used < 0) return tr("model.local_cap_input.custom_warning_at_usage_unknown",
+            "Custom warning at {percent}% · usage unknown",
+            percent)
         val threshold = thresholdBytes(cap, percent)
-        return if (used >= threshold) "Custom warning reached · at least $percent% used ($threshold bytes or more)"
-            else "Below custom warning · $percent% ($threshold bytes)"
+        return if (used >= threshold) tr("model.local_cap_input.custom_warning_reached_at_least_used_bytes",
+            "Custom warning reached · at least {percent}% used ({threshold} bytes or more)",
+            percent, threshold)
+            else tr("model.local_cap_input.below_custom_warning_bytes",
+                "Below custom warning · {percent}% ({threshold} bytes)",
+                percent, threshold)
     }
 
     internal fun thresholdBytes(cap: Long, percent: Int): Long {

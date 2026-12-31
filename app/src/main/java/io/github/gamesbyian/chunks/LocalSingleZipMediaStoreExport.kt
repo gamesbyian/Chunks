@@ -13,6 +13,7 @@ import java.security.MessageDigest
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * First deliberately limited #809 production adapter: one regular ZIP member,
@@ -31,12 +32,14 @@ internal object LocalSingleZipMediaStoreExport {
         name.substringAfterLast('.', "").takeIf { supports("file.$it") }
 
     fun readChecked(zip: ZipFile, entry: ZipEntry, cancelled: () -> Boolean): ByteArray {
-        if (entry.size !in 0L..MAX_MEMBER_BYTES.toLong()) throw IOException("Unexpected ZIP member")
+        if (entry.size !in 0L..MAX_MEMBER_BYTES.toLong()) throw IOException(tr("local_single_zip_media_store_export.unexpected_zip_member",
+            "Unexpected ZIP member"))
         val bytes = ByteArray(entry.size.toInt())
         DataInputStream(checkedStream(zip, entry, MAX_MEMBER_BYTES.toLong(), cancelled)).use { input ->
             input.readFully(bytes)
             // The checked stream verifies size and CRC when it reaches EOF.
-            if (input.read() != -1) throw IOException("ZIP expanded beyond its verified size")
+            if (input.read() != -1) throw IOException(tr("local_single_zip_media_store_export.zip_expanded_beyond_its_verified_size",
+                "ZIP expanded beyond its verified size"))
         }
         return bytes
     }
@@ -50,7 +53,8 @@ internal object LocalSingleZipMediaStoreExport {
      * to the end only ever completes on verified bytes.
      */
     fun checkedStream(zip: ZipFile, entry: ZipEntry, limit: Long, cancelled: () -> Boolean): InputStream {
-        if (entry.isDirectory || entry.size !in 0L..limit || entry.crc < 0) throw IOException("Unexpected ZIP member")
+        if (entry.isDirectory || entry.size !in 0L..limit || entry.crc < 0) throw IOException(tr("local_single_zip_media_store_export.unexpected_zip_member",
+            "Unexpected ZIP member"))
         return checkedStream(zip.getInputStream(entry), entry.size, entry.crc, cancelled)
     }
 
@@ -64,17 +68,19 @@ internal object LocalSingleZipMediaStoreExport {
             override fun read(): Int = if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                 if (length == 0) return 0
-                if (cancelled()) throw IOException("Cancelled")
+                if (cancelled()) throw IOException(tr("local_single_zip_media_store_export.cancelled", "Cancelled"))
                 if (ended) return -1
                 val count = input.read(buffer, offset, length)
                 if (count < 0) {
                     if (total != size || expectedCrc != null && crc.value != expectedCrc)
-                        throw IOException("ZIP bytes changed after verification")
+                        throw IOException(tr("local_single_zip_media_store_export.zip_bytes_changed_after_verification",
+                            "ZIP bytes changed after verification"))
                     ended = true
                     return -1
                 }
                 if (count == 0 || count.toLong() > size - total)
-                    throw IOException("ZIP expanded beyond its verified size")
+                    throw IOException(tr("local_single_zip_media_store_export.zip_expanded_beyond_its_verified_size",
+                        "ZIP expanded beyond its verified size"))
                 crc.update(buffer, offset, count)
                 total += count
                 return count
@@ -117,9 +123,11 @@ internal object LocalSingleZipMediaStoreExport {
         if (!java.nio.file.Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS))
             return emptyList()
         if (!java.nio.file.Files.isDirectory(root, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            return listOf("Earlier Downloads export records could not be checked safely.")
+            return listOf(tr("local_single_zip_media_store_export.earlier_downloads_export_records_could_not_be",
+                "Earlier Downloads export records could not be checked safely."))
         val files = root.toFile().listFiles()
-            ?: return listOf("Earlier Downloads export records could not be checked safely.")
+            ?: return listOf(tr("local_single_zip_media_store_export.earlier_downloads_export_records_could_not_be",
+                "Earlier Downloads export records could not be checked safely."))
         val name = Regex("[a-f0-9]{32}\\.log")
         val unknown = files.any { !name.matches(it.name) }
         val issues = files.asSequence()
@@ -136,12 +144,15 @@ internal object LocalSingleZipMediaStoreExport {
                 when (assessment.verdict) {
                     io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PUBLISHED -> null
                     io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Verdict.VERIFIED_PENDING ->
-                        "A verified new Downloads file is still pending publication; no automatic action was taken."
+                        tr("local_single_zip_media_store_export.a_verified_new_downloads_file_is_still",
+                            "A verified new Downloads file is still pending publication; no automatic action was taken.")
                     io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal.Verdict.NEEDS_ATTENTION ->
-                        "An interrupted Downloads export needs review; Chunks did not retry or remove any file."
+                        tr("local_single_zip_media_store_export.an_interrupted_downloads_export_needs_review_chunks",
+                            "An interrupted Downloads export needs review; Chunks did not retry or remove any file.")
                 }
             }.filterNotNull().toMutableList()
-        if (unknown) issues += "An unrecognized Downloads export record needs review."
+        if (unknown) issues += tr("local_single_zip_media_store_export.an_unrecognized_downloads_export_record_needs_review",
+            "An unrecognized Downloads export record needs review.")
         return issues
     }
 
@@ -155,7 +166,8 @@ internal object LocalSingleZipMediaStoreExport {
 
     /** The one file of a checked ZIP, by its canonical path. Folders carry no bytes. */
     internal fun files(zip: ZipFile): List<Pair<String, ZipEntry>> = zip.entries().asSequence().filterNot { it.isDirectory }.map {
-        (io.github.gamesbyian.chunks.model.ZipEntryPreflight.canonicalPath(it.name, false, 32) ?: throw IOException("Unsafe ZIP path")) to it
+        (io.github.gamesbyian.chunks.model.ZipEntryPreflight.canonicalPath(it.name, false, 32) ?: throw IOException(tr("local_single_zip_media_store_export.unsafe_zip_path",
+            "Unsafe ZIP path"))) to it
     }.toList()
 
     fun extractNew(
@@ -164,37 +176,44 @@ internal object LocalSingleZipMediaStoreExport {
         cancelled: () -> Boolean = { false }
     ): Result {
         if (source.scheme != "content" || cancelled())
-            return Result(State.BLOCKED, "No export was started.")
+            return Result(State.BLOCKED, tr("local_single_zip_media_store_export.no_export_was_started", "No export was started."))
         val staged = LocalZipDocumentInspector.stage(context, source, cancelled = cancelled)
         return staged.use { owned ->
             val file = owned.file
                 ?: return@use Result(State.BLOCKED,
-                    if (cancelled()) "Cancelled before destination creation." else owned.failure ?: "The ZIP could not be opened for extraction.")
+                    if (cancelled()) tr("common.cancelled_before_destination_creation", "Cancelled before destination creation.") else owned.failure ?: tr("local_single_zip_media_store_export.the_zip_could_not_be_opened_for",
+                        "The ZIP could not be opened for extraction."))
             // Reinspect the actual newly staged bytes, not the earlier UI review.
             val observation = ZipPayloadVerifier.observe(file, maxExpandedBytes = MAX_STREAMED_BYTES,
                 cancelled = cancelled, captureMemberDigests = true)
             val inventory = observation.inventory
             val verified = observation.payload
-            if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
+            if (cancelled()) return@use Result(State.BLOCKED, tr("common.cancelled_before_destination_creation",
+                "Cancelled before destination creation."))
             if (inventory.status == ZipPreflightStatus.BLOCKED ||
                 verified.status != ZipPayloadStatus.VERIFIED_READ_ONLY ||
                 verified.verifiedFiles != 1 ||
                 (verified.actualOutputBytes ?: -1L) !in 0L..MAX_STREAMED_BYTES ||
                 inventory.fileCount != 1)
                 return@use Result(State.BLOCKED,
-                    "Save one verified file up to 1 GiB. Nothing was created.")
+                    tr("local_single_zip_media_store_export.save_one_verified_file_up_to_1",
+                        "Save one verified file up to 1 GiB. Nothing was created."))
 
             LocalDownloadsCopyNames.shortage(context, verified.actualOutputBytes ?: 0L)?.let { return@use Result(State.BLOCKED, it) }
             // Set only by the publisher immediately before its provider create request.
             var reached: OwnedMediaStoreDocumentPublication.Stage? = null
             try {
                 ZipFile(file).use { zip ->
-                    val (path, entry) = files(zip).singleOrNull() ?: throw IOException("Unexpected ZIP structure")
-                    if (path !in inventory.names) throw IOException("Unexpected ZIP structure")
+                    val (path, entry) = files(zip).singleOrNull() ?: throw IOException(tr("local_single_zip_media_store_export.unexpected_zip_structure",
+                        "Unexpected ZIP structure"))
+                    if (path !in inventory.names) throw IOException(tr("local_single_zip_media_store_export.unexpected_zip_structure",
+                        "Unexpected ZIP structure"))
                     val name = RemoteFileSave.downloadsName(path.substringAfterLast('/'))
                     val mime = checkNotNull(OwnedMediaStoreDocumentPublication.zipMemberMime(name))
-                    val sha256 = observation.memberDigests[entry.name] ?: throw IOException("Unverified ZIP member")
-                    if (cancelled()) return@use Result(State.BLOCKED, "Cancelled before destination creation.")
+                    val sha256 = observation.memberDigests[entry.name] ?: throw IOException(tr("common.unverified_zip_member",
+                        "Unverified ZIP member"))
+                    if (cancelled()) return@use Result(State.BLOCKED, tr("common.cancelled_before_destination_creation",
+                        "Cancelled before destination creation."))
                     // Stream the member again through its checks. The publisher
                     // independently rereads the new row against the verified digest.
                     val receipt = checkedStream(zip, entry, MAX_STREAMED_BYTES, cancelled).use { input ->
@@ -202,17 +221,21 @@ internal object LocalSingleZipMediaStoreExport {
                             context, name, mime, input, entry.size, sha256, cancelled = cancelled,
                             stage = { reached = it }, maxBytes = MAX_STREAMED_BYTES)
                     }
-                    Result(State.EXPORTED, "Verified new Downloads file; original ZIP preserved.",
+                    Result(State.EXPORTED, tr("local_single_zip_media_store_export.verified_new_downloads_file_original_zip_preserved",
+                        "Verified new Downloads file; original ZIP preserved."),
                         receipt.publishedName, receipt.uri)
                 }
             } catch (error: Exception) {
                 val stage = reached ?: return@use Result(State.BLOCKED,
-                    "Extraction was cancelled or the verified ZIP changed. No destination was created.")
+                    tr("local_single_zip_media_store_export.extraction_was_cancelled_or_the_verified_zip",
+                        "Extraction was cancelled or the verified ZIP changed. No destination was created."))
                 // An interrupted insert/write/update may leave a pending row.
                 // Keep the exact-row forensic journal; never guess a path for
                 // deletion or claim that no destination was modified.
                 Result(State.NEEDS_ATTENTION,
-                    "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not automatically delete or retry anything.",
+                    tr("local_single_zip_media_store_export.publication_is_uncertain_review_downloads_chunks_exports",
+                        "Publication is uncertain. Review Downloads/Chunks Exports and the saved operation record; Chunks did not " +
+                        "automatically delete or retry anything."),
                     cause = forensicCause(stage, error))
             }
         }

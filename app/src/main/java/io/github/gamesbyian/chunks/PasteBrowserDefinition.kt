@@ -15,6 +15,7 @@ import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 // Routes the draft to the offline action only. browserPeerDraft validates the entire envelope.
 internal fun isBrowserPeerInput(text: String) = text.startsWith("chunks-peer-v1:") ||
@@ -77,10 +78,11 @@ internal fun PasteBrowserDefinition(field: String, onReview: (PendingLocalAdd) -
         }
     }) {
         Text(when {
-            busy -> "Checking browser code…"
-            field.isNotBlank() -> "Review browser definition offline"
-            else -> "Paste browser peer code or link"
+            busy -> tr("paste_browser_definition.checking_browser_code", "Checking browser code…")
+            field.isNotBlank() -> tr("paste_browser_definition.review_browser_definition_offline", "Review browser definition offline")
+            else -> tr("paste_browser_definition.paste_browser_peer_code_or_link", "Paste browser peer code or link")
         })
     }
-    if (failed) Text("Copy one public browser code or definition link for a single file up to 64 MiB. The site is never opened.")
+    if (failed) Text(tr("paste_browser_definition.copy_one_public_browser_code_or_definition",
+        "Copy one public browser code or definition link for a single file up to 64 MiB. The site is never opened."))
 }

@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One row: when, a private digest of the exact client and transfer, and fixed words for what happened. */
 internal data class TransferAction(
@@ -190,4 +191,6 @@ internal class TransferActionStore(
 }
 
 internal fun TransferAction.line(time: (Long) -> String = ::outcomeTime): String =
-    "${time(at)}: ${kind.label} · requested by ${origin.label} · ${result.label}."
+    tr("transfer_action_store.requested_by",
+        "{time}: {kindLabel} · requested by {originLabel} · {resultLabel}.",
+        time(at), kind.label, origin.label, result.label)

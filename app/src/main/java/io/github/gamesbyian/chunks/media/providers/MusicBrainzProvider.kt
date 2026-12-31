@@ -14,6 +14,7 @@ import io.github.gamesbyian.chunks.media.MediaProviderInfo
 import io.github.gamesbyian.chunks.media.MediaProviderOutcome
 import io.github.gamesbyian.chunks.media.ProviderHttp
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * MusicBrainz WS/2 release-group search + Cover Art Archive front image. No key; meaningful
@@ -25,8 +26,10 @@ class MusicBrainzProvider : MediaMetadataProvider {
     override val info = MediaProviderInfo(
         id = ID, displayName = "MusicBrainz",
         kinds = setOf(MediaKind.MUSIC_ALBUM),
-        license = "CC0 (data); cover images © their owners via Cover Art Archive",
-        attribution = "Album data from MusicBrainz; covers from the Cover Art Archive",
+        license = tr("providers.music_brainz_provider.cc0_data_cover_images_their_owners_via",
+            "CC0 (data); cover images © their owners via Cover Art Archive"),
+        attribution = tr("providers.music_brainz_provider.album_data_from_musicbrainz_covers_from_the",
+            "Album data from MusicBrainz; covers from the Cover Art Archive"),
         termsUrl = "https://musicbrainz.org/doc/MusicBrainz_API", minIntervalMs = 1_100,
         apiHosts = setOf("musicbrainz.org"),
         artworkHosts = setOf("coverartarchive.org", ".archive.org"))

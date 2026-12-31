@@ -33,6 +33,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun SessionStatisticsPanel(
@@ -47,8 +48,9 @@ internal fun SessionStatisticsPanel(
     var attempted by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     var report by remember(TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<Pair<LocalSessionStatistics, Report>?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Engine statistics", Modifier.semantics { heading() })
-        Text("Read totals or compare two samples from the running engine. No names, addresses or paths are collected.")
+        Text(tr("session_statistics_panel.engine_statistics", "Engine statistics"), Modifier.semantics { heading() })
+        Text(tr("session_statistics_panel.read_totals_or_compare_two_samples_from",
+            "Read totals or compare two samples from the running engine. No names, addresses or paths are collected."))
         fun read(compare: Boolean) {
             if (busy) return
             interval = compare
@@ -76,16 +78,19 @@ internal fun SessionStatisticsPanel(
         }
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { read(false) }, enabled = !busy, modifier = place) {
-                Text(if (attempted) "Refresh engine statistics" else "Read engine statistics")
+                Text(if (attempted) tr("session_statistics_panel.refresh_engine_statistics", "Refresh engine statistics") else tr("session_statistics_panel.read_engine_statistics",
+                    "Read engine statistics"))
             }
             OutlinedButton(onClick = { read(true) }, enabled = !busy, modifier = place) {
-                Text("Measure rates and peer errors")
+                Text(tr("session_statistics_panel.measure_rates_and_peer_errors", "Measure rates and peer errors"))
             }
         }
         val shown = report
         val status = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         when {
-            busy -> Text(if (interval) "Measuring across two engine samples…" else "Waiting for the next engine sample…", status)
+            busy -> Text(if (interval) tr("session_statistics_panel.measuring_across_two_engine_samples",
+                "Measuring across two engine samples…") else tr("session_statistics_panel.waiting_for_the_next_engine_sample",
+                "Waiting for the next engine sample…"), status)
             shown != null && shown.first === current() -> {
                 val stillCurrent = {
                     report === shown && !busy && shown.first === current() &&
@@ -93,19 +98,22 @@ internal fun SessionStatisticsPanel(
                 }
                 for (group in shown.second.groups) key(group.section) {
                     val label = when (group.section) {
-                        Section.TOTALS -> "Copy engine totals"
-                        Section.GAUGES -> "Copy current engine values"
-                        Section.RATES -> "Copy rates and peer errors"
-                        Section.CONNECTIONS -> "Copy connection and µTP counts"
-                        Section.BLOCKS -> "Copy block traffic"
+                        Section.TOTALS -> tr("session_statistics_panel.copy_engine_totals", "Copy engine totals")
+                        Section.GAUGES -> tr("session_statistics_panel.copy_current_engine_values", "Copy current engine values")
+                        Section.RATES -> tr("session_statistics_panel.copy_rates_and_peer_errors", "Copy rates and peer errors")
+                        Section.CONNECTIONS -> tr("session_statistics_panel.copy_connection_and_tp_counts",
+                            "Copy connection and µTP counts")
+                        Section.BLOCKS -> tr("session_statistics_panel.copy_block_traffic", "Copy block traffic")
                     }
                     CopyableClientSettingValues(shown.first, group.lines, label, current = stillCurrent)
                 }
                 ShareEngineStatistics(shown.second, stillCurrent)
                 OutlinedButton(onClick = { report = null; attempted = false },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("Hide engine statistics") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("session_statistics_panel.hide_engine_statistics",
+                        "Hide engine statistics")) }
             }
-            attempted -> Text("No current sample. Check that the engine is running and refresh.", status)
+            attempted -> Text(tr("session_statistics_panel.no_current_sample_check_that_the_engine",
+                "No current sample. Check that the engine is running and refresh."), status)
         }
     }
 }
@@ -126,13 +134,14 @@ private fun ShareEngineStatistics(report: Report, authorized: () -> Boolean) {
         policy == TransferPrivacyPolicyStore.revision && RemoteCredentialLock.current(ticket)
     val touch = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = { reviewing = true; failed = false; shared = false }, enabled = !writing, modifier = touch) {
-        Text("Review sharing this sample…")
+        Text(tr("session_statistics_panel.review_sharing_this_sample", "Review sharing this sample…"))
     }
     if (reviewing) ReviewableAlertDialog(
         onDismissRequest = { reviewing = false },
-        title = { Text("Share engine statistics?") },
-        text = { Text("The text file contains the displayed values across all Local transfers. " +
-            "Activity and errors may be sensitive. The receiving app can keep a copy.") },
+        title = { Text(tr("session_statistics_panel.share_engine_statistics", "Share engine statistics?")) },
+        text = { Text(tr("session_statistics_panel.the_text_file_contains_the_displayed_values",
+            "The text file contains the displayed values across all Local transfers. Activity and errors may be sensitive. The " +
+            "receiving app can keep a copy.")) },
         confirmButton = {
             TextButton(onClick = {
                 if (writing) return@TextButton
@@ -147,7 +156,7 @@ private fun ShareEngineStatistics(report: Report, authorized: () -> Boolean) {
                         val bytes = report.lines().joinToString("\n", postfix = "\n").toByteArray()
                         require(bytes.size in 1..8192)
                         OwnedDiagnosticShare.shareReviewed(context, "engine-statistics.txt", bytes,
-                            "text/plain", "engine statistics", ::ready)
+                            "text/plain", tr("session_statistics_panel.engine_statistics_2", "engine statistics"), ::ready)
                         shared = true
                     } catch (cancel: CancellationException) {
                         throw cancel
@@ -158,13 +167,16 @@ private fun ShareEngineStatistics(report: Report, authorized: () -> Boolean) {
                         writing = false
                     }
                 }
-            }, enabled = !writing, modifier = touch) { Text("Choose app for statistics") }
+            }, enabled = !writing, modifier = touch) { Text(tr("session_statistics_panel.choose_app_for_statistics",
+                "Choose app for statistics")) }
         },
         dismissButton = {
-            TextButton(onClick = { reviewing = false }, modifier = touch) { Text("Cancel sharing") }
+            TextButton(onClick = { reviewing = false }, modifier = touch) { Text(tr("common.cancel_sharing", "Cancel sharing")) }
         })
-    if (shared) Text("Opened sharing for this sample. Saving depends on the receiving app.",
+    if (shared) Text(tr("session_statistics_panel.opened_sharing_for_this_sample_saving_depends",
+        "Opened sharing for this sample. Saving depends on the receiving app."),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    if (failed) Text("Could not share this sample. Refresh and review it again.",
+    if (failed) Text(tr("session_statistics_panel.could_not_share_this_sample_refresh_and",
+        "Could not share this sample. Refresh and review it again."),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }

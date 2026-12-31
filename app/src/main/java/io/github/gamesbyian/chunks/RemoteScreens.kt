@@ -124,6 +124,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 // A2611-02: the connection form and the classic rTorrent screens, moved unchanged out of MainActivity.kt.
 /** One Options action may open settings only for the client it identified at the tap. */
@@ -197,6 +198,9 @@ internal fun ConnectionScreen(
     onRestoredConnections: suspend () -> Unit = {},
     /** One-shot request from Options search: open the connected client's settings directly. */
     setupImport: SetupImportReview? = null,
+    /** Checks one sign-in of a settings file and saves it beside the other connections. */
+    setupSignIn: SetupSignIn? = null,
+    savedClients: List<SavedClientName> = emptyList(),
     openClientSettings: NativeClientSettingsTarget? = null,
     onClientSettingsOpened: () -> Unit = {},
     /** Back to the screen that asked for one client's settings, which never showed this list. */
@@ -229,6 +233,8 @@ internal fun ConnectionScreen(
             }
         }
     }
+    val setupContext = LocalContext.current
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { SetupCompletion.load(setupContext) } }
     var pendingForget by remember { mutableStateOf<String?>(null) }
     var tool by rememberSaveable { mutableStateOf<ConnectionTool?>(null) }
     var editingRemoteDefault by remember(remoteForDefaultFolder) { mutableStateOf(false) }
@@ -241,8 +247,10 @@ internal fun ConnectionScreen(
             onChoose = { selected ->
                 if (onSaveDefaultFolder(selected)) {
                     editingRemoteDefault = false
-                    remoteDefaultNotice = "Default download folder saved for this remote client."
-                } else remoteDefaultNotice = "Could not save the remote client's default folder."
+                    remoteDefaultNotice = tr("remote_screens.default_download_folder_saved_for_this_remote",
+                        "Default download folder saved for this remote client.")
+                } else remoteDefaultNotice = tr("remote_screens.could_not_save_the_remote_clients_default",
+                    "Could not save the remote client's default folder.")
             },
             onDismiss = { editingRemoteDefault = false },
             savedDefaultMode = true
@@ -275,6 +283,13 @@ internal fun ConnectionScreen(
         managedProfileId = null
         tool = null
         showNewConnectionForm = true
+    }
+    // Only a prefilled, unsaved form: the person signs in and connects themselves.
+    val prefillForm: (PortableSetup.Entry) -> Unit = { entry ->
+        openNewConnection()
+        onChosenBackend(entry.client)
+        onEndpoint(entry.address)
+        onConnectionName(entry.label)
     }
     fun returnToRoster() {
         tool = null
@@ -380,9 +395,11 @@ internal fun ConnectionScreen(
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(if (rosterVisible) "Connections" else if (showNewConnectionForm) "Connect client" else tool?.title ?: "Client settings",
+                Text(if (rosterVisible) tr("common.connections", "Connections") else if (showNewConnectionForm) tr("remote_screens.connect_client", "Connect client") else tool?.title ?: tr("common.client_settings",
+                    "Client settings"),
                     style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (!rosterVisible) OutlinedButton(onClick = ::returnToRoster, modifier = Modifier.heightIn(min = 48.dp)) { Text("Connections") }
+                if (!rosterVisible) OutlinedButton(onClick = ::returnToRoster, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.connections",
+                    "Connections")) }
             }
         }
         if (rosterVisible) {
@@ -390,15 +407,16 @@ internal fun ConnectionScreen(
                 readOnlyConnectedProfileId == null && connectedSessionName == null) item {
                     Card(colors = CardDefaults.cardColors(containerColor = Lilac)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Connect to a remote client", modifier = Modifier.semantics { heading() },
+                            Text(tr("common.connect_to_a_remote_client", "Connect to a remote client"), modifier = Modifier.semantics { heading() },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = ChunksColors.Background)
-                            Text("Manage torrents in a remote client on another computer.", color = ChunksColors.Background)
+                            Text(tr("remote_screens.manage_torrents_in_a_remote_client_on",
+                                "Manage torrents in a remote client on another computer."), color = ChunksColors.Background)
                             Button(onClick = openNewConnection, enabled = !loading,
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                     ChunksColors.Background, ChunksColors.Text),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag(ChunksSemantics.CONNECTION_ADD)) {
-                                Text("+ Add connection")
+                                Text(tr("remote_screens.add_connection", "+ Add connection"))
                             }
                         }
                     }
@@ -407,7 +425,7 @@ internal fun ConnectionScreen(
                 Button(onClick = openNewConnection, enabled = !loading,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)
                         .testTag(ChunksSemantics.CONNECTION_ADD)) {
-                    Text("+ Add connection")
+                    Text(tr("remote_screens.add_connection", "+ Add connection"))
                 }
                 }
             }
@@ -429,15 +447,17 @@ internal fun ConnectionScreen(
             if (total > 1 || accountQuery.isNotEmpty()) item(key = "find-account") {
                 Column {
                     ClearableTransferSearchField(accountQuery, { accountQuery = it.take(120) },
-                        "Find name, client or account", semanticTag = "connections.find")
+                        tr("remote_screens.find_name_client_or_account", "Find name, client or account"), semanticTag = "connections.find")
                     if (accountQuery.isNotBlank()) {
                         val shown = visible.size + protocols.size
-                        Text(if (shown == 0) "No matching connections." else "Showing $shown of $total connections",
+                        Text(if (shown == 0) tr("remote_screens.no_matching_connections", "No matching connections.") else tr("remote_screens.showing_of_connections",
+                            "Showing {shown} of {total} connections",
+                            shown, total),
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            if (total > 0) item(key = "torrent-clients") { ConnectionHeading("Torrent clients") }
+            if (total > 0) item(key = "torrent-clients") { ConnectionHeading(tr("remote_screens.torrent_clients", "Torrent clients")) }
             items(visible, key = { it.id }) { entry ->
                 ConnectionRosterCard(entry, loading = loading,
                     onPrimary = {
@@ -454,39 +474,46 @@ internal fun ConnectionScreen(
             items(protocols, key = { "readonly-profile-" + it.id }) { profile ->
                 val verified = readOnlyConnectedProfileId == profile.id
                 ConnectionCard(profile.label, listOfNotNull(RemoteProtocolLabels.kind(profile.backend),
-                        protocolAccountReference(profile.id)?.let { "Account $it" }).joinToString(" · "),
-                    status = if (verified) "Recently verified" else "Not connected",
+                        protocolAccountReference(profile.id)?.let { tr("common.account", "Account {value}", it) }).joinToString(" · "),
+                    status = if (verified) tr("remote_screens.recently_verified", "Recently verified") else tr("common.not_connected", "Not connected"),
                     tone = if (verified) ChunksTone.COMPLETE else ChunksTone.INACTIVE) { cell ->
                     Button(onClick = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) },
                         enabled = !loading, contentPadding = CompactButtonPadding, modifier = cell
                             .testTag("protocol-profile-view-" + profile.id)
-                            .semantics { contentDescription = "View transfers on " + profile.label }) {
-                        GlyphLabel(R.drawable.chunks_glyph_transfers, "Transfers")
+                            .semantics { contentDescription = tr("remote_screens.view_transfers_on",
+                                "View transfers on {profileLabel}",
+                                profile.label) }) {
+                        GlyphLabel(R.drawable.chunks_glyph_transfers, tr("common.transfers", "Transfers"))
                     }
                     OutlinedButton(onClick = { managedProfileId = profile.id }, contentPadding = CompactButtonPadding,
                         modifier = cell.testTag("protocol-profile-manage-" + profile.id)
-                            .semantics { contentDescription = "Settings for " + profile.label }) {
-                        GlyphLabel(R.drawable.chunks_glyph_settings, "Settings")
+                            .semantics { contentDescription = tr("remote_screens.settings_for",
+                                "Settings for {profileLabel}",
+                                profile.label) }) {
+                        GlyphLabel(R.drawable.chunks_glyph_settings, tr("common.settings", "Settings"))
                     }
                 }
             }
-            if (error != null) item { Notice("Connection needs attention", error) }
+            if (error != null) item { Notice(tr("remote_screens.connection_needs_attention", "Connection needs attention"), error) }
         }
         if (managingConnected) item {
             SettingsCard(raised = true) {
-                    Text((if (connectedSessionVerified) "Connected · " else "Connection unverified · ") + connectedSessionName,
+                    Text((if (connectedSessionVerified) tr("remote_screens.connected", "Connected · ") else tr("remote_screens.connection_unverified",
+                        "Connection unverified · ")) + connectedSessionName,
                         style = MaterialTheme.typography.titleMedium)
-                    if (!connectedSessionVerified) Text("Last connection is unverified. Inventory may be out of date.",
+                    if (!connectedSessionVerified) Text(tr("remote_screens.last_connection_is_unverified_inventory_may_be",
+                        "Last connection is unverified. Inventory may be out of date."),
                         style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onViewConnectedTransfers,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                .semantics { contentDescription = "View transfers on current verified remote client" }) {
-                            Text("View transfers")
+                                .semantics { contentDescription = tr("remote_screens.view_transfers_on_current_verified_remote_client",
+                                    "View transfers on current verified remote client") }) {
+                            Text(tr("remote_screens.view_transfers", "View transfers"))
                         }
                         OutlinedButton(onClick = { onDisconnectCurrent(); managedProfileId = null }, enabled = !loading,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                            Text("Disconnect")
+                            Text(tr("remote_screens.disconnect", "Disconnect"))
                         }
                     }
             }
@@ -496,30 +523,31 @@ internal fun ConnectionScreen(
             /* Secondary profile settings, available independently of remembered-login preference. */
             items(savedProfiles.filter { it.id == managedProfileId }, key = { "manage-profile-" + it.id }) { profile ->
                 SettingsCard {
-                    Text(if (managingConnected) "Connection and login" else profile.label, style = MaterialTheme.typography.titleMedium)
-                    protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
+                    Text(if (managingConnected) tr("remote_screens.connection_and_login", "Connection and login") else profile.label, style = MaterialTheme.typography.titleMedium)
+                    protocolAccountReference(profile.id)?.let { Text(tr("common.account_4", "Account · {value}", it), style = MaterialTheme.typography.bodySmall) }
                     Text(profile.address, style = MaterialTheme.typography.bodySmall)
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             savedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
-                    if (!managingConnected) Text("Not connected. Connect to change settings on the client itself.",
+                    if (!managingConnected) Text(tr("remote_screens.not_connected_connect_to_change_settings_on",
+                        "Not connected. Connect to change settings on the client itself."),
                         style = MaterialTheme.typography.bodySmall)
                     val confirmSensitive = rememberSensitiveActionGate(
                         io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope.fromAccount(profile.credentials.endpoint, profile.credentials.username))
                     ResponsiveActionGroup(maxColumns = 2) { place ->
-                        OutlinedButton(onClick = { confirmSensitive("Change this saved login") {
+                        OutlinedButton(onClick = { confirmSensitive(tr("remote_screens.change_this_saved_login", "Change this saved login")) {
                             onAddConnection()
                             onSelectProfile(profile)
                             managedProfileId = null
                             showNewConnectionForm = true
                         } }, enabled = !loading, modifier = place) {
-                            Text("Edit connection / login")
+                            Text(tr("remote_screens.edit_connection_login", "Edit connection / login"))
                         }
                         if (!managingConnected && onOpenProfileTransfers != null) OutlinedButton(
                             onClick = { onOpenProfileTransfers(profile) }, enabled = !loading,
                             modifier = place) {
-                            Text("View available inventory (read only)")
+                            Text(tr("remote_screens.view_available_inventory_read_only", "View available inventory (read only)"))
                         }
                         if (pendingForget != profile.id) {
                             OutlinedButton(onClick = {
@@ -528,38 +556,45 @@ internal fun ConnectionScreen(
                                 renameNotice = null
                                 pendingForget = null
                             }, enabled = !loading && !renameBusy, modifier = place.semantics {
-                                contentDescription = "Rename saved " + profile.label + " on " + profile.address
-                            }) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename") }
+                                contentDescription = tr("remote_screens.rename_saved_on",
+                                    "Rename saved {profileLabel} on {address}",
+                                    profile.label, profile.address)
+                            }) { GlyphLabel(R.drawable.chunks_glyph_rename, tr("common.rename", "Rename")) }
                             OutlinedButton(onClick = {
                                 pendingForget = profile.id
                                 renameProfileId = null
                             }, enabled = !loading && !renameBusy, modifier = place.semantics {
-                                contentDescription = "Forget saved " + profile.label + " on " + profile.address
-                            }) { Text("Forget " + profile.label) }
+                                contentDescription = tr("remote_screens.forget_saved_on",
+                                    "Forget saved {profileLabel} on {address}",
+                                    profile.label, profile.address)
+                            }) { Text(tr("remote_screens.forget", "Forget {profileLabel}", profile.label)) }
                         }
                     }
                     if (pendingForget == profile.id) {
-                        Text("Forget saved credentials for this account? Torrents are unchanged.",
+                        Text(tr("remote_screens.forget_saved_credentials_for_this_account_torrents",
+                            "Forget saved credentials for this account? Torrents are unchanged."),
                             style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { confirmSensitive("Forget this saved login") {
+                            OutlinedButton(onClick = { confirmSensitive(tr("remote_screens.forget_this_saved_login",
+                                "Forget this saved login")) {
                                 pendingForget = null
                                 onForgetProfile(profile)
                             } }, enabled = !loading, modifier = Modifier.weight(1f)
-                                .heightIn(min = 48.dp)) { Text("Forget profile") }
+                                .heightIn(min = 48.dp)) { Text(tr("remote_screens.forget_profile", "Forget profile")) }
                             OutlinedButton(onClick = { pendingForget = null },
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text("Cancel")
+                                Text(tr("common.cancel", "Cancel"))
                             }
                         }
                     }
                     if (renameProfileId == profile.id) {
                         OutlinedTextField(
                             value = renameDraft, onValueChange = { renameDraft = it },
-                            label = { Text("Friendly name for this connection") },
+                            label = { Text(tr("remote_screens.friendly_name_for_this_connection", "Friendly name for this connection")) },
                             singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
-                        Text("Only the name shown in Chunks changes. The remote client, login, torrents and files stay unchanged.",
+                        Text(tr("remote_screens.only_the_name_shown_in_chunks_changes",
+                            "Only the name shown in Chunks changes. The remote client, login, torrents and files stay unchanged."),
                             style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -570,8 +605,9 @@ internal fun ConnectionScreen(
                                     renameScope.launch {
                                         val ok = try { onRenameProfile(profile, targetName) }
                                             catch (_: Exception) { false }
-                                        renameNotice = if (ok) "Friendly name saved." else
-                                            "Could not save this name. Existing profile preserved."
+                                        renameNotice = if (ok) tr("remote_screens.friendly_name_saved", "Friendly name saved.") else
+                                            tr("remote_screens.could_not_save_this_name_existing_profile",
+                                                "Could not save this name. Existing profile preserved.")
                                         if (ok) renameProfileId = null
                                         renameBusy = false
                                     }
@@ -579,12 +615,12 @@ internal fun ConnectionScreen(
                             }, enabled = !loading && !renameBusy &&
                                 RememberedRemoteProfileRoster.validFriendlyName(renameDraft),
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text(if (renameBusy) "Saving…" else "Save name")
+                                Text(if (renameBusy) tr("common.saving", "Saving…") else tr("common.save_name", "Save name"))
                             }
                             OutlinedButton(onClick = { renameProfileId = null },
                                 enabled = !renameBusy,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text("Cancel")
+                                Text(tr("common.cancel", "Cancel"))
                             }
                         }
                     }
@@ -596,18 +632,21 @@ internal fun ConnectionScreen(
                 if (connectedSessionVerified && connectedSessionName != null)
                     RTorrentBandwidthSettingsEntry(connectedSessionName, connectedProfileId, remoteForDefaultFolder,
                         initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.RTorrent)?.remote === remoteForDefaultFolder)
-                ClientSettingsSection("Download folder", savedDefaultFolder ?: "rTorrent default folder", openSection == "folder",
+                ClientSettingsSection(tr("remote_screens.download_folder", "Download folder"), savedDefaultFolder ?: tr("remote_screens.rtorrent_default_folder",
+                    "rTorrent default folder"), openSection == "folder",
                     { toggleSection("folder") }) {
                     OutlinedButton(onClick = {
                         editingRemoteDefault = true
                         remoteDefaultNotice = null
                     }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        GlyphLabel(R.drawable.chunks_glyph_folder, "Choose default download folder")
+                        GlyphLabel(R.drawable.chunks_glyph_folder, tr("remote_screens.choose_default_download_folder",
+                            "Choose default download folder"))
                     }
                     if (savedDefaultFolder != null) TextButton(onClick = {
-                        remoteDefaultNotice = if (onSaveDefaultFolder(null)) "This remote client will use its rTorrent default again."
-                            else "Could not clear the saved default folder."
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Use rTorrent default") }
+                        remoteDefaultNotice = if (onSaveDefaultFolder(null)) tr("remote_screens.this_remote_client_will_use_its_rtorrent",
+                            "This remote client will use its rTorrent default again.")
+                            else tr("remote_screens.could_not_clear_the_saved_default_folder", "Could not clear the saved default folder.")
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("remote_screens.use_rtorrent_default", "Use rTorrent default")) }
                     remoteDefaultNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
@@ -622,18 +661,22 @@ internal fun ConnectionScreen(
                     EnvironmentColourPreference(
                         id = io.github.gamesbyian.chunks.model.EnvironmentId(profile.id),
                         label = profile.label,
-                        accessibilityLabel = profile.label + " on " + profile.address)
+                        accessibilityLabel = tr("remote_screens.on", "{profileLabel} on {address}", profile.label, profile.address))
                 }
             }
         }
         if (managingConnected) item(key = "manage-client-tools") {
-            ClientSettingsSection("Client tools", "Server status, other views and seeding rules", openSection == "tools",
+            ClientSettingsSection(tr("remote_screens.client_tools", "Client tools"), tr("remote_screens.server_status_other_views_and_seeding_rules",
+                "Server status, other views and seeding rules"), openSection == "tools",
                 { toggleSection("tools") }) {
                 if (connectedSessionVerified && connectedProfileId != null)
                     ServerToolsEntry(connectedProfileId, connectedSessionName.orEmpty())
-                Text("rTorrent " + connectedVersion + " · selected view " + connectedRequestedView,
+                Text(tr("remote_screens.rtorrent_selected_view",
+                    "rTorrent {connectedVersion} · selected view {connectedRequestedView}",
+                    connectedVersion, connectedRequestedView),
                     style = MaterialTheme.typography.bodySmall)
-                Text("A filtered rTorrent view is not proof of a complete account inventory.",
+                Text(tr("remote_screens.a_filtered_rtorrent_view_is_not_proof",
+                    "A filtered rTorrent view is not proof of a complete account inventory."),
                     style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -645,9 +688,9 @@ internal fun ConnectionScreen(
                 }
                 ResponsiveActionGroup(maxColumns = 2) { place ->
                     OutlinedButton(onClick = onLoadConnectedView, enabled = !loading, modifier = place) {
-                        Text(if (loading) "Refreshing…" else "Load view")
+                        Text(if (loading) tr("common.refreshing", "Refreshing…") else tr("remote_screens.load_view", "Load view"))
                     }
-                    OutlinedButton(onClick = onConnectedSeedingRules, modifier = place) { Text("Seeding rules") }
+                    OutlinedButton(onClick = onConnectedSeedingRules, modifier = place) { Text(tr("common.seeding_rules_2", "Seeding rules")) }
                 }
             }
         }
@@ -655,7 +698,7 @@ internal fun ConnectionScreen(
             item(key = "manage-transient-protocol-${transientProtocol.id}") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(transientProtocol.label, style = MaterialTheme.typography.titleMedium)
-                    Text("Connected without saving this login.", style = MaterialTheme.typography.bodySmall)
+                    Text(tr("remote_screens.connected_without_saving_this_login", "Connected without saving this login."), style = MaterialTheme.typography.bodySmall)
                     ServerToolsEntry(transientProtocol.id, transientProtocol.label)
                     ProtocolBandwidthSettingsEntry(transientProtocol,
                         initiallyOpen = (settingsOpenFor as? NativeClientSettingsTarget.Protocol)?.profileId == transientProtocol.id)
@@ -669,36 +712,45 @@ internal fun ConnectionScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SettingsCard {
                     Text(profile.label, style = MaterialTheme.typography.titleMedium)
-                    protocolAccountReference(profile.id)?.let { Text("Account · $it", style = MaterialTheme.typography.bodySmall) }
+                    protocolAccountReference(profile.id)?.let { Text(tr("common.account_4", "Account · {value}", it), style = MaterialTheme.typography.bodySmall) }
                     if (pendingForget != profile.id) ConnectionOriginCopy(profile.id, profile.credentials.endpoint) {
                         managedProfileId == profile.id && pendingForget != profile.id && !showNewConnectionForm &&
                             readOnlySavedProfiles.any { it.id == profile.id && it.credentials.endpoint == profile.credentials.endpoint }
                     }
                     AboutToggle(RemoteProtocolLabels.kind(profile.backend), openSection == "about") { toggleSection("about") }
                     if (openSection == "about") Text(if (profile.backend == RemoteBackendKind.ARIA2)
-                        "Add a paused v1 .torrent in the default folder or a folder you enter. Details offers eligible Start, Stop, file choices, limits and removal while keeping files. Client settings include defaults for new transfers."
-                        else if (inventoryOnly) "Read inventory to review queue order and limits. Open Transfers for eligible actions or enable stopped Add for a public v1 .torrent."
-                        else "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client.",
+                        tr("remote_screens.add_a_paused_v1_torrent_in_the",
+                            "Add a paused v1 .torrent in the default folder or a folder you enter. Details offers eligible Start, " +
+                            "Stop, file choices, limits and removal while keeping files. Client settings include defaults for new " +
+                            "transfers.")
+                        else if (inventoryOnly) tr("remote_screens.read_inventory_to_review_queue_order_and",
+                            "Read inventory to review queue order and limits. Open Transfers for eligible actions or enable stopped " +
+                            "Add for a public v1 .torrent.")
+                        else tr("remote_screens.open_a_transfers_details_to_start_stop",
+                            "Open a transfer's Details to start, stop, recheck, set file priorities or remove it on this client."),
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(if (profile.backend == RemoteBackendKind.BIGLYBT) "Read inventory" else "View transfers")
+                        Text(if (profile.backend == RemoteBackendKind.BIGLYBT) tr("common.read_inventory", "Read inventory") else tr("remote_screens.view_transfers",
+                            "View transfers"))
                     }
                     if (pendingForget == profile.id) {
-                        Text("Forget this connection's saved login? Torrents are unchanged.",
+                        Text(tr("remote_screens.forget_this_connections_saved_login_torrents_are",
+                            "Forget this connection's saved login? Torrents are unchanged."),
                             style = MaterialTheme.typography.bodySmall)
                         val confirmSensitive = rememberSensitiveActionGate(
                             CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id))
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
-                            OutlinedButton(onClick = { confirmSensitive("Forget this saved login") {
+                            OutlinedButton(onClick = { confirmSensitive(tr("remote_screens.forget_this_saved_login",
+                                "Forget this saved login")) {
                                 pendingForget = null
                                 managedProfileId = null
                                 onForgetReadOnlyProfile(profile)
                             } }, enabled = !loading, modifier = cell.heightIn(min = 48.dp)) {
-                                Text("Forget connection")
+                                Text(tr("remote_screens.forget_connection", "Forget connection"))
                             }
                             OutlinedButton(onClick = { pendingForget = null },
-                                modifier = cell.heightIn(min = 48.dp)) { Text("Cancel") }
+                                modifier = cell.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
                         }
                     } else {
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
@@ -707,15 +759,16 @@ internal fun ConnectionScreen(
                                 renameDraft = profile.label
                                 renameNotice = null
                             }, enabled = !loading && !renameBusy,
-                                modifier = cell.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, "Rename") }
+                                modifier = cell.heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_rename, tr("common.rename",
+                                    "Rename")) }
                             OutlinedButton(onClick = { pendingForget = profile.id },
                                 enabled = !loading && !renameBusy,
-                                modifier = cell.heightIn(min = 48.dp)) { Text("Forget") }
+                                modifier = cell.heightIn(min = 48.dp)) { Text(tr("common.forget", "Forget")) }
                         }
                     }
                     if (renameProfileId == profile.id) {
                         OutlinedTextField(value = renameDraft, onValueChange = { renameDraft = it },
-                            label = { Text("Connection name") }, singleLine = true,
+                            label = { Text(tr("remote_screens.connection_name", "Connection name")) }, singleLine = true,
                             modifier = Modifier.fillMaxWidth())
                         ResponsiveActionGroup(maxColumns = 2) { cell ->
                             OutlinedButton(onClick = {
@@ -726,16 +779,17 @@ internal fun ConnectionScreen(
                                         val saved = try { onRenameReadOnlyProfile(profile, name) }
                                             catch (_: Exception) { false }
                                         if (saved) renameProfileId = null
-                                        renameNotice = if (saved) "Name saved." else "Could not save the name."
+                                        renameNotice = if (saved) tr("remote_screens.name_saved", "Name saved.") else tr("remote_screens.could_not_save_the_name",
+                                            "Could not save the name.")
                                         renameBusy = false
                                     }
                                 }
                             }, enabled = !loading && !renameBusy &&
                                 RememberedRemoteProtocolProfiles.validLabel(renameDraft.trim()),
-                                modifier = cell.heightIn(min = 48.dp)) { Text("Save") }
+                                modifier = cell.heightIn(min = 48.dp)) { Text(tr("common.save", "Save")) }
                             OutlinedButton(onClick = { renameProfileId = null },
                                 enabled = !renameBusy,
-                                modifier = cell.heightIn(min = 48.dp)) { Text("Cancel") }
+                                modifier = cell.heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
                         }
                     }
                 }
@@ -756,7 +810,7 @@ internal fun ConnectionScreen(
                     EnvironmentColourPreference(
                         id = io.github.gamesbyian.chunks.model.EnvironmentId(profile.id),
                         label = profile.label,
-                        accessibilityLabel = profile.label + " connection")
+                        accessibilityLabel = tr("remote_screens.connection", "{profileLabel} connection", profile.label))
                 }
                 if (profile.id == readOnlyConnectedProfileId && pendingForget != profile.id)
                     ServerToolsEntry(profile.id, profile.label)
@@ -769,7 +823,7 @@ internal fun ConnectionScreen(
         if (showNewConnectionForm) {
         if (connectedSessionName == null) {
         if (enableAdditionalProtocols) item {
-            Text("Client type", style = MaterialTheme.typography.titleSmall)
+            Text(tr("remote_screens.client_type", "Client type"), style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 RemoteBackendKind.entries.forEach { backend ->
@@ -783,15 +837,18 @@ internal fun ConnectionScreen(
                     )
                 }
             }
-            Text("All clients use this same Connections screen. Connecting only checks the login and reads the transfer list.",
+            Text(tr("remote_screens.all_clients_use_this_same_connections_screen",
+                "All clients use this same Connections screen. Connecting only checks the login and reads the transfer list."),
                 style = MaterialTheme.typography.bodySmall)
         }
         item {
             OutlinedTextField(
                 value = connectionName, onValueChange = onConnectionName,
-                label = { Text("Connection name (optional)") },
-                supportingText = { Text(if (validName) "Leave blank to use the account and host name."
-                    else "Use up to 100 characters without control characters.") },
+                label = { Text(tr("remote_screens.connection_name_optional", "Connection name (optional)")) },
+                supportingText = { Text(if (validName) tr("remote_screens.leave_blank_to_use_the_account_and",
+                    "Leave blank to use the account and host name.")
+                    else tr("remote_screens.use_up_to_100_characters_without_control",
+                        "Use up to 100 characters without control characters.")) },
                 isError = !validName, enabled = !loading, singleLine = true,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     imeAction = androidx.compose.ui.text.input.ImeAction.Next),
@@ -802,19 +859,25 @@ internal fun ConnectionScreen(
             OutlinedTextField(
                 value = endpoint, onValueChange = onEndpoint,
                 label = { Text(when {
-                    isRTorrentForm -> "Seedbox hostname, ruTorrent URL or RPC address"
-                    chosenBackend == RemoteBackendKind.BIGLYBT -> "BiglyBT XMWebUI RPC URL"
-                    chosenBackend == RemoteBackendKind.TRANSMISSION -> "Transmission RPC URL"
-                    chosenBackend == RemoteBackendKind.QBITTORRENT -> "qBittorrent WebUI root URL"
-                    chosenBackend == RemoteBackendKind.ARIA2 -> "aria2 JSON-RPC URL"
-                    else -> "Deluge Web JSON URL"
+                    isRTorrentForm -> tr("remote_screens.seedbox_hostname_rutorrent_url_or_rpc_address",
+                        "Seedbox hostname, ruTorrent URL or RPC address")
+                    chosenBackend == RemoteBackendKind.BIGLYBT -> tr("remote_screens.biglybt_xmwebui_rpc_url", "BiglyBT XMWebUI RPC URL")
+                    chosenBackend == RemoteBackendKind.TRANSMISSION -> tr("remote_screens.transmission_rpc_url", "Transmission RPC URL")
+                    chosenBackend == RemoteBackendKind.QBITTORRENT -> tr("remote_screens.qbittorrent_webui_root_url",
+                        "qBittorrent WebUI root URL")
+                    chosenBackend == RemoteBackendKind.ARIA2 -> tr("remote_screens.aria2_json_rpc_url", "aria2 JSON-RPC URL")
+                    else -> tr("remote_screens.deluge_web_json_url", "Deluge Web JSON URL")
                 }) },
                 placeholder = { Text(when {
-                    isRTorrentForm -> "server.example or https://server.example/rutorrent/"
-                    chosenBackend == RemoteBackendKind.TRANSMISSION || chosenBackend == RemoteBackendKind.BIGLYBT -> "https://server.example/transmission/rpc"
-                    chosenBackend == RemoteBackendKind.QBITTORRENT -> "https://server.example/qbittorrent/"
-                    chosenBackend == RemoteBackendKind.ARIA2 -> "https://server.example/jsonrpc"
-                    else -> "https://server.example/deluge/json"
+                    isRTorrentForm -> tr("remote_screens.server_example_or_https_server_example_rutorrent",
+                        "server.example or https://server.example/rutorrent/")
+                    chosenBackend == RemoteBackendKind.TRANSMISSION || chosenBackend == RemoteBackendKind.BIGLYBT -> tr("remote_screens.https_server_example_transmission_rpc",
+                        "https://server.example/transmission/rpc")
+                    chosenBackend == RemoteBackendKind.QBITTORRENT -> tr("remote_screens.https_server_example_qbittorrent",
+                        "https://server.example/qbittorrent/")
+                    chosenBackend == RemoteBackendKind.ARIA2 -> tr("remote_screens.https_server_example_jsonrpc",
+                        "https://server.example/jsonrpc")
+                    else -> tr("remote_screens.https_server_example_deluge_json", "https://server.example/deluge/json")
                 }) },
                 // Next moves to the following field; no autocorrect on an address.
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -833,12 +896,13 @@ internal fun ConnectionScreen(
             var advancedOpen by rememberSaveable { mutableStateOf(rpcPath.isNotBlank()) }
             TextButton(onClick = { advancedOpen = !advancedOpen },
                 modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (advancedOpen) "Hide advanced connection settings" else "Advanced connection settings")
+                Text(if (advancedOpen) tr("remote_screens.hide_advanced_connection_settings", "Hide advanced connection settings") else tr("remote_screens.advanced_connection_settings",
+                    "Advanced connection settings"))
             }
             if (advancedOpen) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
                     value = rpcPath, onValueChange = onRpcPath,
-                    label = { Text("Exact RPC path (optional)") },
+                    label = { Text(tr("remote_screens.exact_rpc_path_optional", "Exact RPC path (optional)")) },
                     placeholder = { Text("/RPC2") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
@@ -846,22 +910,30 @@ internal fun ConnectionScreen(
                     imeAction = androidx.compose.ui.text.input.ImeAction.Next),
                     singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth()
                 )
-                Text("For a host your provider documents with a specific XML-RPC path. Enter only the " +
-                    "hostname above; Chunks then tests just this one address, read-only, instead of " +
-                    "checking known paths.", style = MaterialTheme.typography.bodySmall)
+                Text(tr("remote_screens.for_a_host_your_provider_documents_with",
+                    "For a host your provider documents with a specific XML-RPC path. Enter only the hostname above; Chunks then " +
+                    "tests just this one address, read-only, instead of checking known paths."), style = MaterialTheme.typography.bodySmall)
             }
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) item {
-            Text("Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Open Transfers for a verified public v1 list. Review eligible Start, Stop and file priorities in Details. To register a stopped public v1 document, offer Add when opening Transfers.",
+            Text(tr("remote_screens.use_biglybt_4_2_0_0_with",
+                "Use BiglyBT 4.2.0.0 with XMWebUI 1.3.3. Read inventory, files and pieces or review queue limits. Open Transfers for " +
+                "a verified public v1 list. Review eligible Start, Stop and file priorities in Details. To register a stopped public " +
+                "v1 document, offer Add when opening Transfers."),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (!isRTorrentForm && chosenBackend == RemoteBackendKind.ARIA2) item {
-            Text("Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers shows torrents only. Use Add for a paused v1 document or magnet. Use Details for eligible Start, Stop, file choices and removal without deleting data.",
+            Text(tr("remote_screens.enter_the_aria2_rpc_secret_as_the",
+                "Enter the aria2 RPC secret as the password. Requires aria2 1.37.0 with BitTorrent and authentication. Transfers " +
+                "shows torrents only. Use Add for a paused v1 document or magnet. Use Details for eligible Start, Stop, file choices " +
+                "and removal without deleting data."),
                 style = MaterialTheme.typography.bodySmall)
         } else if (!needsDaemonId) item {
             OutlinedTextField(
                 value = username, onValueChange = onUsername,
-                label = { Text(if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) "BiglyBT WebUI username" else "Username, if required") },
+                label = { Text(if (!isRTorrentForm && chosenBackend == RemoteBackendKind.BIGLYBT) tr("remote_screens.biglybt_webui_username",
+                    "BiglyBT WebUI username") else tr("remote_screens.username_if_required",
+                    "Username, if required")) },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
@@ -880,8 +952,9 @@ internal fun ConnectionScreen(
         if (needsDaemonId) item {
             OutlinedTextField(
                 value = delugeDaemonHostId, onValueChange = onDelugeDaemonHostId,
-                label = { Text("Deluge daemon ID (optional)") },
-                supportingText = { Text("Leave empty to use the Web UI's only daemon. Needed only when it has several.") },
+                label = { Text(tr("remote_screens.deluge_daemon_id_optional", "Deluge daemon ID (optional)")) },
+                supportingText = { Text(tr("remote_screens.leave_empty_to_use_the_web_uis",
+                    "Leave empty to use the Web UI's only daemon. Needed only when it has several.")) },
                 singleLine = true, enabled = !loading,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -903,18 +976,18 @@ internal fun ConnectionScreen(
                 ), verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox("RemoteScreens.1", checked = rememberLogin, onCheckedChange = null)
-                Text("Remember this connection and login on this device",
+                Text(tr("remote_screens.remember_this_connection_and_login_on_this", "Remember this connection and login on this device"),
                     modifier = Modifier.padding(start = 8.dp))
             }
-            Text("On by default. Password encrypted with Android Keystore. " +
-                "Uncheck to use this connection without saving credentials.",
+            Text(tr("remote_screens.on_by_default_password_encrypted_with_android",
+                "On by default. Password encrypted with Android Keystore. Uncheck to use this connection without saving credentials."),
                 style = MaterialTheme.typography.bodySmall)
         }
         if (savedLoginPresent) item {
             val confirmSensitive = rememberSensitiveActionGate()
-            OutlinedButton(onClick = { confirmSensitive("Forget all saved logins", onForgetLogin) }, enabled = !loading,
+            OutlinedButton(onClick = { confirmSensitive(tr("remote_screens.forget_all_saved_logins", "Forget all saved logins"), onForgetLogin) }, enabled = !loading,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Forget all saved logins")
+                Text(tr("remote_screens.forget_all_saved_logins", "Forget all saved logins"))
             }
         }
         if (credentialNotice != null) item {
@@ -925,8 +998,8 @@ internal fun ConnectionScreen(
             // a client without authentication could be connected with both fields empty.
             if (!loading && endpoint.isNotBlank() && !canSubmitConnection) Text(
                 if (chosenBackend == RemoteBackendKind.BIGLYBT && !isRTorrentForm)
-                    "Enter the WebUI username and password to connect."
-                else "Enter the client's password to connect.",
+                    tr("remote_screens.enter_the_webui_username_and_password_to", "Enter the WebUI username and password to connect.")
+                else tr("remote_screens.enter_the_clients_password_to_connect", "Enter the client's password to connect."),
                 style = MaterialTheme.typography.bodySmall)
             Button(
                 onClick = submitConnect,
@@ -935,50 +1008,63 @@ internal fun ConnectionScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     .testTag(ChunksSemantics.CONNECTION_CONNECT)
             ) { Text(when {
-                loading && isRTorrentForm -> "Finding secure rTorrent…"
-                loading -> "Checking connection…"
-                else -> "Connect to " + RemoteProtocolLabels.kind(if (isRTorrentForm) RemoteBackendKind.RTORRENT else chosenBackend)
+                loading && isRTorrentForm -> tr("remote_screens.finding_secure_rtorrent", "Finding secure rTorrent…")
+                loading -> tr("remote_screens.checking_connection", "Checking connection…")
+                else -> tr("remote_screens.connect_to",
+                    "Connect to {detail}",
+                    RemoteProtocolLabels.kind(if (isRTorrentForm) RemoteBackendKind.RTORRENT else chosenBackend))
             }) }
         }
         if (connectedSessionName == null) {
             if (isRTorrentForm) item {
                 ConnectionDiagnosticsPanel(diagnostics, loading, onCancelConnect)
             }
-            if (isRTorrentForm && error != null) item { Notice("Connection unsuccessful", error) }
+            if (isRTorrentForm && error != null) item { Column {
+                Notice(tr("remote_screens.connection_unsuccessful", "Connection unsuccessful"), error)
+                AskAboutConnection(RemoteBackendKind.RTORRENT)
+            } }
             if (!isRTorrentForm && loading) item {
                 OutlinedButton(onClick = onCancelConnect,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Cancel connection check")
+                    Text(tr("common.cancel_connection_check", "Cancel connection check"))
                 }
             }
             if (!isRTorrentForm && readOnlyBackendError != null) item {
-                Notice("Connection unsuccessful", readOnlyBackendError)
+                Column {
+                    Notice(tr("remote_screens.connection_unsuccessful", "Connection unsuccessful"), readOnlyBackendError)
+                    AskAboutConnection(chosenBackend)
+                }
             }
         }
         item {
-            Text("Protected HTTPS is required for remote clients. Login is encrypted and stored only on this device unless you opt out. No torrents or files are changed by connecting.",
+            Text(tr("remote_screens.protected_https_is_required_for_remote_clients",
+                "Protected HTTPS is required for remote clients. Login is encrypted and stored only on this device unless you opt " +
+                "out. No torrents or files are changed by connecting."),
                 style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
         } // Explicit Add/Edit connection form.
         if (showNewConnectionForm && android.os.Build.VERSION.SDK_INT >= 37 || tool == ConnectionTool.NETWORK)
             item(key = "connection-network-access") { ConnectionNetworkAccess() }
         if (rosterVisible) {
-            item(key = "connection-tools-heading") { ConnectionHeading("Services and tools") }
+            item(key = "connection-tools-heading") { ConnectionHeading(tr("remote_screens.services_and_tools", "Services and tools")) }
             item(key = "connection-tools") { ConnectionToolList(ConnectionTool.available(enableAdditionalProtocols)) { tool = it } }
             item(key = "remote-background-monitor") { RemoteBackgroundMonitorSection() }
+        }
+        if (tool == ConnectionTool.SETUP && setupSignIn != null) item(key = "complete-setup") {
+            SetupCompletionScreen(setupSignIn, enabled = !loading, saved = savedClients, openForm = prefillForm, close = { returnToRoster() })
         }
         if (tool == ConnectionTool.MANAGERS) item(key = "media-managers") { MediaManagerConnectionPanel() }
         if (tool == ConnectionTool.OTHER_CLIENTS) item(key = "additional-client-inspection") { AdditionalClientInspection() }
         // Offline tools need no connection: they are reachable with no saved client at all.
         if (tool == ConnectionTool.OFFLINE) item(key = "offline-tools") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionTile("Inspect a local ZIP without connecting", ChunksColors.Yellow,
+                ActionTile(tr("remote_screens.inspect_a_local_zip_without_connecting", "Inspect a local ZIP without connecting"), ChunksColors.Yellow,
                     onClick = onLocalZipReview, modifier = Modifier.fillMaxWidth(),
                     icon = R.drawable.chunks_glyph_archive, stacked = false)
-                ActionTile("Inspect .chunksnap backup (offline)", ChunksColors.Pink,
+                ActionTile(tr("remote_screens.inspect_chunksnap_backup_offline", "Inspect .chunksnap backup (offline)"), ChunksColors.Pink,
                     onClick = onInspectSnapshot, modifier = Modifier.fillMaxWidth(),
                     icon = R.drawable.chunks_glyph_file, stacked = false)
-                ActionTile("Create a torrent from the local device files", ChunksColors.Green,
+                ActionTile(tr("remote_screens.create_a_torrent_from_the_local_device", "Create a torrent from the local device files"), ChunksColors.Green,
                     onClick = onCreateTorrent, modifier = Modifier.fillMaxWidth(),
                     icon = R.drawable.chunks_glyph_add_torrent, stacked = false)
                 // Nonsecret setup: saved clients' type, name and HTTPS address only.
@@ -989,13 +1075,7 @@ internal fun ConnectionScreen(
                             ?.let { p.id to PortableSetup.Entry(p.backend, p.label, it) } }
                 }
                 PortableSetupPanel(portable.map { it.second }, enableAdditionalProtocols, setupImport,
-                    canUse = !loading, savedIds = portable.map { it.first }) { entry ->
-                    // Only a prefilled, unsaved form: the person signs in and connects themselves.
-                    openNewConnection()
-                    onChosenBackend(entry.client)
-                    onEndpoint(entry.address)
-                    onConnectionName(entry.label)
-                }
+                    canUse = !loading, savedIds = portable.map { it.first }, onComplete = { tool = ConnectionTool.SETUP }.takeIf { setupSignIn != null }, onUse = prefillForm)
                 RecoveryPanel(enabled = !loading, onRestored = onRestoredConnections)
             }
         }
@@ -1118,7 +1198,7 @@ internal fun TransfersScreen(
                 // Keep Exit available while selecting, including after a stale refresh.
                 OutlinedButton(onClick = { advancedToolsOpen = !advancedToolsOpen },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (advancedToolsOpen) "Hide batch & tools" else "Batch & tools")
+                    Text(if (advancedToolsOpen) tr("remote_screens.hide_batch_tools", "Hide batch & tools") else tr("remote_screens.batch_tools", "Batch & tools"))
                 }
                 RemoteAdvancedListActions(
                     optionsOpen = advancedToolsOpen,
@@ -1141,11 +1221,11 @@ internal fun TransfersScreen(
                     ResponsiveActionGroup(maxColumns = 2) { place ->
                         OutlinedButton(onClick = onReviewNames,
                             modifier = place) {
-                            Text("Review suggested queue names")
+                            Text(tr("remote_screens.review_suggested_queue_names", "Review suggested queue names"))
                         }
                         OutlinedButton(onClick = onExportSnapshot, enabled = !loading && !stale,
                             modifier = place) {
-                            Text("Save inventory-only snapshot")
+                            Text(tr("remote_screens.save_inventory_only_snapshot", "Save inventory-only snapshot"))
                         }
                     }
                     RemoteTransferHealthExportPanel(
@@ -1155,11 +1235,11 @@ internal fun TransfersScreen(
                         rows = visible.map { io.github.gamesbyian.chunks.model.BatchMagnetHandoff.Row(
                             it.hash, it.name) },
                         stale = stale || loading,
-                        sourceLabel = "remote"
+                        sourceLabel = tr("common.remote_2", "remote")
                     )
                     OutlinedButton(onClick = onInspectSnapshot,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Text("Inspect saved .chunksnap file")
+                        Text(tr("remote_screens.inspect_saved_chunksnap_file", "Inspect saved .chunksnap file"))
                     }
                 }
             }
@@ -1168,13 +1248,13 @@ internal fun TransfersScreen(
             val down = remember(list) { RemoteRateEvidence.download(list) }
             val up = remember(list) { RemoteRateEvidence.upload(list) }
             Column(Modifier.exactValues {
-                if (!down.beyondRange) rate("Download", down.knownBytesPerSecond)
-                if (!up.beyondRange) rate("Upload", up.knownBytesPerSecond)
+                if (!down.beyondRange) rate(tr("common.download", "Download"), down.knownBytesPerSecond)
+                if (!up.beyondRange) rate(tr("common.upload", "Upload"), up.knownBytesPerSecond)
             }) { RemoteRateStatTiles(down, up, list.count { it.started }) }
-            down.caveat("Download")?.let {
+            down.caveat(tr("common.download", "Download"))?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
-            up.caveat("Upload")?.let {
+            up.caveat(tr("common.upload", "Upload"))?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -1191,17 +1271,21 @@ internal fun TransfersScreen(
                 it.started && it.sizeBytes > it.completedBytes &&
                     it.downBytesPerSecond == null
             }
-            Text("$transferring reporting traffic · $zeroDownloading started but 0 B/s down" +
-                (if (unknown > 0) " · $unknown without a reported download rate" else ""),
+            Text(tr("remote_screens.reporting_traffic_started_but_0_b_s",
+                "{transferring} reporting traffic · {zeroDownloading} started but 0 B/s down{detail}",
+                transferring, zeroDownloading, (if (unknown > 0) tr("remote_screens.without_a_reported_download_rate",
+                    " · {unknown} without a reported download rate",
+                    unknown) else "")),
                 style = MaterialTheme.typography.bodySmall)
-            Text("Start set is a client flag, not proof the engine is active or peers are " +
-                "delivering data. Rates are a single loaded-view observation.",
+            Text(tr("remote_screens.start_set_is_a_client_flag_not",
+                "Start set is a client flag, not proof the engine is active or peers are delivering data. Rates are a single " +
+                "loaded-view observation."),
                 style = MaterialTheme.typography.bodySmall)
         }
         item {
             ClearableTransferSearchField(
                 value = query, onValueChange = onQuery,
-                label = "Search names, aliases, folders or hashes"
+                label = tr("remote_screens.search_names_aliases_folders_or_hashes", "Search names, aliases, folders or hashes")
             )
         }
         item {
@@ -1209,12 +1293,13 @@ internal fun TransfersScreen(
                 onClick = { listControlsOpen = !listControlsOpen },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .semantics {
-                        stateDescription = if (listControlsOpen) "Expanded" else "Collapsed"
+                        stateDescription = if (listControlsOpen) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
                     }
             ) {
-                Text((if (listControlsOpen) "Hide" else "Choose") + " filters & sort · " +
-                    (if (searched == null) "Searching" else remoteShownCount(visible.size, list.size)) + " · Sort: " + order.label + " · " +
-                    order.directionLabel(direction) + " · " + filter.label)
+                Text(tr("remote_screens.hide_filters_sort_sort",
+                    "{listControlsOpen, select, yes {Hide} other {Choose}} filters & sort · {detail} · Sort: {orderLabel} · " +
+                    "{directionLabel} · {filterLabel}",
+                    listControlsOpen, (if (searched == null) tr("remote_screens.searching", "Searching") else remoteShownCount(visible.size, list.size)), order.label, order.directionLabel(direction), filter.label))
             }
         }
         if (listControlsOpen) item {
@@ -1241,12 +1326,15 @@ internal fun TransfersScreen(
                     Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Batch collections", fontWeight = FontWeight.Bold,
+                    Text(tr("remote_screens.batch_collections", "Batch collections"), fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleLarge)
-                    Text("${batchHashes.size} selected from the loaded '$view' view. " +
-                        if (searched == null) "Search is pending."
-                        else "Select shown means only the ${visible.size} filtered matches " +
-                            "currently loaded by Chunks, not hidden views or unloaded transfers.")
+                    Text(tr("remote_screens.selected_from_the_loaded_view",
+                        "{batchHashesCount} selected from the loaded '{view}' view. {detail}",
+                        batchHashes.size, view, if (searched == null) tr("remote_screens.search_is_pending", "Search is pending.")
+                        else tr("remote_screens.select_shown_means_only_the_filtered_matches",
+                            "Select shown means only the {visibleCount} filtered matches currently loaded by Chunks, not hidden views " +
+                            "or unloaded transfers.",
+                            visible.size)))
                     // Wraps instead of splitting "Select shown" letter by letter at 320dp/200%.
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1254,7 +1342,8 @@ internal fun TransfersScreen(
                         OutlinedButton(onClick = {
                             val next = batchHashes + visible.map { it.hash }
                             if (next.size > 512) {
-                                batchMessage = "One batch supports at most 512 transfers. Narrow your filter."
+                                batchMessage = tr("remote_screens.one_batch_supports_at_most_512_transfers",
+                                    "One batch supports at most 512 transfers. Narrow your filter.")
                             } else {
                                 batchHashes = next
                                 batchConfirm = false
@@ -1262,33 +1351,35 @@ internal fun TransfersScreen(
                             }
                         }, enabled = !stale && !loading && !batchBusy && visible.isNotEmpty(),
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Select shown")
+                            Text(tr("common.select_shown", "Select shown"))
                         }
                         OutlinedButton(onClick = {
                             batchHashes = emptySet()
                             batchConfirm = false
                         }, enabled = !batchBusy && batchHashes.isNotEmpty(),
                             modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("Clear")
+                            Text(tr("common.clear", "Clear"))
                         }
                     }
                     OutlinedTextField(
                         value = batchName,
                         onValueChange = { batchName = it; batchConfirm = false },
-                        label = { Text("Collection name for selected transfers") },
+                        label = { Text(tr("remote_screens.collection_name_for_selected_transfers", "Collection name for selected transfers")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (batchConfirm) {
-                        Text("Confirm adding ${batchHashes.size} selected transfers to " +
-                            "'${batchName.trim()}' on this device. Already-present memberships " +
-                            "stay intact. No file, torrent name, rTorrent state or location changes.")
+                        Text(tr("remote_screens.confirm_adding_selected_transfers_to_on_this",
+                            "Confirm adding {batchHashesCount} selected transfers to '{batchName}' on this device. Already-present " +
+                            "memberships stay intact. No file, torrent name, rTorrent state or location changes.",
+                            batchHashes.size, batchName.trim()))
                     }
                     Button(onClick = {
                         val cleaned = CollectionMembershipRules.cleanName(batchName)
                         val targets = batchHashes.toList()
                         if (cleaned == null || targets.isEmpty()) {
-                            batchMessage = "Select transfers and enter a valid Collection name."
+                            batchMessage = tr("remote_screens.select_transfers_and_enter_a_valid_collection",
+                                "Select transfers and enter a valid Collection name.")
                         } else if (!batchConfirm) {
                             batchConfirm = true
                             batchMessage = null
@@ -1302,10 +1393,13 @@ internal fun TransfersScreen(
                                     } catch (_: Exception) { false }
                                 }
                                 batchMessage = if (accepted)
-                                    "Saved ${targets.size} reviewed memberships on this device. " +
-                                        "Seeding and remote files are unchanged."
-                                else "Batch save was not confirmed. Inspect current Collection " +
-                                    "memberships before retrying; no remote change was requested."
+                                    tr("remote_screens.saved_reviewed_memberships_on_this_device_seeding",
+                                        "Saved {targetsCount} reviewed memberships on this device. Seeding and remote files are " +
+                                        "unchanged.",
+                                        targets.size)
+                                else tr("remote_screens.batch_save_was_not_confirmed_inspect_current",
+                                    "Batch save was not confirmed. Inspect current Collection memberships before retrying; no remote " +
+                                    "change was requested.")
                                 if (accepted) {
                                     batchHashes = emptySet()
                                     selecting = false
@@ -1319,9 +1413,9 @@ internal fun TransfersScreen(
                         batchHashes.isNotEmpty() &&
                         CollectionMembershipRules.cleanName(batchName) != null,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                        Text(if (batchBusy) "Saving…" else if (batchConfirm)
-                            "Confirm batch Collection assignment" else
-                            "Review Collection assignment")
+                        Text(if (batchBusy) tr("common.saving", "Saving…") else if (batchConfirm)
+                            tr("remote_screens.confirm_batch_collection_assignment", "Confirm batch Collection assignment") else
+                            tr("remote_screens.review_collection_assignment", "Review Collection assignment"))
                     }
                     batchMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     RemoteBatchLifecyclePanel(
@@ -1352,19 +1446,20 @@ internal fun TransfersScreen(
                         !stale && !loading && !batchBusy) { serverMoveMessage = it }
                     if (view == "main") BatchMoveRemovalPanel(
                         pending = pendingServerMoves, serverScopeDigest = serverDigest,
-                        serverLabel = "this device", sourceLabel = "remote client",
+                        serverLabel = tr("common.this_device", "this device"), sourceLabel = tr("common.remote_client_2", "remote client"),
                         busy = stale || loading,
                         observeTarget = { hash -> TransferMoveObservations.local(hash) },
                         removeSource = { hash ->
                             val original = pendingServerMoves.singleOrNull {
                                 it.infoHash.equals(hash, ignoreCase = true)
-                            } ?: error("Original remote Move journal missing")
+                            } ?: error(tr("remote_screens.original_remote_move_journal_missing", "Original remote Move journal missing"))
                             val live = list.singleOrNull {
                                 it.hash.equals(hash, ignoreCase = true)
-                            } ?: error("Original remote job unavailable")
+                            } ?: error(tr("remote_screens.original_remote_job_unavailable", "Original remote job unavailable"))
                             if (!TransferMove.sourceIdentityMatches(
                                     original, live.name, null, live.directory))
-                                error("Original remote job changed after Move review")
+                                error(tr("remote_screens.original_remote_job_changed_after_move_review",
+                                    "Original remote job changed after Move review"))
                             remote.eraseFromSession(
                                 original.infoHash, original.name,
                                 requireNotNull(original.sourceDirectory))
@@ -1391,8 +1486,8 @@ internal fun TransfersScreen(
                 enabled = !stale && !loading,
                 observeSource = { hash -> TransferMoveObservations.server(remote, hash) },
                 onChanged = {
-                    serverMoveMessage = "Only the resolved local Move reminder was cleared. " +
-                        "Torrent jobs and downloaded files were not changed."
+                    serverMoveMessage = tr("common.only_the_resolved_local_move_reminder_was",
+                        "Only the resolved local Move reminder was cleared. Torrent jobs and downloaded files were not changed.")
                 }
             )
         }
@@ -1403,18 +1498,18 @@ internal fun TransfersScreen(
         }
         if (addedHidden) item(key = "remote-added-hidden") {
             LocalAddedHiddenNotice(onShowAll = onClearView,
-                showAllLabel = "Show all transfers on $environmentLabel")
+                showAllLabel = tr("remote_screens.show_all_transfers_on", "Show all transfers on {environmentLabel}", environmentLabel))
         }
         if (searched == null) item { TransferSearchPending() }
         else if (visible.isEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ColoredPanel("Nothing in this view.",
+                ColoredPanel(tr("remote_screens.nothing_in_this_view", "Nothing in this view."),
                     RemoteEmptyTransfers.explanation(list.size, loading, stale, view,
                         query.isNotBlank(), filter != TransferFilter.ALL), Lilac)
                 if (RemoteEmptyTransfers.canClear(query, filter)) {
                     OutlinedButton(onClick = onClearView,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("Clear search and filter")
+                        Text(tr("common.clear_search_and_filter", "Clear search and filter"))
                     }
                 }
             }
@@ -1431,7 +1526,8 @@ internal fun TransfersScreen(
                             onValueChange = { checked ->
                                 batchHashes = if (checked) {
                                     if (batchHashes.size >= 512) {
-                                        batchMessage = "A batch is limited to 512 selected transfers."
+                                        batchMessage = tr("remote_screens.a_batch_is_limited_to_512_selected",
+                                            "A batch is limited to 512 selected transfers.")
                                         batchHashes
                                     } else batchHashes + transfer.hash
                                 } else batchHashes - transfer.hash
@@ -1442,7 +1538,7 @@ internal fun TransfersScreen(
                 ) {
                     Checkbox("RemoteScreens.2", checked = transfer.hash in batchHashes,
                         onCheckedChange = null)
-                    Text("Select " + (aliasStore.get(aliasScope, transfer.hash) ?: transfer.name),
+                    Text(tr("remote_screens.select", "Select {get}", (aliasStore.get(aliasScope, transfer.hash) ?: transfer.name)),
                         modifier = Modifier.weight(1f), maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
                 }
@@ -1496,7 +1592,9 @@ internal fun TransfersScreen(
         }
         item { RemoteCapabilityPanel(remote) }
         item {
-            Text("Remote snapshot. Start/stop and main-view session removal each require exact-target confirmation and readback. Session removal does not request payload deletion.",
+            Text(tr("remote_screens.remote_snapshot_start_stop_and_main_view",
+                "Remote snapshot. Start/stop and main-view session removal each require exact-target confirmation and readback. " +
+                "Session removal does not request payload deletion."),
                 style = MaterialTheme.typography.bodySmall)
         }
         }
@@ -1569,13 +1667,15 @@ internal fun TransferCard(
             // Wraps the pill onto its own line when the text is large.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                Text(if (transfer.metadataPending == true) "Payload size and progress pending metadata" else
-                    (transfer.fractionComplete * 100).toInt().toString() + "% · " +
-                    Units.bytes(transfer.completedBytes) + " of " + Units.bytes(transfer.sizeBytes),
+                Text(if (transfer.metadataPending == true) tr("remote_screens.payload_size_and_progress_pending_metadata",
+                    "Payload size and progress pending metadata") else
+                    tr("remote_screens.of",
+                        "{fractionComplete}% · {completedBytes} of {sizeBytes}",
+                        (transfer.fractionComplete * 100).toInt().toString(), Units.bytes(transfer.completedBytes), Units.bytes(transfer.sizeBytes)),
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.exactValues {
                         if (transfer.metadataPending != true) {
-                            bytes("Completed", transfer.completedBytes)
-                            bytes("Size", transfer.sizeBytes)
+                            bytes(tr("common.completed", "Completed"), transfer.completedBytes)
+                            bytes(tr("common.size", "Size"), transfer.sizeBytes)
                         }
                     })
                 // Same words as the local device, from observed facts only: the started
@@ -1606,7 +1706,7 @@ internal fun TransferCard(
             val rates: @Composable (Modifier) -> Unit = { rateModifier ->
                 Column(rateModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     // Rates from an out-of-date snapshot are not live.
-                    if (stale && hasRates) Text("Last read", style = MaterialTheme.typography.labelMedium,
+                    if (stale && hasRates) Text(tr("remote_screens.last_read", "Last read"), style = MaterialTheme.typography.labelMedium,
                         color = ChunksColors.TextSecondary)
                     TransferMetrics(transfer.downBytesPerSecond, transfer.upBytesPerSecond,
                         ratioThousandths = ratio, fresh = !stale)
@@ -1617,13 +1717,13 @@ internal fun TransferCard(
             // Thin collapsed cards: at ordinary text sizes the disclosure shares
             // the rates line instead of adding a full-width row to every card.
             val inlineDisclosure = LocalDensity.current.fontScale < 1.5f
-            val disclosureLabel = if (detailsOpen) "Hide details" else "More details"
+            val disclosureLabel = if (detailsOpen) tr("common.hide_details", "Hide details") else tr("common.more_details", "More details")
             val disclosureModifier = Modifier.heightIn(min = 48.dp)
-                .semantics { stateDescription = if (detailsOpen) "Expanded" else "Collapsed" }
+                .semantics { stateDescription = if (detailsOpen) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
             val exactRates = Modifier.exactValues {
-                rate("Download", transfer.downBytesPerSecond)
-                rate("Upload", transfer.upBytesPerSecond)
-                ratio("Ratio", transfer.ratioThousandths?.toLong())
+                rate(tr("common.download", "Download"), transfer.downBytesPerSecond)
+                rate(tr("common.upload", "Upload"), transfer.upBytesPerSecond)
+                ratio(tr("common.ratio_2", "Ratio"), transfer.ratioThousandths?.toLong())
             }
             if (inlineDisclosure) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1640,40 +1740,42 @@ internal fun TransferCard(
                 ) { Text(disclosureLabel) }
             }
             if (detailsOpen) {
-                if (alias != null) Text("Original torrent: " + transfer.name,
+                if (alias != null) Text(tr("common.original_torrent", "Original torrent: {transferName}", transfer.name),
                     style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
             }
             if (detailsOpen) {
             if (transfer.started && transfer.downBytesPerSecond == 0L &&
                 transfer.fractionComplete < 1f) {
-                Text("No download traffic in this snapshot. Start state alone does not prove " +
-                    "the torrent is active or connected; use Diagnose download activity below.",
+                Text(tr("remote_screens.no_download_traffic_in_this_snapshot_start",
+                    "No download traffic in this snapshot. Start state alone does not prove the torrent is active or connected; use " +
+                    "Diagnose download activity below."),
                     style = MaterialTheme.typography.bodySmall)
             }
             if (otherTransferDownloading) {
                 Text(
-                    "Other transfers in this loaded client view report download traffic, " +
-                        "while this torrent reports none. This is one remote snapshot, " +
-                        "not proof of available seeders or future progress for this torrent.",
+                    tr("remote_screens.other_transfers_in_this_loaded_client_view",
+                        "Other transfers in this loaded client view report download traffic, while this torrent reports none. This is " +
+                        "one remote snapshot, not proof of available seeders or future progress for this torrent."),
                     style = MaterialTheme.typography.bodySmall
                 )
             }
             RemoteRateEvidence.rateLines(transfer).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (ratio == null) Text("Ratio: not reported", style = MaterialTheme.typography.bodySmall)
+            if (ratio == null) Text(tr("remote_screens.ratio_not_reported", "Ratio: not reported"), style = MaterialTheme.typography.bodySmall)
             else RatioBadge(ratio, fresh = !stale)
             Units.finishedIn(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis,
                 1_000_000.takeIf { transfer.sizeBytes > 0 && transfer.completedBytes == transfer.sizeBytes })
-                ?.let { Text("Finished in $it", style = MaterialTheme.typography.bodySmall) }
+                ?.let { Text(tr("common.finished_in", "Finished in {value}", it), style = MaterialTheme.typography.bodySmall) }
             // Collapsed rows stay scannable; expanded details show the whole
             // Place, because the exact destination is what a person checks.
-            Text("Place: " + transfer.directory, style = MaterialTheme.typography.bodySmall,
+            Text(tr("remote_screens.place", "Place: {directory}", transfer.directory), style = MaterialTheme.typography.bodySmall,
                 color = ChunksColors.TextSecondary,
                 maxLines = if (expanded) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis)
             val suggestion = remember(transfer.name) { Classifier.suggest(transfer.name) }
             if (suggestion.category != "Unsorted") {
-                Text("Suggested: " + suggestion.category +
-                    (suggestion.collection?.let { " / " + it } ?: ""),
+                Text(tr("remote_screens.suggested",
+                    "Suggested: {category}{collection}",
+                    suggestion.category, (suggestion.collection?.let { " / " + it } ?: "")),
                     style = MaterialTheme.typography.labelLarge, color = Blue)
             }
             // Presentation only, keyed by the exact authenticated account + hash. No remote
@@ -1682,30 +1784,29 @@ internal fun TransferCard(
             val naming = TransferNaming(transfer.name, transfer.hash, alias, onAliasSave, aliasSession)
             if (mediaKey != null) TransferMediaDetailSection(mediaKey, transfer.name, naming = naming) else TransferNameRow(naming)
             similar?.invoke()
-            ActionTile(if (expanded) "Hide files" else "Inspect files", ChunksColors.Cyan,
+            ActionTile(if (expanded) tr("common.hide_files", "Hide files") else tr("remote_screens.inspect_files", "Inspect files"), ChunksColors.Cyan,
                 onClick = onInspect, modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_folder, stacked = false,
-                identity = "Files")
+                identity = tr("common.files", "Files"))
             if (TorrentIdentityHandoff.prepare(transfer.hash, transfer.name) != null) {
-                ActionTile("Copy Transfer to the local device…", ChunksColors.Blue,
+                ActionTile(tr("remote_screens.copy_transfer_to_the_local_device", "Copy Transfer to the local device…"), ChunksColors.Blue,
                     onClick = { confirmLocalHandoff = true }, enabled = !stale,
                     modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_copy, stacked = false)
                 if (confirmLocalHandoff) {
-                    Text("This torrent's v1 hash and name, plus its public tracker " +
-                        "addresses, become a magnet Add draft on your device. Private " +
-                        "torrents get the hash and name only: their tracker passkeys are " +
-                        "never read, so they may not find peers. No downloaded bytes move, " +
-                        "and the local device may download everything again. The remote transfer " +
-                        "stays intact.",
+                    Text(tr("remote_screens.this_torrents_v1_hash_and_name_plus",
+                        "This torrent's v1 hash and name, plus its public tracker addresses, become a magnet Add draft on your " +
+                        "device. Private torrents get the hash and name only: their tracker passkeys are never read, so they may not " +
+                        "find peers. No downloaded bytes move, and the local device may download everything again. The remote " +
+                        "transfer stays intact."),
                         style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             confirmLocalHandoff = false
                             onPrepareLocal()
                         }, enabled = !stale, modifier = Modifier.weight(1f)
-                            .heightIn(min = 48.dp)) { Text("Review local Add") }
+                            .heightIn(min = 48.dp)) { Text(tr("common.review_local_add", "Review local Add")) }
                         OutlinedButton(onClick = { confirmLocalHandoff = false },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                            Text("Cancel")
+                            Text(tr("common.cancel", "Cancel"))
                         }
                     }
                 }
@@ -1723,7 +1824,8 @@ internal fun TransferCard(
                     observeSource = { TransferMoveObservations.server(remote, transfer.hash) },
                     // Guarded by the current name and Place; session-only d.erase.
                     removeSource = { remote.eraseFromSession(transfer.hash, transfer.name, transfer.directory) },
-                    targetUnavailableReason = "Open transfers on this device once so Chunks can check the device."
+                    targetUnavailableReason = tr("remote_screens.open_transfers_on_this_device_once_so",
+                        "Open transfers on this device once so Chunks can check the device.")
                 ),
                 onStartMove = onPrepareLocal,
                 onMutationStarted = onMutationStarted,
@@ -1745,7 +1847,7 @@ internal fun TransferCard(
                 snapshotRevision = snapshotRevision
             )
             if (expanded) {
-                if (filesLoading) Text("Reading remote file list…")
+                if (filesLoading) Text(tr("remote_screens.reading_remote_file_list", "Reading remote file list…"))
                 if (filesError != null) Text(filesError, color = ChunksColors.Red)
                 if (files != null) {
                     if (mainView && finishInOrderScope != null) RemoteFinishInOrderPanel(
@@ -1774,8 +1876,9 @@ internal fun PlacesScreen(list: List<RemoteTransfer>, onUsePlace: (String) -> Un
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            ColoredPanel("Everything has a place.",
-                "These paths come from rTorrent. Chunks hasn't verified filesystem access to them.", Lilac)
+            ColoredPanel(tr("remote_screens.everything_has_a_place", "Everything has a place."),
+                tr("remote_screens.these_paths_come_from_rtorrent_chunks_hasnt",
+                    "These paths come from rTorrent. Chunks hasn't verified filesystem access to them."), Lilac)
         }
         item { LocalStoragePanel() }
         items(places, key = { it.first }) { place ->
@@ -1787,18 +1890,18 @@ internal fun PlacesScreen(list: List<RemoteTransfer>, onUsePlace: (String) -> Un
                             null, Modifier.size(40.dp))
                         Column(Modifier.weight(1f)) {
                             Text(place.first, fontWeight = FontWeight.Bold)
-                            Text(place.second.toString() + if (place.second == 1) " transfer" else " transfers",
+                            Text(place.second.toString() + if (place.second == 1) tr("common.transfer_2", " transfer") else tr("common.transfers_4", " transfers"),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     OutlinedButton(onClick = { onUsePlace(place.first) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        GlyphLabel(R.drawable.chunks_glyph_add, "Use in Add preview")
+                        GlyphLabel(R.drawable.chunks_glyph_add, tr("remote_screens.use_in_add_preview", "Use in Add preview"))
                     }
                 }
             }
         }
-        if (places.isEmpty()) item { Text("No remote locations in this snapshot.") }
+        if (places.isEmpty()) item { Text(tr("remote_screens.no_remote_locations_in_this_snapshot", "No remote locations in this snapshot.")) }
     }
 }
 
@@ -1858,13 +1961,16 @@ internal fun OrganizeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            ColoredPanel("Chunks has ideas.",
-                "Local filename suggestions only. No media is inspected, no remote paths are changed.", Coral)
+            ColoredPanel(tr("remote_screens.chunks_has_ideas", "Chunks has ideas."),
+                tr("remote_screens.local_filename_suggestions_only_no_media_is",
+                    "Local filename suggestions only. No media is inspected, no remote paths are changed."), Coral)
         }
         item {
-            Text("Your collections", style = MaterialTheme.typography.titleLarge,
+            Text(tr("common.your_collections", "Your collections"), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
-            Text("Manual, device-local memberships. A transfer may belong to several collections; no filenames, folders, rTorrent categories or sharing change.",
+            Text(tr("remote_screens.manual_device_local_memberships_a_transfer_may",
+                "Manual, device-local memberships. A transfer may belong to several collections; no filenames, folders, rTorrent " +
+                "categories or sharing change."),
                 style = MaterialTheme.typography.bodySmall)
         }
         val names = registeredNames
@@ -1872,7 +1978,8 @@ internal fun OrganizeScreen(
             CollectionNameManager(scope, nameRegistry, names) { registeredNames = it }
         }
         if (names != null && membershipsByHash != null && visibleCollectionCounts.isEmpty()) item {
-            Text("No collections yet. Save an empty name, or assign a transfer to a Collection.")
+            Text(tr("remote_screens.no_collections_yet_save_an_empty_name",
+                "No collections yet. Save an empty name, or assign a transfer to a Collection."))
         }
         items(visibleCollectionCounts, key = { "manual-count-" + it.first }) { (name, count) ->
             FilterChip(
@@ -1881,25 +1988,30 @@ internal fun OrganizeScreen(
                     selectedCollection = if (selectedCollection == name) null else name
                     collectionPage = 0
                 },
-                label = { Text("$name · $count " +
-                    (if (count == 1) "transfer" else "transfers")) },
+                label = { Text(tr("remote_screens.transfer",
+                    "{name} · {count} {count, plural, one {transfer} other {transfers}}",
+                    name, count)) },
                 modifier = Modifier.heightIn(min = 48.dp)
             )
         }
         if (selectedCollection != null) item {
-            Text("Showing only " + selectedCollection + " in this client view. A saved Collection may have no members in the loaded view.",
+            Text(tr("remote_screens.showing_only_in_this_client_view_a",
+                "Showing only {selectedCollection} in this client view. A saved Collection may have no members in the loaded view.",
+                selectedCollection),
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { selectedCollection = null; collectionPage = 0 },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Show all collections") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("remote_screens.show_all_collections", "Show all collections")) }
         }
         item {
             ClearableTransferSearchField(
                 value = manualQuery, onValueChange = { manualQuery = it; collectionPage = 0 },
-                label = "Find a transfer to organize"
+                label = tr("remote_screens.find_a_transfer_to_organize", "Find a transfer to organize")
             )
             if (manualMatches == null) TransferSearchPending()
-            else Text("Found " + pagedMatches.totalMatches + " matching transfers in the loaded client view and selected collection. Page " +
-                (pagedMatches.pageIndex + 1) + " of " + pagedMatches.totalPages + ".",
+            else Text(tr("remote_screens.found_matching_transfers_in_the_loaded_client",
+                "Found {totalMatches} matching transfers in the loaded client view and selected collection. Page {pageIndex} of " +
+                "{totalPages}.",
+                pagedMatches.totalMatches, (pagedMatches.pageIndex + 1), pagedMatches.totalPages),
                 style = MaterialTheme.typography.bodySmall)
             if (pagedMatches.totalPages > 1) {
                 // Full-width controls survive narrow displays and 200% text.
@@ -1909,12 +2021,12 @@ internal fun OrganizeScreen(
                             onClick = { collectionPage = (pagedMatches.pageIndex - 1).coerceAtLeast(0) },
                             enabled = pagedMatches.hasPrevious,
                             modifier = place
-                        ) { Text("Previous page") }
+                        ) { Text(tr("common.previous_page", "Previous page")) }
                         OutlinedButton(
                             onClick = { collectionPage = pagedMatches.pageIndex + 1 },
                             enabled = pagedMatches.hasNext,
                             modifier = place
-                        ) { Text("Next page") }
+                        ) { Text(tr("common.next_page", "Next page")) }
                     }
                 }
             }
@@ -1923,7 +2035,7 @@ internal fun OrganizeScreen(
             items(pagedMatches.items, key = { "manual-edit-" + it.hash }) { transfer ->
                 val alias = aliases?.get(transfer.hash)
                 if (alias != null && alias != transfer.name) {
-                    Text("Original torrent title: " + transfer.name,
+                    Text(tr("remote_screens.original_torrent_title", "Original torrent title: {transferName}", transfer.name),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 TransferCollectionEditor(
@@ -1934,22 +2046,25 @@ internal fun OrganizeScreen(
                 }
             }
         }
-        item { Text("Discovered collections", style = MaterialTheme.typography.titleLarge,
+        item { Text(tr("remote_screens.discovered_collections", "Discovered collections"), style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold) }
         if (collections.isEmpty()) item {
-            Text("No obvious collections yet. Chunks will learn from explicit choices in a future release.")
+            Text(tr("remote_screens.no_obvious_collections_yet_chunks_will_learn",
+                "No obvious collections yet. Chunks will learn from explicit choices in a future release."))
         }
         items(collections, key = { it.first }) { entry ->
             Card(colors = CardDefaults.cardColors(containerColor = Lilac),
                 shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(entry.first, fontWeight = FontWeight.Bold)
-                    Text(entry.second.toString() + " possible matches · no folders created",
+                    Text(tr("remote_screens.possible_matches_no_folders_created",
+                        "{second} possible matches · no folders created",
+                        entry.second.toString()),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
-        item { Text("Why these suggestions?", style = MaterialTheme.typography.titleLarge,
+        item { Text(tr("remote_screens.why_these_suggestions", "Why these suggestions?"), style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold) }
         items(examples, key = { it.first.hash }) { (transfer, idea) ->
             Card(colors = CardDefaults.cardColors(containerColor = ChunksColors.Surface),
@@ -1957,8 +2072,9 @@ internal fun OrganizeScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(transfer.name, fontWeight = FontWeight.SemiBold, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    Text(idea.category + (idea.collection?.let { " · " + it } ?: "") +
-                        " · " + idea.confidence.toString() + "% category hint",
+                    Text(tr("remote_screens.category_hint",
+                        "{category} · {confidence}% category hint",
+                        idea.category + (idea.collection?.let { " · " + it } ?: ""), idea.confidence.toString()),
                         color = Blue, style = MaterialTheme.typography.bodySmall)
                     Text(idea.reasons.joinToString(". "), style = MaterialTheme.typography.bodySmall)
                 }
@@ -1975,7 +2091,7 @@ internal fun ServerScreen(
     onRefresh: () -> Unit, onDisconnect: () -> Unit,
     onSeedingRules: () -> Unit = {},
     /** Exact server environment label, so the view choice states its scope. */
-    environmentLabel: String = "this remote client"
+    environmentLabel: String = tr("common.this_remote_client", "this remote client")
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1983,17 +2099,21 @@ internal fun ServerScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Connection settings · " + environmentLabel.removePrefix("Remote · "),
+            Text(tr("remote_screens.connection_settings",
+                "Connection settings · {removePrefix}",
+                environmentLabel.withoutRemotePrefix()),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
-            Text("rTorrent " + version +
-                if (stale) " · last known list (refresh needed)" else " · connected session",
+            Text(tr("remote_screens.rtorrent_last_known_list_refresh_needed",
+                "rTorrent {version}{stale, select, yes { · last known list (refresh needed)} other { · connected session}}",
+                version, stale),
                 style = MaterialTheme.typography.bodySmall)
         }
         item {
-            Text("Client view", style = MaterialTheme.typography.titleLarge)
+            Text(tr("remote_screens.client_view", "Client view"), style = MaterialTheme.typography.titleLarge)
             SettingScopeNote(environmentLabel)
-            Text("Different rTorrent clients organize views differently. Chunks never assumes the current view covers every torrent.",
+            Text(tr("remote_screens.different_rtorrent_clients_organize_views_differently_ch",
+                "Different rTorrent clients organize views differently. Chunks never assumes the current view covers every torrent."),
                 style = MaterialTheme.typography.bodySmall)
         }
         item {
@@ -2008,19 +2128,20 @@ internal fun ServerScreen(
             }
         }
         item {
-            Text("Showing " + count + " transfers from '" + displayedView + "'" +
-                if (stale) " · stale snapshot" else "",
+            Text(tr("remote_screens.showing_transfers_from_stale_snapshot",
+                "Showing {count} transfers from '{displayedView}'{stale, select, yes { · stale snapshot} other {}}",
+                count, displayedView, stale),
                 style = MaterialTheme.typography.bodyMedium)
         }
         item {
             Button(onClick = onRefresh, enabled = !loading, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-                Text(if (loading) "Refreshing…" else "Load selected view")
+                Text(if (loading) tr("common.refreshing", "Refreshing…") else tr("remote_screens.load_selected_view", "Load selected view"))
             }
         }
         if (savedLoginPresent) item {
             val confirmSensitive = rememberSensitiveActionGate()
-            OutlinedButton(onClick = { confirmSensitive("Forget all saved logins", onForgetLogin) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text("Forget all saved logins")
+            OutlinedButton(onClick = { confirmSensitive(tr("remote_screens.forget_all_saved_logins", "Forget all saved logins"), onForgetLogin) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(tr("remote_screens.forget_all_saved_logins", "Forget all saved logins"))
             }
         }
         if (credentialNotice != null) item {
@@ -2028,16 +2149,18 @@ internal fun ServerScreen(
         }
         item {
             OutlinedButton(onClick = onSeedingRules, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-                Text("Seeding rules…")
+                Text(tr("common.seeding_rules", "Seeding rules…"))
             }
         }
         item {
             OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-                Text("Disconnect")
+                Text(tr("remote_screens.disconnect", "Disconnect"))
             }
         }
         item {
-            Text("The current connection remains in memory. Unless opted out, the remote login is encrypted on this device for later reconnection. Torrent operations remain separately confirmed.",
+            Text(tr("remote_screens.the_current_connection_remains_in_memory_unless",
+                "The current connection remains in memory. Unless opted out, the remote login is encrypted on this device for later " +
+                "reconnection. Torrent operations remain separately confirmed."),
                 style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -2073,15 +2196,15 @@ internal fun RemoteRateStatTiles(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 380.dp || scale >= 1.5f) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile("Down", download.tileLabel(), Lilac, Modifier.fillMaxWidth())
-                StatTile("Up", upload.tileLabel(), Coral, Modifier.fillMaxWidth())
-                StatTile("Start set", started.toString(), Lime, Modifier.fillMaxWidth())
+                StatTile(tr("common.down", "Down"), download.tileLabel(), Lilac, Modifier.fillMaxWidth())
+                StatTile(tr("common.up", "Up"), upload.tileLabel(), Coral, Modifier.fillMaxWidth())
+                StatTile(tr("common.start_set", "Start set"), started.toString(), Lime, Modifier.fillMaxWidth())
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile("Down", download.tileLabel(), Lilac, Modifier.weight(1f))
-                StatTile("Up", upload.tileLabel(), Coral, Modifier.weight(1f))
-                StatTile("Start set", started.toString(), Lime, Modifier.weight(1f))
+                StatTile(tr("common.down", "Down"), download.tileLabel(), Lilac, Modifier.weight(1f))
+                StatTile(tr("common.up", "Up"), upload.tileLabel(), Coral, Modifier.weight(1f))
+                StatTile(tr("common.start_set", "Start set"), started.toString(), Lime, Modifier.weight(1f))
             }
         }
     }
@@ -2115,14 +2238,15 @@ private fun RemoteCardFileEvidence(environmentId: String?, transfer: RemoteTrans
 
 @Composable
 private fun BiglyManageActions(enabled: Boolean, open: (BiglyAccount.Panel) -> Unit) {
-    Text("Each review reconnects and checks this account’s inventory first.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("remote_screens.each_review_reconnects_and_checks_this_accounts",
+        "Each review reconnects and checks this account’s inventory first."), style = MaterialTheme.typography.bodySmall)
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(onClick = { open(BiglyAccount.Panel.LIMITS) }, enabled = enabled, modifier = place) {
-            Text("Review BiglyBT settings")
+            Text(tr("remote_screens.review_biglybt_settings", "Review BiglyBT settings"))
         }
         OutlinedButton(onClick = { open(BiglyAccount.Panel.ORDER) }, enabled = enabled, modifier = place) {
-            Text("Review BiglyBT queue order")
+            Text(tr("remote_screens.review_biglybt_queue_order", "Review BiglyBT queue order"))
         }
     }
 }

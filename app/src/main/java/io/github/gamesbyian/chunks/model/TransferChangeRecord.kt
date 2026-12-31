@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * F08.13 change record: the state changes Chunks itself SAW for one exact transfer, between consecutive CURRENT
  * Details reads while this process ran. It is an observation history only: it is not proof of who or what made a
@@ -70,14 +72,20 @@ class TransferChangeRecord(private val maxChanges: Int = MAX_CHANGES) {
         private fun changed(before: Boolean?, after: Boolean?) = before != null && after != null && before != after
 
         fun differences(before: ObservedTransferState, after: ObservedTransferState): List<String> = buildList {
-            if (changed(before.started, after.started)) add(if (after.started == true) "Started" else "Stopped")
+            if (changed(before.started, after.started)) add(if (after.started == true) tr("common.started", "Started") else tr("common.stopped_2", "Stopped"))
             if (changed(before.metadataPending, after.metadataPending))
-                add(if (after.metadataPending == true) "Waiting for metadata again" else "Metadata received")
+                add(if (after.metadataPending == true) tr("model.transfer_change_record.waiting_for_metadata_again",
+                    "Waiting for metadata again") else tr("model.transfer_change_record.metadata_received",
+                    "Metadata received"))
             if (changed(before.checking, after.checking))
-                add(if (after.checking == true) "Checking data on disk began" else "Checking data on disk ended")
+                add(if (after.checking == true) tr("model.transfer_change_record.checking_data_on_disk_began",
+                    "Checking data on disk began") else tr("model.transfer_change_record.checking_data_on_disk_ended",
+                    "Checking data on disk ended"))
             if (changed(before.complete, after.complete))
-                add(if (after.complete == true) "Completed" else "No longer complete")
-            if (before.hasError != after.hasError) add(if (after.hasError) "Client reported an error" else "Error cleared")
+                add(if (after.complete == true) tr("common.completed", "Completed") else tr("model.transfer_change_record.no_longer_complete", "No longer complete"))
+            if (before.hasError != after.hasError) add(if (after.hasError) tr("model.transfer_change_record.client_reported_an_error",
+                "Client reported an error") else tr("model.transfer_change_record.error_cleared",
+                "Error cleared"))
         }
     }
 }

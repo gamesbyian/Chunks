@@ -12,6 +12,7 @@ import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.json.JSONException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * O093: one Plex Media Server library scan of exactly one folder, as Plex sees it.
@@ -170,7 +171,7 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
     /** Only Chunks' own reasons are shown, in Plex's terms; anything else reads as unreachable. */
     private fun reason(e: IOException) = when ((e as? ServiceHttpFailure)?.problem) {
         ServiceHttpProblem.PRIVATE_ADDRESS -> PRIVATE
-        ServiceHttpProblem.INVALID_ADDRESS -> "Enter Plex's https:// address."
+        ServiceHttpProblem.INVALID_ADDRESS -> tr("media.plex_library_scan.enter_plexs_https_address", "Enter Plex's https:// address.")
         else -> UNREACHABLE
     }
 
@@ -178,15 +179,21 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
 
     companion object {
         private val TOKEN = Regex("[A-Za-z0-9_-]{8,128}")
-        const val TOKEN_FORMAT = "Enter the Plex token: letters, digits, '-' and '_' only."
-        const val TOKEN_REFUSED = "Plex refused this token."
-        const val UNREACHABLE = "Plex could not be reached."
-        const val PRIVATE = "That Plex address is on a private network or this device. Allow a private address where you set up Plex, " +
-            "or use a public HTTPS address, such as Plex's plex.direct address with remote access."
-        const val NOT_PLEX = "That address did not answer as Plex Media Server."
-        const val SECTION_GONE = "The Plex library for this handoff no longer exists. Change this rule to find it again, or remove it."
-        const val OUTSIDE = "This folder is not inside the Plex library's folders."
-        const val OTHER_LIBRARY = "Another Plex library also contains this folder, so no scan was requested."
+        val TOKEN_FORMAT: String get() = tr("media.plex_library_scan.enter_the_plex_token_letters_digits_and",
+            "Enter the Plex token: letters, digits, '-' and '_' only.")
+        val TOKEN_REFUSED: String get() = tr("media.plex_library_scan.plex_refused_this_token", "Plex refused this token.")
+        val UNREACHABLE: String get() = tr("media.plex_library_scan.plex_could_not_be_reached", "Plex could not be reached.")
+        val PRIVATE: String get() = tr("media.plex_library_scan.that_plex_address_is_on_a_private",
+            "That Plex address is on a private network or this device. Allow a private address where you set up Plex, or use a public " +
+            "HTTPS address, such as Plex's plex.direct address with remote access.")
+        val NOT_PLEX: String get() = tr("media.plex_library_scan.that_address_did_not_answer_as_plex",
+            "That address did not answer as Plex Media Server.")
+        val SECTION_GONE: String get() = tr("media.plex_library_scan.the_plex_library_for_this_handoff_no",
+            "The Plex library for this handoff no longer exists. Change this rule to find it again, or remove it.")
+        val OUTSIDE: String get() = tr("media.plex_library_scan.this_folder_is_not_inside_the_plex",
+            "This folder is not inside the Plex library's folders.")
+        val OTHER_LIBRARY: String get() = tr("media.plex_library_scan.another_plex_library_also_contains_this_folder",
+            "Another Plex library also contains this folder, so no scan was requested.")
 
         /** [folder] is strictly below [root], comparing whole path segments. */
         fun inside(folder: String, root: String): Boolean {

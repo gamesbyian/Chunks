@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class FolderListing(val path: String, val children: List<String>?)
 
@@ -64,42 +65,49 @@ private fun BrowseAddFolderList(
     }
     val path = target
     if (path == null) {
-        OutlinedButton(onClick = { open(start) }, modifier = touch) { GlyphLabel(R.drawable.chunks_glyph_folder, "Browse folders") }
+        OutlinedButton(onClick = { open(start) }, modifier = touch) { GlyphLabel(R.drawable.chunks_glyph_folder, tr("common.browse_folders",
+            "Browse folders")) }
         return
     }
     if (!live()) return
     val shown = listing?.takeIf { it.path == path }
     val feedback = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-    Text("Browsing $path", modifier = feedback)
+    Text(tr("browse_add_folders.browsing", "Browsing {path}", path), modifier = feedback)
     ResponsiveActionGroup { cell ->
         OutlinedButton(onClick = { if (live()) { choose(path); target = null } }, modifier = cell,
-            enabled = shown?.children != null) { Text("Use this folder") }
-        parentFolder(path)?.let { up -> OutlinedButton(onClick = { open(up) }, modifier = cell) { Text("Up one folder") } }
-        OutlinedButton(onClick = { target = null }, modifier = cell) { Text("Close") }
+            enabled = shown?.children != null) { Text(tr("common.use_this_folder", "Use this folder")) }
+        parentFolder(path)?.let { up -> OutlinedButton(onClick = { open(up) }, modifier = cell) { Text(tr("browse_add_folders.up_one_folder",
+            "Up one folder")) } }
+        OutlinedButton(onClick = { target = null }, modifier = cell) { Text(tr("common.close", "Close")) }
     }
     if (shown == null) {
-        Text("Reading folders…", modifier = feedback)
+        Text(tr("browse_add_folders.reading_folders", "Reading folders…"), modifier = feedback)
         return
     }
     val children = shown.children
     if (children == null) {
-        Text("Could not list this folder. Your draft is unchanged.", modifier = feedback)
-        OutlinedButton(onClick = { open(path) }, modifier = touch) { Text("Try again") }
+        Text(tr("browse_add_folders.could_not_list_this_folder_your_draft", "Could not list this folder. Your draft is unchanged."), modifier = feedback)
+        OutlinedButton(onClick = { open(path) }, modifier = touch) { Text(tr("common.try_again", "Try again")) }
         return
     }
-    Text(if (children.isEmpty()) "No subfolders reported." else "Write access has not been tested.")
+    Text(if (children.isEmpty()) tr("browse_add_folders.no_subfolders_reported", "No subfolders reported.") else tr("browse_add_folders.write_access_has_not_been_tested",
+        "Write access has not been tested."))
     if (children.size > 8) OutlinedTextField(query, { query = it.take(256) }, singleLine = true,
-        label = { Text("Filter folders") })
+        label = { Text(tr("browse_add_folders.filter_folders", "Filter folders")) })
     val matches = remember(children, query) {
         children.filter { it.substringAfterLast('/').contains(query, ignoreCase = true) }
     }
     val displayed = matches.drop(first).take(8)
-    if (matches.size > 8) Text("Showing ${first + 1}–${first + displayed.size} of ${matches.size} folders",
+    if (matches.size > 8) Text(tr("browse_add_folders.showing_of_folders",
+        "Showing {first}–{first2} of {matchesCount} folders",
+        first + 1, first + displayed.size, matches.size),
         modifier = feedback)
-    if (first > 0) OutlinedButton(onClick = { first -= 8 }, modifier = touch) { Text("Previous folders") }
+    if (first > 0) OutlinedButton(onClick = { first -= 8 }, modifier = touch) { Text(tr("common.previous_folders", "Previous folders")) }
     displayed.forEach { child ->
-        OutlinedButton(onClick = { open(child) }, modifier = touch) { Text("Open ${child.substringAfterLast('/')}") }
+        OutlinedButton(onClick = { open(child) }, modifier = touch) { Text(tr("browse_add_folders.open",
+            "Open {substringAfterLast}",
+            child.substringAfterLast('/'))) }
     }
     if (first + displayed.size < matches.size)
-        OutlinedButton(onClick = { first += 8 }, modifier = touch) { Text("More folders") }
+        OutlinedButton(onClick = { first += 8 }, modifier = touch) { Text(tr("common.more_folders", "More folders")) }
 }

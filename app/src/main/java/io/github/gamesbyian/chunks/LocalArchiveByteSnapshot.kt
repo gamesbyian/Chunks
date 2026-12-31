@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import java.io.IOException
 import java.security.MessageDigest
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Small immutable captured bytes, not a guarantee about later disk contents.
  * No decoder, output writer, private staging path or automatic authority. */
@@ -19,7 +20,7 @@ internal class LocalArchiveByteSnapshot private constructor(
             override val size = bytes.size.toLong()
             override fun read(offset: Long, length: Int): ByteArray {
                 if (offset < 0 || offset > size || length < 0 || length.toLong() > size - offset)
-                    throw IOException("Invalid captured archive range")
+                    throw IOException(tr("local_archive_byte_snapshot.invalid_captured_archive_range", "Invalid captured archive range"))
                 return bytes.copyOfRange(offset.toInt(), offset.toInt() + length)
             }
         }
@@ -71,9 +72,10 @@ internal class LocalArchiveByteSnapshot private constructor(
                         // The private sink is discarded unless the entire group verifies.
                         val matched = try {
                             proof.matchesBlocks { offset, block, count ->
-                                if (cancelled()) throw IOException("Archive read interrupted")
+                                if (cancelled()) throw IOException(tr("local_archive_byte_snapshot.archive_read_interrupted",
+                                    "Archive read interrupted"))
                                 val bytes = source.read(slice.offset + offset, count)
-                                if (bytes.size != count) throw IOException("Short archive read")
+                                if (bytes.size != count) throw IOException(tr("common.short_archive_read", "Short archive read"))
                                 bytes.copyInto(block)
                                 capture(slice.file, slice.offset + offset, bytes)
                             }

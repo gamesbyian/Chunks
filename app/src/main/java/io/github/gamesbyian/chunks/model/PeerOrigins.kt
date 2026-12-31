@@ -1,5 +1,9 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
+
 /**
  * F08.11 for a remote client, read once on request: how the peers connected now were found, the DHT nodes the whole client
  * knows, and the bytes whose piece hash the client confirmed. Null is not reported, never zero.
@@ -15,9 +19,11 @@ internal data class PeerOrigins(
     /** Received or found bytes in pieces that no hash check has confirmed. */
     val uncheckedBytes: Long? = null
 ) {
-    enum class Origin(val label: String) {
-        TRACKER("trackers"), DHT("DHT"), PEX("peer exchange"), LOCAL("local discovery"),
-        INCOMING("connected in"), CACHE("remembered from before"), EXTENSION("sent by another peer's extension message")
+    enum class Origin(private val labelMessage: Message) {
+        TRACKER(message("model.peer_origins.trackers", "trackers")), DHT(Message { "DHT" }), PEX(message("common.peer_exchange_2", "peer exchange")), LOCAL(message("model.peer_origins.local_discovery", "local discovery")),
+        INCOMING(message("model.peer_origins.connected_in", "connected in")), CACHE(message("model.peer_origins.remembered_from_before", "remembered from before")), EXTENSION(message("model.peer_origins.sent_by_another_peers_extension_message",
+            "sent by another peer's extension message"));
+        val label: String get() = labelMessage.text
     }
 
     init {
@@ -48,14 +54,24 @@ internal data class PeerOrigins(
 
 internal fun peerOriginLines(facts: PeerOrigins, clientLabel: String): List<String> = listOf(
     facts.found.let { found -> when {
-        found == null -> "How peers were found: $clientLabel does not report it for each peer."
-        found.values.all { it == 0 } -> "How peers were found: no connected peer now."
-        else -> "Connected peers by how they were found: " + found.filterValues { it > 0 }
-            .entries.joinToString(", ") { "${it.key.label} ${it.value}" } + "." +
-            if (facts.overlapping) " One peer can count more than once." else ""
+        found == null -> tr("model.peer_origins.how_peers_were_found_does_not_report",
+            "How peers were found: {clientLabel} does not report it for each peer.",
+            clientLabel)
+        found.values.all { it == 0 } -> tr("model.peer_origins.how_peers_were_found_no_connected_peer",
+            "How peers were found: no connected peer now.")
+        else -> tr("model.peer_origins.connected_peers_by_how_they_were_found",
+            "Connected peers by how they were found: {entries}.{overlapping, select, yes { One peer can count more than once.} other " +
+            "{}}",
+            found.filterValues { it > 0 }
+            .entries.joinToString(", ") { "${it.key.label} ${it.value}" }, facts.overlapping)
     } },
-    "DHT nodes known to $clientLabel: " + (facts.dhtNodes?.let {
-        if (it == 0L) "0, so DHT is off or has not started." else "$it, shared by all its transfers. Nodes are not peers with this content."
-    } ?: "not reported."),
-    "Checked against the torrent's hashes: " + (facts.verifiedBytes?.let(Units::bytes) ?: "not reported") + "." +
-        (facts.uncheckedBytes?.takeIf { it > 0 }?.let { " Another ${Units.bytes(it)} is not checked yet." } ?: ""))
+    tr("model.peer_origins.dht_nodes_known_to", "DHT nodes known to {clientLabel}: {dhtNodes}", clientLabel, (facts.dhtNodes?.let {
+        if (it == 0L) tr("model.peer_origins.0_so_dht_is_off_or_has", "0, so DHT is off or has not started.") else tr("model.peer_origins.shared_by_all_its_transfers_nodes_are",
+            "{value}, shared by all its transfers. Nodes are not peers with this content.",
+            it)
+    } ?: tr("common.not_reported_3", "not reported."))),
+    tr("model.peer_origins.checked_against_the_torrents_hashes",
+        "Checked against the torrent's hashes: {verifiedBytes}.{takeIf}",
+        (facts.verifiedBytes?.let(Units::bytes) ?: tr("common.not_reported", "not reported")), (facts.uncheckedBytes?.takeIf { it > 0 }?.let { tr("model.peer_origins.another_is_not_checked_yet",
+            " Another {value} is not checked yet.",
+            Units.bytes(it)) } ?: "")))

@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientSessionInfo
 import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * What the ONE Universal Add form may offer for the selected exact client.
@@ -38,10 +39,18 @@ internal data class UniversalAddClientCapabilities(
 ) {
     /** Engine-neutral explanation when this client cannot take the reviewed source, or null. */
     fun refusal(isMagnet: Boolean, startNow: Boolean, clientLabel: String): String? = when {
-        isMagnet && !magnet -> "$clientLabel cannot add magnet links."
-        !isMagnet && !torrentFile -> "$clientLabel cannot add .torrent files."
-        startNow && stoppedOnly -> "Turn off Start to register stopped in $clientLabel."
-        !startNow && !stoppedAdd -> "$clientLabel cannot add this kind of source stopped."
+        isMagnet && !magnet -> tr("universal_add_client_capabilities.cannot_add_magnet_links",
+            "{clientLabel} cannot add magnet links.",
+            clientLabel)
+        !isMagnet && !torrentFile -> tr("universal_add_client_capabilities.cannot_add_torrent_files",
+            "{clientLabel} cannot add .torrent files.",
+            clientLabel)
+        startNow && stoppedOnly -> tr("universal_add_client_capabilities.turn_off_start_to_register_stopped_in",
+            "Turn off Start to register stopped in {clientLabel}.",
+            clientLabel)
+        !startNow && !stoppedAdd -> tr("universal_add_client_capabilities.cannot_add_this_kind_of_source_stopped",
+            "{clientLabel} cannot add this kind of source stopped.",
+            clientLabel)
         else -> null
     }
 

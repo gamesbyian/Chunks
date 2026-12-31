@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One shared direction toggle for local and server Transfers lists. The
@@ -23,7 +24,9 @@ internal fun TransferSortDirectionButton(
     OutlinedButton(
         onClick = onReverse,
         modifier = modifier.heightIn(min = 48.dp).semantics {
-            contentDescription = "Sorted by $sortName, $directionLabel. Reverse order"
+            contentDescription = tr("transfer_sort_direction_control.sorted_by_reverse_order",
+                "Sorted by {sortName}, {directionLabel}. Reverse order",
+                sortName, directionLabel)
         }
     ) {
         Text("⇅ $directionLabel")

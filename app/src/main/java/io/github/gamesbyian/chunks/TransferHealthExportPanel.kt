@@ -38,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class HealthExportResult(val message: String, val verified: Boolean = false)
 
@@ -97,17 +98,21 @@ private fun TransferHealthDocumentPanel(
                 if (!expanded) includeNames = false
             },
                 enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (expanded) "Close download-health report" else "Save download-health report")
+                Text(if (expanded) tr("transfer_health_export_panel.close_download_health_report", "Close download-health report") else tr("transfer_health_export_panel.save_download_health_report",
+                    "Save download-health report"))
             }
             if (expanded) {
-                Text("Transfer health, one observation", style = MaterialTheme.typography.titleMedium)
-                Text("This offline report records only the queue snapshot already displayed by Chunks. " +
-                    "It cannot prove peer reachability, newly verified bytes or that future downloads will start.",
+                Text(tr("transfer_health_export_panel.transfer_health_one_observation", "Transfer health, one observation"), style = MaterialTheme.typography.titleMedium)
+                Text(tr("transfer_health_export_panel.this_offline_report_records_only_the_queue",
+                    "This offline report records only the queue snapshot already displayed by Chunks. It cannot prove peer " +
+                    "reachability, newly verified bytes or that future downloads will start."),
                     style = MaterialTheme.typography.bodySmall)
-                if (stale) Text("The queue is stale; the report will mark its evidence as stale.",
+                if (stale) Text(tr("transfer_health_export_panel.the_queue_is_stale_the_report_will",
+                    "The queue is stale; the report will mark its evidence as stale."),
                     color = MaterialTheme.colorScheme.error)
-                Text("Private by default: never includes torrent hashes, client endpoints, " +
-                    "usernames, credentials, file paths, trackers, private passkeys or raw errors.",
+                Text(tr("transfer_health_export_panel.private_by_default_never_includes_torrent_hashes",
+                    "Private by default: never includes torrent hashes, client endpoints, usernames, credentials, file paths, " +
+                    "trackers, private passkeys or raw errors."),
                     style = MaterialTheme.typography.bodySmall)
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
@@ -116,12 +121,13 @@ private fun TransferHealthDocumentPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox("TransferHealthExportPanel.1", checked = includeNames, onCheckedChange = null)
-                    Text("Include original torrent names (may be sensitive)")
+                    Text(tr("transfer_health_export_panel.include_original_torrent_names_may_be_sensitive",
+                        "Include original torrent names (may be sensitive)"))
                 }
                 Text(
-                    "Safe export: Chunks makes a new read-only document in its private cache. " +
-                        "Android's Share menu lets you choose an app to save or send it. " +
-                        "No existing provider document is opened for writing.",
+                    tr("transfer_health_export_panel.safe_export_chunks_makes_a_new_read",
+                        "Safe export: Chunks makes a new read-only document in its private cache. Android's Share menu lets you " +
+                        "choose an app to save or send it. No existing provider document is opened for writing."),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Button(onClick = {
@@ -143,29 +149,34 @@ private fun TransferHealthDocumentPanel(
                             // This click's prepare closure holds the displayed frame, even if the list refreshes.
                             val captured = withContext(Dispatchers.Default) { prepare(withNames) }
                             if (!current()) {
-                                result = HealthExportResult("Report handoff interrupted; Chunks did not modify an external file.")
+                                result = HealthExportResult(tr("transfer_health_export_panel.report_handoff_interrupted_chunks_did_not_modify",
+                                    "Report handoff interrupted; Chunks did not modify an external file."))
                                 return@launch
                             }
                             OwnedDiagnosticShare.shareReviewed(context, "chunks-${scope}-health-${utc}.json",
-                                captured.bytes, "application/json", "download-health report", ::current)
+                                captured.bytes, "application/json", tr("transfer_health_export_panel.download_health_report",
+                                    "download-health report"), ::current)
                             result = HealthExportResult(
-                                "Prepared a byte-verified read-only report with ${captured.reported} " +
-                                    "of ${captured.observed} observed transfer records. " +
-                                    "The receiving app has not saved it yet.", verified = true)
+                                tr("transfer_health_export_panel.prepared_a_byte_verified_read_only_report",
+                                    "Prepared a byte-verified read-only report with {reported} of {observed} observed transfer " +
+                                    "records. The receiving app has not saved it yet.",
+                                    captured.reported, captured.observed), verified = true)
                         } catch (cancel: CancellationException) {
-                            result = HealthExportResult("Report handoff interrupted; Chunks did not modify an external file.")
+                            result = HealthExportResult(tr("transfer_health_export_panel.report_handoff_interrupted_chunks_did_not_modify",
+                                "Report handoff interrupted; Chunks did not modify an external file."))
                             throw cancel
                         } catch (failure: Exception) {
-                            result = HealthExportResult("Report NOT prepared for sharing: " +
-                                (failure.message ?: "Private export unavailable") +
-                                ". Chunks did not write a picker-returned document.")
+                            result = HealthExportResult(tr("transfer_health_export_panel.report_not_prepared_for_sharing_chunks_did",
+                                "Report NOT prepared for sharing: {failureMessage}. Chunks did not write a picker-returned document.",
+                                (failure.message ?: tr("common.private_export_unavailable", "Private export unavailable"))))
                         } finally {
                             saving = false
                         }
                     }
                 }, enabled = !saving,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(if (saving) "Preparing report…" else "Share download-health report")
+                    Text(if (saving) tr("transfer_health_export_panel.preparing_report", "Preparing report…") else tr("transfer_health_export_panel.share_download_health_report",
+                        "Share download-health report"))
                 }
                 result?.let {
                     Text(it.message, color = if (it.verified) MaterialTheme.colorScheme.primary

@@ -34,6 +34,7 @@ import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal const val FOLDER_DELIVERY_TAG = "chunks.details.folder_delivery"
 
@@ -65,41 +66,52 @@ private fun FolderDeliveryStatus(rule: FolderDeliveryRecord.Rule) {
     fun act(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() } } }
     val dav = remember(rule.route) { LocalFolderDeliveries.DavRoute.of(rule.route) }
     val chosen = remember(rule.route) { SafRoute.of(rule.route) }
-    Text(if (chosen != null) "Deliver to a folder" else "Deliver to a server", style = MaterialTheme.typography.titleSmall,
+    Text(if (chosen != null) tr("local_folder_delivery_panel.deliver_to_a_folder", "Deliver to a folder") else tr("local_folder_delivery_panel.deliver_to_a_server", "Deliver to a server"), style = MaterialTheme.typography.titleSmall,
         modifier = Modifier.semantics { heading() })
     Text(if (chosen != null) "${chosen.label}/${SafFolderDelivery.shown(rule.folder)}" else if (dav != null) "${dav.user} · ${dav.folder}${rule.folder}"
         else "${place?.label.orEmpty()} · ${place?.root.orEmpty()}/${rule.folder}")
     val sent = LocalFolderDeliveries.sent[rule.owner]
-    Text(rule.phase.label + (sent?.takeIf { rule.phase == FolderDeliveryRecord.Phase.SENDING }?.let { " · ${Units.bytes(it)} so far" } ?: "") +
+    Text(rule.phase.label + (sent?.takeIf { rule.phase == FolderDeliveryRecord.Phase.SENDING }?.let { tr("common.so_far",
+        " · {value} so far",
+        Units.bytes(it)) } ?: "") +
         ((retryLine(rule.attempts, rule.note, LocalFolderDeliveries.nextTry(rule.owner)).takeIf { rule.phase == FolderDeliveryRecord.Phase.RETRY }
             ?: rule.note)?.let { ". $it" } ?: "") + (if (rule.files == FolderDeliveryRecord.Files.ALL) "" else " ${rule.files.label}.") +
-        (if (rule.plex) " Named for Plex." else ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        (if (rule.plex) tr("local_folder_delivery_panel.named_for_plex", " Named for Plex.") else ""), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = if (rule.phase == FolderDeliveryRecord.Phase.REVIEW) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-    if (rule.state.verified.isNotEmpty() && rule.unfinished) Text("${rule.state.verified.size} files delivered and read back")
+    if (rule.state.verified.isNotEmpty() && rule.unfinished) Text(tr("local_folder_delivery_panel.files_delivered_and_read_back",
+        "{verifiedCount} files delivered and read back",
+        rule.state.verified.size))
     if (rule.phase == FolderDeliveryRecord.Phase.SIGN_IN) {
         DeliveryPassword(password, dav != null) { password = it }
         OutlinedButton({
             val typed = password
             password = ""
             act { if (LocalFolderDeliveries.signIn(app, rule.owner, typed)) LocalEngineService.start(app) }
-        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = password.isNotEmpty()) { Text("Sign in and continue") }
+        }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = password.isNotEmpty()) { Text(tr("local_folder_delivery_panel.sign_in_and_continue",
+            "Sign in and continue")) }
     }
     if (rule.phase == FolderDeliveryRecord.Phase.DONE) FolderDeliveryUpdate(rule)
     if (rule.phase == FolderDeliveryRecord.Phase.REVIEW && rule.state.held.isNotEmpty()) DifferentFiles(rule)
     if (rule.phase == FolderDeliveryRecord.Phase.REVIEW || rule.phase == FolderDeliveryRecord.Phase.RETRY)
         OutlinedButton({ act { LocalFolderDeliveries.again(app, rule.owner); LocalEngineService.start(app) } },
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Try again now") }
-    if (rule.state.aside != null) Text("The replaced copy of ${rule.state.asideOf} may still be ${rule.there()} as ${rule.state.aside}.",
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("local_folder_delivery_panel.try_again_now", "Try again now")) }
+    if (rule.state.aside != null) Text(tr("local_folder_delivery_panel.the_replaced_copy_of_may_still_be",
+        "The replaced copy of {asideOf} may still be {there} as {aside}.",
+        rule.state.asideOf, rule.there(), rule.state.aside),
         style = MaterialTheme.typography.bodySmall)
     if (rule.unfinished && rule.state.folder != io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.NONE)
-        Text("Ending it leaves the files already ${rule.there()}.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_folder_delivery_panel.ending_it_leaves_the_files_already",
+            "Ending it leaves the files already {there}.",
+            rule.there()), style = MaterialTheme.typography.bodySmall)
     if (rule.phase != FolderDeliveryRecord.Phase.DONE && rule.phase != FolderDeliveryRecord.Phase.ENDING) UnfinishedFile(rule)
     if (rule.phase != FolderDeliveryRecord.Phase.ENDING) OutlinedButton({ act { LocalFolderDeliveries.forget(app, rule.owner) } }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(if (rule.unfinished) "End this delivery" else "Clear this result")
+        Text(if (rule.unfinished) tr("local_folder_delivery_panel.end_this_delivery", "End this delivery") else tr("common.clear_this_result", "Clear this result"))
     }
 }
 
-private fun FolderDeliveryRecord.Rule.there() = if (SafRoute.of(route) != null) "in the folder" else "on the server"
+private fun FolderDeliveryRecord.Rule.there() = if (SafRoute.of(route) != null) tr("local_folder_delivery_panel.in_the_folder",
+    "in the folder") else tr("local_folder_delivery_panel.on_the_server",
+    "on the server")
 
 /** Files on the server that differ from this device's, and the choice to replace some of them. */
 @Composable
@@ -110,26 +122,35 @@ private fun DifferentFiles(rule: FolderDeliveryRecord.Rule) {
     var chosen by remember(rule.id, held) { mutableStateOf(emptySet<String>()) }
     var message by remember(rule.id, held) { mutableStateOf<String?>(null) }
     val there = remember(rule.route) { rule.there() }
-    Text("Different $there", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("Your other files were delivered. Choose any of these to replace. Chunks sends your file first, moves the " +
-        "one $there aside, reads yours back, and then permanently deletes the old one. A file that has changed since this review is kept.",
+    Text(tr("local_folder_delivery_panel.different", "Different {there}", there), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(tr("local_folder_delivery_panel.your_other_files_were_delivered_choose_any",
+        "Your other files were delivered. Choose any of these to replace. Chunks sends your file first, moves the one {there} aside, " +
+        "reads yours back, and then permanently deletes the old one. A file that has changed since this review is kept.",
+        there),
         style = MaterialTheme.typography.bodySmall)
     held.entries.take(MAX_DIFFERENT_SHOWN).forEach { (path, file) ->
         FilterChip(path in chosen, { chosen = if (path in chosen) chosen - path else chosen + path },
-            { Text("$path · ${Units.bytes(file.size)} $there · SHA-256 ${file.sha256.take(12)}…") },
+            { Text(tr("local_folder_delivery_panel.sha_256",
+                "{path} · {fileCount} {there} · SHA-256 {sha256}…",
+                path, Units.bytes(file.size), there, file.sha256.take(12))) },
             modifier = Modifier.heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.different.$path"))
     }
-    if (held.size > MAX_DIFFERENT_SHOWN) Text("${held.size - MAX_DIFFERENT_SHOWN} more are listed after these are settled.")
+    if (held.size > MAX_DIFFERENT_SHOWN) Text(tr("local_folder_delivery_panel.more_are_listed_after_these_are_settled",
+        "{heldCount} more are listed after these are settled.",
+        held.size - MAX_DIFFERENT_SHOWN))
     OutlinedButton({
         val picked = chosen
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 try { LocalFolderDeliveries.replace(app, rule.owner, rule.id, held, picked) } catch (_: java.io.IOException) { false }
             }
-            if (!saved) message = "The choice could not be saved. Nothing was replaced." else LocalEngineService.start(app)
+            if (!saved) message = tr("local_folder_delivery_panel.the_choice_could_not_be_saved_nothing",
+                "The choice could not be saved. Nothing was replaced.") else LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.replace"), enabled = chosen.isNotEmpty()) {
-        Text(if (chosen.size == 1) "Replace 1 file $there" else "Replace ${chosen.size} files $there")
+        Text(if (chosen.size == 1) tr("local_folder_delivery_panel.replace_1_file", "Replace 1 file {there}", there) else tr("local_folder_delivery_panel.replace_files",
+            "Replace {chosenCount} files {there}",
+            chosen.size, there))
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
@@ -152,14 +173,16 @@ private fun UnfinishedFile(rule: FolderDeliveryRecord.Rule) {
             } && SafRoute.of(rule.route) == null
         }
     }
-    Text("An unfinished upload of a file in ${rule.folder}, named $part, may still be ${rule.there()}.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("local_folder_delivery_panel.an_unfinished_upload_of_a_file_in",
+        "An unfinished upload of a file in {folder}, named {part}, may still be {there}.",
+        rule.folder, part, rule.there()), style = MaterialTheme.typography.bodySmall)
     if (asking) {
-        Text("Sign in so Chunks can remove it.", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        Text(tr("local_folder_delivery_panel.sign_in_so_chunks_can_remove_it", "Sign in so Chunks can remove it."), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
     }
     OutlinedButton({ end(password.takeIf { asking }) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .testTag("$FOLDER_DELIVERY_TAG.end_unfinished"), enabled = !asking || password.isNotEmpty()) {
-        Text("End and remove the unfinished file")
+        Text(tr("local_folder_delivery_panel.end_and_remove_the_unfinished_file", "End and remove the unfinished file"))
     }
 }
 
@@ -171,7 +194,9 @@ private fun FolderDeliveryUpdate(rule: FolderDeliveryRecord.Rule) {
     var open by remember(rule.id) { mutableStateOf(false) }
     if (!open) {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.update")) {
-            Text(if (SafRoute.of(rule.route) != null) "Update the delivered folder…" else "Update the folder on the server…")
+            Text(if (SafRoute.of(rule.route) != null) tr("local_folder_delivery_panel.update_the_delivered_folder",
+                "Update the delivered folder…") else tr("local_folder_delivery_panel.update_the_folder_on_the_server",
+                "Update the folder on the server…"))
         }
         return
     }
@@ -179,8 +204,9 @@ private fun FolderDeliveryUpdate(rule: FolderDeliveryRecord.Rule) {
     var password by remember { mutableStateOf("") }
     var keep by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    Text("Chunks reads the delivered files back again and sends any wanted file that is missing there, including files " +
-        "chosen since. A different file there is listed for review, never replaced on its own.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("local_folder_delivery_panel.chunks_reads_the_delivered_files_back_again",
+        "Chunks reads the delivered files back again and sends any wanted file that is missing there, including files chosen since. A " +
+        "different file there is listed for review, never replaced on its own."), style = MaterialTheme.typography.bodySmall)
     if (!chosen) {
         DeliveryPassword(password, LocalFolderDeliveries.DavRoute.of(rule.route) != null) { password = it }
         KeepPassword(keep) { keep = it }
@@ -192,11 +218,13 @@ private fun FolderDeliveryUpdate(rule: FolderDeliveryRecord.Rule) {
             val saved = withContext(Dispatchers.IO) {
                 try { LocalFolderDeliveries.update(app, rule.owner, typed, keep) } catch (_: java.io.IOException) { false }
             }
-            if (!saved) message = "The update could not be saved. Nothing was sent."
+            if (!saved) message = tr("local_folder_delivery_panel.the_update_could_not_be_saved_nothing",
+                "The update could not be saved. Nothing was sent.")
             else LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.update_confirm"),
-        enabled = chosen || password.isNotEmpty()) { Text("Check and send missing files") }
+        enabled = chosen || password.isNotEmpty()) { Text(tr("local_folder_delivery_panel.check_and_send_missing_files",
+            "Check and send missing files")) }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
@@ -205,28 +233,34 @@ private fun FolderDeliveryUpdate(rule: FolderDeliveryRecord.Rule) {
 internal fun DeliveryFiles(chosen: FolderDeliveryRecord.Files, change: (FolderDeliveryRecord.Files) -> Unit) {
     for (option in FolderDeliveryRecord.Files.entries) FilterChip(option == chosen, { change(option) }, { Text(option.label) },
         modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.files.${option.name}"))
-    if (chosen != FolderDeliveryRecord.Files.ALL) Text("Chosen by file name ending. Everything else stays only here.", style = MaterialTheme.typography.bodySmall)
+    if (chosen != FolderDeliveryRecord.Files.ALL) Text(tr("local_folder_delivery_panel.chosen_by_file_name_ending_everything_else",
+        "Chosen by file name ending. Everything else stays only here."), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
 private fun KeepPassword(keep: Boolean, change: (Boolean) -> Unit) {
-    FilterChip(keep, { change(!keep) }, { Text("Keep the password until this finishes") },
+    FilterChip(keep, { change(!keep) }, { Text(tr("local_folder_delivery_panel.keep_the_password_until_this_finishes",
+        "Keep the password until this finishes")) },
         modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.keep"))
-    Text(if (keep) "The password is encrypted on this device and erased when the delivery ends, so it can continue after a restart."
-        else "The password stays in memory. After a restart Chunks asks for it again.", style = MaterialTheme.typography.bodySmall)
+    Text(if (keep) tr("local_folder_delivery_panel.the_password_is_encrypted_on_this_device",
+        "The password is encrypted on this device and erased when the delivery ends, so it can continue after a restart.")
+        else tr("local_folder_delivery_panel.the_password_stays_in_memory_after_a",
+            "The password stays in memory. After a restart Chunks asks for it again."), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
 internal fun DeliveryPassword(value: String, webDav: Boolean = false, change: (String) -> Unit) = SecurePasswordInput(value, change,
-    label = if (webDav) "WebDAV password" else "SFTP password", modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.password"))
+    label = if (webDav) tr("common.webdav_password", "WebDAV password") else tr("common.sftp_password", "SFTP password"), modifier = Modifier.testTag("$FOLDER_DELIVERY_TAG.password"))
 
-internal const val DAV_OR_FTPS = "Existing https:// or ftps:// folder ending in /"
+internal val DAV_OR_FTPS: String get() = tr("local_folder_delivery_panel.existing_https_or_ftps_folder_ending_in",
+    "Existing https:// or ftps:// folder ending in /")
 
 /** Shown only for an FTPS address. */
 @Composable
 internal fun FtpsNote(address: String) {
-    if (address.trimStart().startsWith("ftps:", ignoreCase = true)) Text("FTPS needs a certificate Android trusts for this name. Chunks uses port 21 and asks for " +
-        "encryption first; port 990 is encrypted from the start. FTP without encryption is never used.", style = MaterialTheme.typography.bodySmall)
+    if (address.trimStart().startsWith("ftps:", ignoreCase = true)) Text(tr("local_folder_delivery_panel.ftps_needs_a_certificate_android_trusts_for",
+        "FTPS needs a certificate Android trusts for this name. Chunks uses port 21 and asks for encryption first; port 990 is " +
+        "encrypted from the start. FTP without encryption is never used."), style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -242,7 +276,8 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
     if (!open) {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.open")) {
-            Text(if (complete) "Deliver the whole folder over SFTP…" else "Deliver over SFTP when finished…")
+            Text(if (complete) tr("local_folder_delivery_panel.deliver_the_whole_folder_over_sftp", "Deliver the whole folder over SFTP…") else tr("local_folder_delivery_panel.deliver_over_sftp_when_finished",
+                "Deliver over SFTP when finished…"))
         }
         return
     }
@@ -260,20 +295,23 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
     var plex by remember { mutableStateOf(false) }
     val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
-    Text("Deliver to a server", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("When every wanted file is complete, Chunks sends them to a new folder over SFTP and reads every byte back. It " +
-        "replaces nothing there without asking, continues after interruptions, and keeps this transfer and its files here. " +
-        "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
-    DeliveryField("Server or server:port", "server", server) { server = it }
-    DeliveryField("SFTP account", "user", user) { user = it }
-    DeliveryField("Host fingerprint (SHA256:…)", "pin", pin) { pin = it }
-    DeliveryField("Existing folder on the server", "root", root) { root = it }
-    DeliveryField("New folder name", "folder", folder) { folder = it }
+    Text(tr("local_folder_delivery_panel.deliver_to_a_server", "Deliver to a server"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(tr("local_folder_delivery_panel.when_every_wanted_file_is_complete_chunks",
+        "When every wanted file is complete, Chunks sends them to a new folder over SFTP and reads every byte back. It replaces " +
+        "nothing there without asking, continues after interruptions, and keeps this transfer and its files here. It works while " +
+        "Chunks is open or its transfer notification is showing."), style = MaterialTheme.typography.bodySmall)
+    DeliveryField(tr("common.server_or_server_port", "Server or server:port"), "server", server) { server = it }
+    DeliveryField(tr("common.sftp_account", "SFTP account"), "user", user) { user = it }
+    DeliveryField(tr("common.host_fingerprint_sha256", "Host fingerprint (SHA256:…)"), "pin", pin) { pin = it }
+    DeliveryField(tr("common.existing_folder_on_the_server", "Existing folder on the server"), "root", root) { root = it }
+    DeliveryField(tr("common.new_folder_name", "New folder name"), "folder", folder) { folder = it }
     DeliveryPassword(password) { password = it }
     DeliveryFiles(files) { files = it }
     DeliveryNames(plex, FOLDER_DELIVERY_TAG, folder.trim(), roster) { plex = it }
-    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
-    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
+    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text(tr("common.only_on_an_unmetered_network",
+        "Only on an unmetered network")) })
+    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text(tr("common.only_while_charging",
+        "Only while charging")) })
     KeepPassword(keep) { keep = it }
     val place = SftpReadPlace.of(server, user.trim(), pin.trim(), root.trim())
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
@@ -287,13 +325,16 @@ private fun FolderDeliverySetup(transfer: LocalTransferStatus, owner: String) {
             val saved = withContext(Dispatchers.IO) {
                 try { LocalFolderDeliveries.confirm(app, rule, typed, keep) } catch (_: java.io.IOException) { false }
             }
-            if (!saved) message = "The delivery could not be saved. Nothing was sent."
+            if (!saved) message = tr("local_folder_delivery_panel.the_delivery_could_not_be_saved_nothing",
+                "The delivery could not be saved. Nothing was sent.")
             else if (complete) LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.confirm"),
-        enabled = place != null && named && password.isNotEmpty()) { Text(if (complete) "Deliver now" else "Deliver when finished") }
+        enabled = place != null && named && password.isNotEmpty()) { Text(if (complete) tr("local_folder_delivery_panel.deliver_now",
+            "Deliver now") else tr("local_folder_delivery_panel.deliver_when_finished",
+            "Deliver when finished")) }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+    OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.not_now", "Not now")) }
 }
 
 @Composable
@@ -302,7 +343,9 @@ private fun WebDavFolderSetup(transfer: LocalTransferStatus, owner: String) {
     if (!open) {
         val complete = transfer.metadataKnown && transfer.progressPpm == 1_000_000
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.webdav")) {
-            Text(if (complete) "Deliver the whole folder over WebDAV or FTPS…" else "Deliver over WebDAV or FTPS when finished…")
+            Text(if (complete) tr("local_folder_delivery_panel.deliver_the_whole_folder_over_webdav_or",
+                "Deliver the whole folder over WebDAV or FTPS…") else tr("local_folder_delivery_panel.deliver_over_webdav_or_ftps_when_finished",
+                "Deliver over WebDAV or FTPS when finished…"))
         }
     } else WebDavFolderForm(transfer, owner) { open = false }
 }
@@ -342,20 +385,23 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
     var plex by remember { mutableStateOf(false) }
     val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
-    Text("Deliver to WebDAV or FTPS", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("When every wanted file is complete, Chunks sends them to a new folder over an encrypted connection and reads every byte back. It " +
-        "replaces nothing there without asking, and continues a large interrupted file where the server allows it. It keeps this transfer and its files here. " +
-        "It works while Chunks is open or its transfer notification is showing.", style = MaterialTheme.typography.bodySmall)
+    Text(tr("local_folder_delivery_panel.deliver_to_webdav_or_ftps", "Deliver to WebDAV or FTPS"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(tr("local_folder_delivery_panel.when_every_wanted_file_is_complete_chunks_2",
+        "When every wanted file is complete, Chunks sends them to a new folder over an encrypted connection and reads every byte " +
+        "back. It replaces nothing there without asking, and continues a large interrupted file where the server allows it. It keeps " +
+        "this transfer and its files here. It works while Chunks is open or its transfer notification is showing."), style = MaterialTheme.typography.bodySmall)
     DeliveryField(DAV_OR_FTPS, "dav_address", address) { address = it.take(2048) }
     FtpsNote(address)
     HomeServiceAccess(address, HomeServices.Use.WEBDAV, enabled = true)
-    DeliveryField("Account", "dav_user", user) { user = it.take(128) }
-    DeliveryField("New folder name", "dav_folder", folder) { folder = it }
+    DeliveryField(tr("common.account_2", "Account"), "dav_user", user) { user = it.take(128) }
+    DeliveryField(tr("common.new_folder_name", "New folder name"), "dav_folder", folder) { folder = it }
     DeliveryPassword(password, true) { password = it.take(512) }
     DeliveryFiles(files) { files = it }
     DeliveryNames(plex, FOLDER_DELIVERY_TAG, folder.trim(), roster) { plex = it }
-    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
-    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
+    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text(tr("common.only_on_an_unmetered_network",
+        "Only on an unmetered network")) })
+    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text(tr("common.only_while_charging",
+        "Only while charging")) })
     KeepPassword(keep) { keep = it }
     val route = LocalFolderDeliveries.DavRoute(address.trim(), user)
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
@@ -368,15 +414,16 @@ private fun WebDavFolderForm(transfer: LocalTransferStatus, owner: String, close
             val saved = withContext(Dispatchers.IO) {
                 try { LocalFolderDeliveries.confirm(app, rule, typed, keep) } catch (_: java.io.IOException) { false }
             }
-            if (!saved) message = "Check the folder address and sign-in. Nothing was sent."
+            if (!saved) message = tr("local_folder_delivery_panel.check_the_folder_address_and_sign_in",
+                "Check the folder address and sign-in. Nothing was sent.")
             else if (complete) LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.dav_confirm"),
         enabled = address.isNotBlank() && user.isNotBlank() && named && password.isNotEmpty()) {
-        Text(if (complete) "Deliver now" else "Deliver when finished")
+        Text(if (complete) tr("local_folder_delivery_panel.deliver_now", "Deliver now") else tr("local_folder_delivery_panel.deliver_when_finished", "Deliver when finished"))
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    OutlinedButton(close, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+    OutlinedButton(close, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.not_now", "Not now")) }
 }
 
 /** Picks an Android folder. Access is only kept once a delivery is confirmed. */
@@ -390,11 +437,13 @@ internal fun ChooseDeliveryFolder(chosen: SafRoute?, tag: String, change: (SafRo
         }
     }
     var missing by remember { mutableStateOf(false) }
-    chosen?.let { Text("Folder: ${it.label}") }
+    chosen?.let { Text(tr("local_folder_delivery_panel.folder", "Folder: {label}", it.label)) }
     OutlinedButton({
         missing = try { picker.launch(null); false } catch (_: android.content.ActivityNotFoundException) { true }
-    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)) { Text(if (chosen == null) "Choose a folder" else "Choose another folder") }
-    if (missing) Text("This device has no folder picker.", color = MaterialTheme.colorScheme.error)
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)) { Text(if (chosen == null) tr("common.choose_a_folder",
+        "Choose a folder") else tr("local_folder_delivery_panel.choose_another_folder",
+        "Choose another folder")) }
+    if (missing) Text(tr("local_folder_delivery_panel.this_device_has_no_folder_picker", "This device has no folder picker."), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -405,7 +454,9 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     var open by remember { mutableStateOf(false) }
     if (!open) {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.chosen")) {
-            Text(if (complete) "Deliver the whole folder to a folder or storage app…" else "Deliver to a folder or storage app when finished…")
+            Text(if (complete) tr("local_folder_delivery_panel.deliver_the_whole_folder_to_a_folder",
+                "Deliver the whole folder to a folder or storage app…") else tr("local_folder_delivery_panel.deliver_to_a_folder_or_storage_app",
+                "Deliver to a folder or storage app when finished…"))
         }
         return
     }
@@ -416,17 +467,20 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
     var plex by remember { mutableStateOf(false) }
     val roster = rememberPlexRoster(transfer, owner)
     var message by remember { mutableStateOf<String?>(null) }
-    Text("Deliver to a folder or storage app", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-    Text("Choose a folder on an SD card, a USB drive or in a storage app such as a cloud drive. When every wanted file is complete, " +
+    Text(tr("local_folder_delivery_panel.deliver_to_a_folder_or_storage_app_2", "Deliver to a folder or storage app"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+    Text(tr("local_folder_delivery_panel.choose_a_folder_on_an_sd_card",
+        "Choose a folder on an SD card, a USB drive or in a storage app such as a cloud drive. When every wanted file is complete, " +
         "Chunks copies them to a new folder there and reads every byte back through that app, which may upload them later. It " +
-        "replaces nothing there without asking, and keeps this transfer and its files here. An interrupted file starts again.",
+        "replaces nothing there without asking, and keeps this transfer and its files here. An interrupted file starts again."),
         style = MaterialTheme.typography.bodySmall)
     ChooseDeliveryFolder(chosen, "$FOLDER_DELIVERY_TAG.choose") { chosen = it }
-    DeliveryField("New folder name", "chosen_folder", folder) { folder = it }
+    DeliveryField(tr("common.new_folder_name", "New folder name"), "chosen_folder", folder) { folder = it }
     DeliveryFiles(files) { files = it }
     DeliveryNames(plex, FOLDER_DELIVERY_TAG, folder.trim(), roster) { plex = it }
-    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text("Only on an unmetered network") })
-    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text("Only while charging") })
+    FilterChip(conditions.unmetered, { conditions = conditions.copy(unmetered = !conditions.unmetered) }, { Text(tr("common.only_on_an_unmetered_network",
+        "Only on an unmetered network")) })
+    FilterChip(conditions.charging, { conditions = conditions.copy(charging = !conditions.charging) }, { Text(tr("common.only_while_charging",
+        "Only while charging")) })
     val named = RemotePaths.safeSegment(folder.trim()) && '/' !in folder
     Button({
         val place = requireNotNull(chosen)
@@ -438,12 +492,13 @@ private fun ChosenFolderSetup(transfer: LocalTransferStatus, owner: String) {
                     try { LocalFolderDeliveries.confirm(app, rule, "", false) } catch (_: java.io.IOException) { false }
                 }
             }
-            if (!saved) message = "Chunks could not keep access to this folder. Nothing was copied."
+            if (!saved) message = tr("local_folder_delivery_panel.chunks_could_not_keep_access_to_this",
+                "Chunks could not keep access to this folder. Nothing was copied.")
             else if (complete) LocalEngineService.start(app)
         }
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$FOLDER_DELIVERY_TAG.chosen_confirm"), enabled = chosen != null && named) {
-        Text(if (complete) "Deliver now" else "Deliver when finished")
+        Text(if (complete) tr("local_folder_delivery_panel.deliver_now", "Deliver now") else tr("local_folder_delivery_panel.deliver_when_finished", "Deliver when finished"))
     }
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+    OutlinedButton({ open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.not_now", "Not now")) }
 }

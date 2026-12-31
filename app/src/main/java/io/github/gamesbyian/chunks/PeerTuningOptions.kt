@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 internal data class PeerTuningReview(
     val saved: LocalPeerTuning, val engine: LocalTorrentEngine?, val running: LocalPeerTuning?
@@ -96,37 +97,36 @@ internal data class PeerTuningDraft(
 }
 
 internal val LocalSeedRotation.label: String get() = when (this) {
-    LocalSeedRotation.ROUND_ROBIN -> "Rotate peers in turn"
-    LocalSeedRotation.FASTEST_UPLOAD -> "Prefer faster uploads"
-    LocalSeedRotation.ANTI_LEECH -> "Prefer peers starting or finishing"
+    LocalSeedRotation.ROUND_ROBIN -> tr("peer_tuning_options.rotate_peers_in_turn", "Rotate peers in turn")
+    LocalSeedRotation.FASTEST_UPLOAD -> tr("peer_tuning_options.prefer_faster_uploads", "Prefer faster uploads")
+    LocalSeedRotation.ANTI_LEECH -> tr("peer_tuning_options.prefer_peers_starting_or_finishing", "Prefer peers starting or finishing")
 }
 
 private fun LocalPeerTuning.description() =
-    "$attempts attempts/s · connect timeout $connectSeconds s · idle timeout $idleSeconds s · " +
-        (if (balance) "Balance TCP and uTP" else "Prefer TCP") +
-        (if (partialFirst) " · Prefer partial pieces" else " · Standard piece selection") +
-        (if (rateBased) " · Rate-based upload slots" else " · Fixed upload slots") + " · ${rotation.label}" +
-        (if (strictEndGame) " · Strict end game" else " · Earlier duplicates") +
-        (if (groupPieces) " · Group nearby pieces" else " · Standard grouping") +
-        " · Request window $queueSeconds s · Whole pieces $wholeSeconds s" +
-        " · Known peers $knownPeers running / $pausedPeers paused" +
-        " · Requests per peer $incomingRequests upload / $outgoingRequests download" +
-        " · Piece stall $pieceSeconds s · Block timeout cap $requestSeconds s" +
-        " · Handshake $handshakeSeconds s · Mutual inactivity $inactiveSeconds s" +
-        " · Slot review $unchokeSeconds s · Optimistic rotation $optimisticSeconds s" +
-        " · Upload buffer target $minimumKiB–$maximumKiB KiB per peer · $bufferFactor% of recent upload" +
-        " · Peer reconnect delay $reconnectSeconds s · Failure limit $failureLimit" +
-        (if (portFirst == 0) " · Automatic outgoing ports" else " · Outgoing TCP $portFirst–$portLast") +
-        " · DSCP $dscp · DHT $dhtBytes bytes/s" +
-        (if (countOverhead) " · Count TCP/IP overhead" else " · Exclude TCP/IP overhead") +
-        (if (limitLan) " · Global limits for LAN peers" else " · Default LAN exemptions")
+    tr("peer_tuning_options.attempts_s_connect_timeout_s_idle_timeout",
+        "{attempts} attempts/s · connect timeout {connectSeconds} s · idle timeout {idleSeconds} s · {balance, select, yes {Balance " +
+        "TCP and uTP} other {Prefer TCP}}{partialFirst, select, yes { · Prefer partial pieces} other { · Standard piece " +
+        "selection}}{rateBased, select, yes { · Rate-based upload slots} other { · Fixed upload slots}} · " +
+        "{rotationLabel}{strictEndGame, select, yes { · Strict end game} other { · Earlier duplicates}}{groupPieces, select, yes { · " +
+        "Group nearby pieces} other { · Standard grouping}} · Request window {queueSeconds} s · Whole pieces {wholeSeconds} s · Known " +
+        "peers {knownPeers} running / {pausedPeers} paused · Requests per peer {incomingRequests} upload / {outgoingRequests} " +
+        "download · Piece stall {pieceSeconds} s · Block timeout cap {requestSeconds} s · Handshake {handshakeSeconds} s · Mutual " +
+        "inactivity {inactiveSeconds} s · Slot review {unchokeSeconds} s · Optimistic rotation {optimisticSeconds} s · Upload buffer " +
+        "target {minimumKiB}–{maximumKiB} KiB per peer · {bufferFactor}% of recent upload · Peer reconnect delay {reconnectSeconds} s " +
+        "· Failure limit {failureLimit}{detail} · DSCP {dscp} · DHT {dhtBytes} bytes/s{countOverhead, select, yes { · Count TCP/IP " +
+        "overhead} other { · Exclude TCP/IP overhead}}{limitLan, select, yes { · Global limits for LAN peers} other { · Default LAN " +
+        "exemptions}}",
+        attempts, connectSeconds, idleSeconds, balance, partialFirst, rateBased, rotation.label, strictEndGame, groupPieces, queueSeconds, wholeSeconds, knownPeers, pausedPeers, incomingRequests, outgoingRequests, pieceSeconds, requestSeconds, handshakeSeconds, inactiveSeconds, unchokeSeconds, optimisticSeconds, minimumKiB, maximumKiB, bufferFactor, reconnectSeconds, failureLimit, (if (portFirst == 0) tr("peer_tuning_options.automatic_outgoing_ports", " · Automatic outgoing ports") else tr("peer_tuning_options.outgoing_tcp",
+            " · Outgoing TCP {portFirst}–{portLast}",
+            portFirst, portLast)), dscp, dhtBytes, countOverhead, limitLan)
 
 @Composable
 internal fun PeerTuningOptions() {
     val touch = Modifier.heightIn(min = 48.dp)
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = !open }, touch) {
-        Text(if (open) "Close peer tuning" else "Peer timeouts, bandwidth, upload slots and piece selection…")
+        Text(if (open) tr("peer_tuning_options.close_peer_tuning", "Close peer tuning") else tr("peer_tuning_options.peer_timeouts_bandwidth_upload_slots_and_piece",
+            "Peer timeouts, bandwidth, upload slots and piece selection…"))
     }
     if (open) PeerTuningEditor()
 }
@@ -156,45 +156,51 @@ private fun PeerTuningEditor() {
         pending = null
         busy = false
         notice = when {
-            target != null && saved && latest?.saved == target -> "Peer settings saved for the next engine start."
-            target != null -> "Save unconfirmed. Refresh and review again."
-            latest == null -> "Peer settings unavailable."
+            target != null && saved && latest?.saved == target -> tr("peer_tuning_options.peer_settings_saved_for_the_next_engine",
+                "Peer settings saved for the next engine start.")
+            target != null -> tr("common.save_unconfirmed_refresh_and_review_again", "Save unconfirmed. Refresh and review again.")
+            latest == null -> tr("peer_tuning_options.peer_settings_unavailable", "Peer settings unavailable.")
             else -> ""
         }
     }
     LaunchedEffect(app) { refresh() }
-    Text("Peer tuning", Modifier.semantics { heading() })
+    Text(tr("peer_tuning_options.peer_tuning", "Peer tuning"), Modifier.semantics { heading() })
     review?.let { before ->
-        Text("Next start · ${before.saved.description()}")
+        Text(tr("peer_tuning_options.next_start", "Next start · {savedDescription}", before.saved.description()))
         Text(when {
-            before.engine == null -> "Engine stopped."
-            before.running == null -> "Running settings unavailable."
-            else -> "Running · ${before.running.description()}"
+            before.engine == null -> tr("common.engine_stopped", "Engine stopped.")
+            before.running == null -> tr("common.running_settings_unavailable", "Running settings unavailable.")
+            else -> tr("peer_tuning_options.running", "Running · {runningDescription}", before.running.description())
         })
         if (pending == null && before.running != null && before.running != before.saved) {
-            Text("Changes waiting for the next engine start", Modifier.semantics { heading() })
+            Text(tr("common.changes_waiting_for_the_next_engine_start", "Changes waiting for the next engine start"), Modifier.semantics { heading() })
             before.running.changesTo(before.saved).forEach { Text(it) }
             OutlinedButton({ pending = before.running }, touch, enabled = !busy) {
-                Text("Review restoring running values")
+                Text(tr("common.review_restoring_running_values", "Review restoring running values"))
             }
         }
         val proposed = pending
         if (proposed != null) {
-            Text("Proposed changes to saved settings", Modifier.semantics { heading() })
+            Text(tr("common.proposed_changes_to_saved_settings", "Proposed changes to saved settings"), Modifier.semantics { heading() })
             before.saved.changesTo(proposed).forEach { Text(it) }
-            Text("Applies to all Local transfers at the next engine start. Transport permissions, connection limits and proxy settings stay unchanged.")
+            Text(tr("peer_tuning_options.applies_to_all_local_transfers_at_the",
+                "Applies to all Local transfers at the next engine start. Transport permissions, connection limits and proxy settings " +
+                "stay unchanged."))
             ResponsiveActionGroup(maxColumns = 2) { place ->
                 OutlinedButton({
                     if (!busy) {
                         busy = true
                         scope.launch { refresh(before, proposed) }
                     }
-                }, place, enabled = !busy) { Text("Save peer settings") }
-                OutlinedButton({ pending = null }, place, enabled = !busy) { Text("Cancel peer settings") }
+                }, place, enabled = !busy) { Text(tr("peer_tuning_options.save_peer_settings", "Save peer settings")) }
+                OutlinedButton({ pending = null }, place, enabled = !busy) { Text(tr("peer_tuning_options.cancel_peer_settings",
+                    "Cancel peer settings")) }
             }
         } else if (before.engine == null || before.running != null) {
             fun edit(next: PeerTuningDraft) { draft = next; notice = "" }
-            Text("Faster dialing can increase router and battery load. Short timeouts can lose slow peers. Long timeouts can keep slots busy.")
+            Text(tr("peer_tuning_options.faster_dialing_can_increase_router_and_battery",
+                "Faster dialing can increase router and battery load. Short timeouts can lose slow peers. Long timeouts can keep " +
+                "slots busy."))
             NativeSettingNumber(SettingsRegistry.outgoingAttempts.label, draft.attempts, 1..100, !busy) { edit(draft.copy(attempts = it)) }
             NativeSettingNumber(SettingsRegistry.connectTimeout.label, draft.connect, 5..60, !busy) { edit(draft.copy(connect = it)) }
             PeerIntervals(draft, !busy, ::edit)
@@ -202,94 +208,127 @@ private fun PeerTuningEditor() {
             PeerRetryOptions(draft, !busy, ::edit)
             PeerBufferTargets(draft, !busy, ::edit)
             NativeSettingNumber(SettingsRegistry.idleTimeout.label, draft.idle, 60..600, !busy) { edit(draft.copy(idle = it)) }
-            Text("With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers.")
+            Text(tr("peer_tuning_options.with_both_transports_active_balancing_limits_tcp",
+                "With both transports active, balancing limits TCP according to the mix of peers. Preferring TCP can slow uTP peers."))
             OutlinedButton({ edit(draft.copy(balance = !draft.balance)) }, touch, enabled = !busy) {
-                Text(if (draft.balance) "Balanced · Switch to prefer TCP" else "Prefer TCP · Switch to balanced")
+                Text(if (draft.balance) tr("peer_tuning_options.balanced_switch_to_prefer_tcp", "Balanced · Switch to prefer TCP") else tr("peer_tuning_options.prefer_tcp_switch_to_balanced",
+                    "Prefer TCP · Switch to balanced"))
             }
-            Text("Finishing partial pieces sooner can delay rare pieces. Standard selection also considers partial pieces when many are open.")
+            Text(tr("peer_tuning_options.finishing_partial_pieces_sooner_can_delay_rare",
+                "Finishing partial pieces sooner can delay rare pieces. Standard selection also considers partial pieces when many " +
+                "are open."))
             OutlinedButton({ edit(draft.copy(partial = !draft.partial)) }, touch, enabled = !busy) {
-                Text(if (draft.partial) "Partial pieces first · Use standard selection" else "Standard selection · Prefer partial pieces")
+                Text(if (draft.partial) tr("peer_tuning_options.partial_pieces_first_use_standard_selection",
+                    "Partial pieces first · Use standard selection") else tr("peer_tuning_options.standard_selection_prefer_partial_pieces",
+                    "Standard selection · Prefer partial pieces"))
             }
-            Text("Known peers per transfer", Modifier.semantics { heading() })
-            Text("The list includes disconnected peers. Smaller lists can save memory but leave fewer peers to try. Keep the running limit above your connection limit.")
+            Text(tr("peer_tuning_options.known_peers_per_transfer", "Known peers per transfer"), Modifier.semantics { heading() })
+            Text(tr("peer_tuning_options.the_list_includes_disconnected_peers_smaller_lists",
+                "The list includes disconnected peers. Smaller lists can save memory but leave fewer peers to try. Keep the running " +
+                "limit above your connection limit."))
             NativeSettingNumber(SettingsRegistry.runningPeers.label, draft.known, LocalPeerTuning.knownRange, !busy) { edit(draft.copy(known = it)) }
             NativeSettingNumber(SettingsRegistry.pausedPeers.label, draft.paused, LocalPeerTuning.pausedRange, !busy) { edit(draft.copy(paused = it)) }
             if ((draft.paused.toIntOrNull() ?: 0) > (draft.known.toIntOrNull() ?: Int.MAX_VALUE))
-                Text("The paused list cannot exceed the running list.")
+                Text(tr("peer_tuning_options.the_paused_list_cannot_exceed_the_running", "The paused list cannot exceed the running list."))
             RequestPreferences(draft, !busy, ::edit)
-            Text("Fixed slots use the connection preset. Rate-based slots follow achieved upload speeds and can exceed the preset. Upload speed limits still apply.")
+            Text(tr("peer_tuning_options.fixed_slots_use_the_connection_preset_rate",
+                "Fixed slots use the connection preset. Rate-based slots follow achieved upload speeds and can exceed the preset. " +
+                "Upload speed limits still apply."))
             OutlinedButton({ edit(draft.copy(rateBased = !draft.rateBased)) }, touch, enabled = !busy) {
-                Text(if (draft.rateBased) "Rate-based slots · Use fixed slots" else "Fixed slots · Use rate-based slots")
+                Text(if (draft.rateBased) tr("peer_tuning_options.rate_based_slots_use_fixed_slots", "Rate-based slots · Use fixed slots") else tr("peer_tuning_options.fixed_slots_use_rate_based_slots",
+                    "Fixed slots · Use rate-based slots"))
             }
             Text(SettingsRegistry.seedRotation.label, Modifier.semantics { heading() })
-            Text("Rotation shares opportunities. Faster uploads can favour fast peers. Favouring new and nearly complete peers encourages the others to exchange pieces.")
+            Text(tr("peer_tuning_options.rotation_shares_opportunities_faster_uploads_can_favour",
+                "Rotation shares opportunities. Faster uploads can favour fast peers. Favouring new and nearly complete peers " +
+                "encourages the others to exchange pieces."))
             for (rotation in LocalSeedRotation.entries) {
                 val selected = draft.rotation == rotation
                 OutlinedButton({ edit(draft.copy(rotation = rotation)) }, touch, enabled = !busy && !selected) {
-                    Text(if (selected) "Selected · ${rotation.label}" else rotation.label)
+                    Text(if (selected) tr("peer_tuning_options.selected", "Selected · {rotationLabel}", rotation.label) else rotation.label)
                 }
             }
-            OutlinedButton({ edit(PeerTuningDraft(LocalPeerTuning())) }, touch, enabled = !busy) { Text("Use peer tuning defaults") }
+            OutlinedButton({ edit(PeerTuningDraft(LocalPeerTuning())) }, touch, enabled = !busy) { Text(tr("peer_tuning_options.use_peer_tuning_defaults",
+                "Use peer tuning defaults")) }
             val target = draft.target()
             OutlinedButton({ pending = target }, touch, enabled = !busy && target != null && target != before.saved) {
-                Text("Review peer settings")
+                Text(tr("peer_tuning_options.review_peer_settings", "Review peer settings"))
             }
         }
     }
     if (pending == null) OutlinedButton({
         busy = true
         scope.launch { refresh() }
-    }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh peer settings") }
+    }, touch, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("peer_tuning_options.refresh_peer_settings",
+        "Refresh peer settings")) }
     if (notice.isNotEmpty()) Text(notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable
 private fun RequestPreferences(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
     val touch = Modifier.heightIn(min = 48.dp)
-    Text("Block requests", Modifier.semantics { heading() })
-    Text("The request window targets how many seconds of data to ask each peer for. A longer window can help on slow connections but leave more requests outstanding.")
+    Text(tr("peer_tuning_options.block_requests", "Block requests"), Modifier.semantics { heading() })
+    Text(tr("peer_tuning_options.the_request_window_targets_how_many_seconds",
+        "The request window targets how many seconds of data to ask each peer for. A longer window can help on slow connections but " +
+        "leave more requests outstanding."))
     NativeSettingNumber(SettingsRegistry.requestWindow.label, draft.queue, LocalPeerTuning.queueRange, enabled) {
         edit(draft.copy(queue = it))
     }
-    Text("Larger queues can help fast peers on long links but tie up more memory. The download limit bounds the initial request window. A peer advertising its own queue size can replace this limit.")
+    Text(tr("peer_tuning_options.larger_queues_can_help_fast_peers_on",
+        "Larger queues can help fast peers on long links but tie up more memory. The download limit bounds the initial request " +
+        "window. A peer advertising its own queue size can replace this limit."))
     NativeSettingNumber(SettingsRegistry.incomingRequests.label, draft.incomingRequests, LocalPeerTuning.incomingRequestsRange, enabled) {
         edit(draft.copy(incomingRequests = it))
     }
     NativeSettingNumber(SettingsRegistry.outgoingRequests.label, draft.outgoingRequests, LocalPeerTuning.outgoingRequestsRange, enabled) {
         edit(draft.copy(outgoingRequests = it))
     }
-    Text("The stall timeout checks for a lack of piece data. Individual block timeouts adapt to response times up to the cap. Short waits can cause duplicate downloads.")
+    Text(tr("peer_tuning_options.the_stall_timeout_checks_for_a_lack",
+        "The stall timeout checks for a lack of piece data. Individual block timeouts adapt to response times up to the cap. Short " +
+        "waits can cause duplicate downloads."))
     NativeSettingNumber(SettingsRegistry.pieceSeconds.label, draft.pieceSeconds, LocalPeerTuning.pieceSecondsRange, enabled) {
         edit(draft.copy(pieceSeconds = it))
     }
     NativeSettingNumber(SettingsRegistry.requestSeconds.label, draft.requestSeconds, LocalPeerTuning.requestSecondsRange, enabled) {
         edit(draft.copy(requestSeconds = it))
     }
-    Text("Prefer whole pieces when a peer can deliver them within this time. Zero disables this preference. Urgent preview requests can override it.")
+    Text(tr("peer_tuning_options.prefer_whole_pieces_when_a_peer_can",
+        "Prefer whole pieces when a peer can deliver them within this time. Zero disables this preference. Urgent preview requests " +
+        "can override it."))
     NativeSettingNumber(SettingsRegistry.wholePiece.label, draft.whole, LocalPeerTuning.wholeRange, enabled) {
         edit(draft.copy(whole = it))
     }
-    Text("Grouping nearby pieces in 4 MiB regions can reduce scattered disk access. Rare pieces may wait longer.")
+    Text(tr("peer_tuning_options.grouping_nearby_pieces_in_4_mib_regions",
+        "Grouping nearby pieces in 4 MiB regions can reduce scattered disk access. Rare pieces may wait longer."))
     OutlinedButton({ edit(draft.copy(grouped = !draft.grouped)) }, touch, enabled = enabled) {
-        Text(if (draft.grouped) "Grouped · Use standard grouping" else "Standard · Group nearby pieces")
+        Text(if (draft.grouped) tr("peer_tuning_options.grouped_use_standard_grouping", "Grouped · Use standard grouping") else tr("peer_tuning_options.standard_group_nearby_pieces",
+            "Standard · Group nearby pieces"))
     }
-    Text("Strict end game delays duplicate block requests until all remaining pieces have requests. Earlier duplicates can keep idle peers busy but use extra data.")
+    Text(tr("peer_tuning_options.strict_end_game_delays_duplicate_block_requests",
+        "Strict end game delays duplicate block requests until all remaining pieces have requests. Earlier duplicates can keep idle " +
+        "peers busy but use extra data."))
     OutlinedButton({ edit(draft.copy(strict = !draft.strict)) }, touch, enabled = enabled) {
-        Text(if (draft.strict) "Strict end game · Allow earlier duplicates" else "Earlier duplicates · Use strict end game")
+        Text(if (draft.strict) tr("peer_tuning_options.strict_end_game_allow_earlier_duplicates",
+            "Strict end game · Allow earlier duplicates") else tr("peer_tuning_options.earlier_duplicates_use_strict_end_game",
+            "Earlier duplicates · Use strict end game"))
     }
 }
 
 
 @Composable
 private fun PeerIntervals(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
-    Text("The handshake timeout limits the wait for a peer to respond after connecting. Near connection limits, the engine can drop peers when neither side wants data.")
+    Text(tr("peer_tuning_options.the_handshake_timeout_limits_the_wait_for",
+        "The handshake timeout limits the wait for a peer to respond after connecting. Near connection limits, the engine can drop " +
+        "peers when neither side wants data."))
     NativeSettingNumber(SettingsRegistry.handshakeSeconds.label, draft.handshakeSeconds, LocalPeerTuning.handshakeSecondsRange, enabled) {
         edit(draft.copy(handshakeSeconds = it))
     }
     NativeSettingNumber(SettingsRegistry.inactiveSeconds.label, draft.inactiveSeconds, LocalPeerTuning.inactiveSecondsRange, enabled) {
         edit(draft.copy(inactiveSeconds = it))
     }
-    Text("Slot reviews decide who can download from you. Optimistic unchokes give other peers a turn. Short intervals can interrupt peers before they reach full speed.")
+    Text(tr("peer_tuning_options.slot_reviews_decide_who_can_download_from",
+        "Slot reviews decide who can download from you. Optimistic unchokes give other peers a turn. Short intervals can interrupt " +
+        "peers before they reach full speed."))
     NativeSettingNumber(SettingsRegistry.unchokeSeconds.label, draft.unchokeSeconds, LocalPeerTuning.unchokeSecondsRange, enabled) {
         edit(draft.copy(unchokeSeconds = it))
     }
@@ -301,7 +340,9 @@ private fun PeerIntervals(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerT
 
 @Composable
 private fun PeerTrafficOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
-    Text("Outgoing TCP source ports · Leave both at 0 for automatic selection. For router rules, choose at least 16 ports from 1024 to 65535. A narrow range can prevent reconnection. Proxies can use different ports.")
+    Text(tr("peer_tuning_options.outgoing_tcp_source_ports_leave_both_at",
+        "Outgoing TCP source ports · Leave both at 0 for automatic selection. For router rules, choose at least 16 ports from 1024 to " +
+        "65535. A narrow range can prevent reconnection. Proxies can use different ports."))
     NativeSettingNumber(SettingsRegistry.portFirst.label, draft.portFirst, LocalPeerTuning.portRange, enabled) {
         edit(draft.copy(portFirst = it))
     }
@@ -311,28 +352,37 @@ private fun PeerTrafficOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (
     val first = draft.portFirst.toIntOrNull()
     val last = draft.portLast.toIntOrNull()
     if (first != null && last != null && !LocalPeerTuning.validPorts(first, last))
-        Text("Use two zeros or a range of at least 16 unprivileged ports.")
-    Text("Peer traffic marking includes web seeds. 0 clears the marking and 1 requests Lower Effort. Networks can ignore or rewrite it.")
+        Text(tr("peer_tuning_options.use_two_zeros_or_a_range_of", "Use two zeros or a range of at least 16 unprivileged ports."))
+    Text(tr("peer_tuning_options.peer_traffic_marking_includes_web_seeds_0",
+        "Peer traffic marking includes web seeds. 0 clears the marking and 1 requests Lower Effort. Networks can ignore or rewrite " +
+        "it."))
     NativeSettingNumber(SettingsRegistry.dscp.label, draft.dscp, LocalPeerTuning.dscpRange, enabled) {
         edit(draft.copy(dscp = it))
     }
-    Text("The DHT limit controls average outgoing discovery traffic. Excess requests can be dropped. Changing this leaves discovery permissions unchanged.")
+    Text(tr("peer_tuning_options.the_dht_limit_controls_average_outgoing_discovery",
+        "The DHT limit controls average outgoing discovery traffic. Excess requests can be dropped. Changing this leaves discovery " +
+        "permissions unchanged."))
     NativeSettingNumber(SettingsRegistry.dhtBytes.label, draft.dhtBytes, LocalPeerTuning.dhtRange, enabled) {
         edit(draft.copy(dhtBytes = it))
     }
-    Text("By default, private network and loopback peers can bypass speed and upload slot limits. Applying global limits also removes their extra connection allowance. This leaves peer discovery and blocked addresses unchanged.")
+    Text(tr("peer_tuning_options.by_default_private_network_and_loopback_peers",
+        "By default, private network and loopback peers can bypass speed and upload slot limits. Applying global limits also removes " +
+        "their extra connection allowance. This leaves peer discovery and blocked addresses unchanged."))
     OutlinedButton({ edit(draft.copy(limitLan = !draft.limitLan)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {
-        Text(SettingsRegistry.limitLan.label + if (draft.limitLan) " · On" else " · Off")
+        Text(SettingsRegistry.limitLan.label + if (draft.limitLan) tr("peer_tuning_options.on", " · On") else tr("peer_tuning_options.off", " · Off"))
     }
-    Text("Counting estimated TCP/IP overhead leaves less room for payload under a speed limit.")
+    Text(tr("peer_tuning_options.counting_estimated_tcp_ip_overhead_leaves_less",
+        "Counting estimated TCP/IP overhead leaves less room for payload under a speed limit."))
     OutlinedButton({ edit(draft.copy(countOverhead = !draft.countOverhead)) }, Modifier.heightIn(min = 48.dp), enabled = enabled) {
-        Text(SettingsRegistry.countOverhead.label + if (draft.countOverhead) " · On" else " · Off")
+        Text(SettingsRegistry.countOverhead.label + if (draft.countOverhead) tr("peer_tuning_options.on", " · On") else tr("peer_tuning_options.off", " · Off"))
     }
 }
 
 @Composable
 private fun PeerRetryOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
-    Text("The wait before reconnecting grows by one delay for each failure. At the limit, Chunks stops trying that peer until its failure count falls. Rediscovering the peer can lower the count.")
+    Text(tr("peer_tuning_options.the_wait_before_reconnecting_grows_by_one",
+        "The wait before reconnecting grows by one delay for each failure. At the limit, Chunks stops trying that peer until its " +
+        "failure count falls. Rediscovering the peer can lower the count."))
     NativeSettingNumber(SettingsRegistry.reconnectSeconds.label, draft.reconnectSeconds, LocalPeerTuning.reconnectRange, enabled) {
         edit(draft.copy(reconnectSeconds = it))
     }
@@ -343,7 +393,9 @@ private fun PeerRetryOptions(draft: PeerTuningDraft, enabled: Boolean, edit: (Pe
 
 @Composable
 private fun PeerBufferTargets(draft: PeerTuningDraft, enabled: Boolean, edit: (PeerTuningDraft) -> Unit) {
-    Text("For each peer, the engine reads ahead a percentage of the bytes uploaded in the last second, within these targets. Larger targets can keep fast uploads busy and use more memory. A block can exceed the target.")
+    Text(tr("peer_tuning_options.for_each_peer_the_engine_reads_ahead",
+        "For each peer, the engine reads ahead a percentage of the bytes uploaded in the last second, within these targets. Larger " +
+        "targets can keep fast uploads busy and use more memory. A block can exceed the target."))
     NativeSettingNumber(SettingsRegistry.minimumKiB.label, draft.minimumKiB, LocalPeerTuning.minimumKiBRange, enabled) {
         edit(draft.copy(minimumKiB = it))
     }
@@ -355,5 +407,6 @@ private fun PeerBufferTargets(draft: PeerTuningDraft, enabled: Boolean, edit: (P
     }
     val low = draft.minimumKiB.toIntOrNull()
     val high = draft.maximumKiB.toIntOrNull()
-    if (low != null && high != null && low > high) Text("The minimum upload target must not exceed the maximum.")
+    if (low != null && high != null && low > high) Text(tr("peer_tuning_options.the_minimum_upload_target_must_not_exceed",
+        "The minimum upload target must not exceed the maximum."))
 }

@@ -4,6 +4,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** One new torrent's files written into a folder the upload creates itself. The client's piece check proves them. */
 internal interface SeedUpload : Closeable {
@@ -33,12 +34,14 @@ internal interface SeedUpload : Closeable {
             }
             send(bounded)?.also {
                 if (remaining != 0L) tooShort()
-                if (source.read() != -1) throw SourceChanged("A source file is longer than when the torrent was created")
+                if (source.read() != -1) throw SourceChanged(tr("storage.seed_upload.a_source_file_is_longer_than_when",
+                    "A source file is longer than when the torrent was created"))
             }
         }
 
         private fun tooShort(): Nothing =
-            throw SourceChanged("A source file is shorter than when the torrent was created")
+            throw SourceChanged(tr("storage.seed_upload.a_source_file_is_shorter_than_when",
+                "A source file is shorter than when the torrent was created"))
     }
 
     fun send(parts: List<Part>, progress: (Long) -> Unit)
@@ -58,7 +61,7 @@ internal class SeedUploadRetry(private val waitsMillis: List<Long>, private val 
         val start = System.nanoTime()
         val waitNanos = TimeUnit.MILLISECONDS.toNanos(waitsMillis[failures++])
         while (true) {
-            if (!current()) throw IOException("Upload stopped", failure)
+            if (!current()) throw IOException(tr("common.upload_stopped", "Upload stopped"), failure)
             val remaining = waitNanos - (System.nanoTime() - start)
             if (remaining <= 0L) return
             TimeUnit.NANOSECONDS.sleep(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(250)))

@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One confirmed client-setting change at a time, under exact-client authority. [ClientSettingEdit]
@@ -84,7 +85,8 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
                     if (!currentCoroutineContext().isActive) throw cancel
                     SettingEditOutcome.Refused(CHANGED)
                 } catch (_: Exception) {
-                    SettingEditOutcome.Uncertain("The client's reply was lost; refresh before trying again")
+                    SettingEditOutcome.Uncertain(tr("common.the_clients_reply_was_lost_refresh_before",
+                        "The client's reply was lost; refresh before trying again"))
                 }
                 settle(outcome)
             } finally {
@@ -96,7 +98,8 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
     }
 
     private companion object {
-        const val CHANGED = "The selected connection changed; nothing was written"
+        val CHANGED: String get() = tr("common.the_selected_connection_changed_nothing_was_written",
+            "The selected connection changed; nothing was written")
     }
 }
 

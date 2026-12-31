@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only check of a typed or pasted magnet draft, shown before Add.
@@ -49,20 +50,27 @@ internal sealed class MagnetDraftCheck {
         private const val MAX_NAME = 160
         private val HEX = Regex("^[0-9a-fA-F]{40}$")
 
-        const val NOT_A_MAGNET =
-            "Paste a magnet link (magnet:?xt=urn:btih:…) or an https:// link to a .torrent file."
-        const val NO_HASH =
-            "This magnet link has no BitTorrent v1 hash (xt=urn:btih:…), so it cannot be added."
-        const val SEVERAL_HASHES =
-            "This magnet link names more than one torrent. Use a link with exactly one v1 hash."
-        const val BAD_HASH =
-            "This magnet's hash is incomplete or mistyped. A v1 hash has 40 hexadecimal or 32 base32 characters."
-        const val BAD_TOPICS =
-            "Use one v1 hash and at most one complete SHA-256 v2 magnet topic."
-        const val V2_ONLY =
-            "For a v2-only magnet, choose This device to review public peer metadata or one HTTPS exact source (xs), or open the .torrent file."
-        const val TOO_LONG = "This magnet link is too long to be added."
-        const val CONTROL = "This magnet link contains a line break or control character. Paste it again as one line."
+        val NOT_A_MAGNET: String get() =
+            tr("magnet_draft_check.paste_a_magnet_link_magnet_xt_urn",
+                "Paste a magnet link (magnet:?xt=urn:btih:…) or an https:// link to a .torrent file.")
+        val NO_HASH: String get() =
+            tr("magnet_draft_check.this_magnet_link_has_no_bittorrent_v1",
+                "This magnet link has no BitTorrent v1 hash (xt=urn:btih:…), so it cannot be added.")
+        val SEVERAL_HASHES: String get() =
+            tr("magnet_draft_check.this_magnet_link_names_more_than_one",
+                "This magnet link names more than one torrent. Use a link with exactly one v1 hash.")
+        val BAD_HASH: String get() =
+            tr("magnet_draft_check.this_magnets_hash_is_incomplete_or_mistyped",
+                "This magnet's hash is incomplete or mistyped. A v1 hash has 40 hexadecimal or 32 base32 characters.")
+        val BAD_TOPICS: String get() =
+            tr("magnet_draft_check.use_one_v1_hash_and_at_most", "Use one v1 hash and at most one complete SHA-256 v2 magnet topic.")
+        val V2_ONLY: String get() =
+            tr("magnet_draft_check.for_a_v2_only_magnet_choose_this",
+                "For a v2-only magnet, choose This device to review public peer metadata or one HTTPS exact source (xs), or open the " +
+                ".torrent file.")
+        val TOO_LONG: String get() = tr("magnet_draft_check.this_magnet_link_is_too_long_to", "This magnet link is too long to be added.")
+        val CONTROL: String get() = tr("magnet_draft_check.this_magnet_link_contains_a_line_break",
+            "This magnet link contains a line break or control character. Paste it again as one line.")
 
         fun inspect(raw: String): MagnetDraftCheck {
             val text = raw.trim()
@@ -162,25 +170,30 @@ internal fun MagnetDraftSummary(check: MagnetDraftCheck, modifier: Modifier = Mo
         is MagnetDraftCheck.Valid -> Column(modifier.fillMaxWidth()) {
             val clipboard = rememberInformationClipboard(check, sensitive = true) { true }
             SelectableInformation(clipboard) {
-                Text("Magnet for: " + (check.displayName ?: "name arrives with the torrent's metadata"),
+                Text(tr("magnet_draft_check.magnet_for",
+                    "Magnet for: {displayName}",
+                    (check.displayName ?: tr("magnet_draft_check.name_arrives_with_the_torrents_metadata",
+                    "name arrives with the torrent's metadata"))),
                     style = MaterialTheme.typography.bodyMedium)
             }
             Text(
-                "Hash " + MagnetDraftCheck.shortHash(check.infoHash) + " · " + when (check.trackerCount) {
-                    0 -> "no trackers listed"
-                    1 -> "1 tracker"
-                    else -> "${check.trackerCount} trackers"
-                },
+                tr("magnet_draft_check.hash",
+                    "Hash {infoHash} · {trackerCount}",
+                    MagnetDraftCheck.shortHash(check.infoHash), when (check.trackerCount) {
+                    0 -> tr("magnet_draft_check.no_trackers_listed", "no trackers listed")
+                    1 -> tr("magnet_draft_check.1_tracker", "1 tracker")
+                    else -> tr("magnet_draft_check.trackers", "{trackerCount} trackers", check.trackerCount)
+                }),
                 style = MaterialTheme.typography.bodySmall
             )
             browserTrackerNotice(check.browserTrackerCount)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             TextButton(
                 onClick = { clipboard.copy(check.infoHash) },
                 modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("Copy infohash") }
+            ) { Text(tr("common.copy_infohash", "Copy infohash")) }
             if (check.convertedFromBase32) Text(
-                "This link's base32 hash is the same torrent as the standard hash shown; " +
-                    "Chunks adds it in the standard form.",
+                tr("magnet_draft_check.this_links_base32_hash_is_the_same",
+                    "This link's base32 hash is the same torrent as the standard hash shown; Chunks adds it in the standard form."),
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -201,7 +214,7 @@ internal fun PasteMagnetButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    ActionTile("Paste link", ChunksColors.Purple,
+    ActionTile(tr("magnet_draft_check.paste_link", "Paste link"), ChunksColors.Purple,
         onClick = {
             val text = if (localDraft) AddSourceClipboard.localText(context) else AddSourceClipboard.remoteText(context)
             if (text.isNullOrEmpty()) onNothingToPaste()
@@ -217,5 +230,7 @@ internal fun PasteMagnetButton(
  * ordinary BitTorrent peers only and never announces to them.
  */
 internal fun browserTrackerNotice(count: Int): String? = if (count <= 0) null else
-    "Also lists $count browser (WebTorrent) ${if (count == 1) "tracker" else "trackers"}. This device's engine does not " +
-        "use them. To serve browsers after adding, open the running transfer in Details and choose Share with browsers."
+    tr("magnet_draft_check.also_lists_browser_webtorrent_tracker_this_devices",
+        "Also lists {count} browser (WebTorrent) {count, plural, one {tracker} other {trackers}}. This device's engine does not use " +
+        "them. To serve browsers after adding, open the running transfer in Details and choose Share with browsers.",
+        count)

@@ -8,6 +8,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** The file displayed before the person confirms a rename. Ephemeral, never a
  * recovery instruction. The stopped piece check still owns byte verification. */
@@ -62,19 +63,26 @@ internal class LocalRenameFolderSource private constructor(
 
     companion object {
         const val MAX_FILES = 1_000
-        const val STRANGER = "The folder also holds files that are not part of this transfer"
+        val STRANGER: String get() = tr("engine.local_rename_source.the_folder_also_holds_files_that_are",
+            "The folder also holds files that are not part of this transfer")
 
         /** [files] are all of the transfer's files under [path]. Returns the review or why there is none. */
         fun capture(owner: LocalFolderOwner, path: String, files: List<LocalTransferFile>): Pair<LocalRenameFolderSource?, String?> {
             if (files.isEmpty() || files.size > MAX_FILES || files.any { !it.path.startsWith("$path/") })
-                return null to "Choose a folder with up to $MAX_FILES files of this transfer"
+                return null to tr("engine.local_rename_source.choose_a_folder_with_up_to_files",
+                    "Choose a folder with up to {maxFILES} files of this transfer",
+                    MAX_FILES)
             val root = File(owner.place).toPath()
-            val real = LocalExclusiveRename.exactFolder(root, path) ?: return null to "The folder cannot be confirmed"
-            val folder = LocalExclusiveRename.folder(real) ?: return null to "The folder cannot be confirmed"
-            val parent = real.parent?.let(LocalExclusiveRename::folder) ?: return null to "The folder cannot be confirmed"
+            val real = LocalExclusiveRename.exactFolder(root, path) ?: return null to tr("engine.local_rename_source.the_folder_cannot_be_confirmed",
+                "The folder cannot be confirmed")
+            val folder = LocalExclusiveRename.folder(real) ?: return null to tr("engine.local_rename_source.the_folder_cannot_be_confirmed",
+                "The folder cannot be confirmed")
+            val parent = real.parent?.let(LocalExclusiveRename::folder) ?: return null to tr("engine.local_rename_source.the_folder_cannot_be_confirmed",
+                "The folder cannot be confirmed")
             val sources = files.map { file ->
                 LocalRenameSource.capture(owner, file)
-                    ?: return null to "A file in the folder is unavailable or has shared backing"
+                    ?: return null to tr("engine.local_rename_source.a_file_in_the_folder_is_unavailable",
+                        "A file in the folder is unavailable or has shared backing")
             }
             if (!holdsOnly(root, path, files.mapTo(HashSet()) { it.path })) return null to STRANGER
             return LocalRenameFolderSource(owner, path, parent, folder, sources) to null

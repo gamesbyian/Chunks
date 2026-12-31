@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Intent
 import android.net.Uri
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * One source chosen from an Android VIEW/SEND intent, with no I/O or engine
@@ -32,7 +33,8 @@ internal sealed interface ExternalAddSource {
         suspend fun review(resolver: android.content.ContentResolver, localSelected: Boolean = false,
                    qBittorrentSelected: Boolean = false): PendingLocalAdd {
             readOnlyReview?.let {
-                require(localSelected || it.preview.infoHashV1 != null) { "Choose This device for v2." }
+                require(localSelected || it.preview.infoHashV1 != null) { tr("external_add_source.choose_this_device_for_v2",
+                    "Choose This device for v2.") }
                 return it
             }
             if (localSelected || qBittorrentSelected) return SharedTorrentDocument.readPickedLocal(resolver, uri)

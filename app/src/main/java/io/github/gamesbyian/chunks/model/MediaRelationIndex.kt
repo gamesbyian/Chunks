@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.model
 
+import io.github.gamesbyian.chunks.l10n.tr
+
 /** Offline-only candidates over exact existing transfer keys. Never authorize file/RPC mutations. */
 enum class MediaCreditRole { WRITER, ACTOR, PERFORMER, BIOGRAPHICAL_SUBJECT, COMPOSER, DIRECTOR }
 
@@ -10,7 +12,8 @@ private fun validMediaFacetId(value: String): Boolean =
 
 data class MediaPersonCredit(val personId: String, val role: MediaCreditRole, val displayName: String) {
     init {
-        require(validMediaFacetId(personId)) { "Person identity requires a qualified, nonblank provider ID" }
+        require(validMediaFacetId(personId)) { tr("model.media_relation_index.person_identity_requires_a_qualified_nonblank_provider",
+            "Person identity requires a qualified, nonblank provider ID") }
         require(displayName.isNotBlank())
     }
 }
@@ -110,7 +113,7 @@ class MediaRelationIndex private constructor(
 
         fun build(transfers: Collection<MediaTransferMembers>): MediaRelationIndex {
             require(transfers.map { it.key }.distinct().size == transfers.size) {
-                "Ambiguous duplicate transfer identities"
+                tr("model.media_relation_index.ambiguous_duplicate_transfer_identities", "Ambiguous duplicate transfer identities")
             }
             val inverted = mutableMapOf<String, MutableMap<UnifiedTransferKey, MutableList<MediaContentMember>>>()
             for (transfer in transfers) for (member in transfer.members) {
@@ -191,7 +194,8 @@ class MediaRelationIndex private constructor(
         sameEnvironmentOnly: Boolean = false,
         limit: Int = 5
     ): List<RelatedTransferCandidate> {
-        require(limit in 1..100) { "Use an explicit bounded results window" }
+        require(limit in 1..100) { tr("model.media_relation_index.use_an_explicit_bounded_results_window",
+            "Use an explicit bounded results window") }
         val sourceRecord = records[source] ?: return emptyList()
         if (source !in visible) return emptyList()
         val hits = mutableMapOf<UnifiedTransferKey, Matches>()

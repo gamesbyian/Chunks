@@ -51,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 private data class LanRoute(val network: Network, val name: String, val address: Inet4Address, val prefix: Int)
 
@@ -129,7 +130,8 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
     var pending by remember { mutableStateOf<AtomicBoolean?>(null) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permission = granted
-        if (granted) message = "Local network access is allowed. Review the tracker again."
+        if (granted) message = tr("create.lan_seed_tracker_panel.local_network_access_is_allowed_review_the",
+            "Local network access is allowed. Review the tracker again.")
     }
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     fun mayDisclose() = TransferPrivacyVisibility.current(app, activity,
@@ -154,7 +156,8 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                 pending?.set(false)
                 if (active != null) {
                     stop()
-                    message = "Tracker stopped when Chunks left the foreground. The seed may still be running."
+                    message = tr("create.lan_seed_tracker_panel.tracker_stopped_when_chunks_left_the_foreground",
+                        "Tracker stopped when Chunks left the foreground. The seed may still be running.")
                 }
             }
             if (event == Lifecycle.Event.ON_RESUME && review != null && !mayDisclose()) stop()
@@ -175,31 +178,38 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
         if (active === tracker) {
             stop()
             message = when {
-                tracker.spent && tracker.peerAnnounced -> "Tracker stopped after one seed reply. Download and recipient identity are unverified."
-                tracker.spent -> "Tracker stopped after one reply attempt. Delivery is uncertain."
-                else -> "Tracker stopped. Its invitation expired or the seed, network or permission changed."
+                tracker.spent && tracker.peerAnnounced -> tr("create.lan_seed_tracker_panel.tracker_stopped_after_one_seed_reply_download",
+                    "Tracker stopped after one seed reply. Download and recipient identity are unverified.")
+                tracker.spent -> tr("create.lan_seed_tracker_panel.tracker_stopped_after_one_reply_attempt_delivery",
+                    "Tracker stopped after one reply attempt. Delivery is uncertain.")
+                else -> tr("create.lan_seed_tracker_panel.tracker_stopped_its_invitation_expired_or_the",
+                    "Tracker stopped. Its invitation expired or the seed, network or permission changed.")
             }
         }
     }
     if (active == null && review == null) lastObservation?.let { TrackerHistory(it, isCurrent) }
-    Text("Local network tracker", modifier = Modifier.semantics { heading() })
-    Text("A torrent app on the same network can use a temporary link to find this seed. " +
-        "The tracker works for up to 15 minutes while this screen is open. Its invitation uses unencrypted HTTP. " +
-        "Share it only with people you trust on this network. The underlying torrent is public. " +
-        "Stopping the tracker revokes discovery through this link. Existing peer connections and the seed can continue.")
+    Text(tr("create.lan_seed_tracker_panel.local_network_tracker", "Local network tracker"), modifier = Modifier.semantics { heading() })
+    Text(tr("create.lan_seed_tracker_panel.a_torrent_app_on_the_same_network",
+        "A torrent app on the same network can use a temporary link to find this seed. The tracker works for up to 15 minutes while " +
+        "this screen is open. Its invitation uses unencrypted HTTP. Share it only with people you trust on this network. The " +
+        "underlying torrent is public. Stopping the tracker revokes discovery through this link. Existing peer connections and the " +
+        "seed can continue."))
     if (!permission && Build.VERSION.SDK_INT >= 37) OutlinedButton(onClick = {
         if (runCatching { request.launch(Manifest.permission.ACCESS_LOCAL_NETWORK) }.isFailure)
-            message = "Open Android app settings to allow local network access."
-    }, modifier = button) { Text("Allow local network access") }
+            message = tr("create.lan_seed_tracker_panel.open_android_app_settings_to_allow_local",
+                "Open Android app settings to allow local network access.")
+    }, modifier = button) { Text(tr("common.allow_local_network_access", "Allow local network access")) }
     val reviewed = review
     val tracker = active
     if (reviewed == null) {
         OutlinedButton(onClick = {
             if (!foreground() || !mayDisclose()) {
-                message = "Unlock transfers on this device before reviewing a tracker."
+                message = tr("create.lan_seed_tracker_panel.unlock_transfers_on_this_device_before_reviewing",
+                    "Unlock transfers on this device before reviewing a tracker.")
             } else if (!localNetworkAllowed(app)) {
                 permission = false
-                message = "Android local network permission is required."
+                message = tr("create.lan_seed_tracker_panel.android_local_network_permission_is_required",
+                    "Android local network permission is required.")
             } else {
                 permission = true
                 busy = true
@@ -209,81 +219,102 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                     val next = withContext(Dispatchers.IO) { reviewTracker(app, seed) }
                     if (authority.get() && foreground() && mayDisclose()) {
                         review = next
-                        message = if (next == null) "A verified seed accepting TCP and a private Wi-Fi or Ethernet address are required. " +
-                            "The tracker is unavailable with a peer proxy or VPN." else null
+                        message = if (next == null) tr("create.lan_seed_tracker_panel.a_verified_seed_accepting_tcp_and_a",
+                            "A verified seed accepting TCP and a private Wi-Fi or Ethernet address are required. The tracker is " +
+                            "unavailable with a peer proxy or VPN.") else null
                     }
                     busy = false
                 }
             }
-        }, enabled = !busy, modifier = button) { Text("Review local tracker") }
+        }, enabled = !busy, modifier = button) { Text(tr("create.lan_seed_tracker_panel.review_local_tracker", "Review local tracker")) }
     } else {
         val invitation = reviewed.invitation
         fun freshReview() = foreground() && review === reviewed && mayDisclose() &&
             SystemClock.elapsedRealtime() - reviewed.preparedAt < LanSeedTracker.LIFETIME_MS
         val sharingOpen = TrackerTimeRemaining(reviewed, tracker)
         val clipboard = rememberInformationClipboard(reviewed, sensitive = true) { freshReview() }
-        Text("${reviewed.route.name} · ${invitation.addressText}:${invitation.trackerPort}" +
-            if (invitation.outside == null) " · Local network only" else "")
+        Text(tr("create.lan_seed_tracker_panel.local_network_only",
+            "{routeName} · {addressText}:{trackerPort}{outside, select, yes { · Local network only} other {}}",
+            reviewed.route.name, invitation.addressText, invitation.trackerPort, invitation.outside == null))
         invitation.outside?.let { OutsideAddressSummary(it, invitation, reviewed.seedPort) }
-        Text(if (tracker == null) "Tracker stopped. Share the invitation, then return here and start the tracker."
-            else if (tracker.reachedFromInternet) "Tracker running · A peer on the internet reached it and got the seed address. Download is unverified."
-            else if (announced && invitation.outside != null) "Tracker running · A peer requested the seed address. Not yet reached from the internet."
-            else if (invitation.outside != null) "Tracker running · Not yet reached from the internet."
-            else if (announced) "Tracker running · A peer requested the seed address. Download is unverified."
-            else "Tracker running · Waiting for a peer on this network.",
+        Text(if (tracker == null) tr("create.lan_seed_tracker_panel.tracker_stopped_share_the_invitation_then_return",
+            "Tracker stopped. Share the invitation, then return here and start the tracker.")
+            else if (tracker.reachedFromInternet) tr("create.lan_seed_tracker_panel.tracker_running_a_peer_on_the_internet",
+                "Tracker running · A peer on the internet reached it and got the seed address. Download is unverified.")
+            else if (announced && invitation.outside != null) tr("create.lan_seed_tracker_panel.tracker_running_a_peer_requested_the_seed",
+                "Tracker running · A peer requested the seed address. Not yet reached from the internet.")
+            else if (invitation.outside != null) tr("create.lan_seed_tracker_panel.tracker_running_not_yet_reached_from_the",
+                "Tracker running · Not yet reached from the internet.")
+            else if (announced) tr("create.lan_seed_tracker_panel.tracker_running_a_peer_requested_the_seed_2",
+                "Tracker running · A peer requested the seed address. Download is unverified.")
+            else tr("create.lan_seed_tracker_panel.tracker_running_waiting_for_a_peer_on",
+                "Tracker running · Waiting for a peer on this network."),
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(onClick = { clipboard.copy(invitation.magnet) }, enabled = sharingOpen && !busy, modifier = place) {
-                Text("Copy tracker invitation")
+                Text(tr("create.lan_seed_tracker_panel.copy_tracker_invitation", "Copy tracker invitation"))
             }
             OutlinedButton(onClick = { clipboard.copy(invitation.announceUrl) }, enabled = sharingOpen && !busy, modifier = place) {
-                Text("Copy announce URL")
+                Text(tr("create.lan_seed_tracker_panel.copy_announce_url", "Copy announce URL"))
             }
         }
         if (tracker != null) {
-            if (restrictPeers) Text("Only accepting connections from $addresses")
-            if (tracker.singleReply) Text("Stops after one seed reply attempt.")
+            if (restrictPeers) Text(tr("create.lan_seed_tracker_panel.only_accepting_connections_from",
+                "Only accepting connections from {addresses}",
+                addresses))
+            if (tracker.singleReply) Text(tr("create.lan_seed_tracker_panel.stops_after_one_seed_reply_attempt",
+                "Stops after one seed reply attempt."))
             if (sharingOpen) LanInvitationQr(invitation) { tracker.isRunning() && freshReview() }
             OutlinedButton(onClick = {
                 stop()
-                message = "Tracker stopped and invitation revoked. The seed may still be running."
-            }, modifier = button) { Text("Stop tracker and revoke invitation") }
+                message = tr("create.lan_seed_tracker_panel.tracker_stopped_and_invitation_revoked_the_seed",
+                    "Tracker stopped and invitation revoked. The seed may still be running.")
+            }, modifier = button) { Text(tr("create.lan_seed_tracker_panel.stop_tracker_and_revoke_invitation",
+                "Stop tracker and revoke invitation")) }
         } else {
             OutlinedButton(onClick = {
                 if (freshReview()) {
                     val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, invitation.magnet)
-                    if (runCatching { context.startActivity(Intent.createChooser(intent, "Share tracker invitation")) }.isFailure)
-                        message = "The share sheet is unavailable. You can copy the invitation."
+                    if (runCatching { context.startActivity(Intent.createChooser(intent, tr("create.lan_seed_tracker_panel.share_tracker_invitation",
+                        "Share tracker invitation"))) }.isFailure)
+                        message = tr("create.lan_seed_tracker_panel.the_share_sheet_is_unavailable_you_can",
+                            "The share sheet is unavailable. You can copy the invitation.")
                 }
-            }, enabled = sharingOpen && !busy, modifier = button) { Text("Share tracker invitation") }
+            }, enabled = sharingOpen && !busy, modifier = button) { Text(tr("create.lan_seed_tracker_panel.share_tracker_invitation",
+                "Share tracker invitation")) }
             val validPeers = !restrictPeers || invitation.peerList(addresses) != null
             if (invitation.outside == null) androidx.compose.material3.FilterChip(selected = restrictPeers,
                 onClick = { if (!busy && active == null) restrictPeers = !restrictPeers },
                 enabled = sharingOpen && !busy, modifier = button,
-                label = { Text("Limit tracker replies to specific devices") })
+                label = { Text(tr("create.lan_seed_tracker_panel.limit_tracker_replies_to_specific_devices",
+                    "Limit tracker replies to specific devices")) })
             if (restrictPeers) {
                 io.github.gamesbyian.chunks.OutlinedTextField(addresses, {
                     if (!busy && active == null) addresses = it
                 }, enabled = sharingOpen && !busy, singleLine = true, isError = !validPeers,
-                    label = { Text("Allowed LAN IPv4 addresses") })
-                Text("Enter 1–8 different addresses on this subnet, separated by commas. " +
-                    "Each device also needs the invitation. Addresses can be reassigned or shared. " +
-                    "This only limits tracker replies. It cannot restrict connections to the public torrent.")
+                    label = { Text(tr("create.lan_seed_tracker_panel.allowed_lan_ipv4_addresses", "Allowed LAN IPv4 addresses")) })
+                Text(tr("create.lan_seed_tracker_panel.enter_1_8_different_addresses_on_this",
+                    "Enter 1–8 different addresses on this subnet, separated by commas. Each device also needs the invitation. " +
+                    "Addresses can be reassigned or shared. This only limits tracker replies. It cannot restrict connections to the " +
+                    "public torrent."))
             }
             androidx.compose.material3.FilterChip(
                 selected = singleReply, onClick = { if (!busy && active == null) singleReply = !singleReply },
                 enabled = sharingOpen && !busy, modifier = button,
-                label = { Text("Stop after one seed reply") }
+                label = { Text(tr("create.lan_seed_tracker_panel.stop_after_one_seed_reply", "Stop after one seed reply")) }
             )
-            if (singleReply) Text("The first app with this link to request a seed consumes the invitation, even if the reply is interrupted. Anyone on this network with the link could use it first.")
+            if (singleReply) Text(tr("create.lan_seed_tracker_panel.the_first_app_with_this_link_to",
+                "The first app with this link to request a seed consumes the invitation, even if the reply is interrupted. Anyone on " +
+                "this network with the link could use it first."))
             OutlinedButton(onClick = {
                 if (busy || active != null) return@OutlinedButton
                 val peers = if (restrictPeers) addresses else null
                 if (peers != null && invitation.peerList(peers) == null) return@OutlinedButton
                 if (!freshReview()) {
                     stop()
-                    message = "The tracker review expired. Review a new invitation."
+                    message = tr("create.lan_seed_tracker_panel.the_tracker_review_expired_review_a_new",
+                        "The tracker review expired. Review a new invitation.")
                 } else {
                     busy = true
                     val once = singleReply
@@ -305,16 +336,19 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
                         } else {
                             started?.close()
                             stop()
-                            message = "The tracker could not start on the reviewed address. Review a new invitation."
+                            message = tr("create.lan_seed_tracker_panel.the_tracker_could_not_start_on_the",
+                                "The tracker could not start on the reviewed address. Review a new invitation.")
                         }
                         busy = false
                     }
                 }
-            }, enabled = sharingOpen && !busy && validPeers, modifier = button) { Text("Start local tracker") }
+            }, enabled = sharingOpen && !busy && validPeers, modifier = button) { Text(tr("create.lan_seed_tracker_panel.start_local_tracker",
+                "Start local tracker")) }
             if (invitation.outside == null && !restrictPeers) OutsideAddressReview(reviewed, sharingOpen && !busy, button) { outside ->
                 if (review === reviewed && active == null) review = reviewed.from(outside)
             }
-            OutlinedButton(onClick = { stop() }, enabled = !busy, modifier = button) { Text("Discard invitation") }
+            OutlinedButton(onClick = { stop() }, enabled = !busy, modifier = button) { Text(tr("create.lan_seed_tracker_panel.discard_invitation",
+                "Discard invitation")) }
         }
     }
     message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
@@ -324,16 +358,19 @@ internal fun LanSeedTrackerPanel(seed: CreateSeedCopy.Outcome.Seeding, isCurrent
 @Composable
 private fun OutsideAddressSummary(outside: LanSeedTracker.Outside, invitation: LanSeedTracker.Invitation, seedPort: Int) {
     val address = outside.address.hostAddress.orEmpty()
-    Text("The invitation uses $address:${outside.trackerPort}. Your router must forward TCP port ${outside.trackerPort} to " +
-        "${invitation.addressText}:${invitation.trackerPort}, and port ${outside.seedPort} to ${invitation.addressText}:$seedPort. " +
-        "Anyone on the internet with this link can use it while the tracker runs. Remove the forward for the tracker afterwards.")
+    Text(tr("create.lan_seed_tracker_panel.the_invitation_uses_your_router_must_forward",
+        "The invitation uses {address}:{trackerPort}. Your router must forward TCP port {trackerPort} to " +
+        "{addressText}:{trackerPort2}, and port {seedPort} to {addressText}:{seedPort2}. Anyone on the internet with this link can " +
+        "use it while the tracker runs. Remove the forward for the tracker afterwards.",
+        address, outside.trackerPort, invitation.addressText, invitation.trackerPort, outside.seedPort, seedPort))
 }
 
 @Composable
 private fun OutsideAddressReview(review: TrackerReview, enabled: Boolean, button: Modifier, use: (LanSeedTracker.Outside) -> Unit) {
     var open by remember(review) { mutableStateOf(false) }
     if (!open) {
-        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = button) { Text("Invite someone outside this network…") }
+        OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = button) { Text(tr("create.lan_seed_tracker_panel.invite_someone_outside_this_network",
+            "Invite someone outside this network…")) }
         return
     }
     val reported = review.reported
@@ -342,25 +379,26 @@ private fun OutsideAddressReview(review: TrackerReview, enabled: Boolean, button
     var trackerPort by remember(review) { mutableStateOf(review.invitation.trackerPort.toString()) }
     var seedPort by remember(review) { mutableStateOf((reported?.mappings.orEmpty()
         .firstNotNullOfOrNull { mapping -> mapping.externalPort.takeIf { mapping.protocol.equals("TCP", true) } } ?: review.seedPort).toString()) }
-    Text("This works only if your internet connection has its own public IPv4 address and you forward two ports on your router " +
-        "yourself. Chunks does not change your router. The link is new, uses unencrypted HTTP and stops after 15 minutes. " +
-        "Chunks says that it works from outside only after a peer on the internet has used it.")
+    Text(tr("create.lan_seed_tracker_panel.this_works_only_if_your_internet_connection",
+        "This works only if your internet connection has its own public IPv4 address and you forward two ports on your router " +
+        "yourself. Chunks does not change your router. The link is new, uses unencrypted HTTP and stops after 15 minutes. Chunks says " +
+        "that it works from outside only after a peer on the internet has used it."))
     val parsed = LanSeedTracker.ipv4(address)?.takeIf(LanSeedTracker::isPublic)
     fun port(text: String) = text.toIntOrNull()?.takeIf { it in 1..65535 }
     val numbers = KeyboardOptions(keyboardType = KeyboardType.Number)
     OutlinedTextField(address, { address = it.take(15) }, enabled = enabled, singleLine = true,
         isError = address.isNotEmpty() && parsed == null, keyboardOptions = numbers.copy(keyboardType = KeyboardType.Decimal),
-        label = { Text("Your public IPv4 address") }, modifier = Modifier.fillMaxWidth())
+        label = { Text(tr("create.lan_seed_tracker_panel.your_public_ipv4_address", "Your public IPv4 address")) }, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(trackerPort, { trackerPort = it.take(5) }, enabled = enabled, singleLine = true,
         isError = port(trackerPort) == null, keyboardOptions = numbers,
-        label = { Text("Tracker port on your router") }, modifier = Modifier.fillMaxWidth())
+        label = { Text(tr("create.lan_seed_tracker_panel.tracker_port_on_your_router", "Tracker port on your router")) }, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(seedPort, { seedPort = it.take(5) }, enabled = enabled, singleLine = true,
         isError = port(seedPort) == null, keyboardOptions = numbers,
-        label = { Text("Seed port on your router") }, modifier = Modifier.fillMaxWidth())
+        label = { Text(tr("create.lan_seed_tracker_panel.seed_port_on_your_router", "Seed port on your router")) }, modifier = Modifier.fillMaxWidth())
     val ready = if (parsed == null) null else port(trackerPort)?.let { tracker -> port(seedPort)?.takeIf { it != tracker }
         ?.let { LanSeedTracker.Outside(parsed, tracker, it) } }
     OutlinedButton(onClick = { ready?.let(use) }, enabled = enabled && ready != null, modifier = button) {
-        Text("Make an invitation for outside")
+        Text(tr("create.lan_seed_tracker_panel.make_an_invitation_for_outside", "Make an invitation for outside"))
     }
 }
 
@@ -377,10 +415,16 @@ private fun TrackerTimeRemaining(review: TrackerReview, tracker: LanSeedTracker?
             delay(1000)
         } while (reviewMs > 0 || listenerMs > 0)
     }
-    if (tracker != null) Text("Tracker time remaining · ${trackerClock(listenerMs)}")
-    if (reviewMs > 0) Text("Invitation sharing window · ${trackerClock(reviewMs)}")
-    else Text(if (tracker == null) "Review expired. Discard this invitation and review a new one."
-        else "Sharing window closed. Existing invitations can still reach the running tracker.")
+    if (tracker != null) Text(tr("create.lan_seed_tracker_panel.tracker_time_remaining",
+        "Tracker time remaining · {trackerClock}",
+        trackerClock(listenerMs)))
+    if (reviewMs > 0) Text(tr("create.lan_seed_tracker_panel.invitation_sharing_window",
+        "Invitation sharing window · {trackerClock}",
+        trackerClock(reviewMs)))
+    else Text(if (tracker == null) tr("create.lan_seed_tracker_panel.review_expired_discard_this_invitation_and_review",
+        "Review expired. Discard this invitation and review a new one.")
+        else tr("create.lan_seed_tracker_panel.sharing_window_closed_existing_invitations_can_still",
+            "Sharing window closed. Existing invitations can still reach the running tracker."))
     return reviewMs > 0
 }
 

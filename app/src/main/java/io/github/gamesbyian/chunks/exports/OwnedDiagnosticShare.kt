@@ -10,6 +10,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** User-initiated handoff only. The receiving app controls any final Save. */
 internal object OwnedDiagnosticShare {
@@ -33,7 +34,7 @@ internal object OwnedDiagnosticShare {
             clipData = ClipData.newRawUri(label, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(share, "Share $label"))
+        context.startActivity(Intent.createChooser(share, tr("exports.owned_diagnostic_share.share", "Share {label}", label)))
     }
 }
 

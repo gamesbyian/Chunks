@@ -49,6 +49,9 @@ import java.io.InputStream
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import java.io.FileDescriptor
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Content evidence for one physical file of an exact stopped registration. */
 internal object LocalRenamedFileCheck {
@@ -96,27 +99,42 @@ internal object LocalRenamedFileCheck {
 
         internal fun message(result: Result): String = when {
             result == Result.MATCH && window.siblings.isNotEmpty() -> {
-                val selection = if (window.siblings.size == 1) "both selected documents" else "all selected documents"
-                "Every torrent piece covering ${window.path} matches using $selection. The transfer still uses its current folder."
+                val selection = if (window.siblings.size == 1) tr("local_renamed_file_review.both_selected_documents",
+                    "both selected documents") else tr("local_renamed_file_review.all_selected_documents",
+                    "all selected documents")
+                tr("local_renamed_file_review.every_torrent_piece_covering_matches_using_the",
+                    "Every torrent piece covering {path} matches using {selection}. The transfer still uses its current folder.",
+                    window.path, selection)
             }
             result == Result.MATCH && multiFile ->
-                "Every torrent piece covering ${window.path} matches the selected file. The transfer still uses its current folder."
+                tr("local_renamed_file_review.every_torrent_piece_covering_matches_the_selected",
+                    "Every torrent piece covering {path} matches the selected file. The transfer still uses its current folder.",
+                    window.path)
             result == Result.MISMATCH && window.siblings.isNotEmpty() ->
-                "The selected documents do not match the torrent pieces for ${window.path}."
+                tr("local_renamed_file_review.the_selected_documents_do_not_match_the",
+                    "The selected documents do not match the torrent pieces for {path}.",
+                    window.path)
             result == Result.UNAVAILABLE && window.siblings.size == 1 ->
-                "Both selected documents must be different readable files at their expected sizes."
+                tr("local_renamed_file_review.both_selected_documents_must_be_different_readable",
+                    "Both selected documents must be different readable files at their expected sizes.")
             result == Result.UNAVAILABLE && window.siblings.isNotEmpty() ->
-                "Select different readable documents at their expected sizes."
+                tr("local_renamed_file_review.select_different_readable_documents_at_their_expected",
+                    "Select different readable documents at their expected sizes.")
             else -> result.message
         }
     }
 
-    enum class Result(val message: String) {
-        MATCH("All torrent pieces match the selected file. The transfer still points at its current folder."),
-        MISMATCH("The selected file’s bytes do not match this torrent."),
-        CHANGED("The stopped transfer changed. Open the current transfer and check again."),
-        UNAVAILABLE("The selected file could not be read safely at the expected size."),
-        CANCELLED("File check cancelled.")
+    enum class Result(private val messageMessage: Message) {
+        MATCH(message("local_renamed_file_review.all_torrent_pieces_match_the_selected_file",
+            "All torrent pieces match the selected file. The transfer still points at its current folder.")),
+        MISMATCH(message("local_renamed_file_review.the_selected_files_bytes_do_not_match",
+            "The selected file’s bytes do not match this torrent.")),
+        CHANGED(message("local_renamed_file_review.the_stopped_transfer_changed_open_the_current",
+            "The stopped transfer changed. Open the current transfer and check again.")),
+        UNAVAILABLE(message("local_renamed_file_review.the_selected_file_could_not_be_read",
+            "The selected file could not be read safely at the expected size.")),
+        CANCELLED(message("local_renamed_file_review.file_check_cancelled", "File check cancelled."));
+        val message: String get() = messageMessage.text
     }
 
     fun capture(port: LocalDetailsPort?, hash: String, withSibling: Boolean = false,
@@ -423,7 +441,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
             pickerOpen = false
             review = null
             documents = emptyList()
-            message = "No file picker is available."
+            message = tr("local_renamed_file_review.no_file_picker_is_available", "No file picker is available.")
             busy = false
         }
     }
@@ -443,7 +461,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         confirmReattach = false
         matched = null
         busy = true
-        message = "Reattaching and checking selected files…"
+        message = tr("local_renamed_file_review.reattaching_and_checking_selected_files", "Reattaching and checking selected files…")
         val sampledAt = fence.snapshot()
         // Once the switch starts, a cancelled screen cannot prove that the layout was not saved.
         // Stop copying applies only before it, while files from elsewhere are copied in.
@@ -453,7 +471,8 @@ internal fun LocalRenamedFileReview(infoHash: String,
         scope.launch {
             try {
                 message = if (!fence.isCurrent(sampledAt) || !fence.beginMutation())
-                    "Another change to this device's transfers is in progress. Nothing was changed."
+                    tr("common.another_change_to_this_devices_transfers_is_2",
+                        "Another change to this device's transfers is in progress. Nothing was changed.")
                 else try {
                     withContext(Dispatchers.IO) {
                         val operation = currentCoroutineContext()
@@ -479,12 +498,15 @@ internal fun LocalRenamedFileReview(infoHash: String,
             }
             when {
                 files == null -> {
-                    message = "File checks need a stopped transfer, its verified definition and exact file list."
+                    message = tr("local_renamed_file_review.file_checks_need_a_stopped_transfer_its",
+                        "File checks need a stopped transfer, its verified definition and exact file list.")
                     busy = false
                 }
                 files.isEmpty() -> {
-                    message = if (withSibling) "No wanted file can be checked with up to two sibling documents."
-                        else "No wanted file can be checked on its own. A renamed file that shares pieces needs the other files too."
+                    message = if (withSibling) tr("local_renamed_file_review.no_wanted_file_can_be_checked_with",
+                        "No wanted file can be checked with up to two sibling documents.")
+                        else tr("local_renamed_file_review.no_wanted_file_can_be_checked_on",
+                            "No wanted file can be checked on its own. A renamed file that shares pieces needs the other files too.")
                     busy = false
                 }
                 files.size == 1 && !files.single().multiFile -> select(files.single())
@@ -492,13 +514,15 @@ internal fun LocalRenamedFileReview(infoHash: String,
             }
         }
     }
-    Text("For a match, Chunks looks for the selected file in this transfer’s folder. It can copy in a matching file from anywhere else.")
+    Text(tr("local_renamed_file_review.for_a_match_chunks_looks_for_the",
+        "For a match, Chunks looks for the selected file in this transfer’s folder. It can copy in a matching file from anywhere " +
+        "else."))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(onClick = { begin(false) }, enabled = !busy, modifier = place) {
-            Text("Check a renamed file…")
+            Text(tr("local_renamed_file_review.check_a_renamed_file", "Check a renamed file…"))
         }
         if (owner?.identity?.v2 == null) TextButton(onClick = { begin(true) }, enabled = !busy, modifier = place) {
-            Text("Check with sibling documents…")
+            Text(tr("local_renamed_file_review.check_with_sibling_documents", "Check with sibling documents…"))
         }
     }
     if (owner != null && copyOwner != null && !busy && !confirmReattach) {
@@ -515,19 +539,22 @@ internal fun LocalRenamedFileReview(infoHash: String,
             choices = emptyList()
             busy = false
         }
-        ReviewableAlertDialog(onDismissRequest = dismiss, title = { Text("Which file was renamed?") },
+        ReviewableAlertDialog(onDismissRequest = dismiss, title = { Text(tr("local_renamed_file_review.which_file_was_renamed",
+            "Which file was renamed?")) },
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                     Text(if (choices.first().window.siblings.isEmpty())
-                        "These files can be checked without reading other files in the transfer."
-                        else "Choose the renamed file, then each sibling document needed to check its shared pieces.")
+                        tr("local_renamed_file_review.these_files_can_be_checked_without_reading",
+                            "These files can be checked without reading other files in the transfer.")
+                        else tr("local_renamed_file_review.choose_the_renamed_file_then_each_sibling",
+                            "Choose the renamed file, then each sibling document needed to check its shared pieces."))
                     choices.forEach { file ->
                         TextButton(onClick = { select(file) }, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(file.window.path)
                         }
                     }
                 }
-            }, confirmButton = {}, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+            }, confirmButton = {}, dismissButton = { TextButton(onClick = dismiss) { Text(tr("common.cancel", "Cancel")) } })
     }
     val remaining = review?.window?.siblings.orEmpty()
     val sibling = remaining.getOrNull(documents.size - 1)
@@ -539,21 +566,26 @@ internal fun LocalRenamedFileReview(infoHash: String,
         }
         ReviewableAlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(if (remaining.size == 1) "Choose the sibling document"
-                else "Choose sibling document ${documents.size} of ${remaining.size}") },
+            title = { Text(if (remaining.size == 1) tr("local_renamed_file_review.choose_the_sibling_document",
+                "Choose the sibling document")
+                else tr("local_renamed_file_review.choose_sibling_document_of",
+                    "Choose sibling document {documentsCount} of {remainingCount}",
+                    documents.size, remaining.size)) },
             text = { Text(sibling.path) },
             confirmButton = {
-                TextButton(onClick = ::openPicker, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose file…") }
+                TextButton(onClick = ::openPicker, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_renamed_file_review.choose_file",
+                    "Choose file…")) }
             },
-            dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = dismiss) { Text(tr("common.cancel", "Cancel")) } }
         )
     }
     checking?.let { job ->
-        Text("Checking selected file…")
+        Text(tr("local_renamed_file_review.checking_selected_file", "Checking selected file…"))
         OutlinedButton(onClick = {
             job.cancel()
             message = LocalRenamedFileCheck.Result.CANCELLED.message
-        }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel file check") }
+        }, enabled = job.isActive, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_renamed_file_review.cancel_file_check",
+            "Cancel file check")) }
     }
     copy?.let { FoundCopyStatus(it) }
     message?.let {
@@ -563,27 +595,38 @@ internal fun LocalRenamedFileReview(infoHash: String,
     matched?.let { offers ->
         val many = offers.size > 1
         if (!busy) OutlinedButton(onClick = { confirmReattach = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (many) "Use these files for the transfer…" else "Use this file for the transfer…")
+            Text(if (many) tr("local_renamed_file_review.use_these_files_for_the_transfer", "Use these files for the transfer…") else tr("local_renamed_file_review.use_this_file_for_the_transfer",
+                "Use this file for the transfer…"))
         }
         if (confirmReattach) ReviewableAlertDialog(
             onDismissRequest = { confirmReattach = false },
-            title = { Text(if (many) "Use these ${offers.size} files?" else if (offers.single().copyIn) "Copy in and use this file?" else "Use the renamed file?") },
+            title = { Text(if (many) tr("local_renamed_file_review.use_these_files", "Use these {offersCount} files?", offers.size) else if (offers.single().copyIn) tr("local_renamed_file_review.copy_in_and_use_this_file",
+                "Copy in and use this file?") else tr("local_renamed_file_review.use_the_renamed_file",
+                "Use the renamed file?")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (offer in offers) Text("Current file · ${offer.review.window.path}\n" +
-                        (if (offer.copyIn) "Copy to · " else "Use · ") + "${offer.relative}\nFolder · ${offer.place.root}")
+                    for (offer in offers) Text(tr("local_renamed_file_review.current_file_copy_to_folder",
+                        "Current file · {path}\n{copyIn, select, yes {Copy to · } other {Use · }}{relative}\nFolder · {root}",
+                        offer.review.window.path, offer.copyIn, offer.relative, offer.place.root))
                     val copied = offers.filter { it.copyIn }.sumOf { it.review.window.length }
-                    if (copied > 0) Text("The files you chose from other folders are copied into this transfer's folder first, " +
-                        "using ${Units.bytes(copied)}. The originals stay where they are.")
-                    Text("No file is moved, renamed or deleted. Files at the original names are left alone. " +
-                        "Chunks applies the reviewed paths together and rechecks the stopped transfer. Start stays refused unless every mapped file verifies.")
+                    if (copied > 0) Text(tr("local_renamed_file_review.the_files_you_chose_from_other_folders",
+                        "The files you chose from other folders are copied into this transfer's folder first, using {copied}. The " +
+                        "originals stay where they are.",
+                        Units.bytes(copied)))
+                    Text(tr("local_renamed_file_review.no_file_is_moved_renamed_or_deleted",
+                        "No file is moved, renamed or deleted. Files at the original names are left alone. Chunks applies the " +
+                        "reviewed paths together and rechecks the stopped transfer. Start stays refused unless every mapped file " +
+                        "verifies."))
                 }
             },
             confirmButton = {
-                TextButton(onClick = ::reattach, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (many) "Use these files" else "Use this file") }
+                TextButton(onClick = ::reattach, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (many) tr("local_renamed_file_review.use_these_files_2",
+                    "Use these files") else tr("local_renamed_file_review.use_this_file",
+                    "Use this file")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmReattach = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                TextButton(onClick = { confirmReattach = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.cancel",
+                    "Cancel")) }
             }
         )
     }
@@ -594,7 +637,7 @@ internal fun LocalRenamedFileReview(infoHash: String,
         }
         SelectableInformation(clipboard) { Text(display.second, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(onClick = { clipboard.copy(display.second) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Copy renamed file check")
+            Text(tr("local_renamed_file_review.copy_renamed_file_check", "Copy renamed file check"))
         }
     }
 }
@@ -603,28 +646,33 @@ private data class FoundCopyProgress(val total: Long, val stop: java.util.concur
 
 @Composable
 private fun FoundCopyStatus(copy: FoundCopyProgress) {
-    Text("Copied ${Units.bytes(copy.done)} of ${Units.bytes(copy.total)}", style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = { copy.stop.set(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop copying") }
+    Text(tr("local_renamed_file_review.copied_of", "Copied {done} of {total}", Units.bytes(copy.done), Units.bytes(copy.total)), style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { copy.stop.set(true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("common.stop_copying",
+        "Stop copying")) }
 }
 
 private fun renamedFileReceipt(window: LocalRenamedFileCheck.PieceWindow, checked: LocalRenamedFileCheck.Result): String? {
     val outcome = when (checked) {
-        LocalRenamedFileCheck.Result.MATCH -> "Matching torrent pieces"
-        LocalRenamedFileCheck.Result.MISMATCH -> "Torrent pieces differ"
+        LocalRenamedFileCheck.Result.MATCH -> tr("local_renamed_file_review.matching_torrent_pieces", "Matching torrent pieces")
+        LocalRenamedFileCheck.Result.MISMATCH -> tr("local_renamed_file_review.torrent_pieces_differ", "Torrent pieces differ")
         else -> return null
     }
     fun reviewedPath(value: String) = value.takeIf { text -> text.length <= 4096 && text.none {
         it.isISOControl() || it.isBidiFormattingOrLineSeparator() ||
             it == '\u061c' || it == '\u200e' || it == '\u200f'
-    } } ?: "Path text unavailable"
+    } } ?: tr("local_renamed_file_review.path_text_unavailable", "Path text unavailable")
     return buildList {
-        add("Renamed-file check · $outcome")
-        add("Torrent file · ${reviewedPath(window.path)}")
-        add("Expected size · ${window.length} bytes")
+        add(tr("local_renamed_file_review.renamed_file_check", "Renamed-file check · {outcome}", outcome))
+        add(tr("local_renamed_file_review.torrent_file", "Torrent file · {reviewedPath}", reviewedPath(window.path)))
+        add(tr("local_renamed_file_review.expected_size_bytes", "Expected size · {windowLength} bytes", window.length))
         val first = window.firstPiece + 1
         val last = window.endPiece
-        add("Piece positions · ${if (first == last) first.toString() else "$first–$last"}")
-        window.siblings.forEach { add("Shared piece bytes supplied for · ${reviewedPath(it.path)}") }
+        add(tr("local_renamed_file_review.piece_positions",
+            "Piece positions · {detail}",
+            if (first == last) first.toString() else "$first–$last"))
+        window.siblings.forEach { add(tr("local_renamed_file_review.shared_piece_bytes_supplied_for",
+            "Shared piece bytes supplied for · {reviewedPath}",
+            reviewedPath(it.path))) }
     }.joinToString("\n")
 }
 

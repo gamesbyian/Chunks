@@ -12,6 +12,10 @@ import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import java.net.InetAddress
 import java.net.URI
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.localized
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Public releases on root-hosted Gitea or GitHub.com. No write token or authenticated fallback. */
 internal class PublicReleaseListing(private val route: TorrentLinkRoute) {
@@ -23,17 +27,29 @@ internal class PublicReleaseListing(private val route: TorrentLinkRoute) {
         val body = PublicReleaseListing.body(entry)
     }
 
-    enum class Result(val description: String) {
-        INVALID("Check the public repository URL, login, tag and page."),
-        ABSENT("This page has no such tag. Check other pages before publishing or retrying."),
-        TAG_VISIBLE("The tag still returns a public release outside this page. Check other pages before publishing again."),
-        TAG_NOT_FOUND("This page omitted the tag and its anonymous lookup returned 404. The site can hide access. This does not prove deletion or remove copies."),
-        WRONG_TARGET("The tag exists but the public author, URL or release identity differs. Check the account and repository."),
-        TITLE("The public title differs. Check your revision before editing."),
-        BODY("The public text or magnet differs. Compare it with the reviewed body."),
-        BOTH("The public title and body differ. Compare the release and magnet before editing."),
-        UNCONFIRMED("Could not confirm a consistent public listing and detail. Check the site again before retrying."),
-        MATCH("The public listing and release matched at last check. Seeding is unverified.")
+    enum class Result(private val descriptionMessage: Message) {
+        INVALID(message("create.public_release_listing.check_the_public_repository_url_login_tag",
+            "Check the public repository URL, login, tag and page.")),
+        ABSENT(message("create.public_release_listing.this_page_has_no_such_tag_check",
+            "This page has no such tag. Check other pages before publishing or retrying.")),
+        TAG_VISIBLE(message("create.public_release_listing.the_tag_still_returns_a_public_release",
+            "The tag still returns a public release outside this page. Check other pages before publishing again.")),
+        TAG_NOT_FOUND(message("create.public_release_listing.this_page_omitted_the_tag_and_its",
+            "This page omitted the tag and its anonymous lookup returned 404. The site can hide access. This does not prove deletion " +
+            "or remove copies.")),
+        WRONG_TARGET(message("create.public_release_listing.the_tag_exists_but_the_public_author",
+            "The tag exists but the public author, URL or release identity differs. Check the account and repository.")),
+        TITLE(message("create.public_release_listing.the_public_title_differs_check_your_revision",
+            "The public title differs. Check your revision before editing.")),
+        BODY(message("create.public_release_listing.the_public_text_or_magnet_differs_compare",
+            "The public text or magnet differs. Compare it with the reviewed body.")),
+        BOTH(message("create.public_release_listing.the_public_title_and_body_differ_compare",
+            "The public title and body differ. Compare the release and magnet before editing.")),
+        UNCONFIRMED(message("create.public_release_listing.could_not_confirm_a_consistent_public_listing",
+            "Could not confirm a consistent public listing and detail. Check the site again before retrying.")),
+        MATCH(message("create.public_release_listing.the_public_listing_and_release_matched_at",
+            "The public listing and release matched at last check. Seeding is unverified."));
+        val description: String get() = descriptionMessage.text
     }
 
     class Inspection(val outcome: Result, val release: Observation? = null)
@@ -118,12 +134,17 @@ internal class PublicReleaseListing(private val route: TorrentLinkRoute) {
 
     class Received(val title: String, val magnet: String, val revision: String, val description: String, val id: Long) {
         fun changesSince(first: Received): String = when {
-            magnet != first.magnet -> "The torrent topics changed since the first check. Confirm the new hashes with the sender."
-            title != first.title && description != first.description -> "Same torrent topics. The title and description changed."
-            title != first.title -> "Same torrent topics. The title changed."
-            description != first.description -> "Same torrent topics. The description changed."
-            revision != first.revision -> "The release revision changed. Compare the checksum with the sender."
-            else -> "The release matches the first check."
+            magnet != first.magnet -> tr("create.public_release_listing.the_torrent_topics_changed_since_the_first",
+                "The torrent topics changed since the first check. Confirm the new hashes with the sender.")
+            title != first.title && description != first.description -> tr("create.public_release_listing.same_torrent_topics_the_title_and_description",
+                "Same torrent topics. The title and description changed.")
+            title != first.title -> tr("create.public_release_listing.same_torrent_topics_the_title_changed",
+                "Same torrent topics. The title changed.")
+            description != first.description -> tr("create.public_release_listing.same_torrent_topics_the_description_changed",
+                "Same torrent topics. The description changed.")
+            revision != first.revision -> tr("create.public_release_listing.the_release_revision_changed_compare_the_checksum",
+                "The release revision changed. Compare the checksum with the sender.")
+            else -> tr("create.public_release_listing.the_release_matches_the_first_check", "The release matches the first check.")
         }
 
         fun accepts(expected: String): Boolean = expected.isEmpty() ||
@@ -178,7 +199,7 @@ internal class PublicReleaseListing(private val route: TorrentLinkRoute) {
         }
 
         private const val LIMIT = 512 * 1024
-        private const val HEADER = "Public share created in Chunks. Availability unverified.\n\n"
+        private val HEADER by localized { "Public share created in Chunks. Availability unverified.\n\n" }
 
         internal fun topic(title: String, raw: String): String? = content(title, raw)?.first
 

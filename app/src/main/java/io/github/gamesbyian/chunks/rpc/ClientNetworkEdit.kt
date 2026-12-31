@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Client-wide network and peer settings. Each value is null where the client has none. Listen
@@ -107,10 +108,12 @@ internal class ClientNetworkEditor(
         }
 
         fun countUnit(field: NetworkField) = when (field) {
-            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.MIN_UPLOAD_SLOTS, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT -> "upload slots"
-            NetworkField.GLOBAL_DOWNLOAD_CEILING, NetworkField.MIN_DOWNLOAD_SLOTS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> "download slots"
-            NetworkField.ATTEMPTS_PER_SECOND -> "attempts/s"
-            else -> "peers"
+            NetworkField.GLOBAL_UPLOAD_CEILING, NetworkField.MIN_UPLOAD_SLOTS, NetworkField.UPLOAD_SLOTS_GLOBAL, NetworkField.UPLOAD_SLOTS_PER_TORRENT -> tr("rpc.client_network_edit.upload_slots",
+                "upload slots")
+            NetworkField.GLOBAL_DOWNLOAD_CEILING, NetworkField.MIN_DOWNLOAD_SLOTS, NetworkField.DOWNLOAD_SLOTS_PER_TORRENT -> tr("rpc.client_network_edit.download_slots",
+                "download slots")
+            NetworkField.ATTEMPTS_PER_SECOND -> tr("rpc.client_network_edit.attempts_s", "attempts/s")
+            else -> tr("common.peers", "peers")
         }
 
         fun seedMaximum(network: NativeNetwork): Long? = when (network.seedPeerLimit) {
@@ -143,50 +146,61 @@ internal class ClientNetworkEditor(
         }.coerceAtLeast(1L)
 
         fun representable(reviewed: NativeNetwork, field: NetworkField, target: NetworkTarget): String? {
-            if (!present(reviewed, field)) return "This client has no such network setting"
+            if (!present(reviewed, field)) return tr("rpc.client_network_edit.this_client_has_no_such_network_setting",
+                "This client has no such network setting")
             if (field.globalCeiling)
                 return if (reviewed.transferDefaults && reviewed.slotRatesKiB != null &&
                     target is NetworkTarget.Count && target.count in 0..MAX_PEERS) null
-                    else "Choose 0 to $MAX_PEERS slots after checking both bandwidth limits"
+                    else tr("rpc.client_network_edit.choose_0_to_slots_after_checking_both",
+                        "Choose 0 to {maxPEERS} slots after checking both bandwidth limits",
+                        MAX_PEERS)
             if (field == NetworkField.ATTEMPTS_PER_SECOND)
                 return if (target is NetworkTarget.Count && target.count in 1L..100L) null
-                    else "Choose 1 to 100 outgoing attempts per second"
+                    else tr("rpc.client_network_edit.choose_1_to_100_outgoing_attempts_per", "Choose 1 to 100 outgoing attempts per second")
             val isSwitch = switchOf(reviewed, field) != null
             return when (target) {
                 NetworkTarget.Inherit -> when {
-                    !field.canInherit -> "Only seed peers can inherit"
+                    !field.canInherit -> tr("rpc.client_network_edit.only_seed_peers_can_inherit", "Only seed peers can inherit")
                     field == NetworkField.SEED_MINIMUM ->
                         if (requireNotNull(reviewed.normalMinimum).count > requireNotNull(seedMaximum(reviewed)))
-                            "Lower the normal minimum or raise the seed limit first" else null
+                            tr("rpc.client_network_edit.lower_the_normal_minimum_or_raise_the",
+                                "Lower the normal minimum or raise the seed limit first") else null
                     (reviewed.peersPerTorrent?.count ?: 0) < requireNotNull(reviewed.seedPeerMinimum) ->
-                        "Raise the normal limit to cover the seed minimum first"
+                        tr("rpc.client_network_edit.raise_the_normal_limit_to_cover_the",
+                            "Raise the normal limit to cover the seed minimum first")
                     else -> null
                 }
-                is NetworkTarget.Switch -> if (isSwitch) null else "Choose a number for a peer limit"
-                NetworkTarget.Unlimited -> if (isSwitch) "Choose on or off"
-                    else if (reviewed.unlimitedPeersExpressible) null else "This client needs a peer limit"
-                is NetworkTarget.Count -> if (isSwitch) "Choose on or off"
+                is NetworkTarget.Switch -> if (isSwitch) null else tr("rpc.client_network_edit.choose_a_number_for_a_peer_limit",
+                    "Choose a number for a peer limit")
+                NetworkTarget.Unlimited -> if (isSwitch) tr("common.choose_on_or_off", "Choose on or off")
+                    else if (reviewed.unlimitedPeersExpressible) null else tr("rpc.client_network_edit.this_client_needs_a_peer_limit",
+                        "This client needs a peer limit")
+                is NetworkTarget.Count -> if (isSwitch) tr("common.choose_on_or_off", "Choose on or off")
                     else if (field.slotMinimum) {
                         val maximum = if (field == NetworkField.MIN_UPLOAD_SLOTS) reviewed.uploadSlotsPerTorrent
                             else reviewed.downloadSlotsPerTorrent
                         val cap = requireNotNull(maximum).count.coerceAtMost(MAX_PEERS)
-                        if (target.count in 0..cap) null else "Choose between 0 and $cap " + countUnit(field)
+                        if (target.count in 0..cap) null else tr("rpc.client_network_edit.choose_between_0_and",
+                            "Choose between 0 and {cap} {countUnit}",
+                            cap, countUnit(field))
                     }
                     else if ((field == NetworkField.UPLOAD_SLOTS_PER_TORRENT || field == NetworkField.DOWNLOAD_SLOTS_PER_TORRENT) &&
                         target.count in 1 until lowest(reviewed, field))
-                        "Lower the matching slot minimum first"
+                        tr("rpc.client_network_edit.lower_the_matching_slot_minimum_first", "Lower the matching slot minimum first")
                     else if (field == NetworkField.SEED_MINIMUM && target.count > requireNotNull(seedMaximum(reviewed)))
-                        "Choose a minimum within the seed limit"
+                        tr("rpc.client_network_edit.choose_a_minimum_within_the_seed_limit", "Choose a minimum within the seed limit")
                     else if (field == NetworkField.NORMAL_MINIMUM &&
                         (target.count > (reviewed.peersPerTorrent?.count ?: 0L) ||
                             reviewed.seedInheritsMinimum && reviewed.seedPeerLimit != -1L &&
-                            target.count > (reviewed.seedPeerLimit ?: 0L))) "Choose a minimum within both applicable limits"
+                            target.count > (reviewed.seedPeerLimit ?: 0L))) tr("rpc.client_network_edit.choose_a_minimum_within_both_applicable_limits",
+                                "Choose a minimum within both applicable limits")
                     else if (field == NetworkField.PEERS_PER_TORRENT && target.count in 1 until lowest(reviewed, field))
-                        "Lower the applicable minimum first"
+                        tr("rpc.client_network_edit.lower_the_applicable_minimum_first", "Lower the applicable minimum first")
                     else if (field == NetworkField.SEED_PEERS && target.count < requireNotNull(reviewed.seedPeerMinimum))
-                        "Choose at least the configured minimum"
-                    else if (target.count !in 1..MAX_PEERS) "Choose between 1 and $MAX_PEERS " +
-                        countUnit(field) else null
+                        tr("rpc.client_network_edit.choose_at_least_the_configured_minimum", "Choose at least the configured minimum")
+                    else if (target.count !in 1..MAX_PEERS) tr("rpc.client_network_edit.choose_between_1_and",
+                        "Choose between 1 and {maxPEERS} {countUnit}",
+                        MAX_PEERS, countUnit(field)) else null
             }
         }
 

@@ -8,6 +8,7 @@ import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperations
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import java.io.IOException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * The one read-only bridge from separately encrypted typed profiles to the
@@ -81,7 +82,8 @@ internal object RemoteProtocolCombinedProfiles {
             profile.credentials.username, profile.delugeDaemonHostId
         ).value
         require(profile.id == exactId && profile.backend != RemoteBackendKind.RTORRENT) {
-            "A saved remote protocol profile must retain its exact client identity"
+            tr("remote_protocol_combined_profiles.a_saved_remote_protocol_profile_must_retain",
+                "A saved remote protocol profile must retain its exact client identity")
         }
         CombinedReadOnlyProtocolProfile(
             id = profile.id, backend = profile.backend, label = profile.label,
@@ -91,7 +93,8 @@ internal object RemoteProtocolCombinedProfiles {
                     profile.backend, profile.credentials, profile.delugeDaemonHostId
                 ))
                 if (result.environment.value != exactId || result.backend != profile.backend) {
-                    throw IOException("A saved remote client response belonged to another profile")
+                    throw IOException(tr("remote_protocol_combined_profiles.a_saved_remote_client_response_belonged_to",
+                        "A saved remote client response belonged to another profile"))
                 }
                 CombinedReadOnlyProtocolReceipt(
                     result.backend, result.snapshot, result.capabilities, result.registration, ariaRuleCaps = result.ariaRuleCaps
@@ -126,7 +129,8 @@ internal object RemoteProtocolCombinedProfiles {
             inspect = {
                 val fresh = reader.inspect(config)
                 if (fresh.environment != id || fresh.backend != config.backend) {
-                    throw IOException("A transient client response changed its identity")
+                    throw IOException(tr("remote_protocol_combined_profiles.a_transient_client_response_changed_its_identity",
+                        "A transient client response changed its identity"))
                 }
                 CombinedReadOnlyProtocolReceipt(
                     fresh.backend, fresh.snapshot, fresh.capabilities, fresh.registration, fresh.biglyReports, fresh.ariaRuleCaps

@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.rpc
 
 import java.net.URI
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 
 /** Non-force ruTorrent erasedata integration; never a recursive directory delete. */
 internal object RuTorrentDeleteData {
@@ -110,28 +112,48 @@ sealed class RemoteDeleteDataOutcome {
 }
 
 /** Fixed, privacy-safe diagnostics. Never include server text, paths or credentials. */
-enum class RemoteDeleteRefusal(val explanation: String) {
-    INVALID_REVIEW("The reviewed name or directory is invalid. Refresh this transfer."),
-    TARGET_CHANGED("The exact transfer's name or directory changed. Refresh and review it again."),
-    INVENTORY_UNAVAILABLE("The remote session inventory could not be read. Check the connection and account permissions."),
-    INCOMPLETE_SESSION("Complete session coverage could not be confirmed: the view is filtered or its coverage getter is unavailable. Deletion cannot safely check for shared files."),
-    FILES_UNAVAILABLE("The exact payload file list could not be read. Check this transfer in ruTorrent."),
-    UNSAFE_FILES("The payload paths could not be safely validated. Inspect this transfer's files in ruTorrent."),
-    SHARED_FILES("Another remote transfer shares these payload files, or its file mapping could not be verified."),
-    SESSION_CHANGED("The remote jobs or file mappings changed during review. Refresh before a new review."),
-    AUTHENTICATION("The client rejected authentication or access. Reconnect this exact profile."),
-    CAPABILITY_RESTRICTED("The client restricts data-deletion capability discovery. Session-only Remove remains available; inspect permissions in ruTorrent."),
-    CAPABILITY_UNKNOWN("A safe data-deletion adapter could not be verified. Recheck client capabilities; session-only Remove remains available."),
-    PLUGIN_METHOD_REFUSED("The selected deletion endpoint rejected this HTTP method (405). No alternative deletion was attempted."),
-    PLUGIN_UNAVAILABLE("The ruTorrent erasedata endpoint is unavailable on this exact client route.")
+enum class RemoteDeleteRefusal(private val explanationMessage: Message) {
+    INVALID_REVIEW(message("rpc.ru_torrent_delete_data.the_reviewed_name_or_directory_is_invalid",
+        "The reviewed name or directory is invalid. Refresh this transfer.")),
+    TARGET_CHANGED(message("rpc.ru_torrent_delete_data.the_exact_transfers_name_or_directory_changed",
+        "The exact transfer's name or directory changed. Refresh and review it again.")),
+    INVENTORY_UNAVAILABLE(message("rpc.ru_torrent_delete_data.the_remote_session_inventory_could_not_be",
+        "The remote session inventory could not be read. Check the connection and account permissions.")),
+    INCOMPLETE_SESSION(message("rpc.ru_torrent_delete_data.complete_session_coverage_could_not_be_confirmed",
+        "Complete session coverage could not be confirmed: the view is filtered or its coverage getter is unavailable. Deletion " +
+        "cannot safely check for shared files.")),
+    FILES_UNAVAILABLE(message("rpc.ru_torrent_delete_data.the_exact_payload_file_list_could_not",
+        "The exact payload file list could not be read. Check this transfer in ruTorrent.")),
+    UNSAFE_FILES(message("rpc.ru_torrent_delete_data.the_payload_paths_could_not_be_safely",
+        "The payload paths could not be safely validated. Inspect this transfer's files in ruTorrent.")),
+    SHARED_FILES(message("rpc.ru_torrent_delete_data.another_remote_transfer_shares_these_payload_files",
+        "Another remote transfer shares these payload files, or its file mapping could not be verified.")),
+    SESSION_CHANGED(message("rpc.ru_torrent_delete_data.the_remote_jobs_or_file_mappings_changed",
+        "The remote jobs or file mappings changed during review. Refresh before a new review.")),
+    AUTHENTICATION(message("rpc.ru_torrent_delete_data.the_client_rejected_authentication_or_access_reconnect",
+        "The client rejected authentication or access. Reconnect this exact profile.")),
+    CAPABILITY_RESTRICTED(message("rpc.ru_torrent_delete_data.the_client_restricts_data_deletion_capability_discovery",
+        "The client restricts data-deletion capability discovery. Session-only Remove remains available; inspect permissions in " +
+        "ruTorrent.")),
+    CAPABILITY_UNKNOWN(message("rpc.ru_torrent_delete_data.a_safe_data_deletion_adapter_could_not",
+        "A safe data-deletion adapter could not be verified. Recheck client capabilities; session-only Remove remains available.")),
+    PLUGIN_METHOD_REFUSED(message("rpc.ru_torrent_delete_data.the_selected_deletion_endpoint_rejected_this_http",
+        "The selected deletion endpoint rejected this HTTP method (405). No alternative deletion was attempted.")),
+    PLUGIN_UNAVAILABLE(message("rpc.ru_torrent_delete_data.the_rutorrent_erasedata_endpoint_is_unavailable_on",
+        "The ruTorrent erasedata endpoint is unavailable on this exact client route."));
+    val explanation: String get() = explanationMessage.text
 }
 
-enum class RemoteRemovalStage(val label: String) {
-    CAPABILITY("Checking this remote client’s data-deletion support…"),
-    TARGET("Checking the reviewed transfer…"),
-    SESSION("Checking complete remote session coverage…"),
-    FILES("Checking payload paths and shared files…"),
-    AUTHORIZATION("Checking access to this client's deletion plugin…"),
-    SUBMITTING("Sending the approved removal once…"),
-    VERIFYING("Checking exact remote session after removal…")
+enum class RemoteRemovalStage(private val labelMessage: Message) {
+    CAPABILITY(message("rpc.ru_torrent_delete_data.checking_this_remote_clients_data_deletion_support",
+        "Checking this remote client’s data-deletion support…")),
+    TARGET(message("rpc.ru_torrent_delete_data.checking_the_reviewed_transfer", "Checking the reviewed transfer…")),
+    SESSION(message("rpc.ru_torrent_delete_data.checking_complete_remote_session_coverage", "Checking complete remote session coverage…")),
+    FILES(message("rpc.ru_torrent_delete_data.checking_payload_paths_and_shared_files", "Checking payload paths and shared files…")),
+    AUTHORIZATION(message("rpc.ru_torrent_delete_data.checking_access_to_this_clients_deletion_plugin",
+        "Checking access to this client's deletion plugin…")),
+    SUBMITTING(message("rpc.ru_torrent_delete_data.sending_the_approved_removal_once", "Sending the approved removal once…")),
+    VERIFYING(message("rpc.ru_torrent_delete_data.checking_exact_remote_session_after_removal",
+        "Checking exact remote session after removal…"));
+    val label: String get() = labelMessage.text
 }

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import java.time.Instant
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Offline support evidence from one accepted (or explicitly stale) UI frame.
@@ -59,7 +60,8 @@ internal object TransferHealthReport {
     ): Prepared = build("rtorrent", transfers, stale, includeTitles, capturedAt, metadata = {
         val view = serverView.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,48}")) } ?: "custom"
         append(",\"serverView\":").appendQuoted(view)
-    }, caveat = "rTorrent started is intent, not proof of active peers; zero or unknown rate is one sample, not evidence of future progress.") { out, index, item ->
+    }, caveat = tr("model.transfer_health_report.rtorrent_started_is_intent_not_proof_of",
+        "rTorrent started is intent, not proof of active peers; zero or unknown rate is one sample, not evidence of future progress.")) { out, index, item ->
         out.append("{\"index\":").append(index)
                 .append(",\"startedFlag\":").append(item.started)
                 .append(",\"complete\":").append(
@@ -84,7 +86,9 @@ internal object TransferHealthReport {
         includeTitles: Boolean = false,
         capturedAt: Instant = Instant.now()
     ): Prepared = build("local", transfers, stale, includeTitles, capturedAt,
-        caveat = "Native status and peer count are one observation. Download counters are not a claim of newly hash-verified payload growth.") { out, index, item ->
+        caveat = tr("model.transfer_health_report.native_status_and_peer_count_are_one",
+            "Native status and peer count are one observation. Download counters are not a claim of newly hash-verified payload " +
+            "growth.")) { out, index, item ->
         out.append("{\"index\":").append(index)
                 .append(",\"state\":").appendQuoted(item.state.name)
                 .append(",\"stopped\":").append(item.stopped)

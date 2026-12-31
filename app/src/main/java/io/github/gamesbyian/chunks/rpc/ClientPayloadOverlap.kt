@@ -4,6 +4,7 @@ import io.github.gamesbyian.chunks.model.checkedByteTotal
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Read-only, bounded, same-client path-mapping check before typed Remove + data.
@@ -21,10 +22,14 @@ import kotlinx.coroutines.CancellationException
 internal object ClientPayloadOverlap {
     const val MAX_SIBLINGS = 300
 
-    const val UNREADABLE = "Could not check this client's other transfers for shared files. Nothing was deleted"
-    const val CHANGED = "This client's transfers changed while checking for shared files. Nothing was deleted"
-    const val SHARED = "Another transfer in this client uses some of these files. Nothing was deleted"
-    const val TOO_MANY = "Too many other transfers share this folder to check their files. Nothing was deleted"
+    val UNREADABLE: String get() = tr("rpc.client_payload_overlap.could_not_check_this_clients_other_transfers",
+        "Could not check this client's other transfers for shared files. Nothing was deleted")
+    val CHANGED: String get() = tr("rpc.client_payload_overlap.this_clients_transfers_changed_while_checking_for",
+        "This client's transfers changed while checking for shared files. Nothing was deleted")
+    val SHARED: String get() = tr("rpc.client_payload_overlap.another_transfer_in_this_client_uses_some",
+        "Another transfer in this client uses some of these files. Nothing was deleted")
+    val TOO_MANY: String get() = tr("rpc.client_payload_overlap.too_many_other_transfers_share_this_folder",
+        "Too many other transfers share this folder to check their files. Nothing was deleted")
 
     /** [address] is what the client's file list takes. For a v2 or hybrid job it is shortened, so it is used only between
      * inventories that hold the same complete registrations, which the roster keys name. */
@@ -45,8 +50,15 @@ internal object ClientPayloadOverlap {
      */
     suspend fun renameRefusal(client: TorrentClient, target: ClientTorrent, touches: (String) -> Boolean): String? =
         when (val reason = check(client, target, touches)) {
-            SHARED -> "Another transfer in this client uses one of these names. Nothing was renamed"
-            else -> reason?.replace("Nothing was deleted", "Nothing was renamed")
+            SHARED -> tr("rpc.client_payload_overlap.another_transfer_in_this_client_uses_one",
+                "Another transfer in this client uses one of these names. Nothing was renamed")
+            UNREADABLE -> tr("rpc.client_payload_overlap.could_not_check_this_clients_other_transfers_2",
+                "Could not check this client's other transfers for shared files. Nothing was renamed")
+            CHANGED -> tr("rpc.client_payload_overlap.this_clients_transfers_changed_while_checking_for_2",
+                "This client's transfers changed while checking for shared files. Nothing was renamed")
+            TOO_MANY -> tr("rpc.client_payload_overlap.too_many_other_transfers_share_this_folder_2",
+                "Too many other transfers share this folder to check their files. Nothing was renamed")
+            else -> reason
         }
 
     private suspend fun check(client: TorrentClient, target: ClientTorrent, touches: ((String) -> Boolean)?): String? {

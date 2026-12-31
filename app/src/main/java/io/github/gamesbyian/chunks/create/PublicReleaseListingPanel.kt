@@ -25,6 +25,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Boolean, current: () -> Boolean) {
@@ -42,35 +43,42 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
     var page by remember { mutableStateOf(1) }
     var tag by remember { mutableStateOf("") }
     OutlinedButton(onClick = { expanded = !expanded }, enabled = enabled && !checking, modifier = button) {
-        Text(if (expanded) "Hide release options" else "Prepare a Gitea or GitHub release")
+        Text(if (expanded) tr("create.public_release_listing_panel.hide_release_options", "Hide release options") else tr("create.public_release_listing_panel.prepare_a_gitea_or_github_release",
+            "Prepare a Gitea or GitHub release"))
     }
     if (!expanded) return
-    Text("Use a public repository you control and an existing neutral tag. Check email visibility first. " +
-        "Your account, email, release title and tag may remain in activity feeds after withdrawal.")
+    Text(tr("create.public_release_listing_panel.use_a_public_repository_you_control_and",
+        "Use a public repository you control and an existing neutral tag. Check email visibility first. Your account, email, release " +
+        "title and tag may remain in activity feeds after withdrawal."))
     val draft = PublicReleaseListing.body(entry)
     val copy = rememberInformationClipboard(entry, sensitive = true) { authorized() }
     Text(entry.title)
     val readable = PublicReleaseListing.topic(entry.title, draft) == entry.magnet
-    if (!readable) Text("Discovery cannot read this release. Remove extra magnet links from the description and hidden formatting from the title before sharing.")
+    if (!readable) Text(tr("create.public_release_listing_panel.discovery_cannot_read_this_release_remove_extra",
+        "Discovery cannot read this release. Remove extra magnet links from the description and hidden formatting from the title " +
+        "before sharing."))
     Text(draft)
     ResponsiveActionGroup(maxColumns = 2) { place ->
         OutlinedButton(onClick = { copy.copy(entry.title) }, enabled = enabled, modifier = place) {
-            Text("Copy release title")
+            Text(tr("create.public_release_listing_panel.copy_release_title", "Copy release title"))
         }
         OutlinedButton(onClick = { copy.copy(draft) }, enabled = enabled, modifier = place) {
-            Text("Copy release body")
+            Text(tr("create.public_release_listing_panel.copy_release_body", "Copy release body"))
         }
     }
-    Text("Publish or edit in Gitea or GitHub. Check one page of 10 public releases and the matching details " +
-        "without signing in. The site sees your IP and requested repository.")
+    Text(tr("create.public_release_listing_panel.publish_or_edit_in_gitea_or_github",
+        "Publish or edit in Gitea or GitHub. Check one page of 10 public releases and the matching details without signing in. The " +
+        "site sees your IP and requested repository."))
     val github = address.startsWith("https://github.com/")
     OutlinedTextField(address, { address = it; matched = null; page = 1 }, singleLine = true,
-        label = { Text("https://host/owner/repository") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+        label = { Text(tr("create.public_release_listing_panel.https_host_owner_repository", "https://host/owner/repository")) }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(author, { author = it; matched = null }, singleLine = true,
-        label = { Text("Release author login") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+        label = { Text(tr("create.public_release_listing_panel.release_author_login", "Release author login")) }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(tag, { tag = it; matched = null }, singleLine = true,
-        label = { Text("Release tag") }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
-    Text(if (github) "GitHub · Anonymous requests to api.github.com" else "Gitea · Anonymous requests to the repository host")
+        label = { Text(tr("create.public_release_listing_panel.release_tag", "Release tag")) }, enabled = enabled && !checking, modifier = Modifier.fillMaxWidth())
+    Text(if (github) tr("create.public_release_listing_panel.github_anonymous_requests_to_api_github_com",
+        "GitHub · Anonymous requests to api.github.com") else tr("create.public_release_listing_panel.gitea_anonymous_requests_to_the_repository_host",
+        "Gitea · Anonymous requests to the repository host"))
     ReleaseEditorHandoff(address, tag, enabled && !checking) { authorized() && expanded }
     val preset = if (matched == Result.MATCH && address.length <= 512) PublicPublisherProfile(address, author) else null
     PublisherProfileControls(entry, preset, enabled && !checking, {
@@ -86,13 +94,17 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         address = it.repository
     }
     val checkMissingTag = matched == Result.ABSENT
-    if (checkMissingTag) Text("After withdrawing on the site, recheck this page and send the tag to the same service to check public visibility. No changes are made.")
-    Text("Release page $page")
+    if (checkMissingTag) Text(tr("create.public_release_listing_panel.after_withdrawing_on_the_site_recheck_this",
+        "After withdrawing on the site, recheck this page and send the tag to the same service to check public visibility. No changes " +
+        "are made."))
+    Text(tr("create.public_release_listing_panel.release_page", "Release page {page}", page))
     ResponsiveActionGroup(maxColumns = 2) { place ->
         if (page > 1) OutlinedButton(onClick = { page--; matched = null },
-            enabled = enabled && !checking, modifier = place) { Text("Newer releases") }
+            enabled = enabled && !checking, modifier = place) { Text(tr("create.public_release_listing_panel.newer_releases",
+                "Newer releases")) }
         if (page < 100) OutlinedButton(onClick = { page++; matched = null },
-            enabled = enabled && !checking, modifier = place) { Text("Older releases") }
+            enabled = enabled && !checking, modifier = place) { Text(tr("create.public_release_listing_panel.older_releases",
+                "Older releases")) }
         OutlinedButton(onClick = {
             if (checking || !authorized()) return@OutlinedButton
             if (checkMissingTag && matched != Result.ABSENT) return@OutlinedButton
@@ -127,9 +139,9 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             }
         }, enabled = enabled && !checking && address.isNotBlank() && author.isNotBlank() && tag.isNotBlank(), modifier = place) {
             Text(when {
-                checking -> "Checking listing…"
-                checkMissingTag -> "Recheck page and public tag"
-                else -> "Check public release listing"
+                checking -> tr("create.public_release_listing_panel.checking_listing", "Checking listing…")
+                checkMissingTag -> tr("create.public_release_listing_panel.recheck_page_and_public_tag", "Recheck page and public tag")
+                else -> tr("create.public_release_listing_panel.check_public_release_listing", "Check public release listing")
             })
         }
     }
@@ -137,7 +149,8 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
         Text(outcome.description, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (outcome == Result.BODY || outcome == Result.BOTH || outcome == Result.TITLE) {
             val shown = remote
-            if (shown == null) Text("The listing’s torrent identity is unconfirmed. Review the release at the site.")
+            if (shown == null) Text(tr("create.public_release_listing_panel.the_listings_torrent_identity_is_unconfirmed_review",
+                "The listing’s torrent identity is unconfirmed. Review the release at the site."))
             else PublicDifference(entry, shown) {
                 authorized() && expanded && !checking && latestEntry === entry && remote === shown &&
                     matched == outcome && lifecycle.currentState == Lifecycle.State.RESUMED
@@ -154,12 +167,14 @@ internal fun PublicReleaseListingPanel(entry: PublicShareManifest, enabled: Bool
             }
             val clipboard = rememberInformationClipboard(verified, sensitive = true) { stillChecked() }
             OutlinedButton(onClick = { clipboard.copy(verified) }, enabled = enabled, modifier = button) {
-                Text("Copy checked release URL")
+                Text(tr("create.public_release_listing_panel.copy_checked_release_url", "Copy checked release URL"))
             }
-            Text("Release SHA-256 · $digest")
-            Text("Send this separately over a trusted channel to check the URL, author, title, text and magnet. It does not verify file bytes.")
+            Text(tr("common.release_sha_256", "Release SHA-256 · {digest}", digest))
+            Text(tr("create.public_release_listing_panel.send_this_separately_over_a_trusted_channel",
+                "Send this separately over a trusted channel to check the URL, author, title, text and magnet. It does not verify " +
+                "file bytes."))
             OutlinedButton(onClick = { clipboard.copy(digest) }, enabled = enabled, modifier = button) {
-                Text("Copy release SHA-256")
+                Text(tr("common.copy_release_sha_256", "Copy release SHA-256"))
             }
             if (enabled) CheckedLinkQr(verified, "release", stillChecked)
         }
@@ -182,12 +197,13 @@ private fun ReleaseEditorHandoff(repo: String, tag: String, enabled: Boolean, cu
     val context = LocalContext.current
     var unavailable by remember(editor) { mutableStateOf(false) }
     val clipboard = rememberInformationClipboard(editor, sensitive = true) { enabled && current() }
-    Text("Sign in at the site and confirm the account and repository before publishing. " +
-        "The editor address excludes your release title, body and magnet. Clear the tag to create a release.")
+    Text(tr("create.public_release_listing_panel.sign_in_at_the_site_and_confirm",
+        "Sign in at the site and confirm the account and repository before publishing. The editor address excludes your release " +
+        "title, body and magnet. Clear the tag to create a release."))
     Text(editor)
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     OutlinedButton(onClick = { clipboard.copy(editor) }, enabled = enabled, modifier = button) {
-        Text("Copy release editor URL")
+        Text(tr("create.public_release_listing_panel.copy_release_editor_url", "Copy release editor URL"))
     }
     if (repo.startsWith("https://github.com/")) {
         OutlinedButton(onClick = {
@@ -201,9 +217,11 @@ private fun ReleaseEditorHandoff(repo: String, tag: String, enabled: Boolean, cu
                 true
             }
         }, enabled = enabled, modifier = button) {
-            Text(if (tag.isBlank()) "Open new release on GitHub" else "Open release editor on GitHub")
+            Text(if (tag.isBlank()) tr("create.public_release_listing_panel.open_new_release_on_github", "Open new release on GitHub") else tr("create.public_release_listing_panel.open_release_editor_on_github",
+                "Open release editor on GitHub"))
         }
-        if (unavailable) Text("Could not open GitHub. Copy the editor URL instead.")
+        if (unavailable) Text(tr("create.public_release_listing_panel.could_not_open_github_copy_the_editor",
+            "Could not open GitHub. Copy the editor URL instead."))
     }
 }
 
@@ -211,15 +229,21 @@ private fun ReleaseEditorHandoff(repo: String, tag: String, enabled: Boolean, cu
 private fun PublicDifference(entry: PublicShareManifest, shown: PublicReleaseListing.Received, current: () -> Boolean) {
     val changes = listOfNotNull("title".takeIf { shown.title != entry.title },
         "description".takeIf { shown.description != entry.description },
-        "torrent topics".takeIf { shown.magnet != entry.magnet })
-    Text(if (shown.magnet == entry.magnet) "Same torrent topics as your draft."
-        else "Torrent topics differ. Editing this tag could replace the torrent recipients discover.")
-    if (changes.isNotEmpty()) Text("Different fields · " + changes.joinToString())
+        tr("create.public_release_listing_panel.torrent_topics", "torrent topics").takeIf { shown.magnet != entry.magnet })
+    Text(if (shown.magnet == entry.magnet) tr("create.public_release_listing_panel.same_torrent_topics_as_your_draft",
+        "Same torrent topics as your draft.")
+        else tr("create.public_release_listing_panel.torrent_topics_differ_editing_this_tag_could",
+            "Torrent topics differ. Editing this tag could replace the torrent recipients discover."))
+    if (changes.isNotEmpty()) Text(tr("create.public_release_listing_panel.different_fields",
+        "Different fields · {changes}",
+        changes.joinToString()))
     val clipboard = rememberInformationClipboard(shown, sensitive = true) { current() }
     io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
-        Text("Public listing at last check\n${shown.title}\n${shown.description}\n${shown.magnet}\nRelease SHA-256 · ${shown.revision}")
+        Text(tr("create.public_release_listing_panel.public_listing_at_last_check_release_sha",
+            "Public listing at last check\n{shownTitle}\n{shownDescription}\n{magnet}\nRelease SHA-256 · {revision}",
+            shown.title, shown.description, shown.magnet, shown.revision))
     }
     OutlinedButton({ clipboard.copy(shown.revision) }, Modifier.heightIn(min = 48.dp)) {
-        Text("Copy public revision SHA-256")
+        Text(tr("create.public_release_listing_panel.copy_public_revision_sha_256", "Copy public revision SHA-256"))
     }
 }

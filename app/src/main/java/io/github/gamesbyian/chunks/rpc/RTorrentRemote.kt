@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Credentials are passed verbatim to HTTP authentication, but must never be
@@ -177,7 +178,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private val endpoint: URI = URI(RemoteEndpointHints.rpcAddress(auth.endpoint)).also { uri ->
         // Stored and explicit RemoteCredentials can bypass Smart Connect.
         require(stableRemoteMountPath(uri.rawPath.orEmpty())) {
-            "Ambiguous or unsafe rTorrent RPC path; use an exact unencoded server mount"
+            tr("rpc.r_torrent_remote.ambiguous_or_unsafe_rtorrent_rpc_path_use",
+                "Ambiguous or unsafe rTorrent RPC path; use an exact unencoded server mount")
         }
     }
 
@@ -185,10 +187,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * bounded server identity evidence, before displaying a live inventory. */
     suspend fun version(): String {
         val reported = call("system.client_version") as? String
-            ?: error("Unexpected rTorrent version reply")
+            ?: error(tr("rpc.r_torrent_remote.unexpected_rtorrent_version_reply", "Unexpected rTorrent version reply"))
         check(reported.isNotBlank() && reported.length <= 120 &&
             reported.none { it.isISOControl() }) {
-            "Invalid rTorrent version response"
+            tr("rpc.r_torrent_remote.invalid_rtorrent_version_response", "Invalid rTorrent version response")
         }
         return reported
     }
@@ -221,8 +223,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private suspend fun bindingValues(): Pair<String, String> {
-        val ports = call("network.port_range") as? String ?: error("Malformed rTorrent port range")
-        return ports to (call("network.bind_address") as? String ?: error("Malformed rTorrent bind address"))
+        val ports = call("network.port_range") as? String ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_port_range",
+            "Malformed rTorrent port range"))
+        return ports to (call("network.bind_address") as? String ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_bind_address",
+            "Malformed rTorrent bind address")))
     }
 
     /**
@@ -237,16 +241,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             call("network.bind_address.set", listOf("", address ?: earlier))
             if (port == null || number(call("network.listen.port")) == port) return
         } catch (fault: RpcFault) {
-            if (fault.isUnsupportedOptionalGetter()) throw ClientRefusedException("This rTorrent cannot change its peer port or address")
+            if (fault.isUnsupportedOptionalGetter()) throw ClientRefusedException(tr("rpc.r_torrent_remote.this_rtorrent_cannot_change_its_peer_port",
+                "This rTorrent cannot change its peer port or address"))
         }
         try {
             if (port != null) call(RTorrentNetworkMethod.PORT_RANGE.setter, listOf("", ports))
             call("network.bind_address.set", listOf("", earlier))
         } catch (_: RpcFault) {
-            throw ClientRefusedException("rTorrent could not open that port and address, or its earlier ones, so it accepts no peers now. " +
-                "Choose another port or address")
+            throw ClientRefusedException(tr("rpc.r_torrent_remote.rtorrent_could_not_open_that_port_and",
+                "rTorrent could not open that port and address, or its earlier ones, so it accepts no peers now. Choose another port " +
+                "or address"))
         }
-        throw ClientRefusedException("rTorrent could not open that port and address. Its earlier ones are in use again")
+        throw ClientRefusedException(tr("rpc.r_torrent_remote.rtorrent_could_not_open_that_port_and_2",
+            "rTorrent could not open that port and address. Its earlier ones are in use again"))
     }
 
     /** Read network defaults together. A fault for the optional slot getter leaves peer edits available. */
@@ -351,7 +358,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 call("pieces.memory.max.set", listOf("", memoryBytes))
             memoryBytes == null && openFiles != null && openFiles in 1..1_000_000L ->
                 call("network.max_open_files.set", listOf("", openFiles))
-            else -> throw IllegalArgumentException("Exactly one rTorrent disk value")
+            else -> throw IllegalArgumentException(tr("rpc.r_torrent_remote.exactly_one_rtorrent_disk_value",
+                "Exactly one rTorrent disk value"))
         }
     }
 
@@ -361,7 +369,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             pex != null && peersPerTorrent == null -> call(RTorrentNetworkMethod.PEER_EXCHANGE.setter, listOf("", if (pex) 1L else 0L))
             pex == null && peersPerTorrent != null && peersPerTorrent in 1..Int.MAX_VALUE.toLong() ->
                 call(RTorrentNetworkMethod.NORMAL_PEERS.setter, listOf("", peersPerTorrent))
-            else -> throw IllegalArgumentException("Exactly one rTorrent network value")
+            else -> throw IllegalArgumentException(tr("rpc.r_torrent_remote.exactly_one_rtorrent_network_value",
+                "Exactly one rTorrent network value"))
         }
     }
 
@@ -380,7 +389,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // rTorrent lists the private record once it has one.
         if (RTorrentDailyLimits.RECORD !in methods) return RTorrentDailyLimits(false, null)
         return (call(RTorrentDailyLimits.RECORD) as? String)?.let(RTorrentDailyLimits::parse)
-            ?: throw IOException("Unreadable daily limits")
+            ?: throw IOException(tr("rpc.r_torrent_remote.unreadable_daily_limits", "Unreadable daily limits"))
     }
 
     private suspend fun listedMethods(): List<*>? = try {
@@ -393,16 +402,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     /** ONE request with both named tasks and their record; never replayed. */
     internal suspend fun setDailyLimits(stored: Boolean, window: RTorrentDailyLimits.Window?) {
         val commands = listedMethods()?.let(RTorrentDailyLimits.Commands::of)
-            ?: throw ClientRefusedException("This rTorrent no longer offers its scheduler")
+            ?: throw ClientRefusedException(tr("rpc.r_torrent_remote.this_rtorrent_no_longer_offers_its_scheduler",
+                "This rTorrent no longer offers its scheduler"))
         val calls = window?.calls(stored, commands) ?: RTorrentDailyLimits.offCalls(stored, commands)
         val reply = try {
             call("system.multicall", listOf(calls.map { (method, params) -> mapOf("methodName" to method, "params" to params) })) as? List<*>
         } catch (fault: RpcFault) {
-            throw ClientRefusedException("rTorrent refused the daily limits")
+            throw ClientRefusedException(tr("rpc.r_torrent_remote.rtorrent_refused_the_daily_limits", "rTorrent refused the daily limits"))
         }
         val done = reply.orEmpty().count { it is List<*> }
-        if (reply != null && reply.size == calls.size && done == 0) throw ClientRefusedException("rTorrent refused the daily limits")
-        if (reply?.size != calls.size || done != calls.size) throw IOException("rTorrent applied only part of the daily limits")
+        if (reply != null && reply.size == calls.size && done == 0) throw ClientRefusedException(tr("rpc.r_torrent_remote.rtorrent_refused_the_daily_limits",
+            "rTorrent refused the daily limits"))
+        if (reply?.size != calls.size || done != calls.size) throw IOException(tr("rpc.r_torrent_remote.rtorrent_applied_only_part_of_the_daily",
+            "rTorrent applied only part of the daily limits"))
     }
 
     internal suspend fun nativeBandwidth(): NativeBandwidth? {
@@ -419,7 +431,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val serverVersion = version()
         val methods = try {
             (call("system.listMethods") as? List<*>)?.map { item ->
-                item as? String ?: error("Non-string RPC method name")
+                item as? String ?: error(tr("rpc.r_torrent_remote.non_string_rpc_method_name", "Non-string RPC method name"))
             }?.toSet()
         } catch (fault: RpcFault) {
             // Only actual missing introspection means capabilities unknown.
@@ -518,10 +530,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * reconcile an acknowledged Add that has not (yet) appeared in a view.
      */
     suspend fun lookupName(hash: String): String? {
-        require(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?").matches(hash)) { "Invalid torrent identity" }
+        require(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?").matches(hash)) { tr("common.invalid_torrent_identity",
+            "Invalid torrent identity") }
         return try {
             (call("d.name", listOf(hash)) as? String)?.take(2048)
-                ?: error("Unexpected exact-hash name reply")
+                ?: error(tr("rpc.r_torrent_remote.unexpected_exact_hash_name_reply", "Unexpected exact-hash name reply"))
         } catch (fault: RpcFault) {
             // Only rTorrent's "unknown info-hash" reply (legacy or modern) proves absence.
             // Unknown method/server faults must not be mistaken for a missing Add.
@@ -534,10 +547,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * directly from this server's BitTorrent listener. Changes nothing.
      */
     suspend fun peerSource(hash: String): RemotePeerSource {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent peer-source identity not confirmed; refresh"
+                tr("rpc.r_torrent_remote.rtorrent_peer_source_identity_not_confirmed_refresh",
+                    "rTorrent peer-source identity not confirmed; refresh")
             }
         }
         // Global listen settings and exact-torrent flags are read at different
@@ -545,7 +559,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         guardIdentity()
         val listener = peerListener()
         fun exactFlag(method: String, value: Long): Boolean {
-            require(value in 0L..1L) { "Invalid rTorrent $method flag" }
+            require(value in 0L..1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_flag", "Invalid rTorrent {method} flag", method) }
             return value == 1L
         }
         val isPrivate = exactFlag("privacy", number(call("d.is_private", listOf(hash))))
@@ -575,7 +589,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // A remote peer-copy destination must have a real TCP listen port.
         // Integer coercion, negative values and >65535 must never be silently
         // published as a usable BitTorrent address.
-        require(port in 1L..65535L) { "Invalid rTorrent peer listening port" }
+        require(port in 1L..65535L) { tr("rpc.r_torrent_remote.invalid_rtorrent_peer_listening_port",
+            "Invalid rTorrent peer listening port") }
         return RemotePeerSource(endpoint.host.removePrefix("[").removeSuffix("]"), announced, port,
             isPrivate = true, isActive = false, boundAddress = bound)
     }
@@ -586,7 +601,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // Every session job belongs to the default view, but that view can
             // hide jobs. Verify its visibility before and after the inventory.
             check(number(call("view.size_not_visible", listOf("", "default"))) == 0L) {
-                "Filtered session inventory"
+                tr("rpc.r_torrent_remote.filtered_session_inventory", "Filtered session inventory")
             }
         }
         requireUnfilteredDefault()
@@ -606,7 +621,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             val fields = pagedRows(listOf(exact), EXACT_TRANSFER_GETTERS).single()
             val parsed = transferFromRow(fields, rich = true)
             check(parsed.hash.equals(exact, ignoreCase = true)) {
-                "rTorrent returned a different torrent than requested"
+                tr("rpc.r_torrent_remote.rtorrent_returned_a_different_torrent_than_requested",
+                    "rTorrent returned a different torrent than requested")
             }
             resolveInventoryDirectories(listOf(parsed)).single()
         } catch (fault: RpcFault) {
@@ -614,18 +630,20 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             exactBatchObserved = false
             readKnownTransferFromView(exact)
         }
-        check(sessionContainsExactHash(exact)) { "rTorrent identity changed during observation" }
+        check(sessionContainsExactHash(exact)) { tr("rpc.r_torrent_remote.rtorrent_identity_changed_during_observation",
+            "rTorrent identity changed during observation") }
         return row
     }
 
     private suspend fun readKnownTransferFromView(exact: String): RemoteTransfer =
         listTransfers("main").singleOrNull { it.hash.equals(exact, true) }
             ?: listCompleteSessionTransfers().singleOrNull { it.hash.equals(exact, true) }
-            ?: error("Known rTorrent transfer is missing from session observation")
+            ?: error(tr("rpc.r_torrent_remote.known_rtorrent_transfer_is_missing_from_session",
+                "Known rTorrent transfer is missing from session observation"))
 
     /** Only server-owned view names, never XML-RPC command fragments. */
     suspend fun listTransfers(view: String = "main"): List<RemoteTransfer> {
-        require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { "Invalid view" }
+        require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { tr("rpc.r_torrent_remote.invalid_view", "Invalid view") }
         val minimum = MINIMUM_FIELDS
         val extended = EXTENDED_FIELDS
         // Optional fields vary across rTorrent builds. Fall back only for
@@ -644,11 +662,12 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         } catch (_: RpcReplyTooLarge) {
             return listTransfersPaged(view)
         }
-        require(rows.size <= MAX_TRANSFERS) { "Unexpectedly large torrent list" }
+        require(rows.size <= MAX_TRANSFERS) { tr("rpc.r_torrent_remote.unexpectedly_large_torrent_list", "Unexpectedly large torrent list") }
         val fields = if (rich) extended.size else minimum.size
         return resolveInventoryDirectories(requireUniqueIdentities(rows.map { raw ->
-            val row = raw as? List<*> ?: error("Invalid torrent row")
-            require(row.size == fields) { "Incompatible rTorrent field layout" }
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.invalid_torrent_row", "Invalid torrent row"))
+            require(row.size == fields) { tr("rpc.r_torrent_remote.incompatible_rtorrent_field_layout",
+                "Incompatible rTorrent field layout") }
             transferFromRow(row, rich)
         }))
     }
@@ -656,13 +675,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     /** Read metadata state in the same rTorrent row as size/progress. A
      * second request could combine a replaced placeholder with payload flags. */
     internal suspend fun listTransfersWithMetadata(view: String = "main"): List<RemoteTransfer> {
-        require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { "Invalid view" }
+        require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { tr("rpc.r_torrent_remote.invalid_view", "Invalid view") }
         return try {
             try {
                 val rows = extractRows(call("d.multicall2", listOf("", view) + METADATA_FIELDS))
                 require(rows.size <= MAX_TRANSFERS)
                 resolveInventoryDirectories(requireUniqueIdentities(rows.map { raw ->
-                    transferWithMetadata(raw as? List<*> ?: error("Invalid metadata row"))
+                    transferWithMetadata(raw as? List<*> ?: error(tr("rpc.r_torrent_remote.invalid_metadata_row", "Invalid metadata row")))
                 }))
             } catch (_: RpcReplyTooLarge) {
                 listTransfersPaged(view, includeMetadata = true)
@@ -674,15 +693,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private fun transferWithMetadata(row: List<*>): RemoteTransfer {
-        require(row.size == METADATA_FIELDS.size) { "Invalid metadata field layout" }
+        require(row.size == METADATA_FIELDS.size) { tr("rpc.r_torrent_remote.invalid_metadata_field_layout",
+            "Invalid metadata field layout") }
         val flag = number(row[EXTENDED_FIELDS.size])
-        require(flag in 0L..1L) { "Invalid metadata state flag" }
+        require(flag in 0L..1L) { tr("rpc.r_torrent_remote.invalid_metadata_state_flag", "Invalid metadata state flag") }
         val failed = number(row[EXTENDED_FIELDS.size + 1])
-        require(failed in 0L..1L) { "Invalid file check flag" }
+        require(failed in 0L..1L) { tr("rpc.r_torrent_remote.invalid_file_check_flag", "Invalid file check flag") }
         val label = (row.last() as? String)?.takeIf { it.length <= 4_096 }
             ?.let { ClientLabelText.ruTorrent(it).filterNot(Char::isISOControl).trim() }
         val extra = EXTENDED_FIELDS.size + 2
-        fun count(value: Any?) = nonNegativeNumber(value, "peer count").takeIf { it <= 10_000_000L }?.toInt()
+        fun count(value: Any?) = nonNegativeNumber(value, tr("rpc.r_torrent_remote.peer_count", "peer count")).takeIf { it <= 10_000_000L }?.toInt()
         val facts = io.github.gamesbyian.chunks.model.ReportedTransferFacts
         return transferFromRow(row.take(EXTENDED_FIELDS.size), true).copy(metadataPending = flag == 1L, label = label,
             checkFailed = failed == 1L, connectedPeers = count(row[extra]), connectedSeeds = count(row[extra + 1]),
@@ -698,9 +718,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * are whole, so the smaller of the two never overstates a whole selection.
      */
     private fun wantedBytesLeft(left: Any?, wanted: Any?, chunkSize: Any?): Long {
-        val bytes = nonNegativeNumber(left, "bytes left")
-        val pieces = nonNegativeNumber(wanted, "wanted piece count")
-        val size = nonNegativeNumber(chunkSize, "piece size")
+        val bytes = nonNegativeNumber(left, tr("rpc.r_torrent_remote.bytes_left", "bytes left"))
+        val pieces = nonNegativeNumber(wanted, tr("rpc.r_torrent_remote.wanted_piece_count", "wanted piece count"))
+        val size = nonNegativeNumber(chunkSize, tr("rpc.r_torrent_remote.piece_size", "piece size"))
         return if (size != 0L && pieces > Long.MAX_VALUE / size) bytes else minOf(bytes, pieces * size)
     }
 
@@ -711,7 +731,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * than publishing a partial or mixed list. Read-only; never retried here.
      */
     internal suspend fun listTransfersPaged(view: String, includeMetadata: Boolean = false): List<RemoteTransfer> {
-        require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { "Invalid view" }
+        require(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}").matches(view)) { tr("rpc.r_torrent_remote.invalid_view", "Invalid view") }
         val minimum = MINIMUM_FIELDS
         val extended = if (includeMetadata) METADATA_FIELDS else EXTENDED_FIELDS
         val hashes = readViewIdentities(view)
@@ -719,7 +739,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // Even an empty first read is not a stable snapshot: a server
             // could add a transfer before the paged fallback returns.
             check(readViewIdentities(view).isEmpty()) {
-                "rTorrent view membership changed during paged read; refresh"
+                tr("rpc.r_torrent_remote.rtorrent_view_membership_changed_during_paged_read",
+                    "rTorrent view membership changed during paged read; refresh")
             }
             return emptyList()
         }
@@ -741,7 +762,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             for ((index, row) in rows.withIndex()) {
                 val transfer = if (includeMetadata) transferWithMetadata(row) else transferFromRow(row, rich)
                 require(transfer.hash.equals(page[index], ignoreCase = true)) {
-                    "rTorrent returned a different torrent than requested"
+                    tr("rpc.r_torrent_remote.rtorrent_returned_a_different_torrent_than_requested",
+                        "rTorrent returned a different torrent than requested")
                 }
                 transfers += transfer
             }
@@ -754,12 +776,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         check(hashes.size == endHashes.size &&
             hashes.map { it.uppercase(java.util.Locale.ROOT) }.toSet() ==
             endHashes.map { it.uppercase(java.util.Locale.ROOT) }.toSet()) {
-            "rTorrent view membership changed during paged read; refresh"
+            tr("rpc.r_torrent_remote.rtorrent_view_membership_changed_during_paged_read",
+                "rTorrent view membership changed during paged read; refresh")
         }
         return resolveInventoryDirectories(requireUniqueIdentities(transfers))
     }
 
-    private class UnresolvedRemoteDirectory : IllegalStateException("Remote directory could not be resolved")
+    private class UnresolvedRemoteDirectory : IllegalStateException(tr("rpc.r_torrent_remote.remote_directory_could_not_be_resolved",
+        "Remote directory could not be resolved"))
 
     /** Only lexical child components are resolvable without server realpath/symlink evidence. */
     private fun relativeDirectorySuffix(raw: String): String {
@@ -803,7 +827,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private suspend fun observedDirectory(hash: String): String =
-        resolveServerDirectory(call("d.directory", listOf(hash)) as? String ?: error("Missing remote directory"))
+        resolveServerDirectory(call("d.directory", listOf(hash)) as? String ?: error(tr("rpc.r_torrent_remote.missing_remote_directory",
+            "Missing remote directory")))
 
     /** A session-only operation can compare a raw relative root without authorizing any file access. */
     private suspend fun sessionDirectoryMatches(hash: String, reviewed: String): Boolean =
@@ -834,13 +859,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     private suspend fun readViewIdentities(view: String): List<String> {
         val hashes = extractRows(call("download_list", listOf("", view))).map {
-            val hash = it as? String ?: error("Invalid torrent identity")
-            require(identityPattern.matches(hash)) { "Invalid torrent infohash in client view" }
+            val hash = it as? String ?: error(tr("common.invalid_torrent_identity", "Invalid torrent identity"))
+            require(identityPattern.matches(hash)) { tr("rpc.r_torrent_remote.invalid_torrent_infohash_in_client_view",
+                "Invalid torrent infohash in client view") }
             hash
         }
-        require(hashes.size <= MAX_TRANSFERS) { "Unexpectedly large torrent list" }
+        require(hashes.size <= MAX_TRANSFERS) { tr("rpc.r_torrent_remote.unexpectedly_large_torrent_list",
+            "Unexpectedly large torrent list") }
         require(hashes.map { it.uppercase(java.util.Locale.ROOT) }.toSet().size == hashes.size) {
-            "rTorrent client view contains duplicate transfer identities"
+            tr("rpc.r_torrent_remote.rtorrent_client_view_contains_duplicate_transfer_identit",
+                "rTorrent client view contains duplicate transfer identities")
         }
         return hashes
     }
@@ -856,19 +884,22 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 it.substringAfter('=', "").let { argument -> if (argument.isEmpty()) emptyList() else listOf(argument) })
         } }
         val results = extractRows(call("system.multicall", listOf(calls)))
-        require(results.size == calls.size) { "Incomplete rTorrent multicall reply" }
+        require(results.size == calls.size) { tr("rpc.r_torrent_remote.incomplete_rtorrent_multicall_reply",
+            "Incomplete rTorrent multicall reply") }
         val rows = results.chunked(getters.size).map { row ->
             row.map { result ->
                 val fault = result as? Map<*, *>
                 if (fault != null) {
                     val code = fault["faultCode"]?.toString() ?: "unknown"
                     val unsupported = unsupportedGetter(code, fault["faultString"] as? String)
-                    val message = if (unsupported) "Unsupported method in rTorrent field read"
-                        else "Transfer list changed or a field is unavailable; refresh to try again"
+                    val message = if (unsupported) tr("rpc.r_torrent_remote.unsupported_method_in_rtorrent_field_read",
+                        "Unsupported method in rTorrent field read")
+                        else tr("rpc.r_torrent_remote.transfer_list_changed_or_a_field_is",
+                            "Transfer list changed or a field is unavailable; refresh to try again")
                     throw RpcFault(code, message)
                 }
-                val single = result as? List<*> ?: error("Invalid multicall result")
-                require(single.size == 1) { "Invalid multicall result" }
+                val single = result as? List<*> ?: error(tr("rpc.r_torrent_remote.invalid_multicall_result", "Invalid multicall result"))
+                require(single.size == 1) { tr("rpc.r_torrent_remote.invalid_multicall_result", "Invalid multicall result") }
                 single[0]
             }
         }
@@ -899,34 +930,39 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     /** Progress and speeds of these exact transfers in one call; display only. One that has gone fails the read. */
     internal suspend fun readLiveProgress(hashes: List<String>): List<io.github.gamesbyian.chunks.LiveNumbers> {
         if (hashes.isEmpty()) return emptyList()
-        require(hashes.all(identityPattern::matches)) { "Invalid torrent infohash" }
+        require(hashes.all(identityPattern::matches)) { tr("rpc.r_torrent_remote.invalid_torrent_infohash", "Invalid torrent infohash") }
         return pagedRowsWithinLimit(hashes, listOf("d.hash", "d.completed_bytes", "d.state", "d.down.rate", "d.up.rate"))
             .mapIndexed { index, row ->
-                val hash = row[0] as? String ?: error("Missing info hash")
-                require(hash.equals(hashes[index], ignoreCase = true)) { "rTorrent answered for another transfer" }
-                io.github.gamesbyian.chunks.LiveNumbers(hash, nonNegativeNumber(row[1], "verified bytes"),
-                    nonNegativeNumber(row[3], "download rate"), nonNegativeNumber(row[4], "upload rate"),
+                val hash = row[0] as? String ?: error(tr("rpc.r_torrent_remote.missing_info_hash", "Missing info hash"))
+                require(hash.equals(hashes[index], ignoreCase = true)) { tr("rpc.r_torrent_remote.rtorrent_answered_for_another_transfer",
+                    "rTorrent answered for another transfer") }
+                io.github.gamesbyian.chunks.LiveNumbers(hash, nonNegativeNumber(row[1], tr("rpc.r_torrent_remote.verified_bytes",
+                    "verified bytes")),
+                    nonNegativeNumber(row[3], tr("rpc.r_torrent_remote.download_rate", "download rate")), nonNegativeNumber(row[4], tr("rpc.r_torrent_remote.upload_rate",
+                        "upload rate")),
                     downloading = number(row[2]) == 1L)
             }
     }
 
     private fun transferFromRow(row: List<*>, rich: Boolean): RemoteTransfer {
-        val hash = row[0] as? String ?: error("Missing info hash")
-        require(identityPattern.matches(hash)) { "Invalid torrent infohash in client view" }
-        val size = nonNegativeNumber(row[2], "torrent size")
-        val completed = nonNegativeNumber(row[3], "verified bytes")
-        require(completed <= size) { "Verified bytes exceed torrent size" }
+        val hash = row[0] as? String ?: error(tr("rpc.r_torrent_remote.missing_info_hash", "Missing info hash"))
+        require(identityPattern.matches(hash)) { tr("rpc.r_torrent_remote.invalid_torrent_infohash_in_client_view",
+            "Invalid torrent infohash in client view") }
+        val size = nonNegativeNumber(row[2], tr("rpc.r_torrent_remote.torrent_size", "torrent size"))
+        val completed = nonNegativeNumber(row[3], tr("rpc.r_torrent_remote.verified_bytes", "verified bytes"))
+        require(completed <= size) { tr("rpc.r_torrent_remote.verified_bytes_exceed_torrent_size", "Verified bytes exceed torrent size") }
         val state = number(row[4])
-        require(state in 0L..1L) { "Invalid rTorrent state flag" }
+        require(state in 0L..1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_state_flag", "Invalid rTorrent state flag") }
         // Names and directories later serve as optimistic-concurrency
         // witnesses for exact-session Remove and Move. Truncating a remote
         // value here changes that identity and falsely advertises a complete
         // inventory. Refuse unrepresentable rows instead of manufacturing
         // shorter paths or names. Do not trim otherwise valid literal spaces.
-        val name = row[1] as? String ?: error("Missing torrent name")
-        val directory = row[5] as? String ?: error("Missing remote path")
+        val name = row[1] as? String ?: error(tr("rpc.r_torrent_remote.missing_torrent_name", "Missing torrent name"))
+        val directory = row[5] as? String ?: error(tr("rpc.r_torrent_remote.missing_remote_path", "Missing remote path"))
         require(name.length <= 2048 && directory.length <= 4096) {
-            "rTorrent returned an overlong transfer identity; refresh the account"
+            tr("rpc.r_torrent_remote.rtorrent_returned_an_overlong_transfer_identity_refresh",
+                "rTorrent returned an overlong transfer identity; refresh the account")
         }
         return RemoteTransfer(
             hash = hash,
@@ -935,8 +971,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             completedBytes = completed,
             started = state == 1L,
             directory = directory,
-            downBytesPerSecond = if (rich) nonNegativeNumber(row[6], "download rate") else null,
-            upBytesPerSecond = if (rich) nonNegativeNumber(row[7], "upload rate") else null,
+            downBytesPerSecond = if (rich) nonNegativeNumber(row[6], tr("rpc.r_torrent_remote.download_rate", "download rate")) else null,
+            upBytesPerSecond = if (rich) nonNegativeNumber(row[7], tr("rpc.r_torrent_remote.upload_rate", "upload rate")) else null,
             ratioThousandths = if (rich) nonNegativeNumber(row[8], "ratio") else null
         )
     }
@@ -949,7 +985,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val identities = HashSet<String>(parsed.size)
         require(parsed.all {
             identities.add(it.hash.uppercase(java.util.Locale.ROOT))
-        }) { "rTorrent client view contains duplicate transfer identities" }
+        }) { tr("rpc.r_torrent_remote.rtorrent_client_view_contains_duplicate_transfer_identit",
+            "rTorrent client view contains duplicate transfer identities") }
         return parsed
     }
 
@@ -968,7 +1005,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                                     torrentBytes: Int = 0) {
         if (plan.useRemoteDefault && plan.destination.isNotEmpty()) {
             check(defaultDirectory() == plan.destination) {
-                "Remote default location is missing or changed. Review this Add again."
+                tr("rpc.r_torrent_remote.remote_default_location_is_missing_or_changed",
+                    "Remote default location is missing or changed. Review this Add again.")
             }
         }
         if (!namesTracker && dhtDisabled()) throw RTorrentNeedsTrackerException()
@@ -1148,7 +1186,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             val name = lookupName(hash) ?: return RemoteAddProgress(registered = false)
             suspend fun metadataFlag(): Boolean? = try {
                 val flag = number(call("d.is_meta", listOf(hash)))
-                require(flag in 0L..1L) { "Invalid metadata flag" }
+                require(flag in 0L..1L) { tr("rpc.r_torrent_remote.invalid_metadata_flag", "Invalid metadata flag") }
                 flag == 1L
             } catch (fault: RpcFault) {
                 if (!fault.isUnsupportedOptionalGetter()) throw fault
@@ -1158,11 +1196,12 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             val nativeMetadata = pending == true && plan.useRemoteDefault && plan.destination.isEmpty()
             if (!nativeMetadata && readVerifiedAddDirectory(hash, plan.destination, name) == null) {
                 if (lookupName(hash) != name) return RemoteAddProgress(registered = true)
-                error("The registered torrent is outside the reviewed destination")
+                error(tr("rpc.r_torrent_remote.the_registered_torrent_is_outside_the_reviewed",
+                    "The registered torrent is outside the reviewed destination"))
             }
             val traffic = readTrafficSample(hash)
             val state = number(call("d.state", listOf(hash)))
-            require(state in 0L..1L) { "Invalid started flag" }
+            require(state in 0L..1L) { tr("rpc.r_torrent_remote.invalid_started_flag", "Invalid started flag") }
             // Metadata promotion replaces a placeholder with a new full job.
             // Never combine its tiny metadata size with payload counters.
             if (pending != metadataFlag()) return RemoteAddProgress(registered = true)
@@ -1192,7 +1231,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val name = lookupName(hash) ?: return false
         suspend fun guardHash() {
             check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent session identity changed during Add recovery"
+                tr("rpc.r_torrent_remote.rtorrent_session_identity_changed_during_add_recovery",
+                    "rTorrent session identity changed during Add recovery")
             }
         }
         guardHash()
@@ -1355,7 +1395,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 suspend fun guardHash() {
                     check((call("d.hash", listOf(hash)) as? String)
                         ?.equals(hash, ignoreCase = true) == true) {
-                        "rTorrent returned another session during visible Add readback"
+                        tr("rpc.r_torrent_remote.rtorrent_returned_another_session_during_visible_add",
+                            "rTorrent returned another session during visible Add readback")
                     }
                 }
                 guardHash()
@@ -1398,7 +1439,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val name = lookupName(hash) ?: return RemoteAddOutcome.PendingVerification(hash)
         suspend fun guardHash() {
             check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent returned another infohash during exact Add readback"
+                tr("rpc.r_torrent_remote.rtorrent_returned_another_infohash_during_exact_add",
+                    "rTorrent returned another infohash during exact Add readback")
             }
         }
         guardHash()
@@ -1426,7 +1468,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // gateway values as inconclusive, never as proof of a multi-file
         // root that can release an attempted Universal Add ticket.
         val multiFlag = number(call("d.is_multi_file", listOf(hash)))
-        require(multiFlag == 0L || multiFlag == 1L) { "Invalid rTorrent multi-file flag" }
+        require(multiFlag == 0L || multiFlag == 1L) { tr("common.invalid_rtorrent_multi_file_flag", "Invalid rTorrent multi-file flag") }
         if (parent.isEmpty()) {
             // Native-default selection has no invented parent to compare against.
             // A magnet's metadata scratch directory is not its payload Place.
@@ -1469,10 +1511,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         recordWrite: () -> Unit
     ): SessionEraseOutcome {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) {
-            "Only exact 40-character torrent hashes can be erased"
+            tr("rpc.r_torrent_remote.only_exact_40_character_torrent_hashes_can", "Only exact 40-character torrent hashes can be erased")
         }
         require(expectedName.isNotBlank() && expectedDirectory.isNotBlank() && expectedDirectory.length <= 4096) {
-            "Expected current torrent name and directory"
+            tr("rpc.r_torrent_remote.expected_current_torrent_name_and_directory", "Expected current torrent name and directory")
         }
         val matching = listTransfers("main").filter {
             it.hash.equals(hash, ignoreCase = true)
@@ -1481,29 +1523,35 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // A view may hide a torrent without removing it from the session.
             // The exact-hash getter is independent of view membership.
             if (confirmedAbsentExactHash(hash)) return SessionEraseOutcome.AlreadyAbsent(hash)
-            error("Torrent still exists outside the main view; refresh before removal")
+            error(tr("rpc.r_torrent_remote.torrent_still_exists_outside_the_main_view",
+                "Torrent still exists outside the main view; refresh before removal"))
         }
-        require(matching.size == 1) { "Ambiguous torrent identity" }
+        require(matching.size == 1) { tr("rpc.r_torrent_remote.ambiguous_torrent_identity", "Ambiguous torrent identity") }
         require(matching.single().name == expectedName &&
             matching.single().directory == expectedDirectory) {
-            "Torrent name or location changed; refresh before removal"
+            tr("rpc.r_torrent_remote.torrent_name_or_location_changed_refresh_before",
+                "Torrent name or location changed; refresh before removal")
         }
         // The main-view snapshot is not a lock. A second client can rename or
         // relocate the selected job while this confirmation is in progress.
         // Re-read exact-session identity and location immediately before erase,
         // refusing stale consent instead of relying on the unchanged hash alone.
         // These reads narrow the race; rTorrent exposes no atomic compare/erase.
-        check(sessionContainsExactHash(hash)) { "Torrent disappeared before removal; refresh" }
+        check(sessionContainsExactHash(hash)) { tr("rpc.r_torrent_remote.torrent_disappeared_before_removal_refresh",
+            "Torrent disappeared before removal; refresh") }
         val latestName = lookupName(hash)
         val directoryMatches = sessionDirectoryMatches(hash, expectedDirectory)
         check(latestName == expectedName && directoryMatches) {
-            "Torrent name or location changed; refresh before removal"
+            tr("rpc.r_torrent_remote.torrent_name_or_location_changed_refresh_before",
+                "Torrent name or location changed; refresh before removal")
         }
-        check(sessionContainsExactHash(hash)) { "Torrent disappeared before removal; refresh" }
+        check(sessionContainsExactHash(hash)) { tr("rpc.r_torrent_remote.torrent_disappeared_before_removal_refresh",
+            "Torrent disappeared before removal; refresh") }
         if (deletionCapability?.adapter == RemoteDeleteAdapter.REGISTERED_ERASE_HOOKS) {
             val marker = call("d.custom5", listOf(hash))
             check(marker == "" || marker == "0" || marker == 0L) {
-                "This session already has a pending data-deletion flag. Inspect its cleanup before session-only removal."
+                tr("rpc.r_torrent_remote.this_session_already_has_a_pending_data",
+                    "This session already has a pending data-deletion flag. Inspect its cleanup before session-only removal.")
             }
         }
         try {
@@ -1541,32 +1589,43 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             RemoteDeleteCapability(state, adapter, reason, System.currentTimeMillis(), addAccountScope())
                 .also { deletionCapability = it }
         val plugin = RuTorrentDeleteData.endpoint(endpoint) ?: return snapshot(
-            RemoteCapabilityState.UNSUPPORTED, null, "This connection has no validated ruTorrent mount.")
+            RemoteCapabilityState.UNSUPPORTED, null, tr("rpc.r_torrent_remote.this_connection_has_no_validated_rutorrent_mount",
+                "This connection has no validated ruTorrent mount."))
         return try {
             val status = readDeleteResource(plugin, "HEAD").first
             if (status in setOf(401, 403, 407)) return snapshot(RemoteCapabilityState.RESTRICTED,
-                null, "This client denied access to the deletion endpoint.")
+                null, tr("rpc.r_torrent_remote.this_client_denied_access_to_the_deletion",
+                    "This client denied access to the deletion endpoint."))
             val scriptUri = URI.create(plugin.toString().removeSuffix("action.php") + "init.js")
             val (scriptStatus, script) = readDeleteResource(scriptUri, "GET")
             if (scriptStatus == 200 && script.contains("plugins/erasedata/action.php") &&
                 script.contains("rTorrentStub.prototype.removewithdata") &&
                 script.contains("mode=removewithdata") && (status in 200..299 || status in setOf(405, 500)))
                 return snapshot(RemoteCapabilityState.SUPPORTED, RemoteDeleteAdapter.ERASEDATA_HTTP,
-                    "The ruTorrent client advertises its deletion endpoint; write permission is unverified.")
+                    tr("rpc.r_torrent_remote.the_rutorrent_client_advertises_its_deletion_endpoint",
+                        "The ruTorrent client advertises its deletion endpoint; write permission is unverified."))
             if (scriptStatus == 200 && RuTorrentDeleteData.legacyBrowserAdapter(script) &&
                 RuTorrentDeleteData.registeredLegacyHooks(call("method.get", listOf("", "event.download.erased")), auth.username))
                 snapshot(RemoteCapabilityState.SUPPORTED, RemoteDeleteAdapter.REGISTERED_ERASE_HOOKS,
-                    "The ruTorrent client and this account’s registered deletion hooks agree. Cleanup is asynchronous.")
+                    tr("rpc.r_torrent_remote.the_rutorrent_client_and_this_accounts_registered",
+                        "The ruTorrent client and this account’s registered deletion hooks agree. Cleanup is asynchronous."))
             else snapshot(if (status == 404 && scriptStatus == 404) RemoteCapabilityState.UNSUPPORTED
                 else RemoteCapabilityState.UNKNOWN, null,
-                if (status == 405) "The plugin route refused HEAD (405); no supported adapter was verified."
-                else if (status == 404) "The plugin endpoint was not found (404); no safe alternative adapter was verified."
-                else "No safe deletion adapter was verified (endpoint HTTP $status, client HTTP $scriptStatus).")
+                if (status == 405) tr("rpc.r_torrent_remote.the_plugin_route_refused_head_405_no",
+                    "The plugin route refused HEAD (405); no supported adapter was verified.")
+                else if (status == 404) tr("rpc.r_torrent_remote.the_plugin_endpoint_was_not_found_404",
+                    "The plugin endpoint was not found (404); no safe alternative adapter was verified.")
+                else tr("rpc.r_torrent_remote.no_safe_deletion_adapter_was_verified_endpoint",
+                    "No safe deletion adapter was verified (endpoint HTTP {status}, client HTTP {scriptStatus}).",
+                    status, scriptStatus))
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
           catch (_: RpcFault) { snapshot(RemoteCapabilityState.RESTRICTED, null,
-              "This client restricts deletion capability introspection.") }
+              tr("rpc.r_torrent_remote.this_client_restricts_deletion_capability_introspection",
+                  "This client restricts deletion capability introspection.")) }
           catch (failure: Exception) { snapshot(RemoteCapabilityState.UNKNOWN, null,
-              "Remote deletion support could not be checked (${failure.javaClass.simpleName}). Reconnect or recheck.") }
+              tr("rpc.r_torrent_remote.remote_deletion_support_could_not_be_checked",
+                  "Remote deletion support could not be checked ({javaClassSimpleName}). Reconnect or recheck.",
+                  failure.javaClass.simpleName)) }
     }
 
     /** Read-only same-instance resources; authenticate only after their own challenge. */
@@ -1583,7 +1642,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 } else {
                     val text = if (method == "GET" && status == 200) {
                         val bytes = response.body.byteStream().readAtMost(150_001)
-                        check(bytes.size <= 150_000) { "Oversized capability resource" }
+                        check(bytes.size <= 150_000) { tr("rpc.r_torrent_remote.oversized_capability_resource",
+                            "Oversized capability resource") }
                         bytes.toString(Charsets.UTF_8)
                     } else ""
                     status to text
@@ -1729,10 +1789,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (capability.adapter == RemoteDeleteAdapter.REGISTERED_ERASE_HOOKS) {
             val mapped = try {
                 extractRows(call("f.multicall", listOf(hash, "", "f.path=", "f.frozen_path="))).map { raw ->
-                    val row = raw as? List<*> ?: error("Invalid frozen file mapping")
+                    val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.invalid_frozen_file_mapping", "Invalid frozen file mapping"))
                     require(row.size == 2)
-                    val path = row[0] as? String ?: error("Invalid file path")
-                    val frozen = row[1] as? String ?: error("Invalid frozen path")
+                    val path = row[0] as? String ?: error(tr("common.invalid_file_path", "Invalid file path"))
+                    val frozen = row[1] as? String ?: error(tr("rpc.r_torrent_remote.invalid_frozen_path", "Invalid frozen path"))
                     path to frozen
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -1810,9 +1870,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     suspend fun recheckSessionErase(
         hash: String, expectedName: String, expectedDirectory: String
     ): SessionEraseRecheck {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid torrent identity" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_torrent_identity", "Invalid torrent identity") }
         require(expectedName.isNotBlank() && expectedDirectory.isNotBlank() && expectedDirectory.length <= 4096) {
-            "Invalid reviewed transfer identity"
+            tr("rpc.r_torrent_remote.invalid_reviewed_transfer_identity", "Invalid reviewed transfer identity")
         }
         // A magnet's metadata-only session can briefly disappear while
         // rTorrent replaces it. One unknown-hash reply is not proof that a
@@ -1862,7 +1922,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private suspend fun sessionContainsExactHash(hash: String): Boolean = try {
         val returned = call("d.hash", listOf(hash)) as? String
         check(returned?.equals(hash, ignoreCase = true) == true) {
-            "Unexpected rTorrent exact-hash identity reply"
+            tr("rpc.r_torrent_remote.unexpected_rtorrent_exact_hash_identity_reply", "Unexpected rTorrent exact-hash identity reply")
         }
         true
     } catch (fault: RpcFault) {
@@ -1880,23 +1940,23 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             mapOf("methodName" to "f.multicall", "params" to listOf(hash, "", "f.path=")),
             mapOf("methodName" to "d.hash", "params" to listOf(hash))) }
         val results = extractRows(call("system.multicall", listOf(calls)))
-        require(results.size == calls.size) { "Incomplete file inventory" }
+        require(results.size == calls.size) { tr("rpc.r_torrent_remote.incomplete_file_inventory", "Incomplete file inventory") }
         fun unwrap(value: Any?): Any? {
-            val result = value as? List<*> ?: error("File inventory fault")
-            require(result.size == 1) { "Invalid file inventory result" }
+            val result = value as? List<*> ?: error(tr("rpc.r_torrent_remote.file_inventory_fault", "File inventory fault"))
+            require(result.size == 1) { tr("rpc.r_torrent_remote.invalid_file_inventory_result", "Invalid file inventory result") }
             return result.single()
         }
         return hashes.mapIndexed { index, hash ->
             check((unwrap(results[index * 3]) as? String)?.equals(hash, true) == true &&
                 (unwrap(results[index * 3 + 2]) as? String)?.equals(hash, true) == true) {
-                "File inventory identity changed"
+                tr("rpc.r_torrent_remote.file_inventory_identity_changed", "File inventory identity changed")
             }
             val rows = extractRows(unwrap(results[index * 3 + 1]))
-            require(rows.size in 1..12_000) { "Invalid file count" }
+            require(rows.size in 1..12_000) { tr("rpc.r_torrent_remote.invalid_file_count", "Invalid file count") }
             rows.map { row ->
-                val columns = row as? List<*> ?: error("Invalid file path")
+                val columns = row as? List<*> ?: error(tr("common.invalid_file_path", "Invalid file path"))
                 require(columns.size == 1)
-                RemoteFile(columns.single() as? String ?: error("Invalid file path"), 0, 0)
+                RemoteFile(columns.single() as? String ?: error(tr("common.invalid_file_path", "Invalid file path")), 0, 0)
             }
         }
     }
@@ -1906,23 +1966,25 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     private suspend fun listFiles(hash: String, expectedCount: Int?): List<RemoteFile> {
         require(Regex("[0-9a-fA-F]{40}([0-9a-fA-F]{24})?").matches(hash)) {
-            "Invalid info hash"
+            tr("rpc.r_torrent_remote.invalid_info_hash", "Invalid info hash")
         }
         val response = call("f.multicall", listOf(hash, "", "f.path=", "f.size_bytes=", "f.priority="))
         val rows = extractRows(response)
-        require(rows.size <= 12000) { "Too many files in torrent" }
+        require(rows.size <= 12000) { tr("rpc.r_torrent_remote.too_many_files_in_torrent", "Too many files in torrent") }
         if (expectedCount != null && rows.size != expectedCount)
-            throw IOException("rTorrent file roster did not match the reported file count")
+            throw IOException(tr("rpc.r_torrent_remote.rtorrent_file_roster_did_not_match_the",
+                "rTorrent file roster did not match the reported file count"))
         return rows.map { item ->
-            val columns = item as? List<*> ?: error("Invalid remote file")
-            require(columns.size == 3) { "Invalid remote file fields" }
-            val path = columns[0] as? String ?: error("Missing file path")
-            require(path.isNotBlank() && path.length <= 4096) { "Invalid remote file path" }
+            val columns = item as? List<*> ?: error(tr("rpc.r_torrent_remote.invalid_remote_file", "Invalid remote file"))
+            require(columns.size == 3) { tr("rpc.r_torrent_remote.invalid_remote_file_fields", "Invalid remote file fields") }
+            val path = columns[0] as? String ?: error(tr("rpc.r_torrent_remote.missing_file_path", "Missing file path"))
+            require(path.isNotBlank() && path.length <= 4096) { tr("rpc.r_torrent_remote.invalid_remote_file_path",
+                "Invalid remote file path") }
             val priority = number(columns[2])
-            require(priority in 0L..2L) { "Invalid remote file priority" }
+            require(priority in 0L..2L) { tr("rpc.r_torrent_remote.invalid_remote_file_priority", "Invalid remote file priority") }
             RemoteFile(
                 path = path,
-                sizeBytes = nonNegativeNumber(columns[1], "file size"),
+                sizeBytes = nonNegativeNumber(columns[1], tr("rpc.r_torrent_remote.file_size", "file size")),
                 priority = priority.toInt()
             )
         }
@@ -1939,24 +2001,26 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         } catch (_: RpcReplyTooLarge) {
             throw FileSearchLimitReached()
         }
-        if (searchFileCount(hash) != count) throw IOException("rTorrent file count changed during search")
+        if (searchFileCount(hash) != count) throw IOException(tr("rpc.r_torrent_remote.rtorrent_file_count_changed_during_search",
+            "rTorrent file count changed during search"))
         return files
     }
 
     private suspend fun searchFileCount(hash: String): Long {
         val (reportedHash, reportedCount) = pagedRows(listOf(hash), listOf("d.hash", "d.size_files")).single()
         if (!(reportedHash as? String).equals(hash, ignoreCase = true))
-            throw IOException("rTorrent transfer identity changed during file search")
+            throw IOException(tr("rpc.r_torrent_remote.rtorrent_transfer_identity_changed_during_file_search",
+                "rTorrent transfer identity changed during file search"))
         return (reportedCount as? Long)?.takeIf { it >= 0L }
-            ?: throw IOException("Invalid rTorrent file count")
+            ?: throw IOException(tr("rpc.r_torrent_remote.invalid_rtorrent_file_count", "Invalid rTorrent file count"))
     }
 
     /** Snapshot capture may attribute priorities only to an independently observed exact hash. */
     internal suspend fun readSnapshotFiles(hash: String): List<RemoteFile> {
-        require(Regex("[0-9a-f]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-f]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun checkIdentity() {
             check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent transfer identity not confirmed"
+                tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed")
             }
         }
         checkIdentity()
@@ -1982,36 +2046,38 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * (seen on the disposable rig), so it is not used.
      */
     suspend fun readFileCompletion(hash: String): List<FileCompletion> {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent transfer identity not confirmed"
+                tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed")
             }
         }
         guardIdentity()
         val totalChunks = number(call("d.size_chunks", listOf(hash)))
-        require(totalChunks in 0L..10_000_000L) { "Invalid chunk count" }
+        require(totalChunks in 0L..10_000_000L) { tr("common.invalid_chunk_count", "Invalid chunk count") }
         val bitfield = (call("d.bitfield", listOf(hash)) as? String).orEmpty().trim()
         require(bitfield.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } &&
-            bitfield.length.toLong() * 4 >= totalChunks) { "Invalid chunk bitfield" }
+            bitfield.length.toLong() * 4 >= totalChunks) { tr("rpc.r_torrent_remote.invalid_chunk_bitfield", "Invalid chunk bitfield") }
         // Index each nibble once: a malicious/malformed overlapping file
         // inventory must not turn a bounded bitfield read into billions of
         // per-file piece checks. All ranges are still verified individually.
         val checkedPieces = RemoteVerifiedChunkIndex(bitfield, totalChunks)
         val rows = extractRows(call("f.multicall", listOf(hash, "", "f.path=", "f.size_bytes=",
             "f.priority=", "f.range_first=", "f.range_second=")))
-        require(rows.size <= 12000) { "Too many files in torrent" }
+        require(rows.size <= 12000) { tr("rpc.r_torrent_remote.too_many_files_in_torrent", "Too many files in torrent") }
         val files = rows.map { item ->
-            val c = item as? List<*> ?: error("Invalid remote file")
-            require(c.size == 5) { "Invalid remote file fields" }
+            val c = item as? List<*> ?: error(tr("rpc.r_torrent_remote.invalid_remote_file", "Invalid remote file"))
+            require(c.size == 5) { tr("rpc.r_torrent_remote.invalid_remote_file_fields", "Invalid remote file fields") }
             val first = number(c[3])
             val second = number(c[4])
-            require(first in 0..totalChunks && second in first..totalChunks) { "Invalid file chunk range" }
-            val path = c[0] as? String ?: error("Missing file path")
-            require(path.isNotBlank() && path.length <= 4096) { "Invalid remote file path" }
+            require(first in 0..totalChunks && second in first..totalChunks) { tr("common.invalid_file_chunk_range",
+                "Invalid file chunk range") }
+            val path = c[0] as? String ?: error(tr("rpc.r_torrent_remote.missing_file_path", "Missing file path"))
+            require(path.isNotBlank() && path.length <= 4096) { tr("rpc.r_torrent_remote.invalid_remote_file_path",
+                "Invalid remote file path") }
             val priority = number(c[2])
-            require(priority in 0L..2L) { "Invalid remote file priority" }
-            FileCompletion(path, nonNegativeNumber(c[1], "file size"), priority.toInt(),
+            require(priority in 0L..2L) { tr("rpc.r_torrent_remote.invalid_remote_file_priority", "Invalid remote file priority") }
+            FileCompletion(path, nonNegativeNumber(c[1], tr("rpc.r_torrent_remote.file_size", "file size")), priority.toInt(),
                 completedChunks = checkedPieces.completedIn(first, second),
                 sizeChunks = second - first)
         }
@@ -2145,22 +2211,24 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         expectedPriority: Int,
         desiredPriority: Int,
         layoutValid: (List<RemoteFile>) -> Boolean, recordWrite: () -> Unit): FilePriorityOutcome {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
-        require(fileIndex in 0..11999) { "Invalid file index" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
+        require(fileIndex in 0..11999) { tr("rpc.r_torrent_remote.invalid_file_index", "Invalid file index") }
         require(expectedPath.isNotBlank() && expectedPath.length <= 4096 &&
-            expectedPath.none { it.code < 32 }) { "Invalid expected file path" }
-        require(expectedSizeBytes >= 0) { "Invalid file byte size" }
+            expectedPath.none { it.code < 32 }) { tr("rpc.r_torrent_remote.invalid_expected_file_path", "Invalid expected file path") }
+        require(expectedSizeBytes >= 0) { tr("rpc.r_torrent_remote.invalid_file_byte_size", "Invalid file byte size") }
         require(expectedPriority in 0..2 && desiredPriority in 0..2) {
-            "File priorities must be 0, 1, or 2"
+            tr("rpc.r_torrent_remote.file_priorities_must_be_0_1_or", "File priorities must be 0, 1, or 2")
         }
 
         val before = listFiles(hash)
-        require(fileIndex < before.size && layoutValid(before)) { "File index no longer exists; refresh" }
+        require(fileIndex < before.size && layoutValid(before)) { tr("rpc.r_torrent_remote.file_index_no_longer_exists_refresh",
+            "File index no longer exists; refresh") }
         val original = before[fileIndex]
         require(original.path == expectedPath &&
             original.sizeBytes == expectedSizeBytes &&
             original.priority == expectedPriority) {
-            "File identity, size or priority changed; refresh before editing"
+            tr("rpc.r_torrent_remote.file_identity_size_or_priority_changed_refresh",
+                "File identity, size or priority changed; refresh before editing")
         }
         if (expectedPriority == desiredPriority) {
             return FilePriorityOutcome.Unchanged(hash, fileIndex, desiredPriority)
@@ -2170,7 +2238,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         // the first write. Any refusal here is known-before-mutation.
         check((call("d.hash", listOf(hash)) as? String)
             ?.equals(hash, ignoreCase = true) == true) {
-            "Selected rTorrent session changed; refresh files before editing"
+            tr("rpc.r_torrent_remote.selected_rtorrent_session_changed_refresh_files_before",
+                "Selected rTorrent session changed; refresh files before editing")
         }
         // The selected index and expected priority can change while another
         // client is editing this same job. A matching infohash alone does not
@@ -2183,11 +2252,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 it.path == expectedPath && it.sizeBytes == expectedSizeBytes &&
                     it.priority == expectedPriority
             } == true) {
-            "File index, size or priority changed; refresh before editing"
+            tr("rpc.r_torrent_remote.file_index_size_or_priority_changed_refresh",
+                "File index, size or priority changed; refresh before editing")
         }
         check((call("d.hash", listOf(hash)) as? String)
             ?.equals(hash, ignoreCase = true) == true) {
-            "Selected rTorrent session changed during file review"
+            tr("rpc.r_torrent_remote.selected_rtorrent_session_changed_during_file_review",
+                "Selected rTorrent session changed during file review")
         }
         try {
             recordWrite()
@@ -2255,7 +2326,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         require(Regex("[0-9a-fA-F]{40}").matches(hash) &&
             expectedName.isNotBlank() && expectedName.length <= 2048 &&
             expectedDirectory.startsWith("/") && expectedDirectory.length <= 4096) {
-            "Invalid exact Recheck observation target"
+            tr("rpc.r_torrent_remote.invalid_exact_recheck_observation_target", "Invalid exact Recheck observation target")
         }
         return try {
             val first = call("d.hash", listOf(hash)) as? String
@@ -2305,25 +2376,29 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         hash: String, expectedName: String, expectedDirectory: String, recordWrite: () -> Unit
     ): RemoteHashRecheckOutcome {
         require(Regex("[0-9a-fA-F]{40}").matches(hash)) {
-            "Only exact 40-character torrent hashes can be rechecked"
+            tr("rpc.r_torrent_remote.only_exact_40_character_torrent_hashes_can_2",
+                "Only exact 40-character torrent hashes can be rechecked")
         }
         require(expectedName.isNotBlank() && expectedName.length <= 2048 &&
             expectedDirectory.startsWith("/") && expectedDirectory.length <= 4096) {
-            "A fresh exact torrent name and absolute directory are required"
+            tr("rpc.r_torrent_remote.a_fresh_exact_torrent_name_and_absolute",
+                "A fresh exact torrent name and absolute directory are required")
         }
         suspend fun currentIdentity() {
             check((call("d.hash", listOf(hash)) as? String)
                 ?.equals(hash, ignoreCase = true) == true) {
-                "Selected rTorrent session changed; refresh before Recheck"
+                tr("rpc.r_torrent_remote.selected_rtorrent_session_changed_refresh_before_recheck",
+                    "Selected rTorrent session changed; refresh before Recheck")
             }
             check(call("d.name", listOf(hash)) == expectedName &&
                 observedDirectory(hash) == expectedDirectory) {
-                "Torrent name or location changed; review Recheck again"
+                tr("rpc.r_torrent_remote.torrent_name_or_location_changed_review_recheck",
+                    "Torrent name or location changed; review Recheck again")
             }
         }
         fun exactFlag(raw: Any?): Boolean {
             require(raw is Long && raw in 0L..1L) {
-                "Invalid rTorrent hashing flag"
+                tr("rpc.r_torrent_remote.invalid_rtorrent_hashing_flag", "Invalid rTorrent hashing flag")
             }
             return raw == 1L
         }
@@ -2333,7 +2408,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         currentIdentity()
         val alreadyChecking = exactFlag(call("d.is_hash_checking", listOf(hash)))
         val phase = call("d.hashing", listOf(hash))
-        require(phase is Long && phase in 0L..3L) { "Invalid rTorrent hashing phase" }
+        require(phase is Long && phase in 0L..3L) { tr("rpc.r_torrent_remote.invalid_rtorrent_hashing_phase",
+            "Invalid rTorrent hashing phase") }
         // The hash can remain unchanged while another client renames or moves
         // its session. Recheck the entire reviewed identity AFTER the flag
         // read, immediately before the only permitted scheduling write.
@@ -2377,7 +2453,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private suspend fun setStartedNow(
         hash: String, desiredStarted: Boolean, recordWrite: () -> Unit
     ): LifecycleOutcome {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun requireExactSessionHash() {
             // The UI-selected hash is not proof that the connected account
             // still owns that session. A stale, missing or contradictory
@@ -2386,14 +2462,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             // ambiguous write eligible for retry.
             check((call("d.hash", listOf(hash)) as? String)
                 ?.equals(hash, ignoreCase = true) == true) {
-                "Selected rTorrent infohash could not be verified; refresh this account"
+                tr("rpc.r_torrent_remote.selected_rtorrent_infohash_could_not_be_verified",
+                    "Selected rTorrent infohash could not be verified; refresh this account")
             }
         }
         fun lifecycleFlag(value: Any?): Boolean {
             // XML-RPC int/i4/i8 all decode to Long. Engine flags must be
             // exactly 0 or 1: Number.toLong() would turn NaN/0.5 into stopped
             // and 1.9 into started, fabricating a verified postcondition.
-            require(value is Long && value in 0L..1L) { "Invalid rTorrent lifecycle flag" }
+            require(value is Long && value in 0L..1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_lifecycle_flag",
+                "Invalid rTorrent lifecycle flag") }
             return value == 1L
         }
         // Do not allow an obsolete list selection to issue even the first
@@ -2463,13 +2541,13 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * This does not imply progress from rTorrent's started bit.
      */
     suspend fun readActivity(hash: String): RemoteTransferActivity {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun get(method: String, binaryFlag: Boolean = false): Long? = try {
             val result = number(call(method, listOf(hash)))
             // Activity/open are engine Boolean flags, not truthy counters.
             // Malformed responses must not fabricate a connected/active job.
             if (binaryFlag) {
-                require(result in 0L..1L) { "Invalid rTorrent $method flag" }
+                require(result in 0L..1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_flag", "Invalid rTorrent {method} flag", method) }
                 result
             } else result.takeIf { it >= 0L }
         } catch (fault: RpcFault) {
@@ -2499,11 +2577,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * never zero. A disconnected client receives a failure, not fake samples.
      */
     suspend fun readTrafficSample(hash: String): RemoteTrafficSample {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
             check(returned?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent transfer identity not confirmed"
+                tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed")
             }
         }
         suspend fun optionalNumber(method: String): Long? = try {
@@ -2521,7 +2599,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val verified = optionalNumber("d.completed_bytes")
         val size = optionalNumber("d.size_bytes")
         val active = optionalNumber("d.is_active")?.let {
-            require(it in 0L..1L) { "Invalid rTorrent activity flag" }
+            require(it in 0L..1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_activity_flag", "Invalid rTorrent activity flag") }
             it == 1L
         }
         val peers = optionalNumber("d.peers_connected")
@@ -2547,16 +2625,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * propagate without silently switching to unlimited/default behavior.
      */
     suspend fun readSeedingEvidence(hash: String): RemoteSeedingEvidence {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
             check(returned?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent transfer identity not confirmed"
+                tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed")
             }
         }
         suspend fun optionalCounter(method: String): Long? = try {
             number(call(method, listOf(hash))).also { value ->
-                require(value >= 0L) { "Invalid remote seeding counter" }
+                require(value >= 0L) { tr("rpc.r_torrent_remote.invalid_remote_seeding_counter", "Invalid remote seeding counter") }
             }
         } catch (fault: RpcFault) {
             if (!fault.isUnsupportedOptionalGetter()) throw fault
@@ -2564,9 +2642,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         suspend fun optionalThrottleName(): String? = try {
             val value = call("d.throttle_name", listOf(hash)) as? String
-                ?: throw IllegalArgumentException("Invalid rTorrent throttle name")
+                ?: throw IllegalArgumentException(tr("rpc.r_torrent_remote.invalid_rtorrent_throttle_name",
+                    "Invalid rTorrent throttle name"))
             require(value.length <= 128 && value.none { it.isISOControl() }) {
-                "Unsafe remote throttle name"
+                tr("rpc.r_torrent_remote.unsafe_remote_throttle_name", "Unsafe remote throttle name")
             }
             value.takeIf { it.isNotBlank() }
         } catch (fault: RpcFault) {
@@ -2578,11 +2657,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         val uploaded = optionalCounter("d.up.total")
         val downloaded = optionalCounter("d.down.total")
         val complete = optionalCounter("d.complete")?.let {
-            require(it in 0L..1L) { "Invalid remote completion flag" }
+            require(it in 0L..1L) { tr("rpc.r_torrent_remote.invalid_remote_completion_flag", "Invalid remote completion flag") }
             it == 1L
         }
         val active = optionalCounter("d.is_active")?.let {
-            require(it in 0L..1L) { "Invalid remote activity flag" }
+            require(it in 0L..1L) { tr("rpc.r_torrent_remote.invalid_remote_activity_flag", "Invalid remote activity flag") }
             it == 1L
         }
         val finishedAt = optionalCounter("d.timestamp.finished")?.takeIf { it > 0 }
@@ -2612,10 +2691,10 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      */
     /** d.is_meta for one exact transfer; null where this rTorrent has no such getter. */
     internal suspend fun readMetadataPending(hash: String): Boolean? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         return try {
             val flag = number(call("d.is_meta", listOf(hash)))
-            require(flag in 0L..1L) { "Invalid metadata flag" }
+            require(flag in 0L..1L) { tr("rpc.r_torrent_remote.invalid_metadata_flag", "Invalid metadata flag") }
             flag == 1L
         } catch (fault: RpcFault) {
             if (!fault.isUnsupportedOptionalGetter()) throw fault
@@ -2629,17 +2708,19 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * discarded at once. Null unless rTorrent still reports the transfer as private afterwards.
      */
     internal suspend fun readPrivateTrackerHosts(hash: String): List<String>? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun sameTransfer() = (call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true
         if (!sameTransfer() || number(call("d.is_private", listOf(hash))) != 1L) return null
         val count = number(call("d.tracker_size", listOf(hash)))
-        require(count in 0L..64L) { "Unbounded or invalid tracker inventory" }
+        require(count in 0L..64L) { tr("rpc.r_torrent_remote.unbounded_or_invalid_tracker_inventory",
+            "Unbounded or invalid tracker inventory") }
         val hosts = if (count == 0L) emptyList() else {
             val rows = extractRows(call("t.multicall", listOf(hash, "", "t.url=", "t.is_enabled=")))
-            require(rows.size.toLong() == count) { "Tracker inventory changed during read" }
+            require(rows.size.toLong() == count) { tr("rpc.r_torrent_remote.tracker_inventory_changed_during_read",
+                "Tracker inventory changed during read") }
             trackerHostsOnly(rows.mapNotNull { raw ->
-                val row = raw as? List<*> ?: error("Malformed tracker row")
-                require(row.size == 2) { "Unsupported tracker field layout" }
+                val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_tracker_row", "Malformed tracker row"))
+                require(row.size == 2) { tr("rpc.r_torrent_remote.unsupported_tracker_field_layout", "Unsupported tracker field layout") }
                 (row[0] as? String)?.takeIf { number(row[1]) == 1L }
             })
         }
@@ -2648,23 +2729,25 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     suspend fun readPublicTrackers(hash: String): PublicTrackers {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
             check(returned?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent transfer identity not confirmed"
+                tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed")
             }
         }
         guardIdentity()
         if (number(call("d.is_private", listOf(hash))) != 0L) return PublicTrackers.Private
         val count = number(call("d.tracker_size", listOf(hash)))
-        require(count in 0L..64L) { "Unbounded or invalid tracker inventory" }
+        require(count in 0L..64L) { tr("rpc.r_torrent_remote.unbounded_or_invalid_tracker_inventory",
+            "Unbounded or invalid tracker inventory") }
         if (count == 0L) return PublicTrackers.Urls(emptyList())
         val rows = extractRows(call("t.multicall", listOf(hash, "", "t.url=", "t.is_enabled=")))
-        require(rows.size.toLong() == count) { "Tracker inventory changed during read" }
+        require(rows.size.toLong() == count) { tr("rpc.r_torrent_remote.tracker_inventory_changed_during_read",
+            "Tracker inventory changed during read") }
         val urls = rows.mapNotNull { raw ->
-            val row = raw as? List<*> ?: error("Malformed tracker row")
-            require(row.size == 2) { "Unsupported tracker field layout" }
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_tracker_row", "Malformed tracker row"))
+            require(row.size == 2) { tr("rpc.r_torrent_remote.unsupported_tracker_field_layout", "Unsupported tracker field layout") }
             (row[0] as? String)?.takeIf { number(row[1]) == 1L }
         }
         // Privacy can change while tracker URLs are being read. Do not return
@@ -2685,16 +2768,17 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * counters; those become unknown rather than zero.
      */
     suspend fun readTrackerHealth(hash: String): RemoteTrackerHealth? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
             check(returned?.equals(hash, ignoreCase = true) == true) {
-                "rTorrent transfer identity not confirmed"
+                tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed")
             }
         }
         guardIdentity()
         val count = number(call("d.tracker_size", listOf(hash)))
-        require(count in 0L..256L) { "Unbounded or invalid tracker inventory" }
+        require(count in 0L..256L) { tr("rpc.r_torrent_remote.unbounded_or_invalid_tracker_inventory",
+            "Unbounded or invalid tracker inventory") }
         if (count == 0L) {
             guardIdentity()
             return RemoteTrackerHealth(0, 0, 0, 0, 0)
@@ -2714,27 +2798,30 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             peerDataSupported = false
             extractRows(call("t.multicall", listOf(hash, "") + core))
         }
-        require(rows.size.toLong() == count) { "Tracker inventory changed during read" }
+        require(rows.size.toLong() == count) { tr("rpc.r_torrent_remote.tracker_inventory_changed_during_read",
+            "Tracker inventory changed during read") }
         var enabled = 0
         var successes = 0L
         var failures = 0L
         var maxPeers = 0L
         for (raw in rows) {
-            val row = raw as? List<*> ?: error("Malformed tracker row")
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_tracker_row", "Malformed tracker row"))
             require(row.size == (if (peerDataSupported) 4 else 3)) {
-                "Unsupported tracker field layout"
+                tr("rpc.r_torrent_remote.unsupported_tracker_field_layout", "Unsupported tracker field layout")
             }
             val isEnabled = number(row[0])
-            require(isEnabled == 0L || isEnabled == 1L) { "Invalid tracker enabled state" }
+            require(isEnabled == 0L || isEnabled == 1L) { tr("rpc.r_torrent_remote.invalid_tracker_enabled_state",
+                "Invalid tracker enabled state") }
             if (isEnabled == 1L) enabled++
             val ok = number(row[1])
             val failed = number(row[2])
-            require(ok >= 0L && failed >= 0L) { "Invalid tracker history counter" }
+            require(ok >= 0L && failed >= 0L) { tr("rpc.r_torrent_remote.invalid_tracker_history_counter",
+                "Invalid tracker history counter") }
             successes = Math.addExact(successes, ok)
             failures = Math.addExact(failures, failed)
             if (peerDataSupported) {
                 val peers = number(row[3])
-                require(peers >= 0L) { "Invalid announced-peer count" }
+                require(peers >= 0L) { tr("rpc.r_torrent_remote.invalid_announced_peer_count", "Invalid announced-peer count") }
                 maxPeers = maxOf(maxPeers, peers)
             }
         }
@@ -2752,10 +2839,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * not provide the peer getters; any other fault, a malformed row or a changed identity is an error, never zero.
      */
     suspend fun readPeerDirections(hash: String): io.github.gamesbyian.chunks.model.RemotePeerDirections? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
-            check(returned?.equals(hash, ignoreCase = true) == true) { "rTorrent transfer identity not confirmed" }
+            check(returned?.equals(hash, ignoreCase = true) == true) { tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed",
+                "rTorrent transfer identity not confirmed") }
         }
         guardIdentity()
         val rows = try {
@@ -2766,13 +2854,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (!fault.isUnsupportedOptionalGetter()) throw fault
             return null
         }
-        require(rows.size <= io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS) { "Too many rTorrent peers" }
+        require(rows.size <= io.github.gamesbyian.chunks.model.RemotePeerDirections.MAX_PEERS) { tr("rpc.r_torrent_remote.too_many_rtorrent_peers",
+            "Too many rTorrent peers") }
         val builder = io.github.gamesbyian.chunks.model.RemotePeerDirections.Builder()
         for (raw in rows) {
-            val row = raw as? List<*> ?: error("Malformed rTorrent peer row")
-            require(row.size == 2) { "Unsupported rTorrent peer field layout" }
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_peer_row", "Malformed rTorrent peer row"))
+            require(row.size == 2) { tr("rpc.r_torrent_remote.unsupported_rtorrent_peer_field_layout",
+                "Unsupported rTorrent peer field layout") }
             val incoming = number(row[0])
-            require(incoming == 0L || incoming == 1L) { "Invalid rTorrent peer direction" }
+            require(incoming == 0L || incoming == 1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_peer_direction",
+                "Invalid rTorrent peer direction") }
             builder.peer(incoming = incoming == 1L, address = row[1] as? String)
         }
         guardIdentity()
@@ -2783,11 +2874,14 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun readConnectedPeers(hash: String): List<Pair<String, io.github.gamesbyian.chunks.model.RemoteConnectedPeer>> {
         guardPeerTransfer(hash)
         val rows = extractRows(call("p.multicall", listOf(hash, "") + PEER_LIST_FIELDS))
-        require(rows.size <= io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS) { "Too many rTorrent peers" }
+        require(rows.size <= io.github.gamesbyian.chunks.model.RemoteConnectedPeer.MAX_PEERS) { tr("rpc.r_torrent_remote.too_many_rtorrent_peers",
+            "Too many rTorrent peers") }
         val peers = rows.map { raw ->
-            val row = raw as? List<*> ?: error("Malformed rTorrent peer row")
-            require(row.size == PEER_LIST_FIELDS.size) { "Unsupported rTorrent peer field layout" }
-            val id = (row[0] as? String)?.takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) } ?: error("Invalid rTorrent peer ID")
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_peer_row", "Malformed rTorrent peer row"))
+            require(row.size == PEER_LIST_FIELDS.size) { tr("rpc.r_torrent_remote.unsupported_rtorrent_peer_field_layout",
+                "Unsupported rTorrent peer field layout") }
+            val id = (row[0] as? String)?.takeIf { it.matches(Regex("[0-9a-fA-F]{40}")) } ?: error(tr("rpc.r_torrent_remote.invalid_rtorrent_peer_id",
+                "Invalid rTorrent peer ID"))
             id to io.github.gamesbyian.chunks.model.RemoteConnectedPeer(
                 address = (row[1] as? String)?.let(io.github.gamesbyian.chunks.engine.LocalPeerAddress::canonical),
                 port = number(row[2]).toInt().takeIf { it in 1..65535 },
@@ -2800,9 +2894,9 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private suspend fun guardPeerTransfer(hash: String) {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         check((call("d.hash", listOf(hash)) as? String)?.equals(hash, ignoreCase = true) == true) {
-            "rTorrent transfer identity not confirmed" }
+            tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed", "rTorrent transfer identity not confirmed") }
     }
 
     /** ONE write that hands rTorrent one exact peer for this transfer; never replayed. */
@@ -2825,12 +2919,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         guardPeerTransfer(hash)
         return rows.mapIndexedNotNull { index, raw ->
-            val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
-            require(row.size == 4) { "Unsupported rTorrent tracker field layout" }
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_tracker_row", "Malformed rTorrent tracker row"))
+            require(row.size == 4) { tr("rpc.r_torrent_remote.unsupported_rtorrent_tracker_field_layout",
+                "Unsupported rTorrent tracker field layout") }
             val enabled = number(row[3])
-            require(enabled in 0L..1L) { "Invalid rTorrent tracker enabled flag" }
+            require(enabled in 0L..1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_tracker_enabled_flag",
+                "Invalid rTorrent tracker enabled flag") }
             if (number(row[0]) == 3L) null
-            else ClientSource(row[2] as? String ?: error("Malformed rTorrent tracker row"), number(row[1]).toInt(),
+            else ClientSource(row[2] as? String ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_tracker_row",
+                "Malformed rTorrent tracker row")), number(row[1]).toInt(),
                 nativeId = index.toLong(), enabled = enabled == 1L)
         }
     }
@@ -2877,7 +2974,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         guardPeerTransfer(hash)
         val own = assignedLabelValue(hash) ?: return null
         val all = extractRows(call("d.multicall2", listOf("", "main", "d.custom1="))).map { row ->
-            (row as? List<*>)?.singleOrNull() as? String ?: throw IOException("Invalid rTorrent label row")
+            (row as? List<*>)?.singleOrNull() as? String ?: throw IOException(tr("rpc.r_torrent_remote.invalid_rtorrent_label_row",
+                "Invalid rTorrent label row"))
         }
         guardPeerTransfer(hash)
         return own to all.map(ClientLabelText::ruTorrent)
@@ -2892,13 +2990,15 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     internal suspend fun switchTracker(hash: String, listed: ClientSource, on: Boolean) {
         guardPeerTransfer(hash)
         val tracker = "$hash:t${requireNotNull(listed.nativeId)}"
-        if (call("t.url", listOf(tracker)) != listed.address) throw ClientRefusedException("The trackers changed")
+        if (call("t.url", listOf(tracker)) != listed.address) throw ClientRefusedException(tr("rpc.r_torrent_remote.the_trackers_changed",
+            "The trackers changed"))
         call("t.is_enabled.set", listOf(tracker, if (on) 1L else 0L))
     }
 
     /** ONE write that adds one tracker to this transfer as [group]; never replayed. */
     internal suspend fun addTracker(hash: String, group: Int, address: String) {
-        require(address.length in 1..2_048 && address.none { it <= ' ' }) { "Invalid tracker address" }
+        require(address.length in 1..2_048 && address.none { it <= ' ' }) { tr("rpc.r_torrent_remote.invalid_tracker_address",
+            "Invalid tracker address") }
         guardPeerTransfer(hash)
         call("d.tracker.insert", listOf(hash, group.toString(), address))
     }
@@ -2922,7 +3022,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      */
     /** Null when this build does not answer d.is_hash_checking for the exact transfer. */
     suspend fun readChecking(hash: String): Boolean? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         return try {
             when (call("d.is_hash_checking", listOf(hash)) as? Long) { 0L -> false; 1L -> true; else -> null }
         } catch (fault: RpcFault) {
@@ -2932,10 +3032,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     suspend fun readSwarmHealth(hash: String): io.github.gamesbyian.chunks.model.SwarmHealthFacts? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
-            check(returned?.equals(hash, ignoreCase = true) == true) { "rTorrent transfer identity not confirmed" }
+            check(returned?.equals(hash, ignoreCase = true) == true) { tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed",
+                "rTorrent transfer identity not confirmed") }
         }
         suspend fun optional(method: String): Long? = try {
             nonNegativeNumber(call(method, listOf(hash)), method)
@@ -2956,17 +3057,22 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         var seeds: Long? = null
         var leechers: Long? = null
         if (rows != null) {
-            require(rows.size <= io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 1) { "Too many rTorrent trackers" }
+            require(rows.size <= io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 1) { tr("rpc.r_torrent_remote.too_many_rtorrent_trackers",
+                "Too many rTorrent trackers") }
             for (raw in rows) {
-                val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
-                require(row.size == SCRAPE_FIELDS.size) { "Unsupported rTorrent tracker field layout" }
+                val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_tracker_row",
+                    "Malformed rTorrent tracker row"))
+                require(row.size == SCRAPE_FIELDS.size) { tr("rpc.r_torrent_remote.unsupported_rtorrent_tracker_field_layout",
+                    "Unsupported rTorrent tracker field layout") }
                 val type = number(row[0])
-                require(type in 1L..3L) { "Unrecognized rTorrent tracker type" }
+                require(type in 1L..3L) { tr("rpc.r_torrent_remote.unrecognized_rtorrent_tracker_type",
+                    "Unrecognized rTorrent tracker type") }
                 val enabled = number(row[1])
-                require(enabled == 0L || enabled == 1L) { "Invalid rTorrent tracker enabled flag" }
-                val scrapedSeeds = nonNegativeNumber(row[2], "scrape seeds")
-                val scrapedLeechers = nonNegativeNumber(row[3], "scrape leechers")
-                val scrapedAt = nonNegativeNumber(row[4], "scrape time")
+                require(enabled == 0L || enabled == 1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_tracker_enabled_flag",
+                    "Invalid rTorrent tracker enabled flag") }
+                val scrapedSeeds = nonNegativeNumber(row[2], tr("rpc.r_torrent_remote.scrape_seeds", "scrape seeds"))
+                val scrapedLeechers = nonNegativeNumber(row[3], tr("rpc.r_torrent_remote.scrape_leechers", "scrape leechers"))
+                val scrapedAt = nonNegativeNumber(row[4], tr("rpc.r_torrent_remote.scrape_time", "scrape time"))
                 // DHT, a disabled tracker, or one never scraped: its zeros are not a measurement.
                 if (type == 3L || enabled == 0L || scrapedAt == 0L) continue
                 seeds = maxOf(seeds ?: 0L, scrapedSeeds)
@@ -2990,10 +3096,11 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
      * identity is an error, never zero.
      */
     suspend fun readTrackerStatus(hash: String): io.github.gamesbyian.chunks.model.TrackerFacts? {
-        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { "Invalid v1 torrent hash" }
+        require(Regex("[0-9a-fA-F]{40}").matches(hash)) { tr("common.invalid_v1_torrent_hash", "Invalid v1 torrent hash") }
         suspend fun guardIdentity() {
             val returned = call("d.hash", listOf(hash)) as? String
-            check(returned?.equals(hash, ignoreCase = true) == true) { "rTorrent transfer identity not confirmed" }
+            check(returned?.equals(hash, ignoreCase = true) == true) { tr("rpc.r_torrent_remote.rtorrent_transfer_identity_not_confirmed",
+                "rTorrent transfer identity not confirmed") }
         }
         guardIdentity()
         val rows = try {
@@ -3005,19 +3112,23 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
             if (!fault.isUnsupportedOptionalGetter()) throw fault
             return null
         }
-        require(rows.size <= io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 1) { "Too many rTorrent trackers" }
+        require(rows.size <= io.github.gamesbyian.chunks.model.RemoteTrackerStatus.MAX_TRACKERS + 1) { tr("rpc.r_torrent_remote.too_many_rtorrent_trackers",
+            "Too many rTorrent trackers") }
         val builder = io.github.gamesbyian.chunks.model.RemoteTrackerStatus.Builder()
         for (raw in rows) {
-            val row = raw as? List<*> ?: error("Malformed rTorrent tracker row")
-            require(row.size == 5) { "Unsupported rTorrent tracker field layout" }
+            val row = raw as? List<*> ?: error(tr("rpc.r_torrent_remote.malformed_rtorrent_tracker_row", "Malformed rTorrent tracker row"))
+            require(row.size == 5) { tr("rpc.r_torrent_remote.unsupported_rtorrent_tracker_field_layout",
+                "Unsupported rTorrent tracker field layout") }
             val type = number(row[0])
-            require(type in 1L..3L) { "Unrecognized rTorrent tracker type" }
+            require(type in 1L..3L) { tr("rpc.r_torrent_remote.unrecognized_rtorrent_tracker_type", "Unrecognized rTorrent tracker type") }
             val enabled = number(row[1])
             val busy = number(row[2])
-            require(enabled == 0L || enabled == 1L) { "Invalid rTorrent tracker enabled flag" }
-            require(busy == 0L || busy == 1L) { "Invalid rTorrent tracker busy flag" }
-            val success = nonNegativeNumber(row[3], "tracker success time")
-            val failed = nonNegativeNumber(row[4], "tracker failure time")
+            require(enabled == 0L || enabled == 1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_tracker_enabled_flag",
+                "Invalid rTorrent tracker enabled flag") }
+            require(busy == 0L || busy == 1L) { tr("rpc.r_torrent_remote.invalid_rtorrent_tracker_busy_flag",
+                "Invalid rTorrent tracker busy flag") }
+            val success = nonNegativeNumber(row[3], tr("rpc.r_torrent_remote.tracker_success_time", "tracker success time"))
+            val failed = nonNegativeNumber(row[4], tr("rpc.r_torrent_remote.tracker_failure_time", "tracker failure time"))
             if (type == 3L) continue
             builder.tracker(rTorrentTrackerOutcome(busy == 1L, success, failed))
         }
@@ -3026,13 +3137,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     private fun extractRows(response: Any?): List<*> =
-        response as? List<*> ?: error("Unexpected rTorrent array reply")
+        response as? List<*> ?: error(tr("rpc.r_torrent_remote.unexpected_rtorrent_array_reply", "Unexpected rTorrent array reply"))
 
     private fun number(value: Any?): Long =
-        value as? Long ?: throw IllegalArgumentException("Expected integral rTorrent value")
+        value as? Long ?: throw IllegalArgumentException(tr("rpc.r_torrent_remote.expected_integral_rtorrent_value",
+            "Expected integral rTorrent value"))
 
     private fun nonNegativeNumber(value: Any?, field: String): Long =
-        number(value).also { require(it >= 0L) { "Invalid negative rTorrent $field" } }
+        number(value).also { require(it >= 0L) { tr("rpc.r_torrent_remote.invalid_negative_rtorrent",
+            "Invalid negative rTorrent {field}",
+            field) } }
 
     internal suspend fun call(
         method: String, params: List<Any> = emptyList(), beforeWrite: (() -> Unit)? = null
@@ -3050,7 +3164,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 
     private fun readRpcResponse(response: okhttp3.Response): Any? {
         requireRpcSuccess(response.code)
-        val body = response.body ?: throw IOException("Missing rTorrent RPC response")
+        val body = response.body ?: throw IOException(tr("rpc.r_torrent_remote.missing_rtorrent_rpc_response",
+            "Missing rTorrent RPC response"))
         requireRpcReplySize(body.contentLength())
         return body.byteStream().bufferedReader(Charsets.UTF_8).use(::decodeRpcReply)
     }
@@ -3091,11 +3206,12 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     private fun requireRpcSuccess(status: Int) {
         if (status in 200..299) return
         if (status in 100..599) throw RpcHttpStatusException(status)
-        throw IOException("Invalid rTorrent HTTP response")
+        throw IOException(tr("rpc.r_torrent_remote.invalid_rtorrent_http_response", "Invalid rTorrent HTTP response"))
     }
 
     private fun requireRpcReplySize(length: Long) {
-        if (length > MAX_RPC_REPLY) throw RpcReplyTooLarge("RPC response exceeded 4 MiB")
+        if (length > MAX_RPC_REPLY) throw RpcReplyTooLarge(tr("rpc.r_torrent_remote.rpc_response_exceeded_4_mib",
+            "RPC response exceeded 4 MiB"))
     }
 
     private fun decodeRpcReply(reader: BufferedReader): Any? {
@@ -3226,7 +3342,8 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
 /** A well-formed reply was too large for one bounded read; a paged read may work. */
 class RpcReplyTooLarge(message: String) : IOException(message)
 
-internal class FileSearchLimitReached : IOException("This file list exceeds the search limit")
+internal class FileSearchLimitReached : IOException(tr("rpc.r_torrent_remote.this_file_list_exceeds_the_search_limit",
+    "This file list exceeds the search limit"))
 
 /** One rTorrent tracker's latest outcome from its busy flag and last success/failure times (0 = never). */
 internal fun rTorrentTrackerOutcome(busy: Boolean, successTimeLast: Long, failedTimeLast: Long) = when {
@@ -3246,5 +3363,6 @@ internal fun rTorrentTrackerOutcome(busy: Boolean, successTimeLast: Long, failed
 internal fun openFileLimitReadOnlyReason(version: String?): String? {
     val parts = version?.trim()?.split('.')?.map { it.toIntOrNull() }
     if (parts != null && parts.size >= 2 && parts[0] == 0 && parts[1] == 9) return null
-    return "This rTorrent version does not apply open-file limit changes Chunks can verify"
+    return tr("rpc.r_torrent_remote.this_rtorrent_version_does_not_apply_open",
+        "This rTorrent version does not apply open-file limit changes Chunks can verify")
 }

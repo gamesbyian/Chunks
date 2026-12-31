@@ -45,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalSpeedPolicySettings() {
@@ -67,16 +68,16 @@ internal fun LocalSpeedPolicySettings() {
             }
         }
     }
-    SpeedPolicyToggle("Speed calendar…", "Hide speed calendar", calendarOpen) { calendarOpen = !calendarOpen }
+    SpeedPolicyToggle(tr("local_speed_calendar_settings.speed_calendar", "Speed calendar…"), tr("local_speed_calendar_settings.hide_speed_calendar", "Hide speed calendar"), calendarOpen) { calendarOpen = !calendarOpen }
     if (calendarOpen) LocalSpeedCalendarEditor(status, ::read) { status = it }
-    SpeedPolicyToggle("Limits by network…", "Hide limits by network", networkOpen) { networkOpen = !networkOpen }
+    SpeedPolicyToggle(tr("local_speed_calendar_settings.limits_by_network", "Limits by network…"), tr("local_speed_calendar_settings.hide_limits_by_network", "Hide limits by network"), networkOpen) { networkOpen = !networkOpen }
     if (networkOpen) LocalNetworkSpeedEditor(status, ::read) { status = it }
 }
 
 @Composable
 private fun SpeedPolicyToggle(open: String, hide: String, expanded: Boolean, toggle: () -> Unit) {
     OutlinedButton(onClick = toggle, modifier = Modifier.heightIn(min = 48.dp).semantics {
-        stateDescription = if (expanded) "Expanded" else "Collapsed"
+        stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
     }) { Text(if (expanded) hide else open) }
 }
 
@@ -88,7 +89,7 @@ private fun LocalSpeedCalendarEditor(status: LocalSpeedStatus?, read: () -> Loca
     var saving by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     if (status == null) {
-        Text("Reading speed calendar…")
+        Text(tr("local_speed_calendar_settings.reading_speed_calendar", "Reading speed calendar…"))
         return
     }
     fun save(proposed: LocalSpeedCalendarState) {
@@ -102,23 +103,27 @@ private fun LocalSpeedCalendarEditor(status: LocalSpeedStatus?, read: () -> Loca
                     confirmed to read()
                 }
                 observed(result.second)
-                feedback = if (result.first) "Speed calendar saved." else
-                    "The speed calendar could not be confirmed. Review the current settings before trying again."
+                feedback = if (result.first) tr("local_speed_calendar_settings.speed_calendar_saved", "Speed calendar saved.") else
+                    tr("local_speed_calendar_settings.the_speed_calendar_could_not_be_confirmed",
+                        "The speed calendar could not be confirmed. Review the current settings before trying again.")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                feedback = "The speed calendar outcome is uncertain. Review the current settings before trying again."
+                feedback = tr("local_speed_calendar_settings.the_speed_calendar_outcome_is_uncertain_review",
+                    "The speed calendar outcome is uncertain. Review the current settings before trying again.")
             } finally { saving = false }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Applies to downloads and uploads on this device. Chunks checks the calendar while the Local transfer service runs.",
+        Text(tr("local_speed_calendar_settings.applies_to_downloads_and_uploads_on_this",
+            "Applies to downloads and uploads on this device. Chunks checks the calendar while the Local transfer service runs."),
             style = MaterialTheme.typography.bodySmall)
         val state = status.calendar
         if (state == null) {
-            Text("The stored speed calendar is unreadable.")
+            Text(tr("local_speed_calendar_settings.the_stored_speed_calendar_is_unreadable", "The stored speed calendar is unreadable."))
             OutlinedButton(onClick = { save(LocalSpeedCalendarState()) }, enabled = !saving,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear unreadable calendar and use normal limits") }
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_speed_calendar_settings.clear_unreadable_calendar_and_use_normal_limits",
+                    "Clear unreadable calendar and use normal limits")) }
         } else {
             LocalSpeedWindowControls(status, state, saving, ::save)
             if (state.calendar != null) ReviewedLocalSpeedCalendar(state, saving)
@@ -135,7 +140,7 @@ private fun ReviewedLocalSpeedCalendar(state: LocalSpeedCalendarState, saving: B
     val observedText = remember(state) { localSpeedCalendarText(state) }
     OutlinedButton(onClick = { open = true }, enabled = !saving,
         modifier = Modifier.heightIn(min = 48.dp)) {
-        Text("Review saved speed calendar")
+        Text(tr("local_speed_calendar_settings.review_saved_speed_calendar", "Review saved speed calendar"))
     }
     if (open) {
         val clipboard = rememberInformationClipboard(state, sensitive = true) {
@@ -143,32 +148,40 @@ private fun ReviewedLocalSpeedCalendar(state: LocalSpeedCalendarState, saving: B
         }
         ReviewableAlertDialog(
             onDismissRequest = { open = false },
-            title = { Text("Saved speed calendar") },
+            title = { Text(tr("local_speed_calendar_settings.saved_speed_calendar", "Saved speed calendar")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     SelectableInformation(clipboard) { Text(observedText) }
                 }
             },
-            confirmButton = { TextButton(onClick = { clipboard.copy(observedText) }) { Text("Copy calendar") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Done") } }
+            confirmButton = { TextButton(onClick = { clipboard.copy(observedText) }) { Text(tr("local_speed_calendar_settings.copy_calendar",
+                "Copy calendar")) } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text(tr("common.done", "Done")) } }
         )
     }
 }
 
 private fun localSpeedCalendarText(state: LocalSpeedCalendarState): String {
     val calendar = checkNotNull(state.calendar)
-    fun rate(bytesPerSecond: Int) = if (bytesPerSecond == 0) "unlimited" else "$bytesPerSecond B/s"
+    fun rate(bytesPerSecond: Int) = if (bytesPerSecond == 0) tr("common.unlimited_2", "unlimited") else "$bytesPerSecond B/s"
     return buildString {
         appendLine(calendar.name)
-        appendLine(if (calendar.enabled) "Local speed calendar enabled" else "Local speed calendar disabled")
-        appendLine("Time zone ${calendar.zone.id}")
-        appendLine("Starts on " + calendar.days.sorted().joinToString(", ") {
+        appendLine(if (calendar.enabled) tr("local_speed_calendar_settings.local_speed_calendar_enabled", "Local speed calendar enabled") else tr("local_speed_calendar_settings.local_speed_calendar_disabled",
+            "Local speed calendar disabled"))
+        appendLine(tr("local_speed_calendar_settings.time_zone", "Time zone {id}", calendar.zone.id))
+        appendLine(tr("local_speed_calendar_settings.starts_on", "Starts on {days}", calendar.days.sorted().joinToString(", ") {
             it.getDisplayName(TextStyle.FULL, Locale.getDefault())
-        })
-        appendLine("Window ${calendar.start} to ${calendar.end}")
-        appendLine("Download limit ${rate(calendar.limits.downloadBytesPerSecond)}")
-        append("Upload limit ${rate(calendar.limits.uploadBytesPerSecond)}")
-        state.overrideWindow?.let { append("\nNormal limits for the saved window ${it.start} to ${it.end} UTC") }
+        }))
+        appendLine(tr("local_speed_calendar_settings.window_to", "Window {start} to {end}", calendar.start, calendar.end))
+        appendLine(tr("local_speed_calendar_settings.download_limit",
+            "Download limit {downloadBytesPerSecond}",
+            rate(calendar.limits.downloadBytesPerSecond)))
+        append(tr("local_speed_calendar_settings.upload_limit",
+            "Upload limit {uploadBytesPerSecond}",
+            rate(calendar.limits.uploadBytesPerSecond)))
+        state.overrideWindow?.let { append(tr("local_speed_calendar_settings.normal_limits_for_the_saved_window_to",
+            "\nNormal limits for the saved window {start} to {end} UTC",
+            it.start, it.end)) }
     }
 }
 
@@ -178,37 +191,44 @@ private fun LocalSpeedWindowControls(status: LocalSpeedStatus, state: LocalSpeed
     val calendar = state.calendar ?: return
     val hours = "${calendar.start}–${calendar.end} (${calendar.zone.id})"
     val days = calendar.days.sortedBy { it.value }.joinToString(", ") { it.getDisplayName(TextStyle.FULL, Locale.getDefault()) }
-    val heading = "Saved speed calendar · ${calendar.name}"
+    val heading = tr("local_speed_calendar_settings.saved_speed_calendar_2", "Saved speed calendar · {calendarName}", calendar.name)
     CopyableClientSettingValues(
         owner = state,
         displayed = listOf(heading, days, hours),
-        complete = listOf(heading, if (calendar.enabled) "Enabled" else "Off", days, hours) +
-            localExactRateValues("Scheduled Local speed limits", calendar.limits),
-        copyLabel = "Copy saved speed calendar",
+        complete = listOf(heading, if (calendar.enabled) tr("local_speed_calendar_settings.enabled", "Enabled") else tr("common.off", "Off"), days, hours) +
+            localExactRateValues(tr("local_speed_calendar_settings.scheduled_local_speed_limits", "Scheduled Local speed limits"), calendar.limits),
+        copyLabel = tr("local_speed_calendar_settings.copy_saved_speed_calendar", "Copy saved speed calendar"),
         current = { !saving }
     )
     val window = calendar.windowAt(status.now)
     val overrideActive = window != null && window == state.overrideWindow
     val desired = when {
-        overrideActive -> "Normal limits until the current window ends."
-        window != null -> "Scheduled limits for ${calendar.name}."
-        calendar.enabled -> "Normal limits outside the ${calendar.name} window."
-        else -> "Normal limits while the calendar is off."
+        overrideActive -> tr("local_speed_calendar_settings.normal_limits_until_the_current_window_ends",
+            "Normal limits until the current window ends.")
+        window != null -> tr("local_speed_calendar_settings.scheduled_limits_for", "Scheduled limits for {calendarName}.", calendar.name)
+        calendar.enabled -> tr("local_speed_calendar_settings.normal_limits_outside_the_window",
+            "Normal limits outside the {calendarName} window.",
+            calendar.name)
+        else -> tr("local_speed_calendar_settings.normal_limits_while_the_calendar_is_off", "Normal limits while the calendar is off.")
     }
     Text(desired, style = MaterialTheme.typography.bodySmall)
     val effective = status.liveLimits
     Text(when {
-        !status.hasLiveEngine -> "Limits take effect when the Local engine starts."
-        effective == null -> "The Local engine's current speed limits could not be read."
-        effective != status.expectedLimits -> "The engine has not confirmed the scheduled limits. ${speedLimitSummary(effective)}"
+        !status.hasLiveEngine -> tr("common.limits_take_effect_when_the_local_engine", "Limits take effect when the Local engine starts.")
+        effective == null -> tr("common.the_local_engines_current_speed_limits_could",
+            "The Local engine's current speed limits could not be read.")
+        effective != status.expectedLimits -> tr("local_speed_calendar_settings.the_engine_has_not_confirmed_the_scheduled",
+            "The engine has not confirmed the scheduled limits. {speedLimitSummary}",
+            speedLimitSummary(effective))
         else -> speedLimitSummary(effective)
     }, style = MaterialTheme.typography.bodySmall)
     if (window != null) {
         val expiry = window.end.atZone(calendar.zone).format(DateTimeFormatter.ofPattern("EEE MMM d, HH:mm XXX"))
-        Text("This window ends $expiry.", style = MaterialTheme.typography.bodySmall)
+        Text(tr("local_speed_calendar_settings.this_window_ends", "This window ends {expiry}.", expiry), style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = { save(state.copy(overrideWindow = if (overrideActive) null else window)) },
             enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (overrideActive) "Resume scheduled limits" else "Use normal limits until this window ends")
+            Text(if (overrideActive) tr("local_speed_calendar_settings.resume_scheduled_limits", "Resume scheduled limits") else tr("local_speed_calendar_settings.use_normal_limits_until_this_window_ends",
+                "Use normal limits until this window ends"))
         }
     }
 }
@@ -216,7 +236,7 @@ private fun LocalSpeedWindowControls(status: LocalSpeedStatus, state: LocalSpeed
 @Composable
 private fun LocalSpeedCalendarFields(saved: LocalSpeedCalendar?, saving: Boolean, save: (LocalSpeedCalendar) -> Unit) {
     var enabled by remember(saved) { mutableStateOf(saved?.enabled ?: false) }
-    var name by remember(saved) { mutableStateOf(saved?.name ?: "Low traffic") }
+    var name by remember(saved) { mutableStateOf(saved?.name ?: tr("local_speed_calendar_settings.low_traffic", "Low traffic")) }
     var zone by remember(saved) { mutableStateOf(saved?.zone?.id ?: ZoneId.systemDefault().id) }
     var days by remember(saved) { mutableStateOf(saved?.days ?: DayOfWeek.values().toSet()) }
     var start by remember(saved) { mutableStateOf(saved?.start?.toString() ?: "18:00") }
@@ -234,21 +254,23 @@ private fun LocalSpeedCalendarFields(saved: LocalSpeedCalendar?, saving: Boolean
         .toggleable(enabled, enabled = !saving, role = Role.Checkbox, onValueChange = { enabled = it }),
         verticalAlignment = Alignment.CenterVertically) {
         Checkbox("LocalSpeedCalendarSettings.1", checked = enabled, onCheckedChange = null, enabled = !saving)
-        Text("Enable this schedule")
+        Text(tr("local_speed_calendar_settings.enable_this_schedule", "Enable this schedule"))
     }
-    CalendarField("Profile name", name, !saving) { name = it }
-    CalendarField("Time zone", zone, !saving) { zone = it }
+    CalendarField(tr("local_speed_calendar_settings.profile_name", "Profile name"), name, !saving) { name = it }
+    CalendarField(tr("local_speed_calendar_settings.time_zone_2", "Time zone"), zone, !saving) { zone = it }
     CalendarWeekdays(days, !saving) { days = it }
-    CalendarField("Start (HH:mm)", start, !saving) { start = it }
-    CalendarField("End (HH:mm)", end, !saving) { end = it }
-    CalendarField("Scheduled download limit (KiB/s)", down, !saving) { down = it }
-    CalendarField("Scheduled upload limit (KiB/s)", up, !saving) { up = it }
-    Text("A blank rate is unlimited. Set at least one limit. An overnight window uses the day it starts.",
+    CalendarField(tr("local_speed_calendar_settings.start_hh_mm", "Start (HH:mm)"), start, !saving) { start = it }
+    CalendarField(tr("local_speed_calendar_settings.end_hh_mm", "End (HH:mm)"), end, !saving) { end = it }
+    CalendarField(tr("local_speed_calendar_settings.scheduled_download_limit_kib_s", "Scheduled download limit (KiB/s)"), down, !saving) { down = it }
+    CalendarField(tr("local_speed_calendar_settings.scheduled_upload_limit_kib_s", "Scheduled upload limit (KiB/s)"), up, !saving) { up = it }
+    Text(tr("local_speed_calendar_settings.a_blank_rate_is_unlimited_set_at",
+        "A blank rate is unlimited. Set at least one limit. An overnight window uses the day it starts."),
         style = MaterialTheme.typography.bodySmall)
-    if (selected == null) Text("Enter a name, a time zone, distinct times, at least one day, and valid rates.",
+    if (selected == null) Text(tr("local_speed_calendar_settings.enter_a_name_a_time_zone_distinct",
+        "Enter a name, a time zone, distinct times, at least one day, and valid rates."),
         style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { selected?.let(save) }, enabled = !saving && selected != null && selected != saved,
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Save speed calendar") }
+        modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("local_speed_calendar_settings.save_speed_calendar", "Save speed calendar")) }
 }
 
 @Composable

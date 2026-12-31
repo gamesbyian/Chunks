@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.model
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Evidence for one transfer's command, using the same words in every
@@ -66,11 +67,14 @@ object UnifiedBatchLifecycle {
         /** Exact identity-specific refusal before a backend call. Never treated as an attempted failure. */
         preflightRefusals: Map<UnifiedTransferKey, String> = emptyMap()
     ): Report {
-        require(targets.isNotEmpty() && targets.size <= MAX_ITEMS) { "Select 1 to $MAX_ITEMS transfers" }
+        require(targets.isNotEmpty() && targets.size <= MAX_ITEMS) { tr("common.select_1_to_transfers",
+            "Select 1 to {maxITEMS} transfers",
+            MAX_ITEMS) }
         val selected = targets.mapTo(HashSet(targets.size)) { it.key }
-        require(selected.size == targets.size) { "Batch contains duplicate identities" }
+        require(selected.size == targets.size) { tr("common.batch_contains_duplicate_identities", "Batch contains duplicate identities") }
         val byEnvironment = sources.associateBy { it.environment }
-        require(byEnvironment.size == sources.size) { "Duplicate client snapshots cannot be merged by guessing" }
+        require(byEnvironment.size == sources.size) { tr("model.unified_batch_lifecycle.duplicate_client_snapshots_cannot_be_merged_by",
+            "Duplicate client snapshots cannot be merged by guessing") }
         val observations by lazy(LazyThreadSafetyMode.NONE) { selectedRows(sources, selected) }
         // First selection fixes the environment order; later selections append to its report.
         val results = LinkedHashMap<EnvironmentId, MutableList<ItemResult>>()
@@ -80,15 +84,19 @@ object UnifiedBatchLifecycle {
             val environment = target.key.environment
             val out = results.getOrPut(environment) { ArrayList() }
             if (halted != null) {
-                out += ItemResult(target.key, CommandEvidence.NOT_ATTEMPTED, "Batch halted earlier")
+                out += ItemResult(target.key, CommandEvidence.NOT_ATTEMPTED, tr("model.unified_batch_lifecycle.batch_halted_earlier",
+                    "Batch halted earlier"))
                 continue
             }
             val refusal = refusals[environment] ?: preflightRefusals[target.key]
                 ?: refusal(byEnvironment[environment], adapters[environment]) ?: when {
-                    target.key !in observations -> "Not in this client's current list"
+                    target.key !in observations -> tr("model.unified_batch_lifecycle.not_in_this_clients_current_list",
+                        "Not in this client's current list")
                     observations.getValue(target.key).started != target.started ->
-                        "Selected state has changed; review the current list before acting"
-                    target.started == null -> "Current state is unknown; refresh first"
+                        tr("model.unified_batch_lifecycle.selected_state_has_changed_review_the_current",
+                            "Selected state has changed; review the current list before acting")
+                    target.started == null -> tr("model.unified_batch_lifecycle.current_state_is_unknown_refresh_first",
+                        "Current state is unknown; refresh first")
                     else -> null
                 }
             if (refusal != null) {
@@ -97,7 +105,7 @@ object UnifiedBatchLifecycle {
             }
             if (!sourceIsFresh(byEnvironment.getValue(environment))) {
                 out += ItemResult(target.key, CommandEvidence.REFUSED,
-                    "Transfer list is out of date; refresh first")
+                    tr("common.transfer_list_is_out_of_date_refresh", "Transfer list is out of date; refresh first"))
                 continue
             }
             if (target.started == start) {
@@ -115,20 +123,24 @@ object UnifiedBatchLifecycle {
                 LifecycleReply.VERIFIED -> out += ItemResult(target.key, CommandEvidence.VERIFIED)
                 LifecycleReply.ACKNOWLEDGED -> {
                     out += ItemResult(target.key, CommandEvidence.ACKNOWLEDGED,
-                        "Accepted but not yet confirmed; refresh before issuing another change")
+                        tr("model.unified_batch_lifecycle.accepted_but_not_yet_confirmed_refresh_before",
+                            "Accepted but not yet confirmed; refresh before issuing another change"))
                     // An accepted request without a fresh readback is an
                     // unresolved mutation: later targets must not be issued.
                     halted = target.key
                 }
                 LifecycleReply.REFUSED -> {
                     out += ItemResult(target.key, CommandEvidence.REFUSED,
-                        "Engine refused this change; inspect the transfer's storage warning")
+                        tr("model.unified_batch_lifecycle.engine_refused_this_change_inspect_the_transfers",
+                            "Engine refused this change; inspect the transfer's storage warning"))
                     halted = target.key
                 }
                 LifecycleReply.HELD -> out += ItemResult(target.key, CommandEvidence.REFUSED,
-                    "Open it in Details: it needs a queue choice, fresh details or an earlier request checked")
+                    tr("model.unified_batch_lifecycle.open_it_in_details_it_needs_a",
+                        "Open it in Details: it needs a queue choice, fresh details or an earlier request checked"))
                 LifecycleReply.NOT_FOUND -> {
-                    out += ItemResult(target.key, CommandEvidence.REFUSED, "No longer in this client")
+                    out += ItemResult(target.key, CommandEvidence.REFUSED, tr("model.unified_batch_lifecycle.no_longer_in_this_client",
+                        "No longer in this client"))
                     // Actual adapter readback invalidated the reviewed list.
                     // Preflight refusals need not halt, but a failed attempted
                     // command must stop all later targets, even on other hosts.
@@ -136,7 +148,8 @@ object UnifiedBatchLifecycle {
                 }
                 LifecycleReply.UNCERTAIN, null -> {
                     out += ItemResult(target.key, CommandEvidence.UNCERTAIN,
-                        "May have applied; refresh before trying again")
+                        tr("model.unified_batch_lifecycle.may_have_applied_refresh_before_trying_again",
+                            "May have applied; refresh before trying again"))
                     halted = target.key
                 }
             }
@@ -160,13 +173,18 @@ object UnifiedBatchLifecycle {
     }
 
     private fun refusal(source: EnvironmentTransferSnapshot?, adapter: Adapter?): String? = when {
-        source == null -> "Client is not configured or not loaded"
-        source.availability == EnvironmentAvailability.LOCKED -> "Client is locked"
-        source.availability == EnvironmentAvailability.OFFLINE -> "Client is offline"
-        source.availability == EnvironmentAvailability.STALE -> "Transfer list is out of date; refresh first"
-        !source.inventoryComplete -> "Transfer list is incomplete; refresh the full inventory first"
-        source.observedAtEpochMillis == null -> "Transfer list has no verified observation; refresh first"
-        adapter == null -> "This client does not support Start/Stop here"
+        source == null -> tr("model.unified_batch_lifecycle.client_is_not_configured_or_not_loaded",
+            "Client is not configured or not loaded")
+        source.availability == EnvironmentAvailability.LOCKED -> tr("common.client_is_locked", "Client is locked")
+        source.availability == EnvironmentAvailability.OFFLINE -> tr("common.client_is_offline", "Client is offline")
+        source.availability == EnvironmentAvailability.STALE -> tr("common.transfer_list_is_out_of_date_refresh",
+            "Transfer list is out of date; refresh first")
+        !source.inventoryComplete -> tr("model.unified_batch_lifecycle.transfer_list_is_incomplete_refresh_the_full",
+            "Transfer list is incomplete; refresh the full inventory first")
+        source.observedAtEpochMillis == null -> tr("model.unified_batch_lifecycle.transfer_list_has_no_verified_observation_refresh",
+            "Transfer list has no verified observation; refresh first")
+        adapter == null -> tr("model.unified_batch_lifecycle.this_client_does_not_support_start_stop",
+            "This client does not support Start/Stop here")
         else -> null
     }
 }
@@ -190,18 +208,28 @@ fun LifecycleOutcome.toLifecycleReply(requestedStart: Boolean): LifecycleReply =
 
 /** Plain per-environment wording for a finished batch; never "all done" unless every item is verified. */
 fun UnifiedBatchLifecycle.Report.describe(label: (EnvironmentId) -> String): List<String> {
-    val verb = if (start) "started" else "stopped"
+    val verb = if (start) tr("common.started_2", "started") else tr("common.stopped_3", "stopped")
     val lines = environments.map { env ->
         val parts = buildList {
-            env.count(CommandEvidence.VERIFIED).takeIf { it > 0 }?.let { add("$it confirmed $verb") }
-            env.count(CommandEvidence.ALREADY_SATISFIED).takeIf { it > 0 }?.let { add("$it already $verb") }
-            env.count(CommandEvidence.ACKNOWLEDGED).takeIf { it > 0 }?.let { add("$it accepted, not yet confirmed") }
-            env.count(CommandEvidence.UNCERTAIN).takeIf { it > 0 }?.let { add("$it uncertain") }
+            env.count(CommandEvidence.VERIFIED).takeIf { it > 0 }?.let { add(tr("model.unified_batch_lifecycle.confirmed",
+                "{value} confirmed {verb}",
+                it, verb)) }
+            env.count(CommandEvidence.ALREADY_SATISFIED).takeIf { it > 0 }?.let { add(tr("model.unified_batch_lifecycle.already",
+                "{value} already {verb}",
+                it, verb)) }
+            env.count(CommandEvidence.ACKNOWLEDGED).takeIf { it > 0 }?.let { add(tr("model.unified_batch_lifecycle.accepted_not_yet_confirmed",
+                "{value} accepted, not yet confirmed",
+                it)) }
+            env.count(CommandEvidence.UNCERTAIN).takeIf { it > 0 }?.let { add(tr("model.unified_batch_lifecycle.uncertain",
+                "{value} uncertain",
+                it)) }
             env.count(CommandEvidence.REFUSED).takeIf { it > 0 }?.let { n ->
                 val why = env.items.firstOrNull { it.evidence == CommandEvidence.REFUSED }?.reason
-                add("$n not attempted" + (why?.let { " ($it)" } ?: ""))
+                add(tr("model.unified_batch_lifecycle.not_attempted", "{n} not attempted{why}", n, (why?.let { " ($it)" } ?: "")))
             }
-            env.count(CommandEvidence.NOT_ATTEMPTED).takeIf { it > 0 }?.let { add("$it skipped after the halt") }
+            env.count(CommandEvidence.NOT_ATTEMPTED).takeIf { it > 0 }?.let { add(tr("model.unified_batch_lifecycle.skipped_after_the_halt",
+                "{value} skipped after the halt",
+                it)) }
         }
         label(env.environment) + ": " + parts.joinToString(", ") + "."
     }
@@ -209,12 +237,14 @@ fun UnifiedBatchLifecycle.Report.describe(label: (EnvironmentId) -> String): Lis
     return when {
         haltedOn == null -> lines
         haltedEvidence == CommandEvidence.REFUSED ->
-            lines + ("Stopped early: one requested change was explicitly refused or the " +
-                "transfer disappeared. Review the owning client; nothing was retried.")
+            lines + (tr("model.unified_batch_lifecycle.stopped_early_one_requested_change_was_explicitly",
+                "Stopped early: one requested change was explicitly refused or the transfer disappeared. Review the owning client; " +
+                "nothing was retried."))
         haltedEvidence == CommandEvidence.ACKNOWLEDGED ->
-            lines + ("Stopped early: one request was accepted but its resulting state " +
-                "has not been verified. Refresh each list before continuing; nothing was retried.")
-        else -> lines + ("Stopped early: one result was uncertain. Refresh each list " +
-            "before trying again; nothing was retried.")
+            lines + (tr("model.unified_batch_lifecycle.stopped_early_one_request_was_accepted_but",
+                "Stopped early: one request was accepted but its resulting state has not been verified. Refresh each list before " +
+                "continuing; nothing was retried."))
+        else -> lines + (tr("model.unified_batch_lifecycle.stopped_early_one_result_was_uncertain_refresh",
+            "Stopped early: one result was uncertain. Refresh each list before trying again; nothing was retried."))
     }
 }

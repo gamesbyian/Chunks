@@ -32,6 +32,7 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * F08.07 for a Local Device job: one read-only reachability read, only when the person asks, off the main thread.
@@ -67,21 +68,23 @@ internal fun LocalDetailsReachability(
             catch (_: Exception) { null }
         }
         facts = read
-        problem = if (read == null) "Incoming connections could not be read. The local engine may not be running." else null
+        problem = if (read == null) tr("local_details_reachability.incoming_connections_could_not_be_read_the",
+            "Incoming connections could not be read. The local engine may not be running.") else null
         observedRequest = requested
         reading = false
     }
     ReadWhenShown(infoHash) { if (request == 0) request++ }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PartRead("Incoming connections", if (facts == null) "Check incoming connections" else "Check incoming connections again", !reading, ChunksSemantics.DETAILS_LOCAL_REACHABILITY) { request++ }
+        PartRead(tr("common.incoming_connections", "Incoming connections"), if (facts == null) tr("common.check_incoming_connections", "Check incoming connections") else tr("common.check_incoming_connections_again",
+            "Check incoming connections again"), !reading, ChunksSemantics.DETAILS_LOCAL_REACHABILITY) { request++ }
         val lines = when {
-            reading -> listOf("Reading this device's connections…")
+            reading -> listOf(tr("local_details_reachability.reading_this_devices_connections", "Reading this device's connections…"))
             problem != null -> listOf(problem!!)
             else -> facts?.let { f -> localReachabilityLines(f).let { lines ->
                 lines.dropLast(1) + localNetworkLines(network, f.listenPort) + lines.last() } }.orEmpty()
         }
         val reviewed = facts != null && !reading && requested == observedRequest
-        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, "Copy connection check") {
+        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, tr("common.copy_connection_check", "Copy connection check")) {
             request == requested && observedRequest == requested && !reading && facts != null
         }
         if (reviewed) facts?.let { LocalPortFromServers(it) { copyOwner?.current?.invoke() != false && request == requested } }
@@ -166,7 +169,9 @@ internal fun MetainfoReviewSection(
                 if (explainFailure == null) MetainfoReview.NotAvailable else { failure = explainFailure(error); null }
             }
         }
-        problem = failure?.let { "The .torrent definition could not be read: $it" }
+        problem = failure?.let { tr("local_details_reachability.the_torrent_definition_could_not_be_read",
+            "The .torrent definition could not be read: {value}",
+            it) }
         observedRequest = requested
         reading = false
     }
@@ -181,24 +186,26 @@ internal fun MetainfoReviewSection(
             request++
         }, enabled = enabled && !reading && !sharing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(reviewTag)) {
-            Text(if (review == null) "Review .torrent definition" else "Review .torrent definition again")
+            Text(if (review == null) tr("local_details_reachability.review_torrent_definition", "Review .torrent definition") else tr("local_details_reachability.review_torrent_definition_again",
+                "Review .torrent definition again"))
         }
         val lines = when {
-            reading -> listOf("Reading this transfer's definition…")
+            reading -> listOf(tr("local_details_reachability.reading_this_transfers_definition", "Reading this transfer's definition…"))
             problem != null -> listOf(problem!!)
             review == MetainfoReview.NotAvailable && unavailableMessage != null -> listOf(unavailableMessage)
             else -> review?.let(::metainfoReviewLines).orEmpty()
         }
         val reviewed = enabled && review is MetainfoReview.Reviewed && !reading && requested == observedRequest
-        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, "Copy definition summary") {
+        ReviewedDetailLines(lines, if (reviewed) copyOwner else null, requested, tr("local_details_reachability.copy_definition_summary",
+            "Copy definition summary")) {
             request == requested && observedRequest == requested && !reading && review is MetainfoReview.Reviewed
         }
         if (shareTag != null && !reading && review is MetainfoReview.Reviewed) {
-            Text("A shared copy keeps the name, every file name and size, and the info hash. It leaves out every " +
-                "tracker address.", style = MaterialTheme.typography.bodyMedium)
+            Text(tr("local_details_reachability.a_shared_copy_keeps_the_name_every",
+                "A shared copy keeps the name, every file name and size, and the info hash. It leaves out every tracker address."), style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = {
                 sharing = true
-                shareLines = listOf("Preparing a copy without trackers…")
+                shareLines = listOf(tr("local_details_reachability.preparing_a_copy_without_trackers", "Preparing a copy without trackers…"))
                 scope.launch {
                     shareLines = try {
                         val copy = withContext(Dispatchers.IO) { MetainfoShareCopy.of(read(), infoHash) }
@@ -208,24 +215,27 @@ internal fun MetainfoReviewSection(
                                 else shareCopy(context, MetainfoShareCopy.filename(copy.preview), copy.bytes)
                                 metainfoShareCopyLines(copy)
                             }
-                            MetainfoShareCopy.NotAvailable -> listOf("No complete definition is held for this transfer " +
-                                "now, so nothing was shared.")
-                            MetainfoShareCopy.Unsupported -> listOf("This definition could not be copied without " +
-                                "trackers here, so nothing was shared.")
-                            MetainfoShareCopy.IdentityMismatch -> listOf("The definition read back did not match this " +
-                                "transfer's info hash, so nothing was shared.")
+                            MetainfoShareCopy.NotAvailable -> listOf(tr("local_details_reachability.no_complete_definition_is_held_for_this",
+                                "No complete definition is held for this transfer now, so nothing was shared."))
+                            MetainfoShareCopy.Unsupported -> listOf(tr("local_details_reachability.this_definition_could_not_be_copied_without",
+                                "This definition could not be copied without trackers here, so nothing was shared."))
+                            MetainfoShareCopy.IdentityMismatch -> listOf(tr("local_details_reachability.the_definition_read_back_did_not_match",
+                                "The definition read back did not match this transfer's info hash, so nothing was shared."))
                         }
                     } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        shareLines = listOf("Sharing was interrupted. No external document was changed.")
+                        shareLines = listOf(tr("local_details_reachability.sharing_was_interrupted_no_external_document_was",
+                            "Sharing was interrupted. No external document was changed."))
                         throw cancel
                     } catch (failure: Exception) {
-                        listOf("Could not prepare the copy: ${failure.message ?: "private export unavailable"}. " +
-                            "No external document was changed.")
+                        listOf(tr("local_details_reachability.could_not_prepare_the_copy_no_external",
+                            "Could not prepare the copy: {failureMessage}. No external document was changed.",
+                            failure.message ?: tr("local_details_reachability.private_export_unavailable",
+                            "private export unavailable")))
                     } finally { sharing = false }
                 }
             }, enabled = enabled && !sharing,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(shareTag)) {
-                Text("Share copy without trackers")
+                Text(tr("common.share_copy_without_trackers", "Share copy without trackers"))
             }
             val reviewed = (review as MetainfoReview.Reviewed).preview
             val exact = review as MetainfoReview.Reviewed
@@ -237,7 +247,8 @@ internal fun MetainfoReviewSection(
                         busy = { sharing }, setBusy = { sharing = it }, report = { shareLines = listOf(it) })
                 }
             } else if (enabled && reviewed.trackerCount > 0 && exact.disclosure == null) {
-                Text("The addresses could not all be reviewed. Only tracker-free sharing is available.")
+                Text(tr("local_details_reachability.the_addresses_could_not_all_be_reviewed",
+                    "The addresses could not all be reviewed. Only tracker-free sharing is available."))
             }
             // TRANSFER-SHARING phase 1: a magnet from the reviewed exact identity, never with a tracker address.
             if (reviewed.infoHashV1.equals(infoHash, ignoreCase = true))
@@ -271,27 +282,35 @@ internal fun TransferMagnetShareSection(
     fun report(text: String) { if (onDone != null) onDone(text) else done = text }
     val allowed by androidx.compose.runtime.rememberUpdatedState { enabled && authorized() }
     fun offer(copy: Boolean) = report(when {
-        !allowed() -> "This transfer is no longer current. Nothing was shared."
+        !allowed() -> tr("local_details_reachability.this_transfer_is_no_longer_current_nothing",
+            "This transfer is no longer current. Nothing was shared.")
         !magnetAction(context, magnet, copy) ->
-            if (copy) "Could not copy the magnet link." else "Android sharing could not be opened. Nothing was shared."
-        copy -> "Copied a magnet link without trackers. Nothing was added, started or changed."
-        else -> "Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed."
+            if (copy) tr("local_details_reachability.could_not_copy_the_magnet_link", "Could not copy the magnet link.") else tr("common.android_sharing_could_not_be_opened_nothing",
+                "Android sharing could not be opened. Nothing was shared.")
+        copy -> tr("local_details_reachability.copied_a_magnet_link_without_trackers_nothing",
+            "Copied a magnet link without trackers. Nothing was added, started or changed.")
+        else -> tr("local_details_reachability.opened_android_sharing_for_a_magnet_link",
+            "Opened Android sharing for a magnet link without trackers. Nothing was added, started or changed.")
     })
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("A magnet link holds only the info hash and the name. It has no tracker address or passkey, so " +
-            "the receiving app finds the files and peers itself." + when (isPrivate) {
-                true -> " This is a private transfer: without its tracker, a magnet link usually finds no peers."
-                null -> " For a private transfer, a magnet link without its tracker usually finds no peers."
+        Text(tr("local_details_reachability.a_magnet_link_holds_only_the_info",
+            "A magnet link holds only the info hash and the name. It has no tracker address or passkey, so the receiving app finds " +
+            "the files and peers itself.{isPrivate}",
+            when (isPrivate) {
+                true -> tr("local_details_reachability.this_is_a_private_transfer_without_its",
+                    " This is a private transfer: without its tracker, a magnet link usually finds no peers.")
+                null -> tr("local_details_reachability.for_a_private_transfer_a_magnet_link",
+                    " For a private transfer, a magnet link without its tracker usually finds no peers.")
                 false -> ""
-            }, style = MaterialTheme.typography.bodyMedium)
+            }), style = MaterialTheme.typography.bodyMedium)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ResponsiveActionGroup(maxColumns = 2) { place ->
                 OutlinedButton(onClick = { offer(copy = false) }, enabled = enabled, modifier = place.testTag("$tag.magnet")) {
-                    Text("Share magnet link")
+                    Text(tr("common.share_magnet_link", "Share magnet link"))
                 }
                 OutlinedButton(onClick = { offer(copy = true) }, enabled = enabled, modifier = place.testTag("$tag.copy_magnet")) {
-                    Text("Copy magnet link")
+                    Text(tr("common.copy_magnet_link", "Copy magnet link"))
                 }
             }
         }
@@ -307,7 +326,7 @@ internal fun offerIdentityMagnet(context: android.content.Context, magnet: Strin
     if (copy) return InformationClipboard(context, sensitive = true) { true }.copy(magnet)
     return try {
         context.startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
-            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, magnet), "Share magnet link")
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, magnet), tr("common.share_magnet_link", "Share magnet link"))
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     } catch (_: RuntimeException) { false }
@@ -320,7 +339,7 @@ internal suspend fun offerMetainfoShareCopy(context: android.content.Context, fi
 internal suspend fun offerMetainfoShareCopy(
     context: android.content.Context, filename: String, bytes: ByteArray, current: () -> Boolean
 ) = io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
-    context, filename, bytes, "application/x-bittorrent", ".torrent file", current)
+    context, filename, bytes, "application/x-bittorrent", tr("common.torrent_file", ".torrent file"), current)
 
 private enum class AddressExport { FILE, SHARE, COPY }
 
@@ -358,53 +377,63 @@ internal fun SensitiveDefinitionShare(
             try {
                 val bytes = withContext(Dispatchers.IO) { read()?.copyOf()?.takeIf(exact::matches) }
                 if (bytes == null || !valid()) {
-                    report("The definition or access changed. Review it again. Nothing was shared.")
+                    report(tr("local_details_reachability.the_definition_or_access_changed_review_it",
+                        "The definition or access changed. Review it again. Nothing was shared."))
                 } else if (action == AddressExport.FILE) {
                     val filename = requireNotNull(exact.filename)
                     if (shareCopy == null) io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare.shareReviewed(
-                        context, filename, bytes, "application/x-bittorrent", ".torrent file", ::valid)
+                        context, filename, bytes, "application/x-bittorrent", tr("common.torrent_file", ".torrent file"), ::valid)
                     else shareCopy(context, filename, bytes)
-                    report("Prepared a read-only copy of the full .torrent with the reviewed addresses.")
+                    report(tr("local_details_reachability.prepared_a_read_only_copy_of_the",
+                        "Prepared a read-only copy of the full .torrent with the reviewed addresses."))
                 } else {
                     val magnet = withContext(Dispatchers.IO) { exact.sensitiveMagnet(bytes) }
-                    if (magnet == null || !valid()) report("The link is unavailable or too long. Nothing was shared.")
+                    if (magnet == null || !valid()) report(tr("local_details_reachability.the_link_is_unavailable_or_too_long",
+                        "The link is unavailable or too long. Nothing was shared."))
                     else if (action == AddressExport.COPY) {
-                        report(if (clipboard.copy(magnet)) "Copied a magnet with the reviewed addresses." else "Could not copy the magnet.")
+                        report(if (clipboard.copy(magnet)) tr("local_details_reachability.copied_a_magnet_with_the_reviewed_addresses",
+                            "Copied a magnet with the reviewed addresses.") else tr("common.could_not_copy_the_magnet",
+                            "Could not copy the magnet."))
                     } else {
                         report(if (magnetAction(context, magnet, false))
-                            "Opened Android sharing for a magnet with the reviewed addresses."
-                            else "Android sharing could not be opened. Nothing was shared.")
+                            tr("local_details_reachability.opened_android_sharing_for_a_magnet_with",
+                                "Opened Android sharing for a magnet with the reviewed addresses.")
+                            else tr("common.android_sharing_could_not_be_opened_nothing",
+                                "Android sharing could not be opened. Nothing was shared."))
                     }
                 }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                report("Could not complete sharing. Review the definition again.")
+                report(tr("local_details_reachability.could_not_complete_sharing_review_the_definition",
+                    "Could not complete sharing. Review the definition again."))
             } finally { setBusy(false) }
         }
     }
     val button = Modifier.heightIn(min = 48.dp)
     if (!confirmFull) OutlinedButton(onClick = { if (valid()) confirmFull = true }, enabled = !busy(),
         modifier = button.testTag("$tag.full")) {
-        Text(if (exact.hasTrackers) "Share with trackers…" else "Share with web seeds…")
+        Text(if (exact.hasTrackers) tr("local_details_reachability.share_with_trackers", "Share with trackers…") else tr("local_details_reachability.share_with_web_seeds",
+            "Share with web seeds…"))
     } else {
-        Text("Includes ${exact.disclosure}. " +
-            (if (exact.isPrivate) "Private tracker addresses usually contain your personal passkey. " else "") +
-            "Anyone with a passkey or signed URL can use your access. " +
-            (if (exact.filename != null) "The full file can include comments and other private fields. " else "") +
-            "Magnet links flatten tracker tiers. Other apps and synced devices may read your clipboard.",
+        Text(tr("local_details_reachability.includes_private_tracker_addresses_usually_contain_your",
+            "Includes {disclosure}. {isPrivate, select, yes {Private tracker addresses usually contain your personal passkey. } other " +
+            "{}}Anyone with a passkey or signed URL can use your access. {filename, select, yes {The full file can include comments " +
+            "and other private fields. } other {}}Magnet links flatten tracker tiers. Other apps and synced devices may read your " +
+            "clipboard.",
+            exact.disclosure, exact.isPrivate, exact.filename != null),
             color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         ResponsiveActionGroup(maxColumns = 2) { place ->
             if (exact.filename != null) OutlinedButton({ send(AddressExport.FILE) }, place.testTag("$tag.full_confirm"), enabled = !busy()) {
-                Text("Share full .torrent with addresses")
+                Text(tr("local_details_reachability.share_full_torrent_with_addresses", "Share full .torrent with addresses"))
             }
             OutlinedButton({ send(AddressExport.SHARE) }, place.testTag("$tag.address_magnet"), enabled = !busy()) {
-                Text("Share magnet with addresses")
+                Text(tr("local_details_reachability.share_magnet_with_addresses", "Share magnet with addresses"))
             }
             OutlinedButton({ send(AddressExport.COPY) }, place.testTag("$tag.address_copy"), enabled = !busy()) {
-                Text("Copy magnet with addresses")
+                Text(tr("local_details_reachability.copy_magnet_with_addresses", "Copy magnet with addresses"))
             }
-            OutlinedButton({ confirmFull = false }, place) { Text("Cancel") }
+            OutlinedButton({ confirmFull = false }, place) { Text(tr("common.cancel", "Cancel")) }
         }
     }
 }

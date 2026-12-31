@@ -43,6 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Explicit read only; no preview, native flush or file read is launched on composition. */
 @Composable
@@ -80,10 +81,12 @@ internal fun LocalFileInspectionPanel(
                 action()
             } catch (cancel: CancellationException) {
                 outcome = null
-                notice = "Inspection cancelled. No checksum was accepted."
+                notice = tr("local_file_inspection_panel.inspection_cancelled_no_checksum_was_accepted",
+                    "Inspection cancelled. No checksum was accepted.")
                 throw cancel
             } catch (_: Exception) {
-                notice = "Independent inspection could not be completed."
+                notice = tr("local_file_inspection_panel.independent_inspection_could_not_be_completed",
+                    "Independent inspection could not be completed.")
             } finally {
                 task = null
                 manifestReading = false
@@ -106,7 +109,9 @@ internal fun LocalFileInspectionPanel(
         runRead {
             review = withContext(Dispatchers.IO) { engineProvider()?.checksumReview(infoHash)?.takeIf { it.matchesOwner(expected) } }
             if (review == null)
-                notice = "No eligible files could be reviewed. This version supports completed wanted files of a complete local transfer, up to 64 GiB each."
+                notice = tr("local_file_inspection_panel.no_eligible_files_could_be_reviewed_this",
+                    "No eligible files could be reviewed. This version supports completed wanted files of a complete local transfer, " +
+                    "up to 64 GiB each.")
         }
     }
 
@@ -134,7 +139,8 @@ internal fun LocalFileInspectionPanel(
                 }
             }
         } else if (uri != null && shown != null) {
-            notice = "Choose a checksum document from the Android file picker."
+            notice = tr("local_file_inspection_panel.choose_a_checksum_document_from_the_android",
+                "Choose a checksum document from the Android file picker.")
         }
     }
 
@@ -153,16 +159,18 @@ internal fun LocalFileInspectionPanel(
                 } else loadReview()
             },
             enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) { Text(if (expanded) "Hide checksum inspection" else "Inspect checksums…") }
+        ) { Text(if (expanded) tr("local_file_inspection_panel.hide_checksum_inspection", "Hide checksum inspection") else tr("local_file_inspection_panel.inspect_checksums", "Inspect checksums…")) }
         if (!expanded) return@Column
-        Text("Independent SHA-256 and byte size. Reads the selected Local file twice. This does not recheck torrent pieces.",
+        Text(tr("local_file_inspection_panel.independent_sha_256_and_byte_size_reads",
+            "Independent SHA-256 and byte size. Reads the selected Local file twice. This does not recheck torrent pieces."),
             style = MaterialTheme.typography.bodySmall)
         notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         val shown = review
         if (shown != null) {
             Box {
                 OutlinedButton(onClick = { manifestMenu = true }, enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_browse_file, "Choose checksum manifest…") }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_browse_file, tr("local_file_inspection_panel.choose_checksum_manifest",
+                        "Choose checksum manifest…")) }
                 DropdownMenu(expanded = manifestMenu, onDismissRequest = { manifestMenu = false }) {
                     LocalChecksumComparison.Algorithm.entries.forEach { algorithm ->
                         DropdownMenuItem(text = { Text(manifestFormat(algorithm)) }, onClick = {
@@ -171,7 +179,8 @@ internal fun LocalFileInspectionPanel(
                             try {
                                 manifestPicker.launch(arrayOf("*/*"))
                             } catch (_: ActivityNotFoundException) {
-                                notice = "The Android file picker is unavailable."
+                                notice = tr("local_file_inspection_panel.the_android_file_picker_is_unavailable",
+                                    "The Android file picker is unavailable.")
                             }
                         })
                     }
@@ -192,7 +201,8 @@ internal fun LocalFileInspectionPanel(
                     when (result) {
                         is LocalChecksumManifest.ReviewResult.Ready -> manifest = result.plan
                         is LocalChecksumManifest.ReviewResult.Refused -> notice = result.reason
-                        null -> notice = "The local client is unavailable."
+                        null -> notice = tr("local_file_inspection_panel.the_local_client_is_unavailable",
+                            "The local client is unavailable.")
                     }
                 }
             }
@@ -216,7 +226,8 @@ internal fun LocalFileInspectionPanel(
                             val worker = currentCoroutineContext()[Job]
                             engineProvider()?.inspectChecksumManifest(shown, plan,
                                 cancelled = { worker?.isActive != true }, onProgress = { progressFlow.value = it })
-                                ?: LocalChecksumManifest.Outcome.Refused("The local client is unavailable.")
+                                ?: LocalChecksumManifest.Outcome.Refused(tr("local_file_inspection_panel.the_local_client_is_unavailable",
+                                    "The local client is unavailable."))
                         }
                         manifestOutcome = result
                     }
@@ -224,15 +235,20 @@ internal fun LocalFileInspectionPanel(
             }
             OutlinedButton(onClick = { includeLegacy = !includeLegacy }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .semantics { stateDescription = if (includeLegacy) "On" else "Off" }) {
-                Text("Include legacy checksums: " + if (includeLegacy) "On" else "Off")
+                    .semantics { stateDescription = if (includeLegacy) tr("common.on", "On") else tr("common.off", "Off") }) {
+                Text(tr("local_file_inspection_panel.include_legacy_checksums_on",
+                    "Include legacy checksums: {includeLegacy, select, yes {On} other {Off}}",
+                    includeLegacy))
             }
-            Text("SHA-1 and MD5 are weak; CRC-32 is non-cryptographic. Optional legacy checksums are for comparison with older supplied values, not security proof.",
+            Text(tr("local_file_inspection_panel.sha_1_and_md5_are_weak_crc",
+                "SHA-1 and MD5 are weak; CRC-32 is non-cryptographic. Optional legacy checksums are for comparison with older " +
+                "supplied values, not security proof."),
                 style = MaterialTheme.typography.bodySmall)
             val pageSize = 8
             val lastPage = (shown.files.size - 1) / pageSize
-            Text("Files " + (page * pageSize + 1) + "–" +
-                minOf((page + 1) * pageSize, shown.files.size) + " of " + shown.files.size)
+            Text(tr("local_file_inspection_panel.files_of",
+                "Files {page}–{minOf} of {filesCount}",
+                (page * pageSize + 1), minOf((page + 1) * pageSize, shown.files.size), shown.files.size))
             shown.files.drop(page * pageSize).take(pageSize).forEach { file ->
                 OutlinedButton(
                     onClick = {
@@ -251,41 +267,49 @@ internal fun LocalFileInspectionPanel(
                                     cancelled = { worker?.isActive != true },
                                     includeLegacy = requestedLegacy,
                                     onProgress = { progressFlow.value = it })
-                                    ?: LocalFileInspection.Outcome.Refused("The local client is unavailable.")
+                                    ?: LocalFileInspection.Outcome.Refused(tr("local_file_inspection_panel.the_local_client_is_unavailable",
+                                        "The local client is unavailable."))
                             }
                             outcome = result
                         }
                     }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Inspect " + file.path + " (" + file.sizeBytes + " bytes)") }
+                ) { Text(tr("local_file_inspection_panel.inspect_bytes", "Inspect {path} ({sizeBytes} bytes)", file.path, file.sizeBytes)) }
             }
             if (lastPage > 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { page-- }, enabled = !busy && page > 0,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous files") }
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.previous_files", "Previous files")) }
                     OutlinedButton(onClick = { page++ }, enabled = !busy && page < lastPage,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next files") }
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.next_files", "Next files")) }
                 }
             }
             OutlinedButton(onClick = ::loadReview, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh file review") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_refresh, tr("local_file_inspection_panel.refresh_file_review",
+                    "Refresh file review")) }
         }
         if (busy) {
             val file = selected
             Text(when {
-                manifestReading -> "Read $progress of ${(manifest?.totalBytes ?: 0) * 2} planned bytes (two passes)…"
-                file != null -> "Reading $progress of ${file.sizeBytes * 2} bytes (two passes)…"
-                else -> "Preparing checksum review…"
+                manifestReading -> tr("local_file_inspection_panel.read_of_planned_bytes_two_passes",
+                    "Read {progress} of {totalBytes} planned bytes (two passes)…",
+                    progress, (manifest?.totalBytes ?: 0) * 2)
+                file != null -> tr("local_file_inspection_panel.reading_of_bytes_two_passes",
+                    "Reading {progress} of {sizeBytes} bytes (two passes)…",
+                    progress, file.sizeBytes * 2)
+                else -> tr("local_file_inspection_panel.preparing_checksum_review", "Preparing checksum review…")
             })
             OutlinedButton(onClick = { task?.cancel() },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Cancel inspection") }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("common.cancel_inspection", "Cancel inspection")) }
         }
         when (val result = outcome) {
             is LocalFileInspection.Outcome.Refused -> SelectableDetailText(copyOwner, result.reason) {
                 Text(result.reason, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             is LocalFileInspection.Outcome.Observed -> {
-                Text("Two matching reads of " + result.file.path + " (" + result.file.sizeBytes + " bytes).",
+                Text(tr("local_file_inspection_panel.two_matching_reads_of_bytes",
+                    "Two matching reads of {path} ({sizeBytes} bytes).",
+                    result.file.path, result.file.sizeBytes),
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 val checksums = mapOf(LocalChecksumComparison.Algorithm.SHA256 to result.sha256) + result.legacy
                 checksums.forEach { (algorithm, digest) ->
@@ -300,34 +324,45 @@ internal fun LocalFileInspectionPanel(
                     checksums.keys.forEach { algorithm ->
                         OutlinedButton(onClick = { comparisonAlgorithm = algorithm; supplied = "" },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .semantics { stateDescription = if (comparisonAlgorithm == algorithm) "Selected" else "Not selected" }) {
-                            Text("Compare " + algorithm.label)
+                                .semantics { stateDescription = if (comparisonAlgorithm == algorithm) tr("common.selected", "Selected") else tr("local_file_inspection_panel.not_selected",
+                                    "Not selected") }) {
+                            Text(tr("local_file_inspection_panel.compare", "Compare {algorithmLabel}", algorithm.label))
                         }
                     }
                 }
                 val algorithm = comparisonAlgorithm.takeIf { it in checksums }
                     ?: LocalChecksumComparison.Algorithm.SHA256
-                CopyDetailValue(copyOwner, "Copy ${algorithm.label} checksum", requireNotNull(checksums[algorithm]))
+                CopyDetailValue(copyOwner, tr("local_file_inspection_panel.copy_checksum",
+                    "Copy {algorithmLabel} checksum",
+                    algorithm.label), requireNotNull(checksums[algorithm]))
                 OutlinedTextField(value = supplied, onValueChange = { supplied = it.take(LocalChecksumComparison.MAX_INPUT + 1) },
-                    label = { Text("Compare supplied " + algorithm.label) },
+                    label = { Text(tr("local_file_inspection_panel.compare_supplied", "Compare supplied {algorithmLabel}", algorithm.label)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("Paste a digest or one checksum-file row naming this exact relative path: " + result.file.path,
+                Text(tr("local_file_inspection_panel.paste_a_digest_or_one_checksum_file",
+                    "Paste a digest or one checksum-file row naming this exact relative path: {path}",
+                    result.file.path),
                     style = MaterialTheme.typography.bodySmall)
                 when (LocalChecksumComparison.compare(algorithm, requireNotNull(checksums[algorithm]), supplied, result.file.path)) {
                     LocalChecksumComparison.State.NONE -> Unit
-                    LocalChecksumComparison.State.INVALID -> Text("Enter " + algorithm.digits + " hexadecimal characters or one supported checksum-file row.")
-                    LocalChecksumComparison.State.WRONG_FILE -> Text("This checksum row does not name the exact reviewed file.")
-                    LocalChecksumComparison.State.MATCHES -> Text("Matches supplied checksum. Its origin is not verified.")
-                    LocalChecksumComparison.State.DIFFERS -> Text("Does not match supplied checksum. No files were changed.")
+                    LocalChecksumComparison.State.INVALID -> Text(tr("local_file_inspection_panel.enter_hexadecimal_characters_or_one_supported_checksum",
+                        "Enter {digits} hexadecimal characters or one supported checksum-file row.",
+                        algorithm.digits))
+                    LocalChecksumComparison.State.WRONG_FILE -> Text(tr("local_file_inspection_panel.this_checksum_row_does_not_name_the",
+                        "This checksum row does not name the exact reviewed file."))
+                    LocalChecksumComparison.State.MATCHES -> Text(tr("local_file_inspection_panel.matches_supplied_checksum_its_origin_is_not",
+                        "Matches supplied checksum. Its origin is not verified."))
+                    LocalChecksumComparison.State.DIFFERS -> Text(tr("local_file_inspection_panel.does_not_match_supplied_checksum_no_files",
+                        "Does not match supplied checksum. No files were changed."))
                 }
                 if (result.isPicture) PicturePreviewImage(result.picture, result.file.path)
                 result.textPreview?.let { preview ->
-                    Text(if (result.previewTruncated) "UTF-8 text preview (first 64 KiB; truncated)"
-                        else "UTF-8 text preview", style = MaterialTheme.typography.titleSmall)
+                    Text(if (result.previewTruncated) tr("local_file_inspection_panel.utf_8_text_preview_first_64_kib",
+                        "UTF-8 text preview (first 64 KiB; truncated)")
+                        else tr("local_file_inspection_panel.utf_8_text_preview", "UTF-8 text preview"), style = MaterialTheme.typography.titleSmall)
                     SelectableDetailText(copyOwner, preview) {
                         Text(preview, style = MaterialTheme.typography.bodySmall)
                     }
-                    CopyDetailValue(copyOwner, "Copy text preview", preview)
+                    CopyDetailValue(copyOwner, tr("common.copy_text_preview", "Copy text preview"), preview)
                 }
             }
             null -> Unit
@@ -341,7 +376,7 @@ private fun ChecksumSidecarChoices(files: List<LocalTransferFile>, enabled: Bool
     val sidecars = remember(files) { files.filter { ChecksumSidecar.readable(it.path, it.sizeBytes) }.take(8) }
     sidecars.forEach { file ->
         OutlinedButton({ choose(file) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled) {
-            Text("Check files with ${file.path}…")
+            Text(tr("local_file_inspection_panel.check_files_with", "Check files with {path}…", file.path))
         }
     }
 }
@@ -354,27 +389,31 @@ private fun ChecksumManifestReview(plan: LocalChecksumManifest.Plan, outcome: Lo
     page: Int, setPage: (Int) -> Unit, busy: Boolean, copyOwner: DetailCopyOwner?, copyAllowed: () -> Boolean,
     compare: () -> Unit) {
     val compared = (outcome as? LocalChecksumManifest.Outcome.Compared)?.rows
-    val heading = "${manifestFormat(plan.algorithm)} · ${plan.entries.size} rows · ${plan.eligibleCount} exact eligible files"
+    val heading = tr("local_file_inspection_panel.rows_exact_eligible_files",
+        "{manifestFormat} · {entriesCount} rows · {eligibleCount} exact eligible files",
+        manifestFormat(plan.algorithm), plan.entries.size, plan.eligibleCount)
     val conclusion = when (outcome) {
         is LocalChecksumManifest.Outcome.Refused -> outcome.reason
         is LocalChecksumManifest.Outcome.Compared -> {
             val counts = outcome.rows.groupingBy { it.status }.eachCount()
-            "${counts[LocalChecksumManifest.Status.MATCH] ?: 0} matched, " +
-                "${counts[LocalChecksumManifest.Status.DIFFERENT] ?: 0} differed, " +
-                "${counts[LocalChecksumManifest.Status.UNLISTED] ?: 0} had no eligible file, " +
-                "${counts[LocalChecksumManifest.Status.UNREADABLE] ?: 0} could not be read."
+            tr("local_file_inspection_panel.matched_differed_had_no_eligible_file_could",
+                "{counts} matched, {counts2} differed, {counts3} had no eligible file, {counts4} could not be read.",
+                counts[LocalChecksumManifest.Status.MATCH] ?: 0, counts[LocalChecksumManifest.Status.DIFFERENT] ?: 0, counts[LocalChecksumManifest.Status.UNLISTED] ?: 0, counts[LocalChecksumManifest.Status.UNREADABLE] ?: 0)
         }
         null -> null
     }
-    val attribution = "Anyone could have written the manifest. A match neither verifies its origin nor checks BitTorrent pieces."
+    val attribution = tr("local_file_inspection_panel.anyone_could_have_written_the_manifest_a",
+        "Anyone could have written the manifest. A match neither verifies its origin nor checks BitTorrent pieces.")
     val pageSize = 8
     val start = page * pageSize
     val end = minOf(start + pageSize, plan.entries.size)
-    val pageLabel = "Manifest rows ${start + 1}–$end of ${plan.entries.size}"
+    val pageLabel = tr("local_file_inspection_panel.manifest_rows_of",
+        "Manifest rows {start}–{end} of {entriesCount}",
+        start + 1, end, plan.entries.size)
     val rows = (start until end).map { index ->
         val entry = plan.entries[index]
         val label = compared?.get(index)?.status?.label
-            ?: if (entry.file != null) "Ready to compare" else LocalChecksumManifest.Status.UNLISTED.label
+            ?: if (entry.file != null) tr("local_file_inspection_panel.ready_to_compare", "Ready to compare") else LocalChecksumManifest.Status.UNLISTED.label
         "${entry.row.path} — $label"
     }
     val displayedRows: @Composable () -> Unit = {
@@ -394,30 +433,40 @@ private fun ChecksumManifestReview(plan: LocalChecksumManifest.Plan, outcome: Lo
         SelectableInformation(clipboard, displayedRows)
         OutlinedButton(onClick = { clipboard.copy(report) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Copy displayed manifest rows")
+            Text(tr("local_file_inspection_panel.copy_displayed_manifest_rows", "Copy displayed manifest rows"))
         }
     }
     if (plan.entries.size > pageSize) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { setPage(page - 1) }, enabled = page > 0,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Previous rows") }
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("local_file_inspection_panel.previous_rows",
+                    "Previous rows")) }
             OutlinedButton(onClick = { setPage(page + 1) }, enabled = end < plan.entries.size,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Next rows") }
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("local_file_inspection_panel.next_rows", "Next rows")) }
         }
     }
     if (plan.totalBytes > LocalPinnedPayloadRead.MAX_BYTES)
-        Text("The eligible files exceed 64 GiB in total. Choose a smaller manifest.")
+        Text(tr("local_file_inspection_panel.the_eligible_files_exceed_64_gib_in",
+            "The eligible files exceed 64 GiB in total. Choose a smaller manifest."))
     if (plan.canRead && compared == null) {
         OutlinedButton(onClick = compare, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Compare ${plan.eligibleCount} manifest files") }
-        Text("${plan.totalBytes} bytes of eligible files, read twice.", style = MaterialTheme.typography.bodySmall)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("local_file_inspection_panel.compare_manifest_files",
+                "Compare {eligibleCount} manifest files",
+                plan.eligibleCount)) }
+        Text(tr("local_file_inspection_panel.bytes_of_eligible_files_read_twice",
+            "{totalBytes} bytes of eligible files, read twice.",
+            plan.totalBytes), style = MaterialTheme.typography.bodySmall)
     }
 }
 
 internal fun LocalFileInspection.Outcome.Observed.compareDocument(fresh: LocalFileInspection.Outcome, digest: String): String? {
     if (fresh !is LocalFileInspection.Outcome.Observed || fresh.file != file || fresh.sha256 != sha256) return null
-    return if (sha256 == digest) "Document and Local SHA-256 match for ${file.path}. The two locations may refer to the same file."
-    else "Document and Local SHA-256 differ for ${file.path}. No files changed."
+    return if (sha256 == digest) tr("local_file_inspection_panel.document_and_local_sha_256_match_for",
+        "Document and Local SHA-256 match for {path}. The two locations may refer to the same file.",
+        file.path)
+    else tr("local_file_inspection_panel.document_and_local_sha_256_differ_for",
+        "Document and Local SHA-256 differ for {path}. No files changed.",
+        file.path)
 }
 
 @Composable
@@ -433,8 +482,10 @@ private fun InspectDocumentCopy(
     fun current() = currentResult() &&
         privacy == TransferPrivacyPolicyStore.revision && lifecycle.currentState == Lifecycle.State.RESUMED
     ComparisonDocumentPicker(result, enabled, ::current,
-        "Read the chosen document once (${result.file.sizeBytes} bytes) and inspect ${result.file.path} again.",
-        "Compare document with Local") { uri ->
+        tr("local_file_inspection_panel.read_the_chosen_document_once_bytes_and",
+            "Read the chosen document once ({sizeBytes} bytes) and inspect {path} again.",
+            result.file.sizeBytes, result.file.path),
+        tr("local_file_inspection_panel.compare_document_with_local", "Compare document with Local")) { uri ->
         val foreground = TransferPrivacyRuntime.lifecycleRevision
         val revision = LocalMutationFence.revision.snapshot()
         progress(0)
@@ -452,7 +503,8 @@ private fun InspectDocumentCopy(
                 if (!active() || engineProvider()?.checksumReview(shown.infoHash) != shown) null
                 else result.compareDocument(fresh, digest)
             }
-            if (active()) notice = report ?: "Could not confirm both reads at the reviewed size. Check access and try again."
+            if (active()) notice = report ?: tr("local_file_inspection_panel.could_not_confirm_both_reads_at_the",
+                "Could not confirm both reads at the reviewed size. Check access and try again.")
         }
     }
     notice?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }

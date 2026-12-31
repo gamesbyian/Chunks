@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.tr
 
 /** Device-private Move journals, exact endpoint+account+job identity.
  *
@@ -247,8 +248,8 @@ internal class TransferMoveStore(context: Context) {
             MessageDigest.getInstance("SHA-256").digest(aliasScope.toByteArray(Charsets.UTF_8)).toHexString()
 
         fun hostLabel(aliasScope: String): String = try {
-            URI(aliasScope.substringBefore('\u0000').trim()).host ?: "your remote client"
-        } catch (_: Exception) { "your remote client" }
+            URI(aliasScope.substringBefore('\u0000').trim()).host ?: tr("common.your_remote_client", "your remote client")
+        } catch (_: Exception) { tr("common.your_remote_client", "your remote client") }
     }
 }
 
@@ -321,10 +322,11 @@ internal fun TransferMoveControl(
     }
     var working by remember(infoHash) { mutableStateOf(false) }
     var message by remember(infoHash) { mutableStateOf<String?>(null) }
-    val destination = if (direction == Direction.LOCAL_TO_SERVER) "remote client" else "local device"
-    val addTarget = if (direction == Direction.LOCAL_TO_SERVER) "remote" else "local"
-    val destinationDisplay = if (direction == Direction.LOCAL_TO_SERVER) "remote client" else "the local device"
-    val source = if (direction == Direction.LOCAL_TO_SERVER) "local device" else "remote client"
+    val destination = if (direction == Direction.LOCAL_TO_SERVER) tr("common.remote_client_2", "remote client") else tr("common.local_device", "local device")
+    val addTarget = if (direction == Direction.LOCAL_TO_SERVER) tr("common.remote_2", "remote") else tr("common.local_2", "local")
+    val destinationDisplay = if (direction == Direction.LOCAL_TO_SERVER) tr("common.remote_client_2", "remote client") else tr("transfer_move_control.the_local_device",
+        "the local device")
+    val source = if (direction == Direction.LOCAL_TO_SERVER) tr("common.local_device", "local device") else tr("common.remote_client_2", "remote client")
 
     fun apply(next: TransferMove.Next): Boolean = when (next) {
         is TransferMove.Next.Save -> {
@@ -345,11 +347,13 @@ internal fun TransferMoveControl(
                 } else null
                 record = next.record
                 message = next.message + if (carried == TransferAliasStore.MoveAliasCarry.FAILED)
-                    " The job was verified, but Chunks could not carry its display alias. You can edit the destination alias."
+                    tr("transfer_move_control.the_job_was_verified_but_chunks_could",
+                        " The job was verified, but Chunks could not carry its display alias. You can edit the destination alias.")
                     else ""
                 true
             } else {
-                message = "Chunks could not save the Move journal. Nothing was removed."
+                message = tr("transfer_move_control.chunks_could_not_save_the_move_journal",
+                    "Chunks could not save the Move journal. Nothing was removed.")
                 false
             }
         }
@@ -357,7 +361,9 @@ internal fun TransferMoveControl(
             if (record?.let { store.remove(it) } == true) {
                 record = null; message = next.message; true
             } else {
-                message = "The original job was checked, but the Move journal could not be cleared. Recheck it; no mutation will be repeated."
+                message = tr("transfer_move_control.the_original_job_was_checked_but_the",
+                    "The original job was checked, but the Move journal could not be cleared. Recheck it; no mutation will be " +
+                    "repeated.")
                 false
             }
         }
@@ -368,7 +374,8 @@ internal fun TransferMoveControl(
         scope.launchMutation(admit, settle = { working = false; settle() }) {
             working = true
             try { block() } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { message = "The Move step could not be confirmed. Nothing will be retried automatically." }
+            catch (_: Exception) { message = tr("transfer_move_control.the_move_step_could_not_be_confirmed",
+                "The Move step could not be confirmed. Nothing will be retried automatically.") }
         }
     }
 
@@ -376,15 +383,16 @@ internal fun TransferMoveControl(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (current == null) {
             if (serverAliasScope == null) return@Column
-            ActionTile("Move Transfer to $destinationDisplay…", ChunksColors.Pink,
+            ActionTile(tr("transfer_move_control.move_transfer_to", "Move Transfer to {destinationDisplay}…", destinationDisplay), ChunksColors.Pink,
                 onClick = { confirmingStart = !confirmingStart }, enabled = !busy && !working,
                 modifier = Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_move, stacked = false)
             if (confirmingStart) {
-                Text("Moves the torrent job, not its files. Chunks first opens the $destination's " +
-                    "Add review for this torrent. After you add it there and Chunks confirms the new " +
-                    "job, you will be asked separately whether to remove the original job from the " +
-                    "$source. Downloaded files are not transferred: they stay on the $source and keep " +
-                    "using its storage, and the $destination may download everything again.",
+                Text(tr("transfer_move_control.moves_the_torrent_job_not_its_files",
+                    "Moves the torrent job, not its files. Chunks first opens the {destination}'s Add review for this torrent. After " +
+                    "you add it there and Chunks confirms the new job, you will be asked separately whether to remove the original " +
+                    "job from the {source}. Downloaded files are not transferred: they stay on the {source} and keep using its " +
+                    "storage, and the {destination} may download everything again.",
+                    destination, source),
                     style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
@@ -394,12 +402,13 @@ internal fun TransferMoveControl(
                             TransferMoveStore.hostLabel(serverAliasScope),
                             sourceReviewToken, sourceDirectory)
                         if (store.save(started)) { record = started; onStartMove() }
-                        else message = "Chunks could not save the Move. Nothing changed."
+                        else message = tr("transfer_move_control.chunks_could_not_save_the_move_nothing",
+                            "Chunks could not save the Move. Nothing changed.")
                     }, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                        Text("Review $addTarget Add")
+                        Text(tr("transfer_move_control.review_add", "Review {addTarget} Add", addTarget))
                     }
                     OutlinedButton(onClick = { confirmingStart = false },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel") }
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
                 }
             }
         } else {
@@ -410,17 +419,23 @@ internal fun TransferMoveControl(
             val canRetire = moveRetirementScopeConfirmed(
                 current, serverAliasScope, name, sourceReviewToken, sourceDirectory)
             Text(when (current.stage) {
-                Stage.AWAITING_TARGET -> "Move to $destination started. Add it there, then check."
-                Stage.TARGET_VERIFIED -> "Move to $destination: the new job is confirmed there. " +
-                    "The original job on the $source is still here."
+                Stage.AWAITING_TARGET -> tr("transfer_move_control.move_to_started_add_it_there_then",
+                    "Move to {destination} started. Add it there, then check.",
+                    destination)
+                Stage.TARGET_VERIFIED -> tr("transfer_move_control.move_to_the_new_job_is_confirmed",
+                    "Move to {destination}: the new job is confirmed there. The original job on the {source} is still here.",
+                    destination, source)
                 Stage.SOURCE_REMOVAL_REQUESTED, Stage.SOURCE_REMOVAL_UNCERTAIN ->
-                    "Move to $destination: removal of the original job is unconfirmed."
+                    tr("transfer_move_control.move_to_removal_of_the_original_job",
+                        "Move to {destination}: removal of the original job is unconfirmed.",
+                        destination)
             }, style = MaterialTheme.typography.bodyMedium)
-            if (!sameServer) Text("This Move belongs to ${current.serverLabel}. Connect to that " +
-                "account to continue it.", style = MaterialTheme.typography.bodySmall)
-            if (!sameSource) Text("The original transfer has changed or this older Move " +
-                "cannot identify its original source. Nothing will be removed. Cancel this " +
-                "Move and start a new one from the current transfer.",
+            if (!sameServer) Text(tr("transfer_move_control.this_move_belongs_to_connect_to_that",
+                "This Move belongs to {serverLabel}. Connect to that account to continue it.",
+                current.serverLabel), style = MaterialTheme.typography.bodySmall)
+            if (!sameSource) Text(tr("transfer_move_control.the_original_transfer_has_changed_or_this",
+                "The original transfer has changed or this older Move cannot identify its original source. Nothing will be removed. " +
+                "Cancel this Move and start a new one from the current transfer."),
                 style = MaterialTheme.typography.bodySmall)
             val observeTarget = ports.observeTarget
             when (current.stage) {
@@ -428,32 +443,35 @@ internal fun TransferMoveControl(
                     run { apply(TransferMove.onTargetObserved(current, observeTarget!!())) }
                 }, enabled = !busy && !working && sameServer && observeTarget != null,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Check the $destination")
+                    Text(tr("transfer_move_control.check_the", "Check the {destination}", destination))
                 }
                 Stage.TARGET_VERIFIED -> {
                     if (!confirmingRemoval) {
                         Button(onClick = { confirmingRemoval = true },
                             enabled = !busy && !working && canRetire && observeTarget != null,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Remove original job from the $source…")
+                            Text(tr("transfer_move_control.remove_original_job_from_the", "Remove original job from the {source}…", source))
                         }
                     } else {
-                        Text("Remove the original torrent job from the $source? Downloaded files " +
-                            "stay on the $source and still use its storage; the $source stops " +
-                            "sharing this torrent. The new job on the $destination is checked " +
-                            "again first.", style = MaterialTheme.typography.bodySmall)
+                        Text(tr("transfer_move_control.remove_the_original_torrent_job_from_the",
+                            "Remove the original torrent job from the {source}? Downloaded files stay on the {source} and still use " +
+                            "its storage; the {source} stops sharing this torrent. The new job on the {destination} is checked again " +
+                            "first.",
+                            source, destination), style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
                                 confirmingRemoval = false
                                 if (!moveRetirementScopeConfirmed(
                                         current, serverAliasScope, name, sourceReviewToken, sourceDirectory) ||
                                         observeTarget == null) {
-                                    message = "The remote account, original transfer or destination changed. No Remove was sent."
+                                    message = tr("transfer_move_control.the_remote_account_original_transfer_or_destination",
+                                        "The remote account, original transfer or destination changed. No Remove was sent.")
                                     return@Button
                                 }
                                 run(admit = {
                                     onMutationStarted().also {
-                                        if (!it) message = "Another change is still settling. Try again after it finishes."
+                                        if (!it) message = tr("transfer_move_control.another_change_is_still_settling_try_again",
+                                            "Another change is still settling. Try again after it finishes.")
                                     }
                                 }, settle = onMutationSettled) {
                                     val target = observeTarget!!()
@@ -469,16 +487,17 @@ internal fun TransferMoveControl(
                                 }
                             }, enabled = !busy && !working && canRetire && observeTarget != null,
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                                Text("Remove original job")
+                                Text(tr("transfer_move_control.remove_original_job", "Remove original job"))
                             }
                             OutlinedButton(onClick = { confirmingRemoval = false },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Keep it") }
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.keep_it", "Keep it")) }
                         }
                     }
                 }
                 Stage.SOURCE_REMOVAL_REQUESTED, Stage.SOURCE_REMOVAL_UNCERTAIN -> OutlinedButton(onClick = {
                     if (!sameServer) {
-                        message = "Reconnect to the Move's original remote account before checking its job."
+                        message = tr("transfer_move_control.reconnect_to_the_moves_original_remote_account",
+                            "Reconnect to the Move's original remote account before checking its job.")
                         return@OutlinedButton
                     }
                     run {
@@ -486,7 +505,7 @@ internal fun TransferMoveControl(
                         apply(TransferMove.onSourceObserved(TransferMove.recovered(current), seen))
                     }
                 }, enabled = !working && sameServer, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Check the original job")
+                    Text(tr("transfer_move_control.check_the_original_job", "Check the original job"))
                 }
             }
             if (observeTarget == null && current.stage != Stage.SOURCE_REMOVAL_UNCERTAIN &&
@@ -495,15 +514,17 @@ internal fun TransferMoveControl(
             if (current.stage == Stage.AWAITING_TARGET || current.stage == Stage.TARGET_VERIFIED) {
                 OutlinedButton(onClick = {
                     if (!sameServer) {
-                        message = "Reconnect to the Move's original remote account before cancelling its journal."
+                        message = tr("transfer_move_control.reconnect_to_the_moves_original_remote_account_2",
+                            "Reconnect to the Move's original remote account before cancelling its journal.")
                         return@OutlinedButton
                     }
                     if (store.remove(current)) {
                         record = null
-                        message = "Move cancelled. Both jobs, if any, were left as they are."
+                        message = tr("transfer_move_control.move_cancelled_both_jobs_if_any_were",
+                            "Move cancelled. Both jobs, if any, were left as they are.")
                     }
                 }, enabled = !working && sameServer, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text("Cancel Move (keep both jobs)")
+                    Text(tr("transfer_move_control.cancel_move_keep_both_jobs", "Cancel Move (keep both jobs)"))
                 }
             }
         }

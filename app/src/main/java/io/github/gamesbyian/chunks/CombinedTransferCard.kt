@@ -51,6 +51,7 @@ import io.github.gamesbyian.chunks.model.TransferRowPresentation
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.Units
 import kotlin.math.roundToInt
+import io.github.gamesbyian.chunks.l10n.tr
 
 private val StripeWidth = 6.dp
 
@@ -98,20 +99,22 @@ internal fun CombinedTransferRow(
 ) {
     val spacing = cardSpacing(presentation.density)
     val frame = remember(row.key) { TransferShapes.card(row.key) }
-    val spoken = "${row.displayName} on $environmentLabel"
+    val spoken = tr("combined_transfer_card.on", "{displayName} on {environmentLabel}", row.displayName, environmentLabel)
     // While selecting, the whole card is one choice, and Details keeps its place without acting.
     val choose = if (selection == null) Modifier else Modifier
         .toggleable(selection, role = Role.Checkbox, onValueChange = onSelect)
-        .semantics { contentDescription = "Select $spoken" }
+        .semantics { contentDescription = tr("combined_transfer_card.select", "Select {spoken}", spoken) }
     // The card brings its own ink, whatever ground it lies on.
     CompositionLocalProvider(LocalContentColor provides ChunksColors.Text) {
     Column(Modifier.fillMaxWidth().clip(frame).background(ChunksColors.Surface).clientStripe(hue).then(choose)) {
         val open = if (selection != null) Modifier else Modifier
-            .clickable(role = Role.Button, onClickLabel = if (onToggleExpanded == null) "Open full transfer details"
-                else if (expanded) "Collapse transfer" else "Expand transfer controls", onClick = onToggleExpanded ?: onDetails)
+            .clickable(role = Role.Button, onClickLabel = if (onToggleExpanded == null) tr("combined_transfer_card.open_full_transfer_details",
+                "Open full transfer details")
+                else if (expanded) tr("combined_transfer_card.collapse_transfer", "Collapse transfer") else tr("combined_transfer_card.expand_transfer_controls",
+                    "Expand transfer controls"), onClick = onToggleExpanded ?: onDetails)
             .semantics {
-                contentDescription = if (onToggleExpanded == null) "Open $spoken" else spoken
-                if (onToggleExpanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
+                contentDescription = if (onToggleExpanded == null) tr("combined_transfer_card.open", "Open {spoken}", spoken) else spoken
+                if (onToggleExpanded != null) stateDescription = if (expanded) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed")
             }.then(actions)
         Column(Modifier.fillMaxWidth().then(open).heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 10.dp, top = spacing + 5.dp, bottom = spacing + 4.dp),
@@ -121,14 +124,15 @@ internal fun CombinedTransferRow(
             combinedRowFreshnessLabel(source)?.let { warning ->
                 Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (row.hasError) Text("Needs attention in its own list",
+            if (row.hasError) Text(tr("combined_transfer_card.needs_attention_in_its_own_list", "Needs attention in its own list"),
                 color = ChunksColors.Red, style = MaterialTheme.typography.bodySmall)
             controls?.invoke(expanded)
         }
         val tag = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${row.key.environment.value}.${row.key.infoHash}"
         CardDetails(if (selection != null) Modifier else Modifier.testTag(tag)
-            .clickable(role = Role.Button, onClickLabel = "Open full transfer details", onClick = onDetails)
-            .semantics { contentDescription = "Details for $spoken" })
+            .clickable(role = Role.Button, onClickLabel = tr("combined_transfer_card.open_full_transfer_details",
+                "Open full transfer details"), onClick = onDetails)
+            .semantics { contentDescription = tr("combined_transfer_card.details_for", "Details for {spoken}", spoken) })
     }
     }
 }
@@ -149,7 +153,7 @@ private fun Modifier.clientStripe(hue: EnvironmentHue?): Modifier {
 private fun CardDetails(open: Modifier) {
     Box(Modifier.fillMaxWidth().then(open)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(ChunksColors.Muted))
-        Text("Details", Modifier.align(Alignment.Center).padding(top = 7.dp, bottom = 7.dp), style = StatisticStyle,
+        Text(tr("combined_transfer_card.details", "Details"), Modifier.align(Alignment.Center).padding(top = 7.dp, bottom = 7.dp), style = StatisticStyle,
             color = ColourRole.ACCENT.color, textAlign = TextAlign.Center)
     }
 }
@@ -223,11 +227,11 @@ private fun CardProgress(row: UnifiedTransferObservation, fresh: Boolean) {
             chunkEnds = TransferProgressChunks.of(row.privateRecordKey),
             shape = TransferProgressChunks.shape(row.privateRecordKey)
         )
-        Text(ppm?.let { "${it / 10_000}%" } ?: "Progress unknown", style = StatisticStyle, color = ChunksColors.Text,
+        Text(ppm?.let { "${it / 10_000}%" } ?: tr("common.progress_unknown", "Progress unknown"), style = StatisticStyle, color = ChunksColors.Text,
             maxLines = 1, textAlign = TextAlign.End,
             // Room for three digits, so the bar keeps its length while the number grows.
             modifier = Modifier.widthIn(min = if (ppm == null) 0.dp else 33.dp * LocalDensity.current.fontScale)
-                .exactValues { percent("Progress", ppm) })
+                .exactValues { percent(tr("common.progress", "Progress"), ppm) })
     }
 }
 
@@ -246,13 +250,15 @@ private fun CardStatistics(row: UnifiedTransferObservation, hue: EnvironmentHue?
                 color = hue?.displayColor ?: ChunksColors.TextSecondary, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 104.dp * LocalDensity.current.fontScale))
         }
-        CardRate(R.drawable.chunks_glyph_rate_down, "Download", row.downloadBytesPerSecond, ColourRole.RATE_DOWN.color, fresh)
-        CardRate(R.drawable.chunks_glyph_rate_up, "Upload", row.uploadBytesPerSecond, ColourRole.RATE_UP.color, fresh)
+        CardRate(R.drawable.chunks_glyph_rate_down, tr("common.download", "Download"), row.downloadBytesPerSecond, ColourRole.RATE_DOWN.color, fresh)
+        CardRate(R.drawable.chunks_glyph_rate_up, tr("common.upload", "Upload"), row.uploadBytesPerSecond, ColourRole.RATE_UP.color, fresh)
         val ratio = row.ratioThousandths?.toLong()
-        if (ratio != null) RatioBadge(ratio, Modifier.semantics { contentDescription = "Ratio " + RatioDisplay.text(ratio) },
+        if (ratio != null) RatioBadge(ratio, Modifier.semantics { contentDescription = tr("common.ratio",
+            "Ratio {ratio}",
+            RatioDisplay.text(ratio)) },
             prefix = "", fresh = fresh, style = StatisticStyle)
         else Text("–", style = StatisticStyle, color = ChunksColors.TextSecondary,
-            modifier = Modifier.semantics { contentDescription = "Ratio not reported" })
+            modifier = Modifier.semantics { contentDescription = tr("common.ratio_not_reported", "Ratio not reported") })
     }
 }
 
@@ -264,7 +270,7 @@ private fun CardRate(@DrawableRes icon: Int, name: String, rate: Long?, live: Co
         ChunksGlyph(icon, 14.dp.withText(), if (fresh && rate != null) live else quiet)
         Text(rate?.let(::compactRate) ?: "–", style = StatisticStyle, maxLines = 1,
             color = if (fresh && rate != null && rate > 0) live else quiet, modifier = Modifier.semantics {
-                contentDescription = "$name " + (rate?.let { Units.bytes(it) + "/s" } ?: "not reported") })
+                contentDescription = "$name " + (rate?.let { Units.bytes(it) + "/s" } ?: tr("common.not_reported", "not reported")) })
     }
 }
 
