@@ -89,8 +89,6 @@ internal class LocalPeerBlockStore(context: Context) : LocalPeerBlockJournal {
 }
 
 internal object LocalPeerBlocks {
-    /** Keep the saved read/edit and native application ordered against service expiry. */
-    private val updates = Any()
     sealed interface Result {
         /** Saved and read back from libtorrent's filter. */
         object Applied : Result
@@ -101,13 +99,8 @@ internal object LocalPeerBlocks {
 
     const val DAY = 24 * 60 * 60_000L
 
-    /** The running engine's filter, from the saved, unexpired list. */
-    fun apply(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Boolean = synchronized(updates) {
-        engine.setBlockedPeerAddresses(store.active(now).keys)
-    }
-
     /** Reapply only when an entry expired or the engine's filter differs from the saved list. */
-    fun refresh(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Unit = synchronized(updates) {
+    fun refresh(engine: LocalTorrentEngine, store: LocalPeerBlockJournal, now: Long): Unit = synchronized(LocalPeerFilterSettings.updates) {
         val all = store.read()
         val active = all.withoutExpiredPeerBlocks(now)
         if (active !== all) store.write(active)
@@ -115,7 +108,7 @@ internal object LocalPeerBlocks {
     }
 
     fun blockReviewed(engine: LocalTorrentEngine, owner: LocalFolderOwner, store: LocalPeerBlockJournal,
-                      address: String, expiresAt: Long, now: Long, current: () -> Boolean): Result = synchronized(updates) {
+                      address: String, expiresAt: Long, now: Long, current: () -> Boolean): Result = synchronized(LocalPeerFilterSettings.updates) {
         synchronized(engine) {
             if (engine.reviewedPeers(owner)?.any { it.address == address } != true || !current())
                 return Result.Refused("This transfer or connection changed. Refresh the peer list before blocking.")
@@ -126,7 +119,7 @@ internal object LocalPeerBlocks {
     /** Saved first (a block errs on the side of blocking), then applied with readback. */
     fun block(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, expiresAt: Long, now: Long): Result =
         deviceCommand(TransferActionKind.PEER_BAN, ::recorded) {
-            synchronized(updates) { blockNow(engine, store, address, expiresAt, now) }
+            synchronized(LocalPeerFilterSettings.updates) { blockNow(engine, store, address, expiresAt, now) }
         }
 
     internal fun recorded(result: Result) = when (result) {
@@ -145,7 +138,7 @@ internal object LocalPeerBlocks {
 
     fun unblock(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result =
         deviceCommand(TransferActionKind.PEER_BAN, ::recorded) {
-            synchronized(updates) { unblockNow(engine, store, address, now) }
+            synchronized(LocalPeerFilterSettings.updates) { unblockNow(engine, store, address, now) }
         }
 
     private fun unblockNow(engine: LocalTorrentEngine?, store: LocalPeerBlockJournal, address: String, now: Long): Result {

@@ -213,6 +213,10 @@ enum class LocalTransferState { CHECKING, DOWNLOADING_METADATA, DOWNLOADING, FIN
 
 internal data class LocalPayloadRates(val downloadBytesPerSecond: Long, val uploadBytesPerSecond: Long)
 
+internal data class InitialLocalPeerFilter(
+    val blocked: Set<String>, val allowed: Set<String>, val blocklist: LocalPeerBlocklist?
+)
+
 internal data class LocalDiagnosticCounts(val states: Map<LocalTransferState, Int>, val stopped: Int, val errors: Int)
 
 /** Optional work requested by the mounted Local inventory views. */
@@ -1495,8 +1499,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    fun start() = startWithPeerFilter(null)
+
     @Synchronized
-    fun start() {
+    internal fun startWithPeerFilter(filter: InitialLocalPeerFilter?) {
         if (started) return
         // Verify the complete app-private resume inventory before starting JNI.
         // A failed File.listFiles() must never masquerade as zero saved jobs.
@@ -1554,6 +1560,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         check(transportStatus()?.verified == true) { "Peer transport policy could not be verified" }
         check(peerTuning() == effectivePeers.copy(limitLan = limitLan)) { "Peer tuning could not be verified" }
         check(queuePolicy() == config.queuePolicy) { "Queue policy could not be verified" }
+        if (filter != null && (filter.blocked.isNotEmpty() || filter.allowed.isNotEmpty() || filter.blocklist != null)) {
+            check(applyPeerFilter(filter.blocked, filter.blocklist, filter.allowed)) {
+                "Saved peer filtering could not be verified"
+            }
+        }
         if (store != null) {
             // Only this newly started native session can complete a stranded
             // fsynced REMOVE_INTENT. The previous native session no longer

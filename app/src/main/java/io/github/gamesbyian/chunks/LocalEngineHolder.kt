@@ -94,7 +94,7 @@ internal object LocalEngineHolder {
             savedDht = dhtPreferred(context) && proxy == null,
             savedLimits = startupLimits,
             start = { live ->
-                live.start()
+                LocalPeerFilterSettings.start(live, context, System.currentTimeMillis())
                 check(live.webSeedLimit() == webLimit) { "Web seed connection limit could not be verified" }
                 check(live.announcePolicy() == policy) { "Tracker policy could not be verified" }
                 val preferences = prefs(context)
@@ -105,16 +105,8 @@ internal object LocalEngineHolder {
             setLimits = { running, desired -> running.setRateLimits(desired) },
             close = { it.close() }
         )
-        // F13.09, F04.12 and F04.11: the person's allow overrides, chosen blocklist and exact-address blocks are in
-        // place before any transfer can run.
-        try { LocalPeerOverrides.apply(verified, LocalPeerAllowStore(context)) }
-        catch (_: Exception) {}
         // F05.09: only a connection preset the engine already read back once is applied again.
         try { LocalConnectionTuning.apply(verified, LocalConnectionPresetStore(context)) }
-        catch (_: Exception) {}
-        try { LocalPeerBlocklists.apply(verified, LocalBlocklistStore(context)) }
-        catch (_: Exception) {}
-        try { LocalPeerBlocks.apply(verified, LocalPeerBlockStore(context), System.currentTimeMillis()) }
         catch (_: Exception) {}
         // Never expose a partially started engine as the live singleton.
         speedEnforcement.confirm(startupLimits)

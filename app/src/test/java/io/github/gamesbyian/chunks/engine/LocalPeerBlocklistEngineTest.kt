@@ -80,6 +80,22 @@ class LocalPeerBlocklistEngineTest {
             "verified_delta=${device.status(hash)!!.doneBytes - before}")
     }
 
+    @Test fun startupAppliesTogetherAndAnExactBlockWinsOverAStoredOverride() {
+        val list = (LocalPeerBlocklists.review("startup.txt", "192.0.2.1-192.0.2.9\n".byteInputStream(), 1L)
+            as LocalPeerBlocklists.Review.Ready).list
+        LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0")).use { device ->
+            device.startWithPeerFilter(InitialLocalPeerFilter(
+                blocked = setOf("192.0.2.2"),
+                allowed = setOf("192.0.2.2", "192.0.2.3"),
+                blocklist = list
+            ))
+            assertEquals(true, device.peerFilterBlocks("192.0.2.2"))
+            assertEquals(false, device.peerFilterBlocks("192.0.2.3"))
+            assertEquals(true, device.peerFilterBlocks("192.0.2.4"))
+            assertEquals(false, device.peerFilterBlocks("192.0.2.10"))
+        }
+    }
+
     /**
      * F13.09: a list covering both seeders keeps them out; allowing 127.0.0.2 readmits only that seeder and its
      * bytes arrive, the live filter reads back what the overrides say, an exact block still wins over an
