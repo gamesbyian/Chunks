@@ -101,6 +101,21 @@ class ListedClientInventoryTest {
         assertTrue(take(null) { names["f6".repeat(20)] = "New" }.isFailure)
     }
 
+    @Test fun aSelectionRequiresOneUnchangedObservedJobForEachHash() = runBlocking<Unit> {
+        val selected = InventoryEntry(plain, "Plain")
+        val unselected = InventoryEntry(other, "Other")
+        suspend fun capture(before: List<InventoryEntry>, after: List<InventoryEntry>) = runCatching {
+            var reads = 0
+            val roster = InventoryRoster(source, { if (reads++ == 0) before else after }) { hashes, _ -> hashes.toSet() }
+            captureListedInventory(roster, mapOf(plain to "Plain"), Instant.EPOCH, { true })
+        }
+        val same = capture(listOf(selected, unselected), listOf(unselected.copy(name = "Renamed"), selected))
+        assertEquals(listOf(plain), same.getOrThrow().manifest.items.map { it.infoHashV1 })
+        assertTrue(capture(listOf(selected, selected.copy(name = "Competing")), listOf(selected)).isFailure)
+        assertTrue(capture(listOf(selected), listOf(selected, selected.copy(name = "Competing"))).isFailure)
+        assertTrue(capture(listOf(selected), listOf(selected.copy(unresolved = true))).isFailure)
+    }
+
     @Test fun aClientLargerThanOneFileIsCoveredInParts() = runBlocking<Unit> {
         val jobs = (1..1100).map { InventoryEntry(it.toString(16).padStart(40, '0'), "Job $it") }.shuffled()
         val roster = InventoryRoster(source, { jobs }) { hashes, _ -> hashes.toSet() }
