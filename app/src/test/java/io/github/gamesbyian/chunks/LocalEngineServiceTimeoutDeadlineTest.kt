@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Looper
+import io.github.gamesbyian.chunks.privacy.TransferLockMode
+import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -79,6 +81,39 @@ class LocalEngineServiceTimeoutDeadlineTest {
         } finally {
             controller.destroy()
             main.idle()
+        }
+    }
+
+    @Test fun equivalentPollsReuseTheNoticeAndPrivacyChangesReplaceItImmediately() {
+        val controller = Robolectric.buildService(LocalEngineService::class.java).create()
+        val service = controller.get()
+        val policy = TransferPrivacyPolicyStore(service)
+        val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
+        val notifications = service.getSystemService(NotificationManager::class.java)
+        fun status() = notifications.activeNotifications.single { it.id == LocalEngineService.NOTIFICATION_ID }.notification
+        val running = "1 transfer running · 50% average"
+        try {
+            service.publishStatus(running)
+            val shown = status()
+            assertEquals(running, shown.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals("Stop all", shown.actions.single().title)
+            service.publishStatus(running)
+            assertSame(shown, status())
+
+            assertTrue(policy.setMode(scope, TransferLockMode.ONCE_PER_PROCESS, authenticatedForChange = false))
+            LocalEngineService.redactActiveNotification(service)
+            val hidden = status()
+            assertEquals(Notification.VISIBILITY_SECRET, hidden.visibility)
+            assertTrue(hidden.actions.isNullOrEmpty())
+            assertFalse(hidden.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains(running))
+            assertTrue(policy.setMode(scope, TransferLockMode.NEVER, authenticatedForChange = true))
+
+            service.publishStatus(running)
+            assertEquals(running, status().extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertEquals("Stop all", status().actions.single().title)
+        } finally {
+            policy.setMode(scope, TransferLockMode.NEVER, authenticatedForChange = true)
+            controller.destroy()
         }
     }
 

@@ -63,18 +63,30 @@ class LocalEngineService : Service() {
                 manager.activeNotifications.any { it.id == NOTIFICATION_ID }
             } catch (_: Exception) { false }
             if (!active) return
-                try {
-                manager.notify(NOTIFICATION_ID, Notification.Builder(context, AppNoticeChannel.STATUS.id)
-                    .setSmallIcon(android.R.drawable.stat_sys_download)
-                    .setContentTitle("Chunks on this device")
-                    .setContentText("Transfer activity hidden by Chunks privacy lock.")
-                    .setVisibility(Notification.VISIBILITY_SECRET)
-                    .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(openAppIntent(context))
-                    .build())
+            try {
+                val hidden = LocalServicePrivacyPolicy.notificationText(TransferLockMode.ONCE_PER_PROCESS, "")
+                manager.notify(NOTIFICATION_ID, statusNotification(context, hidden, openAppIntent(context), null))
             } catch (_: RuntimeException) {
                 // The policy remains enabled; future service ticks also redact.
                 // Never let an OEM notification failure reopen transfer content.
             }
+        }
+
+        private fun statusNotification(
+            context: Context, text: String, openApp: PendingIntent, stopAll: PendingIntent?
+        ): Notification {
+            val builder = Notification.Builder(context, AppNoticeChannel.STATUS.id)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Chunks on this device")
+                .setContentText(text)
+                .setVisibility(if (stopAll == null) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openApp)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
+                builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            if (stopAll != null) builder.addAction(Notification.Action.Builder(null, "Stop all", stopAll).build())
+            return builder.build()
         }
 
         /**
@@ -178,10 +190,7 @@ class LocalEngineService : Service() {
             val generation = requests.generation
             if (workLanes.submitPoll { refresh(generation) }) stallNotice.newPollAdmitted()
             if (stallNotice.shouldWarn(workLanes.inFlightPollMillis())) {
-                getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID,
-                    notification("Status check delayed; transfer activity unverified")
-                )
+                publishStatus("Status check delayed; transfer activity unverified")
             }
             if (!stopping) handler.postDelayed(this, TICK_MS)
         }
@@ -214,8 +223,7 @@ class LocalEngineService : Service() {
             LocalServiceStartGate.Decision.PROMOTE -> Unit
         }
         // Must be called promptly for every admitted startForegroundService request.
-        startForeground(NOTIFICATION_ID, notification("Checking transfers…"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        publishStatus("Checking transfers…", promote = true)
         if (intent?.action == ACTION_STOP_ALL) {
             // A forged/replayed PendingIntent cannot bypass a locally enabled
             // privacy gate. Android's mandatory onTimeout is intentionally
@@ -440,7 +448,7 @@ class LocalEngineService : Service() {
                     (if (poll.count == 1) " transfer" else " transfers") +
                     " running · " + poll.averagePercent + "% average"
             }
-            notifications.notify(NOTIFICATION_ID, notification(statusText))
+            publishStatus(statusText)
         }
     }
 
@@ -536,23 +544,20 @@ class LocalEngineService : Service() {
         TransferLockMode.ONCE_PER_PROCESS
     }
 
-    private fun notification(text: String): Notification {
+    private data class PublishedStatus(val text: String, val stopAllowed: Boolean, val privacyRevision: Int)
+
+    private var publishedStatus: PublishedStatus? = null
+
+    internal fun publishStatus(text: String, promote: Boolean = false) {
+        // An immediate privacy redaction can replace the system notification between two polls.
+        val revision = TransferPrivacyPolicyStore.revision
         val policy = privacyMode()
-        val builder = Notification.Builder(this, AppNoticeChannel.STATUS.id)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Chunks on this device")
-            .setContentText(LocalServicePrivacyPolicy.notificationText(policy, text))
-            .setVisibility(visibility(policy))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(openApp)
-        // API 31+ only. minSdk is 29: calling it on Android 10/11 throws
-        // NoSuchMethodError and takes the download service down with it.
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (LocalServicePrivacyPolicy.mayStopFromNotification(policy)) {
-            builder.addAction(Notification.Action.Builder(null, "Stop all", stopAll).build())
-        }
-        return builder.build()
+        val next = PublishedStatus(LocalServicePrivacyPolicy.notificationText(policy, text),
+            LocalServicePrivacyPolicy.mayStopFromNotification(policy), revision)
+        if (!promote && next == publishedStatus) return
+        val notice = statusNotification(this, next.text, openApp, if (next.stopAllowed) stopAll else null)
+        if (promote) startForeground(NOTIFICATION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else notifications.notify(NOTIFICATION_ID, notice)
+        publishedStatus = next
     }
 }
