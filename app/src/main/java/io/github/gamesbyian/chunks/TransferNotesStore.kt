@@ -3,8 +3,6 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
 import java.security.MessageDigest
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Private, device-local user notes. Exact authenticated account scope + verified
@@ -14,13 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 internal class TransferNotesStore(context: Context) {
     companion object {
         const val MAX_LENGTH = 4_000
-        private val lock = Any()
-        // commit(false) can change SharedPreferences' process-memory cache. Keep that
-        // exact key fenced across editor/store instances until an explicit successful
-        // commit. A fresh process instead reads the actual persisted preference.
-        private val unverifiedKeys = mutableSetOf<String>()
-        private val exportEpoch = MutableStateFlow(0L)
-        val exportRevision = exportEpoch.asStateFlow()
+        private val writes = TransferPreferenceWrites()
+        val exportRevision = writes.revision
     }
 
     enum class SaveStatus { VERIFIED, CONFLICT, UNVERIFIED }
@@ -33,9 +26,9 @@ internal class TransferNotesStore(context: Context) {
     )
 
     /** Missing is empty. Unreadable or invalid stored data must not become a writable empty note. */
-    fun read(scope: String, hash: String): Observation = synchronized(lock) {
+    fun read(scope: String, hash: String): Observation = synchronized(writes) {
         val key = key(scope, hash)
-        Observation(readKey(key), key in unverifiedKeys)
+        Observation(readKey(key), writes.isUnconfirmed(key))
     }
 
     class EarlierNote(val owner: LocalVerifiedInfohashes, val text: String) {
@@ -43,18 +36,18 @@ internal class TransferNotesStore(context: Context) {
     }
 
     /** An explicit Local-only review, never a fallback for display, searching or sharing. */
-    fun earlierNote(owner: LocalVerifiedInfohashes): EarlierNote? = synchronized(lock) {
+    fun earlierNote(owner: LocalVerifiedInfohashes): EarlierNote? = synchronized(writes) {
         val v1 = owner.earlierV1 ?: return@synchronized null
         val pair = owner.identity
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val target = key(scope, pair.encode())
-        if (target in unverifiedKeys || prefs.contains(target)) return@synchronized null
+        if (writes.isUnconfirmed(target) || prefs.contains(target)) return@synchronized null
         val previous = read(scope, v1)
         if (previous.writeUnverified || previous.text.isBlank()) null else EarlierNote(owner, previous.text)
     }
 
     fun copyEarlierNote(selection: EarlierNote, current: LocalVerifiedInfohashes?,
-                        allowed: () -> Boolean): Boolean = synchronized(lock) {
+                        allowed: () -> Boolean): Boolean = synchronized(writes) {
         if (current == null || selection.owner != current || earlierNote(current)?.text != selection.text || !allowed())
             return@synchronized false
         save(TransferCollectionStore.LOCAL_ENGINE_SCOPE, current.identity.encode(), "", selection.text)
@@ -65,17 +58,17 @@ internal class TransferNotesStore(context: Context) {
         override fun toString() = "Earlier Local annotations"
     }
 
-    fun earlierAnnotations(owner: LocalVerifiedInfohashes): EarlierAnnotations? = synchronized(lock) {
+    fun earlierAnnotations(owner: LocalVerifiedInfohashes): EarlierAnnotations? = synchronized(writes) {
         val v1 = owner.earlierV1 ?: return@synchronized null
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val target = key(scope, owner.identity.encode(), "annotations")
-        if (target in unverifiedKeys || prefs.contains(target)) return@synchronized null
+        if (writes.isUnconfirmed(target) || prefs.contains(target)) return@synchronized null
         val source = readAnnotations(scope, v1)
         if (source.writeUnverified || source.values.isEmpty()) null else EarlierAnnotations(owner, source.values)
     }
 
     fun copyEarlierAnnotations(selection: EarlierAnnotations, current: LocalVerifiedInfohashes?,
-                               allowed: () -> Boolean): Boolean = synchronized(lock) {
+                               allowed: () -> Boolean): Boolean = synchronized(writes) {
         if (current == null || current != selection.owner || earlierAnnotations(current)?.rows != selection.rows)
             return@synchronized false
         saveAnnotations(TransferCollectionStore.LOCAL_ENGINE_SCOPE, current.identity.encode(),
@@ -85,8 +78,8 @@ internal class TransferNotesStore(context: Context) {
     fun sharingAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "note"))
     fun annotationExportAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "annotations"))
 
-    private fun readSharingPermission(key: String): Boolean = synchronized(lock) {
-        key !in unverifiedKeys && prefs.getBoolean(key, false)
+    private fun readSharingPermission(key: String): Boolean = synchronized(writes) {
+        !writes.isUnconfirmed(key) && prefs.getBoolean(key, false)
     }
 
     fun setSharingAllowed(scope: String, allowed: Boolean): Boolean =
@@ -95,24 +88,20 @@ internal class TransferNotesStore(context: Context) {
     fun setAnnotationExportAllowed(scope: String, allowed: Boolean): Boolean =
         saveSharingPermission(sharingKey(scope, "annotations"), allowed)
 
-    private fun saveSharingPermission(key: String, allowed: Boolean): Boolean = synchronized(lock) {
-        exportEpoch.value++
-        unverifiedKeys.add(key)
-        val editor = prefs.edit()
-        if (allowed) editor.putBoolean(key, true) else editor.remove(key)
-        val verified = editor.commit() && prefs.getBoolean(key, false) == allowed
-        if (verified) unverifiedKeys.remove(key)
-        verified
+    private fun saveSharingPermission(key: String, allowed: Boolean): Boolean = synchronized(writes) {
+        writes.save(prefs, key, before = allowed, proposed = allowed, force = true, write = {
+            if (allowed) putBoolean(key, true) else remove(key)
+        }) { committed -> if (committed) prefs.getBoolean(key, false) else allowed }.confirmed
     }
 
     /** The bytes contain exactly the user's reviewed saved text, with no transfer or account metadata added. */
-    fun reviewedShareBytes(scope: String, hash: String, reviewed: String): ByteArray? = synchronized(lock) {
+    fun reviewedShareBytes(scope: String, hash: String, reviewed: String): ByteArray? = synchronized(writes) {
         if (matchesReviewedExport(scope, hash, reviewed)) reviewed.toByteArray(Charsets.UTF_8) else null
     }
 
     /** Store proof is gathered off the UI thread. A new note or permission write revokes it before committing. */
-    fun reviewedNoteExportRevision(scope: String, hash: String, reviewed: String): Long? = synchronized(lock) {
-        exportEpoch.value.takeIf { matchesReviewedExport(scope, hash, reviewed) }
+    fun reviewedNoteExportRevision(scope: String, hash: String, reviewed: String): Long? = synchronized(writes) {
+        exportRevision.value.takeIf { matchesReviewedExport(scope, hash, reviewed) }
     }
 
     private fun matchesReviewedExport(scope: String, hash: String, reviewed: String): Boolean {
@@ -123,7 +112,7 @@ internal class TransferNotesStore(context: Context) {
 
     /** Compare the last reviewed value, commit explicitly, then observe the same key. */
     fun save(scope: String, hash: String, expected: String, proposed: String): SaveResult<String> =
-        synchronized(lock) {
+        synchronized(writes) {
             val key = key(scope, hash)
             require(valid(proposed)) { "Invalid private transfer data" }
             val before = readKey(key)
@@ -131,19 +120,19 @@ internal class TransferNotesStore(context: Context) {
             else commitValue(key, before, proposed)
         }
 
-    fun readAnnotations(scope: String, hash: String): Annotations = synchronized(lock) {
+    fun readAnnotations(scope: String, hash: String): Annotations = synchronized(writes) {
         val key = key(scope, hash, "annotations")
-        Annotations(TransferAnnotation.decode(readKey(key)), key in unverifiedKeys)
+        Annotations(TransferAnnotation.decode(readKey(key)), writes.isUnconfirmed(key))
     }
 
     fun saveAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>,
         proposed: List<TransferAnnotation>, authorize: () -> Boolean = { true }): SaveResult<Annotations> =
-        synchronized(lock) {
+        synchronized(writes) {
             val key = key(scope, hash, "annotations")
             val before = readKey(key)
             val observed = TransferAnnotation.decode(before)
             if (observed != reviewed || !authorize()) {
-                return@synchronized SaveResult(SaveStatus.CONFLICT, Annotations(observed, key in unverifiedKeys))
+                return@synchronized SaveResult(SaveStatus.CONFLICT, Annotations(observed, writes.isUnconfirmed(key)))
             }
             val rows = proposed.toList()
             val encoded = TransferAnnotation.encode(rows)
@@ -154,19 +143,19 @@ internal class TransferNotesStore(context: Context) {
                 encoded -> rows
                 else -> TransferAnnotation.decode(result.observed)
             }
-            SaveResult(result.status, Annotations(values, key in unverifiedKeys))
+            SaveResult(result.status, Annotations(values, writes.isUnconfirmed(key)))
         }
 
     fun reviewedAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>): Pair<String, Long>? =
-        synchronized(lock) {
+        synchronized(writes) {
             if (!matchesReviewedAnnotations(scope, hash, reviewed)) return@synchronized null
-            TransferAnnotation.export(reviewed) to exportEpoch.value
+            TransferAnnotation.export(reviewed) to exportRevision.value
         }
 
     fun annotationReviewStillCurrent(
         scope: String, hash: String, reviewed: List<TransferAnnotation>, revision: Long
-    ): Boolean = synchronized(lock) {
-        exportEpoch.value == revision && matchesReviewedAnnotations(scope, hash, reviewed)
+    ): Boolean = synchronized(writes) {
+        exportRevision.value == revision && matchesReviewedAnnotations(scope, hash, reviewed)
     }
 
     private fun matchesReviewedAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>): Boolean {
@@ -175,19 +164,12 @@ internal class TransferNotesStore(context: Context) {
         return !saved.writeUnverified && saved.values == reviewed
     }
 
-    /** Called under [lock] with the exact observed value and validated proposal. */
+    /** Called under [writes] with the exact observed value and validated proposal. */
     private fun commitValue(key: String, before: String, proposed: String): SaveResult<String> {
-        if (before == proposed && key !in unverifiedKeys) return SaveResult(SaveStatus.VERIFIED, before)
-        // Explicit same-value recovery must actually re-commit. Exceptions retain the fence.
-        exportEpoch.value++
-        unverifiedKeys.add(key)
-        val editor = prefs.edit()
-        if (proposed.isEmpty()) editor.remove(key) else editor.putString(key, proposed)
-        val committed = editor.commit()
-        val observed = readKey(key)
-        val verified = committed && observed == proposed
-        if (verified) unverifiedKeys.remove(key)
-        return SaveResult(if (verified) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, observed)
+        val result = writes.save(prefs, key, before, proposed, write = {
+            if (proposed.isEmpty()) remove(key) else putString(key, proposed)
+        }) { readKey(key) }
+        return SaveResult(if (result.confirmed) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, result.observed)
     }
 
     private fun readKey(key: String): String {

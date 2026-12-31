@@ -2,8 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalVerifiedInfohashes
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -14,10 +12,8 @@ import org.json.JSONObject
  */
 internal class TransferOutcomeStore(context: Context) {
     companion object {
-        private val lock = Any()
-        private val receiptsChanged = MutableStateFlow(0L)
-        val receiptRevision = receiptsChanged.asStateFlow()
-        private val unverifiedKeys = mutableSetOf<String>()
+        private val writes = TransferPreferenceWrites()
+        val receiptRevision = writes.revision
 
         internal fun encode(outcome: TransferOutcome): String = JSONObject().apply {
             put("schema", if (outcome.checkpoint == null) TransferOutcome.LEGACY_SCHEMA else TransferOutcome.CHECKPOINT_SCHEMA)
@@ -92,16 +88,16 @@ internal class TransferOutcomeStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
         "chunks_transfer_outcomes_v1", Context.MODE_PRIVATE)
 
-    fun read(scope: String, hash: String): Observation = synchronized(lock) {
+    fun read(scope: String, hash: String): Observation = synchronized(writes) {
         val key = key(scope, hash)
-        Observation(readKey(key), key in unverifiedKeys)
+        Observation(readKey(key), writes.isUnconfirmed(key))
     }
 
     class EarlierGoal(val owner: LocalVerifiedInfohashes, val source: TransferOutcome, val target: TransferOutcome) {
         override fun toString() = "Earlier Local goal"
     }
 
-    fun earlierGoal(owner: LocalVerifiedInfohashes): EarlierGoal? = synchronized(lock) {
+    fun earlierGoal(owner: LocalVerifiedInfohashes): EarlierGoal? = synchronized(writes) {
         val v1 = owner.earlierV1 ?: return@synchronized null
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val old = read(scope, v1)
@@ -115,7 +111,7 @@ internal class TransferOutcomeStore(context: Context) {
 
     /** No completion, progress, checkpoint or goal confirmation can cross registrations. */
     fun copyEarlierGoal(review: EarlierGoal, owner: LocalVerifiedInfohashes, allowed: () -> Boolean): Boolean =
-        synchronized(lock) {
+        synchronized(writes) {
             if (owner != review.owner) return@synchronized false
             val fresh = earlierGoal(owner) ?: return@synchronized false
             if (fresh.source != review.source || fresh.target != review.target || !allowed()) return@synchronized false
@@ -124,33 +120,27 @@ internal class TransferOutcomeStore(context: Context) {
                 SaveStatus.VERIFIED
         }
 
-    fun reviewReceipt(scope: String, hash: String, expected: OutcomeReceipt): ReviewedReceipt? = synchronized(lock) {
+    fun reviewReceipt(scope: String, hash: String, expected: OutcomeReceipt): ReviewedReceipt? = synchronized(writes) {
         val key = key(scope, hash)
-        if (key in unverifiedKeys || readKey(key)?.dataVerified != expected) return@synchronized null
-        ReviewedReceipt(expected, receiptsChanged.value)
+        if (writes.isUnconfirmed(key) || readKey(key)?.dataVerified != expected) return@synchronized null
+        ReviewedReceipt(expected, receiptRevision.value)
     }
 
-    fun reviewNextStep(scope: String, hash: String, expected: OutcomeCheckpoint): Long? = synchronized(lock) {
+    fun reviewNextStep(scope: String, hash: String, expected: OutcomeCheckpoint): Long? = synchronized(writes) {
         val key = key(scope, hash)
-        if (key in unverifiedKeys || readKey(key)?.checkpoint != expected) null else receiptsChanged.value
+        if (writes.isUnconfirmed(key) || readKey(key)?.checkpoint != expected) null else receiptRevision.value
     }
 
     /** [proposed] null stops tracking: only this outcome record is removed. */
     fun save(scope: String, hash: String, expected: TransferOutcome?, proposed: TransferOutcome?): SaveResult =
-        synchronized(lock) {
+        synchronized(writes) {
             val key = key(scope, hash)
             val before = readKey(key)
             if (before != expected) return@synchronized SaveResult(SaveStatus.CONFLICT, before)
-            if (before == proposed && key !in unverifiedKeys) return@synchronized SaveResult(SaveStatus.VERIFIED, before)
-            unverifiedKeys.add(key)
-            receiptsChanged.value++
-            val editor = prefs.edit()
-            if (proposed == null) editor.remove(key) else editor.putString(key, encode(proposed))
-            val committed = editor.commit()
-            val observed = readKey(key)
-            val verified = committed && observed == proposed
-            if (verified) unverifiedKeys.remove(key)
-            SaveResult(if (verified) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, observed)
+            val result = writes.save(prefs, key, before, proposed, write = {
+                if (proposed == null) remove(key) else putString(key, encode(proposed))
+            }) { readKey(key) }
+            SaveResult(if (result.confirmed) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, result.observed)
         }
 
     private fun readKey(key: String): TransferOutcome? = prefs.getString(key, null)?.let(::decode)
