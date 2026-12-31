@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.gamesbyian.chunks.TransferCollectionStore
 import io.github.gamesbyian.chunks.privacy.*
 import io.github.gamesbyian.chunks.rememberInformationClipboard
+import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -50,17 +51,10 @@ internal data class TrackerReceipt(val hash: String, val address: String, val po
                 return !target.baseFile.exists() && read(dir) == null
             }
             return try {
-                val stream = target.startWrite()
-                try {
-                    stream.write(with(next) {
-                        listOf(hash, address, port, observed, once, sent, attempted).joinToString("\n").encodeToByteArray()
-                    })
-                    target.finishWrite(stream)
-                } catch (e: Exception) {
-                    target.failWrite(stream)
-                    throw e
-                }
-                read(dir) == next
+                target.writeVerifiedRecord(with(next) {
+                    listOf(hash, address, port, observed, once, sent, attempted).joinToString("\n").encodeToByteArray()
+                })
+                true
             } catch (_: Exception) { false }
         }
     }
@@ -100,12 +94,12 @@ internal fun TrackerHistory(sample: TrackerReceipt?, current: () -> Boolean) {
                 val result = withContext(Dispatchers.IO) {
                     val dir = app.noBackupFilesDir
                     if (!allowed()) return@withContext null
-                    val ok = op == ReceiptAction.SHOW ||
-                        TrackerReceipt.replace(dir, previous, if (op == ReceiptAction.SAVE) sample else null)
-                    if (ok) TrackerReceipt.read(dir) to true else null
+                    if (op == ReceiptAction.SHOW) return@withContext Result.success(TrackerReceipt.read(dir))
+                    val replacement = if (op == ReceiptAction.SAVE) sample else null
+                    if (TrackerReceipt.replace(dir, previous, replacement)) Result.success(replacement) else null
                 }
                 if (allowed()) {
-                    saved = result?.first
+                    saved = result?.getOrNull()
                     error = result == null
                 } else opened = false
                 action = ReceiptAction.IDLE
