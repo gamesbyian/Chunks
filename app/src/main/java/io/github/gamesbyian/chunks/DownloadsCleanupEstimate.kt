@@ -62,7 +62,8 @@ internal object DownloadsCleanup {
             val evidence = row.recorded ?: return@mapNotNull null
             if (evidence.operationId != row.operationId) return null
             try {
-                OwnedDownloadsReplace.allocation(context, evidence, paths)?.let { Candidate(row.operationId, evidence.requestedName, it) }
+                OwnedDownloadsReplace.allocation(context, evidence, paths) { !valid() }
+                    ?.let { Candidate(row.operationId, evidence.requestedName, it) }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
         }

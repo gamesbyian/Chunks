@@ -59,19 +59,34 @@ internal object OwnedDownloadsReplace {
         return result
     }
 
-    private fun read(context: Context, item: Item): ByteArray {
+    private inline fun <T> readOwned(
+        context: Context, item: Item, read: (ParcelFileDescriptor) -> T
+    ): T {
         check(rowMatches(context, item))
-        val content = requireNotNull(context.contentResolver.openFileDescriptor(uri(item.row), "r")).use { bytes(it, item) }
+        val content = requireNotNull(context.contentResolver.openFileDescriptor(uri(item.row), "r")).use(read)
         check(rowMatches(context, item))
         return content
     }
 
-    private fun item(context: Context, key: String, saves: List<String>): Item {
+    private fun read(context: Context, item: Item): ByteArray = readOwned(context, item) { bytes(it, item) }
+
+    private fun digest(fd: ParcelFileDescriptor, item: Item, cancelled: () -> Boolean = { false }): String {
+        require(item.valid() && same(fd, item))
+        val observed = OwnedMediaStoreDocumentPublication.readDescriptorDigest(fd.fileDescriptor, item.size, cancelled)
+        check(same(fd, item))
+        return observed
+    }
+
+    private fun readDigest(context: Context, item: Item): String = readOwned(context, item) { digest(it, item) }
+
+    private fun item(
+        context: Context, key: String, saves: List<String>, cancelled: () -> Boolean = { false }
+    ): Item {
         val e = requireNotNull(OwnedMediaStorePublicationJournal.readEvidence(context, key))
         require(e.phase == OwnedMediaStorePublicationJournal.Phase.VERIFIED_PUBLISHED &&
             e.expectedSize in 1L..OwnedReplacement.LIMIT.toLong() && OwnedReplacement.unused(root(context), key) &&
             OwnedMediaStoreCopyRemoval.attempts(context, key)?.isEmpty() == true)
-        val original = (OwnedMediaStoreCopyRemoval.review(context, key, saves)
+        val original = (OwnedMediaStoreCopyRemoval.review(context, key, saves, cancelled)
             as OwnedMediaStoreCopyRemoval.Review.Ready).target
         val row = ContentUris.parseId(original.uri)
         require(original.uri == uri(row))
@@ -79,22 +94,24 @@ internal object OwnedDownloadsReplace {
             val stat = Os.fstat(fd.fileDescriptor)
             val item = Item(key, original.name, e.mime, original.sizeBytes, original.sha256, row,
                 stat.st_dev, stat.st_ino, original.dateModified)
-            check(sha256(bytes(fd, item)) == item.sha && rowMatches(context, item))
+            check(digest(fd, item, cancelled) == item.sha && rowMatches(context, item))
             item
         }
     }
 
     /** No replacement or removal ticket escapes this independent allocation sample. */
-    fun allocation(context: Context, evidence: OwnedMediaStorePublicationJournal.Evidence,
-                   saves: List<String>): io.github.gamesbyian.chunks.model.CleanupPhysicalObject? {
+    fun allocation(
+        context: Context, evidence: OwnedMediaStorePublicationJournal.Evidence, saves: List<String>,
+        cancelled: () -> Boolean = { false }
+    ): io.github.gamesbyian.chunks.model.CleanupPhysicalObject? {
         val key = evidence.operationId
-        if (evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key)) return null
-        val checked = item(context, key, saves)
+        if (cancelled() || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key)) return null
+        val checked = item(context, key, saves, cancelled)
         val stat = requireNotNull(context.contentResolver.openFileDescriptor(uri(checked.row), "r")).use { fd ->
             if (!same(fd, checked)) return null
             Os.fstat(fd.fileDescriptor)
         }
-        if (!rowMatches(context, checked) || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key) ||
+        if (cancelled() || !rowMatches(context, checked) || evidence != OwnedMediaStorePublicationJournal.readEvidence(context, key) ||
             !OwnedReplacement.unused(root(context), key) ||
             OwnedMediaStoreCopyRemoval.attempts(context, key)?.isEmpty() != true) return null
         return io.github.gamesbyian.chunks.model.CleanupPhysicalObject(
@@ -120,10 +137,10 @@ internal object OwnedDownloadsReplace {
         engine.unclaimedPublishedCopies(listOf(publicCopy(pair.source.name), publicCopy(pair.target.name)))
 
     private class Writer(val context: Context, val source: Item, val target: Item, val fd: ParcelFileDescriptor) : OwnedReplacement.Pinned {
-        override fun unchanged() = sha256(read(context, source)) == source.sha &&
+        override fun unchanged() = readDigest(context, source) == source.sha &&
             rowMatches(context, target) &&
-            sha256(bytes(fd, target)) == target.sha &&
-            sha256(read(context, target)) == target.sha
+            digest(fd, target) == target.sha &&
+            readDigest(context, target) == target.sha
         override fun write(offset: Int, bytes: ByteArray, count: Int): Int {
             // A short positional write grows the file only by its actual progress.
             check(same(fd, target.copy(size = maxOf(target.size, offset.toLong()))))
@@ -146,7 +163,7 @@ internal object OwnedDownloadsReplace {
                     // Android MediaStore rw is non-truncating. Never request w, wt or rwt.
                     context.contentResolver.openFileDescriptor(uri(target.row), "rw")?.let { Writer(context, source, target, it) }
                 }, allowed = { free(engine, pair) && current() }, readBack = {
-                    sha256(read(context, source)) == source.sha &&
+                    readDigest(context, source) == source.sha &&
                         inspect(context, target.operation) == Result.MATCH
                 })
             }
@@ -170,6 +187,6 @@ internal object OwnedDownloadsReplace {
             require(observed in intent.size..intent.finalSize)
             val item = Item(operation, e.requestedName, e.mime, observed, e.expectedSha256, intent.row,
                 intent.device, intent.inode, 0L)
-            observed to sha256(read(context, item))
+            observed to readDigest(context, item)
         }
 }
