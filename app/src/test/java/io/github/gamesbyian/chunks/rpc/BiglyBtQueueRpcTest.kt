@@ -211,11 +211,12 @@ class BiglyBtQueueRpcTest {
     @Test fun blockingRowsExplainOnlyMissingEvidenceWithoutPaths() {
         val fixture = Fixture()
         val raw = fixture.row('A', 1)
-        assertTrue(BiglyBtQueueRoster.readRow(raw, 1).second.blockers().isEmpty())
+        fun row() = BiglyBtQueueRoster.read(JSONArray().put(raw)).rows.single()
+        assertTrue(row().blockers().isEmpty())
         raw.put("isForced", true).put("metadataPercentComplete", 0.5)
         raw.remove("downloadDir")
         raw.remove("addedDate")
-        val blocked = BiglyBtQueueRoster.readRow(raw, 1).second
+        val blocked = row()
         assertTrue(!blocked.stoppedAndKnown)
         assertEquals(listOf("Clean stop unconfirmed", "Metadata incomplete", "Missing location information",
             "Missing registration time or counters"), blocked.blockers())
@@ -260,20 +261,31 @@ class BiglyBtQueueRpcTest {
         }
     }
 
-    @Test fun aRunningJobsCountersMayGrowDuringAMoveButItsRegistrationMayNot() = runBlocking {
-        for (replaced in listOf(false, true)) {
+    @Test fun queueMovesRequireStableRegistrationAndStoppedCounters() = runBlocking {
+        for (change in listOf("live", "replaced", "stopped", "missing")) {
             val fixture = Fixture()
             val client = fixture.client()
             var sent = 0
-            fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50).put("downloadedEver", 1_000 + sent++) }
+            fixture.alterSibling = { row ->
+                if (change != "stopped") row.put("status", 4).put("status.biglybt", 50)
+                row.put("downloadedEver", 1_000 + sent++)
+            }
             val review = client.reviewQueue()
-            assertTrue(!review.roster.allStoppedAndKnown && review.roster.movable)
-            if (replaced) fixture.alterSibling = { it.put("status", 4).put("status.biglybt", 50).put("addedDate", 99) }
+            assertEquals(change == "stopped", review.roster.allStoppedAndKnown)
+            assertTrue(review.roster.movable)
+            when (change) {
+                "replaced" -> fixture.alterSibling = {
+                    it.put("status", 4).put("status.biglybt", 50).put("addedDate", 99)
+                }
+                "missing" -> fixture.alterSibling = {
+                    it.put("status", 4).put("status.biglybt", 50).remove("downloadedEver")
+                }
+            }
             val moved = withContext(ClientOperationWriteBoundary {}) {
                 client.moveInQueue(review, review.roster.rows.last(), BiglyBtQueueMove.FRONT)
             }
-            if (replaced) assertTrue("$moved", moved is ClientOperationOutcome.Refused && fixture.writes.isEmpty())
-            else assertTrue("$moved", moved is ClientOperationOutcome.Verified)
+            if (change == "live") assertTrue("$change: $moved", moved is ClientOperationOutcome.Verified)
+            else assertTrue("$change: $moved", moved is ClientOperationOutcome.Refused && fixture.writes.isEmpty())
         }
     }
 
