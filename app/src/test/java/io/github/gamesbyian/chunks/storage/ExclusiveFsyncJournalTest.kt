@@ -49,7 +49,7 @@ class ExclusiveFsyncJournalTest {
     }
 
     @Test fun snapshotValidatesEveryLineBeforeWritingAndPreservesExistingRecordFormat() {
-        val records = listOf("header", id, "member", "complete")
+        val records = listOf("header", id) + List(1_000) { "archive-member-ñ-$it" } + "complete"
         ExclusiveFsyncJournal.create(temp.newFolder("snapshots").toPath(), id).use { journal ->
             assertThrows(IllegalArgumentException::class.java) {
                 journal.appendSnapshot(records + "bad\nrecord")
