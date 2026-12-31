@@ -142,55 +142,65 @@ internal data class ReviewedQueueRoster private constructor(
             }.comparableWhileRunning()
         }
 
-        fun qBittorrent(owner: Any, torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>): ReviewedQueueRoster =
-            read(owner, torrents, "priority", 1) { qBittorrentRow(it, full) }
+        private enum class QBittorrentQueueMode { ORDER, LEGACY_ORDER, ADMISSION }
 
-        private fun legacyDownloads(owner: Any, torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>): ReviewedQueueRoster =
-            read(owner, torrents, "priority", 1) { row ->
-                val registration = qBittorrentRow(row, full)
-                val state = row.opt("state") as? String
-                val paused = state == "pausedDL"
-                // This version has no stopped states, and a paused job cannot also be forced.
-                if (state == "pausedUP" || state.orEmpty().startsWith("stopped") || paused && row.opt("force_start") != false)
-                    throw IOException("Unexpected qBittorrent 4.6.3 download state")
-                registration.copy(stopped = paused)
-            }
+        private data class QBittorrentLayout(val downloads: List<Row>, val seeds: List<Row>)
 
         /** Keep every seed in equality checks even though only downloads have positions. */
         fun qBittorrentOrder(owner: Any, torrents: JSONArray, legacy: Boolean = false): ReviewedQueueRoster {
             if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
-            // Also refuses two registrations that share any v1 or v2 topic.
             val full = QBittorrentReportedIdentity.roster(torrents)
-            val downloads = JSONArray()
-            val seeds = mutableListOf<Row>()
-            val hashes = HashSet<String>()
-            for (i in 0 until torrents.length()) {
-                val row = torrents.optJSONObject(i) ?: throw IOException("Invalid client queue row")
-                if (!hashes.add(row.exactQueueHash("hash"))) throw IOException("Duplicate queue registration")
-                if (row.exactFileInteger("priority") == 0L) {
-                    requireSeedRegistration(row, full)
-                    val total = row.exactFileInteger("total_size")
-                    val stopped = row.opt("state") == if (legacy) "pausedUP" else "stoppedUP"
-                    if (total == null || total <= 0 || legacy && stopped && row.opt("force_start") != false)
-                        throw IOException("Unconfirmed qBittorrent seed")
-                    seeds += qBittorrentRow(row, full).copy(totalBytes = total, stopped = stopped)
-                } else {
-                    if (row.opt("state") == "stoppedUP") throw IOException("Unexpected stopped seed position")
-                    downloads.put(row)
-                }
-            }
-            val ranked = if (legacy) legacyDownloads(owner, downloads, full)
-                else read(owner, downloads, "priority", 1) { qBittorrentRow(it, full) }
-            return ranked.copy(seeds = seeds.sortedBy(Row::hash)).comparableWhileRunning()
+            val mode = if (legacy) QBittorrentQueueMode.LEGACY_ORDER else QBittorrentQueueMode.ORDER
+            val layout = qBittorrentLayout(torrents, full, mode)
+            return ReviewedQueueRoster(owner, layout.downloads, seeds = layout.seeds.sortedBy(Row::hash))
+                .comparableWhileRunning()
         }
 
-        /** Finished seeds share priority zero and do not form part of the download order. */
-        fun requireSeedRegistration(row: JSONObject, full: Map<String, QBittorrentReportedIdentity> = emptyMap()) {
-            val registered = qBittorrentRow(row, full)
-            if (row.exactFileInteger("priority") != 0L || row.exactFileInteger("amount_left") != 0L ||
-                registered.completedBytes != row.exactFileInteger("total_size") ||
-                exactProgressFraction(row.opt("progress")) != 1.0)
-                throw IOException("Unconfirmed qBittorrent seed")
+        /** Admission distinguishes intended seed activity from a priority-zero row. */
+        fun validateQBittorrentAdmissionOrder(torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>) {
+            qBittorrentLayout(torrents, full, QBittorrentQueueMode.ADMISSION)
+        }
+
+        private fun qBittorrentLayout(
+            torrents: JSONArray, full: Map<String, QBittorrentReportedIdentity>, mode: QBittorrentQueueMode
+        ): QBittorrentLayout {
+            if (torrents.length() > MAX_ROWS) throw IOException("Client queue exceeds review limit")
+            val ordered = arrayOfNulls<Row>(torrents.length())
+            val seeds = mutableListOf<Row>()
+            for (index in 0 until torrents.length()) {
+                val row = torrents.optJSONObject(index) ?: throw IOException("Invalid client queue row")
+                val registration = qBittorrentRow(row, full)
+                val position = row.exactFileInteger("priority") ?: throw IOException("Incomplete client queue order")
+                val seed = if (mode == QBittorrentQueueMode.ADMISSION) registration.state.endsWith("UP") else position == 0L
+                if (seed) {
+                    val total = row.exactFileInteger("total_size")
+                    if (position != 0L || total == null || row.exactFileInteger("amount_left") != 0L ||
+                        registration.completedBytes != total || exactProgressFraction(row.opt("progress")) != 1.0)
+                        throw IOException("Unconfirmed qBittorrent seed")
+                    val legacy = mode == QBittorrentQueueMode.LEGACY_ORDER
+                    val stopped = registration.state == if (legacy) "pausedUP" else "stoppedUP"
+                    if (total <= 0L || legacy && stopped && row.opt("force_start") != false)
+                        throw IOException("Unconfirmed qBittorrent seed")
+                    seeds += registration.copy(totalBytes = total, stopped = stopped)
+                } else {
+                    if (position !in 1L..ordered.size.toLong() || registration.state == "stoppedUP")
+                        throw IOException("Incomplete client queue order")
+                    val slot = position.toInt() - 1
+                    if (ordered[slot] != null) throw IOException("Ambiguous client queue position")
+                    val model = if (mode == QBittorrentQueueMode.LEGACY_ORDER) {
+                        val paused = registration.state == "pausedDL"
+                        if (registration.state == "pausedUP" || registration.state.startsWith("stopped") ||
+                            paused && row.opt("force_start") != false)
+                            throw IOException("Unexpected qBittorrent 4.6.3 download state")
+                        registration.copy(stopped = paused)
+                    } else registration
+                    ordered[slot] = model
+                }
+            }
+            val downloads = List(ordered.size - seeds.size) { index ->
+                ordered[index] ?: throw IOException("Incomplete client queue order")
+            }
+            return QBittorrentLayout(downloads, seeds)
         }
 
         /** [full] holds the v2 and hybrid registrations the caller can keep apart. Without it, only v1 rows are accepted. */

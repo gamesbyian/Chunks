@@ -129,6 +129,9 @@ class NativeQueueEditTest {
             {"hashString":"${"c".repeat(40)}","id":3,"queuePosition":2,"name":"Waiting download","status":3}
         ]"""))
         val current = AtomicReference(roster(5))
+        val unlimited = daemon.value.copy(seeds = NativeQueue.Limit(false, 2))
+        assertEquals("Saved seeding slots · 2 → 4",
+            current.get().preview(QueueField.SEEDS, QueueTarget.StoredSlots(4), unlimited)?.first())
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

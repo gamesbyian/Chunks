@@ -336,6 +336,8 @@ class QBittorrentQueueOrderTest {
             NativeQueue(true, cap, cap, NativeQueue.Limit(true, total)), true, org.json.JSONArray(rows))
         val mode = RemoteAdmission.Mode.MAKE_ROOM
         val download = read(c, "[${row(a, 1, "downloading")},${seed(b)},${row(c, 2)}]")
+        val shuffled = read(c, "[${row(c, 2)},${seed(b)},${row(a, 1, "downloading")}]")
+        assertTrue(download.matches(shuffled, emptySet()))
         assertTrue(download.ready)
         assertFalse(download.canWait)
         assertFalse(download.canForce)
@@ -368,6 +370,10 @@ class QBittorrentQueueOrderTest {
                     org.json.JSONArray("[${row(a, 1)},$bad]"))
             }.isFailure)
         }
+        assertTrue(runCatching {
+            RemoteAdmission.read(Any(), Any(), a, NativeQueue(true, cap, cap, cap), true,
+                org.json.JSONArray("[${row(a, 1)},${seed(b)},${row(c, 3)}]"))
+        }.isFailure)
     }
 
     private fun full(first: String = "stalledDL", second: String = "downloading", last: String = "stoppedDL") =
