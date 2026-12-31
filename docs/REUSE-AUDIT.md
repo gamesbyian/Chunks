@@ -13,7 +13,7 @@ For **external public open-source projects** and specific P0/optional Chunks reu
 
 ## Migration of concepts to code
 - Current Kotlin Classifier is an offline, non-mutating proof only. Extend with vetted source semantics for 1x01/SxxEyy, multi-episode ambiguity, subtitle sidecars, release tags and case-fold collisions. Don't copy private inventory or FTP specific Python implementation into this public app.
-- Storage.RelocationPlanner is a **pure proposal layer**, modeled on strict preflight. It cannot authorize anything and never touches disk. Verified server-side capability and short-lived facts must precede a separate reviewed file-operations executor.
+- `storage/RelocationPlanner` records the original proposal model in JVM tests. Local movement uses `LocalPayloadRelocation` and the engine’s exact registration and owned layout. Remote movement uses the registered client’s own capability, reviewed Place, independent readback and recovery.
 - For actual remote changes, use distinct permissions, durable operation IDs, stage/verify/commit/cleanup and explicit user confirmation. The user interface must represent uncertain state honestly.
 - Prefer a single PR Android gate and manual emulator/seedbox experiments over one automatic workflow per issue. Shared GitHub runner limits apply across repositories.
 - Do not connect unrelated apps, vaults, FTP/email services or GitHub secrets merely because another repository has them.
