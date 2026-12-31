@@ -30,6 +30,17 @@ internal object PublicPublisherProfiles {
     const val LIMIT = 12
     private const val NAMED = 0x43505002
     private const val V1 = 0x43505001
+    @Volatile private var generation = Any()
+
+    class Review internal constructor(private val observed: Any) {
+        fun current(): Boolean = generation === observed
+    }
+
+    /** Begin from the exact saved profiles. Live callbacks only need the edit generation. */
+    @Synchronized
+    fun review(context: Context, expected: List<PublicPublisherProfile>): Review? =
+        if (read(context) == expected) Review(generation) else null
+
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "public-publishers.bin"))
 
     @Synchronized
@@ -67,6 +78,7 @@ internal object PublicPublisherProfiles {
 
     private fun persist(context: Context, after: List<PublicPublisherProfile>,
                         current: () -> Boolean): List<PublicPublisherProfile>? {
+        generation = Any()
         return try {
             val target = file(context)
             target.writeDurableRecord(beforeCommit = { check(current()) }) { out ->
