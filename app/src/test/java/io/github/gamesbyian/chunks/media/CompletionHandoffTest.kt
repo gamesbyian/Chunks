@@ -125,10 +125,17 @@ class CompletionHandoffTest {
         fun record(n: Int) = CompletionHandoff.Record(CompletionHandoff.recordKey(owner, hash(n)), owner,
             hash(n), State.UNCERTAIN, now)
         assertTrue(store.begin(record(6000)))
+        assertTrue(store.sent(owner, hash(6000)))
+        assertFalse(store.sent(owner, hash(1)))
         // Emulate the old rolling window: the receipt survived but the sent list lost its ID.
         val hashes = org.json.JSONArray((1..5000).map { hash(it) })
         val prefs = context.getSharedPreferences("chunks_completion_handoff_v1", 0)
         assertTrue(prefs.edit().putString("sent", org.json.JSONObject().put(owner, hashes).toString()).commit())
+        assertTrue(store.sent(owner, hash(1)))
+        assertTrue(store.sent(owner, hash(6000)))
+        assertFalse(store.sent("other-owner", hash(6000)))
+        assertTrue(store.sent(owner, "d".repeat(64), hash(6000)))
+        assertFalse(store.sent(owner, "d".repeat(64), hash(6001)))
         assertEquals(setOf(owner), store.fullHistories())
         assertFalse(store.begin(record(6001)))
         assertTrue(store.clear(includeUnconfirmed = true))

@@ -8,7 +8,7 @@ import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
 import io.github.gamesbyian.chunks.ExactPreferenceRecord
-import io.github.gamesbyian.chunks.decodeDispatchIds
+import io.github.gamesbyian.chunks.DispatchHistory
 import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
 
@@ -247,7 +247,7 @@ internal object FeedAutoIntake {
             List(json.length()) { index -> decodeRecord(json.getJSONObject(index)) }
         }
         private val savedDispatches = ExactPreferenceRecord(prefs, K_SENT, "{}") { source ->
-            decodeDispatchIds(source, ::isIdentity)
+            DispatchHistory.decode(source, ::isIdentity)
         }
 
         /** Null when any stored rule cannot be read. */
@@ -262,7 +262,7 @@ internal object FeedAutoIntake {
 
         fun journal(): List<Record> = journalOrNull().orEmpty()
 
-        private fun sentOrNull(): Map<String, List<String>>? = savedDispatches.read()
+        private fun sentOrNull(): DispatchHistory? = savedDispatches.read()
 
         /** Everything readable. Otherwise nothing is sent and only [reset] changes the store. */
         fun readable(): Boolean = synchronized(LOCK) { rulesOrNull() != null && journalOrNull() != null && sentOrNull() != null }
@@ -313,7 +313,10 @@ internal object FeedAutoIntake {
         fun has(feedId: String, hash: String): Boolean = synchronized(LOCK) {
             val journal = journalOrNull() ?: return@synchronized true
             val sent = sentOrNull() ?: return@synchronized true
-            journal.any { it.key == recordKey(feedId, hash) } || sent[feedId].orEmpty().contains(hash)
+            if (sent.contains(feedId, hash)) return@synchronized true
+            if (journal.isEmpty()) return@synchronized false
+            val key = recordKey(feedId, hash)
+            journal.any { it.key == key }
         }
 
         /**
@@ -358,7 +361,7 @@ internal object FeedAutoIntake {
         /** Nothing was sent for [record] (stopped or refused before any request): forget it so a later check can try again. */
         fun withdraw(record: Record): Boolean = synchronized(LOCK) {
             val current = journalOrNull() ?: return@synchronized false
-            val sent = sentOrNull()?.toMutableMap() ?: return@synchronized false
+            val sent = sentOrNull()?.ordered?.toMutableMap() ?: return@synchronized false
             sent[record.feedId] = sent[record.feedId].orEmpty().filter { it != record.hash }
             write { putString(K_JOURNAL, encodeJournal(current.filter { it.key != record.key })).putString(K_SENT, encodeDispatchIds(sent)) }
         }
@@ -409,7 +412,7 @@ internal object FeedAutoIntake {
         }
 
         private fun retained(records: List<Record>) = sentOrNull()?.let { sent ->
-            retainDispatches(sent, records.map { it.feedId to it.hash })
+            retainDispatches(sent.ordered, records.map { it.feedId to it.hash })
         }
 
         internal class Overview(
@@ -424,9 +427,9 @@ internal object FeedAutoIntake {
                 capacity(journal, sent))
         }
 
-        private fun capacity(journal: List<Record>?, sent: Map<String, List<String>>?): Set<String> =
+        private fun capacity(journal: List<Record>?, sent: DispatchHistory?): Set<String> =
             if (journal == null || sent == null) emptySet()
-            else fullDispatchHistories(sent, journal.map { it.feedId to it.hash })
+            else fullDispatchHistories(sent.ordered, journal.map { it.feedId to it.hash })
 
         private fun encodeRule(r: Rule) = JSONObject().put("binding", r.feedBinding).put("filter", r.filter)
             .apply { r.maxPayloadMiB?.let { put("maxPayloadMiB", it) } }
