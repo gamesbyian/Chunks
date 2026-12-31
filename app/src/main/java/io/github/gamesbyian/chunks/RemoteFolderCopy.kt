@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,12 +115,9 @@ internal object RemoteFolderCopies {
         if (rule.phase == LocalFolderDeliveries.Phase.SENDING && running[rule.owner]?.id != rule.id) return false
         directory(context).mkdirs()
         val target = file(context, rule.owner)
-        val output = try { target.startWrite() } catch (_: IOException) { return false }
         try {
-            output.write(LocalFolderDeliveries.encode(rule).toString().toByteArray(Charsets.UTF_8))
-            target.finishWrite(output)
+            target.writeVerifiedRecord(LocalFolderDeliveries.encode(rule).toString().encodeToByteArray())
         } catch (_: IOException) {
-            target.failWrite(output)
             return false
         }
         copies = copies + (rule.owner to rule)
