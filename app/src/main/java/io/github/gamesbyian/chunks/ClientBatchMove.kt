@@ -547,7 +547,7 @@ private fun ReviewedClientMoves(shown: List<ReviewedClientMove>, ready: Boolean,
     Button(onClick = {
         val run = { onFinish(shown.filter { it in chosen }) }
         if (chosen.size > 1) confirmSensitive("Remove ${chosen.size} original transfers", run) else run()
-    }, enabled = ready && chosen.isNotEmpty(),
+    }, enabled = ready && chosen.isNotEmpty(), colors = RemovalColours.button(files = false),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.CLIENT_BATCH_FINISH_CONFIRM)) {
         val originals = chosen.distinctBy { it.source.id to it.record.infoHash }.size
         Text(if (originals == 1) "Remove 1 original job (keep files)" else "Remove $originals original jobs (keep files)")

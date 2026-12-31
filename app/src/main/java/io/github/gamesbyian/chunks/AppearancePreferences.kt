@@ -26,6 +26,7 @@ internal object AppearancePreferences {
         if (initializedFor === application) return
         AppThemePreference.load(application)
         ColourChoices.load(application)
+        InterfaceDisplay.load(application)
         initializedFor = application
     }
 

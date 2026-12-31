@@ -42,7 +42,9 @@ internal fun TransfersInlineToolbar(
     onSelecting: () -> Unit,
     /** Points at the filter button while it is what hides a new transfer. */
     highlight: RevealHighlight? = null,
-    fileMode: Boolean = false
+    fileMode: Boolean = false,
+    /** The magic pencil. */
+    autoName: @Composable () -> Unit = {}
 ) {
     val field: @Composable (Modifier) -> Unit = { place ->
         ClearableTransferSearchField(
@@ -54,45 +56,28 @@ internal fun TransfersInlineToolbar(
         )
     }
     val buttons: @Composable () -> Unit = {
-        OutlinedIconButton(
-            onClick = onRefresh, enabled = !refreshing,
-            border = toolbarBorder(false),
-            shape = MouldedButtonShape("toolbar.refresh", 12.dp),
-            modifier = Modifier.size(48.dp)
-                .testTag(ChunksSemantics.TRANSFERS_REFRESH)
-                .semantics {
-                    contentDescription = "Refresh transfers"
-                    stateDescription = if (refreshing) "Refreshing" else "Ready"
-                }
-        ) { ToolbarGlyph(R.drawable.chunks_glyph_refresh, active = false) }
-        OutlinedIconButton(
-            onClick = onFilters,
-            border = toolbarBorder(filtersActive),
-            shape = MouldedButtonShape("toolbar.filters", 12.dp),
-            modifier = Modifier.anchorFilter(highlight)
+        ToolbarButton("refresh", R.drawable.chunks_glyph_refresh, false, !refreshing,
+            Modifier.testTag(ChunksSemantics.TRANSFERS_REFRESH).semantics {
+                contentDescription = "Refresh transfers"
+                stateDescription = if (refreshing) "Refreshing" else "Ready"
+            }, onRefresh)
+        autoName()
+        ToolbarButton("filters", R.drawable.chunks_glyph_filter, filtersActive, true,
+            Modifier.anchorFilter(highlight)
                 .pulsing(highlight?.filter == true, MouldedButtonShape("toolbar.filters", 12.dp)) { highlight?.strength ?: 0f }
-                .size(48.dp)
-                .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT)
-                .semantics {
+                .testTag(ChunksSemantics.TRANSFERS_FILTER_SORT).semantics {
                     contentDescription = "Filter, sort and display"
                     stateDescription = if (filtersActive) "Filters active" else "No filters"
-                }
-        ) { ToolbarGlyph(R.drawable.chunks_glyph_filter, filtersActive) }
-        OutlinedIconButton(
-            onClick = onSelecting, enabled = selectingEnabled,
-            border = toolbarBorder(selecting),
-            shape = MouldedButtonShape("toolbar.batch", 12.dp),
-            modifier = Modifier.size(48.dp)
-                .testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS)
-                .semantics {
-                    contentDescription = "Select transfers"
-                    stateDescription = if (selecting) "On, $selected selected" else "Off"
-                }
-        ) { ToolbarGlyph(R.drawable.chunks_glyph_bulk_select, selecting) }
+                }, onFilters)
+        ToolbarButton("batch", R.drawable.chunks_glyph_bulk_select, selecting, selectingEnabled,
+            Modifier.testTag(ChunksSemantics.TRANSFERS_BATCH_TOOLS).semantics {
+                contentDescription = "Select transfers"
+                stateDescription = if (selecting) "On, $selected selected" else "Off"
+            }, onSelecting)
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // The search keeps a readable width: the three buttons take a line of their own when it is tight.
-        if (maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.5f) Column(Modifier.fillMaxWidth()) {
+        // The search keeps a readable width: the buttons take a line of their own when it is tight.
+        if (maxWidth < 370.dp || LocalDensity.current.fontScale >= 1.5f) Column(Modifier.fillMaxWidth()) {
             field(Modifier.fillMaxWidth())
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
         } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -102,6 +87,11 @@ internal fun TransfersInlineToolbar(
         }
     }
 }
+
+@Composable
+internal fun ToolbarButton(name: String, @DrawableRes icon: Int, active: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) =
+    OutlinedIconButton(onClick = onClick, enabled = enabled, border = toolbarBorder(active),
+        shape = MouldedButtonShape("toolbar.$name", 12.dp), modifier = Modifier.size(48.dp).then(modifier)) { ToolbarGlyph(icon, active) }
 
 /** Library glyph; an active tool gains the accent, a stronger outline and a corner dot, plus its spoken state. */
 @Composable

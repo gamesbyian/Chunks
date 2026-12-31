@@ -215,6 +215,15 @@ internal object SettingsRegistry {
             "rate", "piece", "storage", "switch", "slider", "checkbox", "accent", "palette"))
     val ratioColours = SettingDescriptor("display.ratioColours", "Colour ratios",
         SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.APPEARANCE, setOf("ratio", "colour", "color", "green", "red"))
+    private fun look(id: String, label: String, vararg aliases: String) = SettingDescriptor("display.$id", label,
+        SettingControl.SWITCH, SettingScope.GLOBAL, OptionsCategory.APPEARANCE, aliases.toSet())
+    val clientStripe = look("clientStripe", "Show client colour stripe", "card", "stripe", "band", "client", "colour", "color", "edge")
+    val clientName = look("clientName", "Show client name and coloured dot", "card", "client", "name", "dot", "label", "colour", "color")
+    val footerColoured = look("footerColoured", "Coloured buttons", "navigation", "footer", "buttons", "colour", "color", "bar")
+    val footerHighlight = look("footerHighlight", "Highlight active button", "navigation", "footer", "selected", "current", "outline", "bar")
+    val namingReminder = look("namingReminder", "Show automatic naming reminder", "auto-name", "automatic", "names", "rename",
+        "reminder", "confirm", "pencil", "undo")
+    val display = listOf(clientStripe, clientName, footerColoured, footerHighlight, namingReminder)
     val rollingWarning = SettingDescriptor("downloads.rollingWarning", "Rolling data warning",
         SettingControl.SWITCH, SettingScope.CLIENT, OptionsCategory.DOWNLOADS, setOf("data", "warning", "usage"))
     val rollingWarningLimit = SettingDescriptor("downloads.rollingWarningLimit", "Rolling data warning threshold",
@@ -270,7 +279,7 @@ internal object SettingsRegistry {
         ),
         appTheme, clientColours, interfaceColours, ratioColours, localDownloadLimit, localUploadLimit, localDht, localAnonymousMode, remoteRefresh,
         localCountSlow, localTrackerPolicy, localPeerExchange, localPeerTransports, localWebSeedLimit, localListenPort, vpnRequired, speedCalendar
-    ) + queueSlots + queueTuning + peerTuning + storageAndAdd + networkSpeed
+    ) + display + queueSlots + queueTuning + peerTuning + storageAndAdd + networkSpeed
 
     private val byId: Map<String, SettingDescriptor> = descriptors.associateBy { it.id }
 
@@ -282,7 +291,7 @@ internal object SettingsRegistry {
         ),
         SettingsPageDefinition(OptionsCategory.SEEDING,
             listOf(localDownloadLimit.id, localUploadLimit.id, localCountSlow.id, speedCalendar.id) + (queueSlots + queueTuning + peerTuning + networkSpeed).map { it.id }),
-        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id, interfaceColours.id, ratioColours.id, clientColours.id)),
+        SettingsPageDefinition(OptionsCategory.APPEARANCE, listOf(appTheme.id) + display.map { it.id } + listOf(interfaceColours.id, ratioColours.id, clientColours.id)),
         SettingsPageDefinition(OptionsCategory.PRIVACY, listOf(remoteRefresh.id, localDht.id, localAnonymousMode.id, localTrackerPolicy.id, localPeerExchange.id, localPeerTransports.id, localWebSeedLimit.id, localListenPort.id, vpnRequired.id)),
         SettingsPageDefinition(OptionsCategory.DOWNLOADS, storageAndAdd.map { it.id })
     )

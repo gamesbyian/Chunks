@@ -1784,15 +1784,9 @@ internal fun ChunksApp(
         if (server != null && aliasScope.isNotBlank()) serverEnvironmentLabel(aliasScope) else null)
     Column(
         modifier = Modifier.fillMaxSize().background(Cream).safeDrawingPadding()
-            .semantics { this.paneTitle = paneTitle },
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .semantics { this.paneTitle = paneTitle }
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                if (section == Section.TRANSFERS && server != null) CompactChunksHeader() else ChunksBrandHeader()
-            }
-            SelectTextAction(Modifier.padding(end = 8.dp))
-        }
+        AppHeader()
         val remoteId = rootActivityEnvironment(connectedRTorrentId)
         val reviewActivityAdd: (io.github.gamesbyian.chunks.model.EnvironmentId) -> Unit = { environment ->
             when {
@@ -1808,7 +1802,7 @@ internal fun ChunksApp(
             activeAddDisplayName, combinedProtocolProfiles, reviewActivityAdd)
         // One measured viewport and one shared footer for every destination.
         // Child routes must not each own competing bottom navigation bars.
-        Box(Modifier.weight(1f).semantics { selectTextRegion = true }) {
+        Box(Modifier.weight(1f).chunkCanvas().semantics { selectTextRegion = true }) {
 
         val policyLifecycle = LocalLifecycleOwner.current.lifecycle
         fun policiesMayRun() = policyLifecycle.currentStateFlow.value.isAtLeast(Lifecycle.State.STARTED) &&

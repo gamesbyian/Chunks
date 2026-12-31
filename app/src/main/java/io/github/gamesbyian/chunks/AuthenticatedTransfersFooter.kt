@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
@@ -34,20 +35,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal enum class FooterDestination(
-    val label: String, @DrawableRes val icon: Int, val testTag: String, shapeKey: String
+    val label: String, @DrawableRes val icon: Int, val testTag: String, shapeKey: String,
+    /** This destination's own bright colour: a whole button under black ink, or an accent on a black one. */
+    val colour: Color
 ) {
-    TRANSFERS("Transfers", R.drawable.chunks_glyph_transfers, ChunksSemantics.FOOTER_TRANSFERS, "transfers"),
-    ADD("Add", R.drawable.chunks_glyph_add, ChunksSemantics.FOOTER_ADD, "add"),
-    CONNECTIONS("Connections", R.drawable.chunks_glyph_connections, ChunksSemantics.FOOTER_CONNECTIONS, "connections"),
-    OPTIONS("Options", R.drawable.chunks_glyph_settings, ChunksSemantics.FOOTER_OPTIONS, "options");
+    TRANSFERS("Transfers", R.drawable.chunks_glyph_transfers, ChunksSemantics.FOOTER_TRANSFERS, "transfers", Color(0xFF00E5FF)),
+    ADD("Add", R.drawable.chunks_glyph_add, ChunksSemantics.FOOTER_ADD, "add", Color(0xFF3DFF8B)),
+    CONNECTIONS("Connections", R.drawable.chunks_glyph_connections, ChunksSemantics.FOOTER_CONNECTIONS, "connections", Color(0xFFC08CFF)),
+    OPTIONS("Options", R.drawable.chunks_glyph_settings, ChunksSemantics.FOOTER_OPTIONS, "options", Color(0xFFFFB02E));
 
     // The tight corner leaves space for one line of enlarged text.
     val shape = MouldedButtonShape("footer.$shapeKey", 12.dp)
 }
 
 /**
- * The root destination is a navigation fact, never a deduction from the Add
- * button's permanent accent. Detail and filtered-scope routes remain Transfers.
+ * The root destination is a navigation fact, never a deduction from a
+ * button's colour. Detail and filtered-scope routes remain Transfers.
  */
 internal fun footerDestinationForRoute(section: String, origin: String? = null): FooterDestination = when (section) {
     "SERVER" -> FooterDestination.CONNECTIONS
@@ -103,10 +106,10 @@ internal fun AuthenticatedTransfersFooter(
             }
         }
         BoxWithConstraints {
-            val available = maxWidth - 8.dp - 4.dp * (destinations.size - 1)
+            val available = maxWidth - ScreenInset * 2 - 4.dp * (destinations.size - 1)
             val sizing = remember(widths, available) { footerSizing(widths, available) }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = ScreenInset, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 destinations.forEachIndexed { index, destination ->
@@ -153,39 +156,42 @@ private fun footerSizing(widths: List<Dp>, available: Dp): FooterSizing {
     return FooterSizing(11.sp * scale, widths.map { if (equal) 1f else required(it, scale).value })
 }
 
+/** Black ink on every destination colour, and the ground of the uncoloured buttons in both themes. */
+private val FooterInk = Color(0xFF05070C)
+private val FooterDarkText = Color(0xFFD7DDE8)
+
 @Composable
 private fun FooterButton(
     destination: FooterDestination, onClick: () -> Unit, spoken: String?, optionsOpen: Boolean?,
     isCurrent: Boolean, labelSize: TextUnit, modifier: Modifier
 ) {
-    val shape = destination.shape
-    val decoration = modifier.heightIn(min = 48.dp)
-        .testTag(destination.testTag)
-        .then(if (isCurrent) Modifier.border(2.dp, ChunksColors.Text, shape) else Modifier)
-        .semantics {
-            selected = isCurrent
-            if (spoken != null) contentDescription = spoken
-            if (optionsOpen != null) stateDescription = if (optionsOpen) "Expanded" else "Collapsed"
-        }
-    if (destination == FooterDestination.ADD) {
-        Button(onClick = onClick, shape = shape, contentPadding = FooterPadding, modifier = decoration) {
-            FooterLabel(destination, isCurrent, labelSize)
-        }
-    } else {
-        OutlinedButton(onClick = onClick, shape = shape, border = null, contentPadding = FooterPadding, modifier = decoration,
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = ChunksColors.Text.copy(alpha = .05f),
-                contentColor = if (isCurrent) ColourRole.ACCENT.color else ChunksColors.TextSecondary)) {
-            FooterLabel(destination, isCurrent, labelSize)
-        }
+    val coloured = DisplayOption.FOOTER_COLOURED.on
+    val shown = isCurrent && DisplayOption.FOOTER_HIGHLIGHT.on
+    Button(onClick = onClick, shape = destination.shape, contentPadding = FooterPadding,
+        modifier = modifier.heightIn(min = 48.dp).testTag(destination.testTag)
+            .then(if (shown) Modifier.footerSelection(destination, coloured) else Modifier)
+            .semantics {
+                selected = isCurrent
+                if (spoken != null) contentDescription = spoken
+                if (optionsOpen != null) stateDescription = if (optionsOpen) "Expanded" else "Collapsed"
+            },
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (coloured) destination.colour else FooterInk,
+            contentColor = if (coloured) FooterInk else if (shown) destination.colour else FooterDarkText)) {
+        FooterLabel(destination, labelSize)
     }
 }
 
+/** A dark button is outlined in its own colour. A coloured one gets the text colour outside black, which shows on any fill. */
+private fun Modifier.footerSelection(destination: FooterDestination, coloured: Boolean): Modifier =
+    if (!coloured) border(2.dp, destination.colour, destination.shape)
+    else border(2.dp, ChunksColors.Text, destination.shape).border(4.dp, FooterInk, destination.shape)
+
 @Composable
-private fun FooterLabel(destination: FooterDestination, isCurrent: Boolean, size: TextUnit) {
+private fun FooterLabel(destination: FooterDestination, size: TextUnit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         ChunksGlyph(destination.icon, 24.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f))
-        Text(destination.label, fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+        Text(destination.label, fontWeight = FontWeight.Bold,
             fontSize = size, lineHeight = size * 1.28f,
             maxLines = 1, softWrap = false, textAlign = TextAlign.Center, overflow = TextOverflow.Clip)
     }

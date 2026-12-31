@@ -2,6 +2,15 @@
 
 **Binding visual/interaction design.** Applies to persistent four-root footer, the root Transfers and Options screens and compact icon actions. This specification supersedes screenshots or prose requiring a large redundant **Transfers** or **Options** heading below the wordmark or circular Filters/Sort and Batch controls. See [UX](../UX.md), [compact Transfers](TRANSFERS-COMPACT-LIST-FIRST.md), [Options cards](OPTIONS-SOLID-COLOUR-INDEX.md), [Options information architecture](../OPTIONS-INFORMATION-ARCHITECTURE.md) and [WORK-QUEUE](../WORK-QUEUE.md).
 
+## Batch 10 changes (owner approved 2026-12-29)
+
+These replace conflicting statements below.
+
+- The shared header is 44 dp high, about 80% of its earlier height.
+- The scrolling ground of every root screen is one large chunk in the `canvas` role. Its corners and slightly angled edges are fixed masks in the colours of the header and footer.
+- Cards, Options categories and the footer share one 16 dp inset. The four footer buttons have equal widths and their own colours: Transfers cyan, Add green, Connections purple, Options amber. **Coloured buttons** and **Highlight active button** are separate choices.
+- The Transfers toolbar has a fourth button, the magic pencil that names transfers.
+
 ## Headings and information density
 
 - At the root **Transfers** screen, show the **chunks.** wordmark followed directly by the compact environment controls, Search/filter/sort/batch toolbar and the live summary above transfer rows. **Remove the separate Transfers heading.** The selected fixed footer already names the root destination.

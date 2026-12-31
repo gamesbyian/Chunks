@@ -53,28 +53,37 @@ internal fun TransferRowArtwork(
     hidden: Boolean = false,
     /** Height-led layout opt-in; omitted for legacy square rows. */
     height: Dp? = null,
-    maxWidth: Dp = 112.dp
+    maxWidth: Dp = 112.dp,
+    /** Fills whatever bounds its layout gives it. The nominal size then only states the picture's own proportions. */
+    fill: Boolean = false
 ) {
     if (key == null || hidden) {
-        TransferFileTypeBadge(originalName, modifier, height?.let { minOf(it, maxWidth) } ?: TransferRowArtworkSize)
+        TransferFileTypeBadge(originalName, modifier, if (fill) FILL_SIZE else height?.let { minOf(it, maxWidth) } ?: TransferRowArtworkSize)
         return
     }
     val mediaKey = remember(key) { MediaTransferKey.of(key) }
     val state by rememberTransferMedia(mediaKey, originalName)
     val format = remember(originalName) { transferNameFormatHint(originalName) }
     val description = transferRowArtworkDescription(state, format)
-    val large = io.github.gamesbyian.chunks.media.LocalTransferMediaController.current
-        ?.largeListArtwork?.collectAsState()?.value == true
+    val large = largerListArtwork()
     val baseSize = if (large) TransferRowArtworkLargeSize else TransferRowArtworkSize
     val bitmap = state.artwork?.takeIf { state.mayShowRealArt }
     val ratio = bitmap?.let { if (state.assignment?.squareCrop != null) 1f else it.width.toFloat() / it.height.toFloat() }
         ?: state.displayKind.preferredArtworkRatio
-    val bounds = height?.let {
+    val bounds = if (fill) heightLedArtworkBounds(FILL_SIZE, FILL_SIZE * 4, ratio) else height?.let {
         heightLedArtworkBounds(requestedListArtworkHeight(it, large), maxWidth, ratio)
     } ?: (baseSize to baseSize)
-    TransferMediaArtwork(state, baseSize, modifier = modifier, description = description,
+    TransferMediaArtwork(state, if (fill) TransferRowArtworkSize else baseSize, modifier = modifier, description = description,
         width = bounds.first, height = bounds.second)
 }
+
+/** Larger than any card's artwork, so the bounds always decide. */
+private val FILL_SIZE = 480.dp
+
+/** Whether "Larger artwork in lists" is on. */
+@Composable
+internal fun largerListArtwork(): Boolean = io.github.gamesbyian.chunks.media.LocalTransferMediaController.current
+    ?.largeListArtwork?.collectAsState()?.value == true
 
 /** TalkBack text: what is drawn and its provenance first (never a provider title for adult content), then the format hint. */
 internal fun transferRowArtworkDescription(state: TransferMediaUiState, format: TransferNameFormatHint): String {

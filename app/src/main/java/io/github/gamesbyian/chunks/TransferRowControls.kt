@@ -85,19 +85,17 @@ internal sealed interface RowRecheck {
 }
 
 /**
- * What stands below a card's progress and rates. Collapsed that is nothing, except the removal that a swipe asked for
- * and its result, so the list keeps its place. Expanded it is the supplementary facts and at most six controls. Move,
+ * What stands below a card's progress and rates. Collapsed that is nothing. Expanded it is the supplementary facts and at most six controls. Move,
  * Remove and Share belong to the swipe, to the card's accessibility actions and to Details, never to these controls.
  */
 @Composable
 internal fun TransferRowControls(
-    row: UnifiedTransferObservation, expanded: Boolean, fresh: Boolean, connected: Boolean, removal: RemovalHost,
+    row: UnifiedTransferObservation, expanded: Boolean, fresh: Boolean, connected: Boolean,
     recheck: RowRecheck, onRecheck: () -> Unit, notes: List<String>, open: (DetailsSection) -> Unit,
     startStop: @Composable (Modifier) -> Unit
 ) {
     if (expanded) TransferRowStatistics(row, fresh)
-    if (removalChoosing(row.key, removal.asking(row.key))) HostedRemoveControl(removal, row, Modifier.fillMaxWidth())
-    else if (expanded) Column(Modifier.padding(top = 4.dp).testTag(ChunksSemantics.TRANSFER_ROW_QUICK_CONTROLS),
+    if (expanded) Column(Modifier.padding(top = 4.dp).testTag(ChunksSemantics.TRANSFER_ROW_QUICK_CONTROLS),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var explained by remember(row.key, recheck) { mutableStateOf(false) }
         CardTiles(buildList {
@@ -121,7 +119,8 @@ internal fun TransferRowControls(
         (notes + listOfNotNull(checked)).forEach { Text(it, style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
-    if (TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING) Text("Removing…",
+    // A collapsed card keeps its height: the activity strip already says so.
+    if (expanded && TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING) Text("Removing…",
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 

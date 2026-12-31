@@ -2,25 +2,37 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.provider.Settings
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Pure visibility rules: never changes the queue, filter, selection, server or engine.
@@ -53,41 +65,45 @@ internal object ReturnToTopPolicy {
         }
 }
 
-/** On narrow screens and at large text the control takes a strip of its own instead of floating over a card. */
+/** How long the control stays after the last movement of the list. */
+internal const val RETURN_TO_TOP_LINGER_MS = 2_000L
+
+/**
+ * True while [far] from the top and the list is moving, by finger, fling or animation, and for
+ * [RETURN_TO_TOP_LINGER_MS] after it last moved. A list that only changes its rows has not moved.
+ */
 @Composable
-internal fun returnToTopDocked(): Boolean =
-    LocalConfiguration.current.screenWidthDp < 380 || LocalDensity.current.fontScale >= 1.5f
-
-/** Leaves that strip free beneath the list, only while the control shows. Read in layout, so it never recomposes the list. */
-internal fun Modifier.returnToTopStrip(docked: Boolean, visible: State<Boolean>): Modifier = if (!docked) this else
-    layout { measurable, constraints ->
-        val height = (constraints.maxHeight - if (visible.value) 56.dp.roundToPx() else 0).coerceAtLeast(0)
-        val list = measurable.measure(constraints.copy(minHeight = minOf(constraints.minHeight, height), maxHeight = height))
-        // Fill the original space: a smaller result would be centred, splitting the strip in two.
-        layout(list.width, constraints.maxHeight) { list.place(0, 0) }
+private fun rememberRecentlyScrolled(state: ScrollableState, far: State<Boolean>): State<Boolean> {
+    val recent = remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.collectLatest { moving ->
+            if (moving) recent.value = true
+            else if (recent.value) {
+                delay(RETURN_TO_TOP_LINGER_MS)
+                recent.value = false
+            }
+        }
     }
+    return remember(state, far) { derivedStateOf(structuralEqualityPolicy()) { far.value && recent.value } }
+}
 
-internal fun Modifier.returnToTopMargin(docked: Boolean): Modifier =
-    padding(end = 16.dp, bottom = if (docked) 4.dp else 16.dp)
-
-/** The overlay and the docked strip use the same derived visibility. */
 @Composable
 internal fun rememberReturnToTop(
     state: LazyListState, hasTransfers: Boolean, viewport: IntState? = null
-): State<Boolean> = remember(state, hasTransfers, viewport) {
+): State<Boolean> = rememberRecentlyScrolled(state, remember(state, hasTransfers, viewport) {
     derivedStateOf(structuralEqualityPolicy()) {
         ReturnToTopPolicy.remote(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset,
             viewport?.intValue ?: state.layoutInfo.viewportSize.height, hasTransfers)
     }
-}
+})
 
 @Composable
 internal fun rememberReturnToTop(state: ScrollState, hasTransfers: Boolean, viewportHeightPx: Int): State<Boolean> =
-    remember(state, hasTransfers, viewportHeightPx) {
+    rememberRecentlyScrolled(state, remember(state, hasTransfers, viewportHeightPx) {
         derivedStateOf(structuralEqualityPolicy()) {
             ReturnToTopPolicy.local(state.value, state.maxValue, viewportHeightPx, hasTransfers)
         }
-    }
+    })
 
 internal suspend fun LazyListState.returnToTop(context: Context) {
     if (ReturnToTopPolicy.animationsEnabled(context)) animateScrollToItem(0) else scrollToItem(0)
@@ -97,30 +113,26 @@ internal suspend fun ScrollState.returnToTop(context: Context) {
     if (ReturnToTopPolicy.animationsEnabled(context)) animateScrollTo(0) else scrollTo(0)
 }
 
-/** Shared high-contrast, explicitly labelled and 48dp-minimum scroll action. */
+private val ReturnShape = MouldedButtonShape("return-to-top", 12.dp)
+
+/**
+ * A small chunk that floats over the end of the list. It takes no room, so nothing moves when it comes and goes, and it
+ * takes no touch outside itself. Tapping the footer's current destination also returns to the top.
+ */
 @Composable
 internal fun ReturnToTopControl(
     visible: State<Boolean>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!visible.value) return
-    BoxWithConstraints(modifier) {
-        // A large floating text button can cover the middle of the transfer
-        // row below it. At narrow widths and enlarged text, keep its accessible
-        // name while making the visible footprint compact and unambiguous.
-        val compact = maxWidth < 380.dp || LocalDensity.current.fontScale >= 1.5f
-        Button(
-            onClick = onClick,
-            modifier = Modifier.heightIn(min = 48.dp)
-                .semantics { contentDescription = "Back to top" },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ChunksColors.Cyan,
-                contentColor = ChunksColors.OnAccent
-            )
-        ) {
-            if (compact) ChunksGlyph(R.drawable.chunks_glyph_rate_up, 24.dp)
-            else GlyphLabel(R.drawable.chunks_glyph_rate_up, "Back to top")
+    AnimatedVisibility(visible.value, modifier.padding(end = ScreenInset, bottom = 12.dp), enter = fadeIn(tween(60)), exit = fadeOut(tween(260))) {
+        Box(Modifier.size(48.dp).clip(ReturnShape).background(RETURN_CYAN)
+            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Back to top" },
+            contentAlignment = Alignment.Center) {
+            ChunksGlyph(R.drawable.chunks_glyph_rate_up, 28.dp, Color.Black)
         }
     }
 }
+
+/** The bright cyan with a black arrow in both themes. */
+private val RETURN_CYAN = FooterDestination.TRANSFERS.colour

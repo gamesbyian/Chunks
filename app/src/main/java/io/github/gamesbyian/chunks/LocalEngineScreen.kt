@@ -770,7 +770,7 @@ internal fun LocalEngineScreen(
     val viewportHeightPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenHeightDp.dp.roundToPx()
     }
-    val showBackToTop = rememberReturnToTop(scrollState, displayedTransfers.isNotEmpty(), viewportHeightPx)
+    val showBackToTop = rememberReturnToTop(scrollState, pane == LocalPane.OPTIONS || displayedTransfers.isNotEmpty(), viewportHeightPx)
     val scrollTargets = remember { LocalScrollTargets() }
     val optionsNavigation = rememberLocalOptionsNavigation(
         pane, scrollState, scope, optionsSearchState, optionsCategoryState,
@@ -790,11 +790,10 @@ internal fun LocalEngineScreen(
     }
     // The footer occupies measured space and never overlays a transfer action.
     Column(Modifier.fillMaxSize()) {
-    val topDocked = returnToTopDocked()
-    Box(Modifier.weight(1f).onGloballyPositioned(optionsNavigation::onViewportPlaced)) {
+    Box(Modifier.weight(1f).chunkCanvas().onGloballyPositioned(optionsNavigation::onViewportPlaced)) {
     Column(
-        Modifier.fillMaxSize().returnToTopStrip(topDocked, showBackToTop).verticalScroll(scrollState)
-            .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(scrollState)
+            .padding(horizontal = ScreenInset, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // A destination must only display its own content. No Back breadcrumb,
@@ -3026,7 +3025,7 @@ internal fun LocalEngineScreen(
                     LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
                     LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
                     LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.CLIENT_COLOURS,
-                    LocalOptionsShortcut.INTERFACE_COLOURS -> Unit // Opens Appearance, where they live.
+                    LocalOptionsShortcut.TRANSFER_CARDS, LocalOptionsShortcut.NAVIGATION_FOOTER, LocalOptionsShortcut.INTERFACE_COLOURS -> Unit // Opens Appearance, where they live.
                     LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
                     LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
                     LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
@@ -3788,6 +3787,9 @@ SettingsCard {
         }
         OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
             SettingsCard { AppThemeOptions() }
+            DisplayOptionsCard("Transfer cards", DisplayOption.CLIENT_STRIPE, DisplayOption.CLIENT_NAME)
+            DisplayOptionsCard("Navigation footer", DisplayOption.FOOTER_COLOURED, DisplayOption.FOOTER_HIGHLIGHT)
+            NamingOptionsCard()
             LocalNamesReviewPanel(transfers, inventoryStale || busy, aliasStore, aliasRevision) { aliasRevision++ }
             InterfaceColourOptions(onConnections)
             if (onMediaSettings != null) OutlinedButton(onClick = onMediaSettings,
@@ -3819,7 +3821,7 @@ SettingsCard {
     }
     ReturnToTopControl(
         visible = showBackToTop,
-        modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked),
+        modifier = Modifier.align(Alignment.BottomEnd),
         onClick = {
             scope.launch {
                 scrollState.returnToTop(context)

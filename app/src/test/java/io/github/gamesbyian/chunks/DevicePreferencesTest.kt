@@ -90,6 +90,8 @@ class DevicePreferencesTest {
         "conditions.requireUnmetered" to "on", "conditions.requireCharging" to "on", "conditions.minimumBattery" to "35",
         "conditions.activityWindow" to "31|22:00|06:30|Europe/London",
         "display.interfaceColours" to "STATUS_ERROR=ORANGE,ACCENT=BLUE", "display.ratioColours" to "off",
+        "display.clientStripe" to "off", "display.clientName" to "off", "display.footerColoured" to "off",
+        "display.footerHighlight" to "on", "display.namingReminder" to "off",
         "display.clientColours" to "off", "downloads.rollingWarning" to "on",
         "downloads.rollingWarningLimit" to "${LocalDataBudgetPolicy.LIMITS.first { it != LocalDataBudgetPolicy.DEFAULT_LIMIT }}",
         "downloads.rollingWarningDays" to "30", "downloads.rollingWarningMeteredOnly" to "all",

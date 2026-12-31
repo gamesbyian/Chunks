@@ -92,6 +92,10 @@ internal object DevicePreferences {
     private val interfaceColours = PreferenceOwner(NOW, { ColourChoices.state }) { context, reviewed, target ->
         withContext(Dispatchers.Main.immediate) { ColourChoices.choose(context, target, reviewed) }
     }
+    private fun display(option: DisplayOption) = DevicePreference(
+        PreferenceOwner(NOW, { option.on }) { context, reviewed, target ->
+            withContext(Dispatchers.Main.immediate) { InterfaceDisplay.choose(context, option, target, reviewed) }
+        }, option.setting, option.usual, PreferenceCodec.switch, { it }, { _, value -> value })
     private val refresh = PreferenceOwner(NOW, { RemoteInventoryRefreshStore(it).read() }) { context, reviewed, target ->
         RemoteInventoryRefreshStore(context).saveReviewed(reviewed, target)
     }
@@ -307,6 +311,8 @@ internal object DevicePreferences {
                 "${it.key.group.title} · ${it.key.label}: ${it.value.label}" } }),
         DevicePreference(interfaceColours, SettingsRegistry.ratioColours, true, PreferenceCodec.switch, { it.ratio },
             { all, on -> all.copy(ratio = on) }),
+        display(DisplayOption.CLIENT_STRIPE), display(DisplayOption.CLIENT_NAME), display(DisplayOption.FOOTER_COLOURED),
+        display(DisplayOption.FOOTER_HIGHLIGHT), display(DisplayOption.NAMING_REMINDER),
         artwork("artwork.automaticLookup", { it.automaticLookup }) { all, on -> all.copy(automaticLookup = on) },
         artwork("artwork.showArtwork", { it.showArtwork }) { all, on -> all.copy(showArtwork = on) },
         artwork("artwork.downloadArtwork", { it.downloadArtwork }) { all, on -> all.copy(downloadArtwork = on) },

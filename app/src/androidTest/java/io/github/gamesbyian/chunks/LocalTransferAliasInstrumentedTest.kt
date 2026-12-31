@@ -66,7 +66,7 @@ class LocalTransferAliasInstrumentedTest {
         compose.onNodeWithText(
             "Files and sharing keep the original name."
         ).assertExists()
-        compose.onNodeWithText("Use original torrent name").performClick()
+        compose.onNodeWithText("Restore original name").performClick()
         compose.onNodeWithText(original).assertExists()
     }
 }

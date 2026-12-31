@@ -10,7 +10,7 @@
   },
   "totals": {
     "approved": 1,
-    "vectorDraft": 826,
+    "vectorDraft": 827,
     "planned": 0,
     "aliases": 20
   },
@@ -254,7 +254,7 @@
       "category": "brand-fidelity",
       "label": "black outlined Same Torrents sticker",
       "status": "vector-draft",
-      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending",
+      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/black-outlined-same-torrents-sticker.svg",
       "fidelity": "bundled-otf-outlined-interpretation"
     },
@@ -280,7 +280,7 @@
       "category": "brand-fidelity",
       "label": "cream launch-screen frame",
       "status": "vector-draft",
-      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending",
+      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/cream-launch-screen-frame.svg",
       "fidelity": "approved-vector-recomposition"
     },
@@ -334,7 +334,7 @@
       "category": "brand-fidelity",
       "label": "onboarding brand hero composition",
       "status": "vector-draft",
-      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending",
+      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/onboarding-brand-hero-composition.svg",
       "fidelity": "approved-vector-recomposition"
     },
@@ -352,7 +352,7 @@
       "category": "brand-fidelity",
       "label": "splash screen decorative composition",
       "status": "vector-draft",
-      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending",
+      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/splash-screen-decorative-composition.svg",
       "fidelity": "approved-vector-recomposition"
     },
@@ -370,7 +370,7 @@
       "category": "brand-fidelity",
       "label": "yellow Same Files sticker",
       "status": "vector-draft",
-      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending",
+      "source": "04-brand-lockups-and-app-icon.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/yellow-same-files-sticker.svg",
       "fidelity": "bundled-otf-outlined-interpretation"
     },
@@ -1547,6 +1547,14 @@
       "label": "audio",
       "status": "vector-draft",
       "source": "02-iconography-contact-sheet.png"
+    },
+    {
+      "id": "files/auto-name",
+      "path": "docs/design/svg/icons/files/auto-name.svg",
+      "category": "files",
+      "label": "auto name",
+      "status": "vector-draft",
+      "source": "owner Batch 10 specification, 2026-12-31"
     },
     {
       "id": "files/copy-folder",
@@ -2821,7 +2829,7 @@
       "category": "stickers",
       "label": "green Fast Private sticker exact hand-lettering",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/green-fast-private-sticker-exact-hand-lettering.svg",
       "fidelity": "source-contour-draft"
     },
@@ -2838,7 +2846,7 @@
       "category": "stickers",
       "label": "pink Movies Shows sticker exact hand-lettering",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/pink-movies-shows-sticker-exact-hand-lettering.svg",
       "fidelity": "source-contour-draft"
     },
@@ -2855,7 +2863,7 @@
       "category": "stickers",
       "label": "purple Download Organise sticker exact hand-lettering",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/purple-download-organise-sticker-exact-hand-lettering.svg",
       "fidelity": "source-contour-draft"
     },
@@ -2912,7 +2920,7 @@
       "category": "stickers",
       "label": "white Same Torrents sticker",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/white-same-torrents-sticker.svg",
       "fidelity": "bundled-otf-outlined-interpretation"
     },
@@ -2921,7 +2929,7 @@
       "category": "stickers",
       "label": "white Same Vibes sticker",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/white-same-vibes-sticker.svg",
       "fidelity": "bundled-otf-outlined-interpretation"
     },
@@ -2939,7 +2947,7 @@
       "category": "stickers",
       "label": "yellow Simple Icons sticker",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/yellow-simple-icons-sticker.svg",
       "fidelity": "bundled-otf-outlined-interpretation"
     },
@@ -2956,7 +2964,7 @@
       "category": "stickers",
       "label": "yellow Your Torrents sticker",
       "status": "vector-draft",
-      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending",
+      "source": "06-colour-illustrations-and-stickers.png; reproducible original vector; optical approval pending; reproducible original vector; optical approval pending",
       "path": "docs/design/svg/fidelity/yellow-your-torrents-sticker.svg",
       "fidelity": "bundled-otf-outlined-interpretation"
     },

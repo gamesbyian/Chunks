@@ -145,7 +145,7 @@ private fun CopyOrMoveButton(sourceClientId: String, hash: String, open: Boolean
 
 @Composable
 private fun ReviewedRemoveTile(reviewing: Boolean, enabled: Boolean, cell: Modifier, onClick: () -> Unit) = ActionTile(
-    if (reviewing) "Cancel remove" else "Remove…", ChunksColors.Orange, onClick = onClick, enabled = enabled,
+    if (reviewing) "Cancel remove" else "Remove…", RemovalColours.Keep, ink = RemovalColours.Ink, onClick = onClick, enabled = enabled,
     modifier = cell.heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE),
     icon = if (reviewing) null else R.drawable.chunks_glyph_remove, stacked = false, identity = "Remove")
 
@@ -1080,7 +1080,7 @@ private fun ProtocolRemoveConfirmation(
             if (!deleteData) confirm(null)
             else if (folder != null) confirmSensitive("Delete this transfer's files") { confirm(folder) }
         },
-        enabled = enabled,
+        enabled = enabled, colors = RemovalColours.button(files = deleteData),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(ChunksSemantics.PROTOCOL_REMOVE_CONFIRM)
     ) { Text(if (deleteData) "Remove and delete files" else "Remove, keep files") }
 }

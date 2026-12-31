@@ -47,6 +47,8 @@ internal object ChunksMoulds {
     /** Filled or outlined text that is only read. */
     val Panel = FrameMould(13.dp, .75f, 1.6f, .12f, 1.2.dp, .8.dp)
     val Check = FrameMould(5.dp, .8f, 1.35f, .12f, .9.dp, .9.dp)
+    /** The scrolling ground of a whole screen: sides on the bounds, top and bottom slightly angled. */
+    val Canvas = FrameMould(22.dp, .7f, 1.35f, .12f, 0.dp, 5.dp)
     /** Low and short, so its corners and leans stay small beside the words. */
     val Badge = FrameMould(8.dp, .7f, 1.3f, .14f, 1.2.dp, 1.1.dp)
 }

@@ -209,7 +209,10 @@ internal suspend fun fileDeletionProblem(row: UnifiedTransferObservation, target
         when {
             target.local != null -> withContext(Dispatchers.IO) { deviceDeletionProblem(row, target.local) }
             rtorrent != null -> {
-                val capability = rtorrent.discoverDeleteDataCapability(force = true)
+                // Up to five requests, one after another. A positive answer for this exact account is good for its own short
+                // life here, because this only decides whether to offer the choice: the removal asks the client again.
+                val capability = rtorrent.discoverDeleteDataCapability().takeIf { it.actionable }
+                    ?: rtorrent.discoverDeleteDataCapability(force = true)
                 if (capability.isFresh(rtorrent.addAccountScope()) && capability.actionable) null
                 else "This client can't delete files from here."
             }

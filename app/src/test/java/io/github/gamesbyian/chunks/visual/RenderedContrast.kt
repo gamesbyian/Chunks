@@ -13,7 +13,7 @@ import androidx.compose.ui.test.captureToImage
 
 /**
  * WCAG contrast between a rendered control's dominant colour (its background)
- * and the colour farthest from it in luminance (its text or outline). Measures
+ * and the colour that contrasts most with it (its text or outline). Measures
  * actual pixels, so it catches a theme default that the source does not show.
  * Pass the unmerged Text node, not its button, so an outline is not mistaken
  * for the words.
@@ -27,10 +27,11 @@ internal fun SemanticsNodeInteraction.renderedContrast(): Double {
     }
     val background = Color(counts.maxBy { it.value }.key)
     val bgL = background.luminance().toDouble()
-    val inkL = counts.keys.map { Color(it).luminance().toDouble() }
-        .maxBy { kotlin.math.abs(it - bgL) }
-    val (hi, lo) = if (inkL > bgL) inkL to bgL else bgL to inkL
-    return (hi + 0.05) / (lo + 0.05)
+    // By ratio, not by difference: on a mid-tone button, a corner of the pale screen behind it differs more than black ink does.
+    return counts.keys.maxOf { ink ->
+        val inkL = Color(ink).luminance().toDouble()
+        (maxOf(inkL, bgL) + 0.05) / (minOf(inkL, bgL) + 0.05)
+    }
 }
 
 private fun argb(c: Color): Int =

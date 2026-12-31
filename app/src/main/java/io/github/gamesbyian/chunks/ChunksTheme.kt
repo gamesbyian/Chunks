@@ -47,6 +47,8 @@ internal class ChunksPalette(
     val orange: Color,
     val red: Color,
     val background: Color,
+    /** The ground that cards scroll over, set apart from both [background] and [surface]. */
+    val canvas: Color,
     val trough: Color,
     val surface: Color,
     val surfaceRaised: Color,
@@ -62,6 +64,9 @@ internal class ChunksPalette(
 
     fun readableHue(hue: EnvironmentHue): Color = readableHues[hue.ordinal]
 
+    /** Error text can stand on the canvas as well as on a card. */
+    val error: Color by lazy { readable(red, listOf(background, canvas, surface, surfaceRaised)) }
+
     fun hue(hue: EnvironmentHue): Color = when (hue) {
         EnvironmentHue.CYAN -> cyan
         EnvironmentHue.BLUE -> blue
@@ -75,8 +80,7 @@ internal class ChunksPalette(
     }
 
     /** Move toward the palette's text only as far as readability on every surface requires. */
-    private fun readable(color: Color): Color {
-        val grounds = listOf(background, surface, surfaceRaised)
+    private fun readable(color: Color, grounds: List<Color> = listOf(background, surface, surfaceRaised)): Color {
         var share = 0f
         while (share < 1f) {
             val shown = lerp(color, text, share)
@@ -98,6 +102,7 @@ internal val ChunksDarkPalette = ChunksPalette(
     orange = Color(0xFFFF8A3D),
     red = Color(0xFFFF4E5C),
     background = Color(0xFF0B0F17),
+    canvas = Color(0xFF383E4B),
     trough = Color(0xFF05070C),
     surface = Color(0xFF1A1F2B),
     surfaceRaised = Color(0xFF232A39),
@@ -122,6 +127,7 @@ internal val ChunksLightPalette = ChunksPalette(
     orange = Color(0xFF85390A),
     red = Color(0xFFA81E2C),
     background = Color(0xFFF6F7FB),
+    canvas = Color(0xFFDFE4EC),
     trough = Color(0xFFE4E8F0),
     surface = Color(0xFFFFFFFF),
     surfaceRaised = Color(0xFFECEFF5),
@@ -149,6 +155,8 @@ internal object ChunksColors {
     val Orange: Color get() = palette.orange
     val Red: Color get() = palette.red
     val Background: Color get() = palette.background
+    /** The one scrolling ground of Transfers, Options and every other screen; see [chunkCanvas]. */
+    val Canvas: Color get() = palette.canvas
     /** Recessed fill behind segmented progress. */
     val Trough: Color get() = palette.trough
     val Surface: Color get() = palette.surface
@@ -168,6 +176,21 @@ internal object ChunksColors {
     /** At least 6.6:1 on every surface in both palettes: AA everywhere. */
     val TextSecondary: Color get() = palette.textSecondary
     val OnAccent: Color get() = palette.onAccent
+}
+
+/**
+ * The colours of removing a transfer, the same in every place and theme. Neither says good or bad: the pink one keeps the
+ * downloaded files and the yellow one deletes them too. Only actions that remove a transfer use them.
+ */
+internal object RemovalColours {
+    val Keep = Color(0xFFFF4EC4)
+    val WithData = Color(0xFFFFD93D)
+    val Ink = Color(0xFF05070C)
+
+    /** For a confirming button; unavailable ones keep Material's own look. */
+    @Composable
+    fun button(files: Boolean) = androidx.compose.material3.ButtonDefaults.buttonColors(
+        containerColor = if (files) WithData else Keep, contentColor = Ink)
 }
 
 /** Client colours are saved as hues; the shown shade follows the theme. */
@@ -229,8 +252,9 @@ private fun chunksColorScheme(c: ChunksPalette, accent: Color) = (if (c === Chun
     // Material's filled Card uses this: keep cards at the reference card tone.
     surfaceContainerHighest = c.surface,
     inverseSurface = c.text, inverseOnSurface = c.onAccent,
-    outline = c.outline, outlineVariant = c.muted,
-    error = c.red, onError = c.onAccent,
+    // Borders of controls also stand directly on the canvas, where the quieter outline would disappear.
+    outline = c.progressEdge, outlineVariant = c.muted,
+    error = c.error, onError = c.onAccent,
     errorContainer = c.red, onErrorContainer = c.onAccent
 )
 

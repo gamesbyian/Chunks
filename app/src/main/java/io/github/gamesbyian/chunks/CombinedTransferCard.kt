@@ -1,0 +1,275 @@
+package io.github.gamesbyian.chunks
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
+import io.github.gamesbyian.chunks.model.EnvironmentHue
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.TransferRowDensity
+import io.github.gamesbyian.chunks.model.TransferRowPresentation
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import io.github.gamesbyian.chunks.model.Units
+import kotlin.math.roundToInt
+
+private val StripeWidth = 6.dp
+
+/** The one style of every number and word under a card's bar, so none of them competes with the title. */
+private val StatisticStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+
+/** A row's artwork is at least this tall. It grows with its card's text, never with an expanded card's controls. */
+private fun leastArtworkHeight(density: TransferRowDensity, larger: Boolean): Dp = when (density) {
+    TransferRowDensity.COMPACT -> 60.dp
+    TransferRowDensity.STANDARD -> 72.dp
+    TransferRowDensity.ROOMY -> 100.dp
+} * if (larger) 1.25f else 1f
+
+private fun cardSpacing(density: TransferRowDensity): Dp = when (density) {
+    TransferRowDensity.COMPACT -> 3.dp
+    TransferRowDensity.STANDARD -> 5.dp
+    TransferRowDensity.ROOMY -> 8.dp
+}
+
+/**
+ * The card of every transfer list. Its body expands in place and holds the artwork, title, bar and statistics, then the
+ * expanded controls. Below a rule, its whole last row opens the one full Details destination of this exact transfer.
+ */
+@Composable
+internal fun CombinedTransferRow(
+    row: UnifiedTransferObservation,
+    environmentLabel: String,
+    hue: EnvironmentHue?,
+    /** Compact unique origin shown in the row; spoken actions keep [environmentLabel]. */
+    visibleEnvironmentLabel: String? = null,
+    source: EnvironmentTransferSnapshot?,
+    /** Null when not selecting. */
+    selection: Boolean? = null,
+    onSelect: (Boolean) -> Unit = {},
+    /** Read-only details are available even for saved, unsigned-in profiles. */
+    onDetails: () -> Unit,
+    /** Tapping the row body expands it in place; Details stays one tap away. */
+    expanded: Boolean = false,
+    onToggleExpanded: (() -> Unit)? = null,
+    /** What stands below the statistics, told whether the card is expanded (see [TransferRowControls]). */
+    controls: (@Composable (Boolean) -> Unit)? = null,
+    /** The swipe's actions for a screen reader. */
+    actions: Modifier = Modifier,
+    presentation: TransferRowPresentation = TransferRowPresentation()
+) {
+    val spacing = cardSpacing(presentation.density)
+    val frame = remember(row.key) { TransferShapes.card(row.key) }
+    val spoken = "${row.displayName} on $environmentLabel"
+    // While selecting, the whole card is one choice, and Details keeps its place without acting.
+    val choose = if (selection == null) Modifier else Modifier
+        .toggleable(selection, role = Role.Checkbox, onValueChange = onSelect)
+        .semantics { contentDescription = "Select $spoken" }
+    // The card brings its own ink, whatever ground it lies on.
+    CompositionLocalProvider(LocalContentColor provides ChunksColors.Text) {
+    Column(Modifier.fillMaxWidth().clip(frame).background(ChunksColors.Surface).clientStripe(hue).then(choose)) {
+        val open = if (selection != null) Modifier else Modifier
+            .clickable(role = Role.Button, onClickLabel = if (onToggleExpanded == null) "Open full transfer details"
+                else if (expanded) "Collapse transfer" else "Expand transfer controls", onClick = onToggleExpanded ?: onDetails)
+            .semantics {
+                contentDescription = if (onToggleExpanded == null) "Open $spoken" else spoken
+                if (onToggleExpanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }.then(actions)
+        Column(Modifier.fillMaxWidth().then(open).heightIn(min = 48.dp)
+            .padding(start = 10.dp, end = 10.dp, top = spacing + 5.dp, bottom = spacing + 4.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing)) {
+            CardSummary(row, hue, visibleEnvironmentLabel ?: environmentLabel, source, selection, presentation, spacing)
+            CombinedExpertRowFields(row, if (expanded) presentation.fields - statisticsFields else presentation.fields)
+            combinedRowFreshnessLabel(source)?.let { warning ->
+                Text(warning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (row.hasError) Text("Needs attention in its own list",
+                color = ChunksColors.Red, style = MaterialTheme.typography.bodySmall)
+            controls?.invoke(expanded)
+        }
+        val tag = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${row.key.environment.value}.${row.key.infoHash}"
+        CardDetails(if (selection != null) Modifier else Modifier.testTag(tag)
+            .clickable(role = Role.Button, onClickLabel = "Open full transfer details", onClick = onDetails)
+            .semantics { contentDescription = "Details for $spoken" })
+    }
+    }
+}
+
+/** The client's colour along the card's straight left edge. Without it the card has no gutter for it either. */
+@Composable
+private fun Modifier.clientStripe(hue: EnvironmentHue?): Modifier {
+    if (!DisplayOption.CLIENT_STRIPE.on) return this
+    val colour = hue?.displayColor ?: ChunksColors.TextSecondary
+    return drawBehind {
+        val width = StripeWidth.toPx()
+        drawRect(colour, Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f, 0f), Size(width, size.height))
+    }.padding(start = StripeWidth)
+}
+
+/** The card's own last row: a rule and the word. All of it is the target, and it never overlaps the body. */
+@Composable
+private fun CardDetails(open: Modifier) {
+    Box(Modifier.fillMaxWidth().then(open)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ChunksColors.Muted))
+        Text("Details", Modifier.align(Alignment.Center).padding(top = 7.dp, bottom = 7.dp), style = StatisticStyle,
+            color = ColourRole.ACCENT.color, textAlign = TextAlign.Center)
+    }
+}
+
+/** What a collapsed card shows above its rule, unchanged when it expands. */
+@Composable
+private fun CardSummary(
+    row: UnifiedTransferObservation, hue: EnvironmentHue?, client: String, source: EnvironmentTransferSnapshot?,
+    selection: Boolean?, presentation: TransferRowPresentation, spacing: Dp
+) {
+    val facts: @Composable () -> Unit = {
+        // A time estimate needs a live, complete source; last-known facts never get one.
+        val fresh = source?.canClaimCompleteLiveInventory == true
+        Column(verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = 15.sp, lineHeight = 19.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).semantics { contentDescription = row.displayName })
+                if (selection != null && presentation.textOnly) SelectionMark(selection, Modifier.overhangHeight(19.dp))
+            }
+            CardProgress(row, fresh)
+            CardStatistics(row, hue, client, fresh)
+        }
+    }
+    if (presentation.textOnly) return facts()
+    val least = leastArtworkHeight(presentation.density, largerListArtwork())
+    Layout({
+        // The tick lies over the picture's corner, so nothing on the card moves when selecting begins.
+        Box {
+            TransferRowArtwork(row.privateRecordKey, row.originalName, modifier = Modifier.testTag("combined-card-artwork"),
+                hidden = source?.availability == EnvironmentAvailability.LOCKED, fill = true)
+            if (selection != null) SelectionMark(selection, Modifier.align(Alignment.TopStart).padding(2.dp))
+        }
+        facts()
+    }, Modifier.fillMaxWidth(), remember(least) { artworkBesideFacts(least) })
+}
+
+/**
+ * The picture beside the facts, as tall as they are and at least [least], at its own proportions. A wide one is held to
+ * a third of the card and is then as much shorter.
+ */
+private fun artworkBesideFacts(least: Dp) = MeasurePolicy { (artwork, facts), constraints ->
+    val gap = 10.dp.roundToPx()
+    val width = constraints.maxWidth
+    val most = minOf(width * .32f, 112.dp.toPx(), (width - 164.dp.toPx()).coerceAtLeast(48.dp.toPx()))
+    val tall = artwork.maxIntrinsicHeight(Constraints.Infinity).coerceAtLeast(1)
+    val proportion = artwork.maxIntrinsicWidth(Constraints.Infinity).toFloat() / tall
+    fun widthAt(height: Int) = minOf(height * proportion, most).roundToInt().coerceAtLeast(1)
+    val start = least.roundToPx()
+    val height = maxOf(start, facts.minIntrinsicHeight(width - widthAt(start) - gap))
+    val across = widthAt(height)
+    val words = facts.measure(Constraints.fixedWidth(width - across - gap).copy(minHeight = height))
+    val picture = artwork.measure(Constraints.fixed(across, minOf(height, (across / proportion).roundToInt()).coerceAtLeast(1)))
+    layout(width, words.height) {
+        picture.placeRelative(0, (words.height - picture.height) / 2)
+        words.placeRelative(across + gap, 0)
+    }
+}
+
+/** The bar, with its percentage at its end. */
+@Composable
+private fun CardProgress(row: UnifiedTransferObservation, fresh: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        val ppm = row.progressPpm
+        if (ppm != null) ChunkedProgressBar(
+            progress = ppm / 1_000_000f,
+            modifier = Modifier.weight(1f).testTag("combined-card-progress"),
+            fresh = fresh,
+            // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.
+            tone = combinedProgressTone(row),
+            chunkEnds = TransferProgressChunks.of(row.privateRecordKey),
+            shape = TransferProgressChunks.shape(row.privateRecordKey)
+        )
+        Text(ppm?.let { "${it / 10_000}%" } ?: "Progress unknown", style = StatisticStyle, color = ChunksColors.Text,
+            maxLines = 1, textAlign = TextAlign.End,
+            // Room for three digits, so the bar keeps its length while the number grows.
+            modifier = Modifier.widthIn(min = if (ppm == null) 0.dp else 33.dp * LocalDensity.current.fontScale)
+                .exactValues { percent("Progress", ppm) })
+    }
+}
+
+/** State, client, rates and ratio in one style. One line where they fit, and as many as they need where they don't. */
+@Composable
+private fun CardStatistics(row: UnifiedTransferObservation, hue: EnvironmentHue?, client: String, fresh: Boolean) {
+    WrapRow(Modifier.exactRowRates(row), gap = 7.dp) {
+        val tone = combinedStatusTone(row)
+        Text(combinedRowPill(row, fresh), style = StatisticStyle,
+            color = if (tone == ChunksTone.INACTIVE && !tone.badge.chosen) ChunksColors.TextSecondary else tone.badge.color)
+        if (DisplayOption.CLIENT_NAME.on) Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            EnvironmentDot(hue, size = 8)
+            // The short profile name beside its colour. The exact client stays in the spoken name, Details and Connections.
+            Text(environmentToggleName(row.key.environment, client), style = StatisticStyle, maxLines = 1,
+                color = hue?.displayColor ?: ChunksColors.TextSecondary, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 104.dp * LocalDensity.current.fontScale))
+        }
+        CardRate(R.drawable.chunks_glyph_rate_down, "Download", row.downloadBytesPerSecond, ColourRole.RATE_DOWN.color, fresh)
+        CardRate(R.drawable.chunks_glyph_rate_up, "Upload", row.uploadBytesPerSecond, ColourRole.RATE_UP.color, fresh)
+        val ratio = row.ratioThousandths?.toLong()
+        if (ratio != null) RatioBadge(ratio, Modifier.semantics { contentDescription = "Ratio " + RatioDisplay.text(ratio) },
+            prefix = "", fresh = fresh, style = StatisticStyle)
+        else Text("–", style = StatisticStyle, color = ChunksColors.TextSecondary,
+            modifier = Modifier.semantics { contentDescription = "Ratio not reported" })
+    }
+}
+
+/** Last-known rates keep their number but lose the live colour, as does a rate of nothing. */
+@Composable
+private fun CardRate(@DrawableRes icon: Int, name: String, rate: Long?, live: Color, fresh: Boolean) {
+    val quiet = ChunksColors.TextSecondary
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+        ChunksGlyph(icon, 14.dp.withText(), if (fresh && rate != null) live else quiet)
+        Text(rate?.let(::compactRate) ?: "–", style = StatisticStyle, maxLines = 1,
+            color = if (fresh && rate != null && rate > 0) live else quiet, modifier = Modifier.semantics {
+                contentDescription = "$name " + (rate?.let { Units.bytes(it) + "/s" } ?: "not reported") })
+    }
+}
+
+/** "3.4M/s": the unit's first letter is enough between two arrows, and leaves room for one line of statistics. */
+internal fun compactRate(bytesPerSecond: Long): String {
+    val (number, unit) = Units.bytes(bytesPerSecond).split(' ').let { it.first() to it.getOrElse(1) { "" } }
+    return if (bytesPerSecond == 0L) number else number + unit.take(1) + "/s"
+}

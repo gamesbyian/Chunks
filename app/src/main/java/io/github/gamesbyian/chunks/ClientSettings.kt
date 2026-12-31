@@ -78,6 +78,9 @@ internal class SettingsNameIndex<T>(settings: List<T>, descriptor: (T) -> Settin
 internal val SettingDescriptor.shortcut: LocalOptionsShortcut get() = when (this) {
     SettingsRegistry.appTheme -> LocalOptionsShortcut.APP_THEME
     SettingsRegistry.clientColours -> LocalOptionsShortcut.CLIENT_COLOURS
+    SettingsRegistry.clientStripe, SettingsRegistry.clientName -> LocalOptionsShortcut.TRANSFER_CARDS
+    SettingsRegistry.footerColoured, SettingsRegistry.footerHighlight -> LocalOptionsShortcut.NAVIGATION_FOOTER
+    SettingsRegistry.namingReminder -> LocalOptionsShortcut.TRANSFER_NAMES
     SettingsRegistry.interfaceColours, SettingsRegistry.ratioColours -> LocalOptionsShortcut.INTERFACE_COLOURS
     SettingsRegistry.remoteRefresh -> LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH
     SettingsRegistry.localDht -> LocalOptionsShortcut.DHT

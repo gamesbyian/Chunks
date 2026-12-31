@@ -76,12 +76,12 @@ internal fun TransferToolButtons(
         val label = if (fileMode) "Files" else "Transfers"
         val selected = files == fileMode
         val shape = MouldedButtonShape("search mode $label", 12.dp)
-        val fill = if (selected) ColourRole.ACCENT.color.copy(alpha = .23f) else ChunksColors.Text.copy(alpha = .1f)
+        val fill = if (selected) ColourRole.ACCENT.color else ChunksColors.Text.copy(alpha = .1f)
         Box(place.widthIn(min = 48.dp).layoutId(Stretch).testTag("transfer-search-mode-$label").clip(shape)
             .background(fill).selectable(selected, role = Role.Tab, onClick = { onFilesMode(fileMode) })
             .padding(horizontal = 5.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelMedium,
-                color = if (selected) ColourRole.ACCENT.color else ChunksColors.Text)
+                color = if (selected) ChunksColors.OnAccent else ChunksColors.Text)
         }
     }
     if (onDiscover != null) OutlinedButton(onClick = onDiscover, contentPadding = padding,
