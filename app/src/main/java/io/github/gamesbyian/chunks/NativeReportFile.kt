@@ -21,22 +21,20 @@ import kotlinx.coroutines.launch
 /** One existing numeric report, with no profile, job identifier or durable URI permission. */
 @Composable
 internal fun NativeReportFile(
-    client: Client, open: Boolean, values: Map<String, Long>, lifecycle: Int, current: () -> Boolean,
+    client: Client, exact: String?, values: Map<String, Long>, lifecycle: Int, current: () -> Boolean,
     compared: (Map<String, Long>?) -> Unit
 ) {
     val request = remember { ReportRequest() }
-    val visible by rememberUpdatedState(open)
-    if (!open && !request.pending) return
+    if (exact == null && !request.pending) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(current)
     var sharing by remember(lifecycle) { mutableStateOf(false) }
     var notice by remember(lifecycle) { mutableStateOf("") }
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-    val exact = PortableNativeSettings.export(client, values)
     val latestText by rememberUpdatedState(exact)
-    fun unchanged() = visible && latest() && latestText == exact && lifecycle == TransferPrivacyRuntime.lifecycleRevision
-    if (open) {
+    if (exact != null) {
+        fun unchanged() = latest() && latestText == exact && lifecycle == TransferPrivacyRuntime.lifecycleRevision
         val file = "chunks-${client.wire}.txt"
         OutlinedButton(onClick = { if (unchanged()) SaveFile.start(context, file, "text/plain", exact.toByteArray(Charsets.US_ASCII)) },
             enabled = !sharing && !request.pending, modifier = target) { Text("Save file · ${client.title}") }
@@ -67,7 +65,7 @@ internal fun NativeReportFile(
         Text("Leaving this screen closes the BiglyBT connection. Paste a report below or open a file from Manage before connecting to a saved account.")
         return
     }
-    ReportPicker(client, lifecycle, current, open, !sharing, request, { notice = it }, compared)
+    ReportPicker(client, lifecycle, current, exact != null, !sharing, request, { notice = it }, compared)
 }
 
 @Composable
