@@ -151,6 +151,8 @@ class InstalledAria2QueueTest {
         press("Close aria2 queue")
         assertEquals(before, profiles.list().map { it.id })
 
+        LazyComposeActions.activateOnce(rule, hasText("Connections") and hasClickAction() and
+            !hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS))
         // Leave the form on the selected backend while the native checks run.
         // No credentials are entered and no profile exists until the explicit Connect below.
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.CONNECTION_ADD))
