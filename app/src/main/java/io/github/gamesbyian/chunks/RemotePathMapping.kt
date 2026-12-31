@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -265,12 +266,18 @@ internal object RemotePathMapper {
                       files: List<ClientFile>? = null, only: Int? = null, allPiecesLimit: Long = MAX_SAMPLE_BYTES,
                       current: () -> Boolean = { true }): MappingCheck =
         checkDeclared(remoteRoot, tree, torrent, directoryBudgetMillis, allPieces, selected, files, only,
-            allPiecesLimit, current, metainfo?.let { bytes ->
-                {
-                    if (registered == null) MappedPieces.v1(bytes, torrent.hash)
-                    else TorrentMetainfoReader.inspectV2(bytes).takeIf { it.identity == registered }?.let(MappedPieces::v2)
-                }
-            })
+            allPiecesLimit, current, metainfo?.let { bytes -> { parseDefinition(bytes, torrent.hash, registered) } })
+
+    private fun parseDefinition(
+        bytes: ByteArray, hash: String, registered: io.github.gamesbyian.chunks.model.TorrentIdentity?
+    ): MappedPieces? = try {
+        if (registered == null) MappedPieces.v1(bytes, hash)
+        else TorrentMetainfoReader.inspectV2(bytes).takeIf { it.identity == registered }?.let(MappedPieces::v2)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: IllegalArgumentException) { null }
+      catch (_: IllegalStateException) { null }
+      catch (_: ArithmeticException) { null }
 
     suspend fun checkRecovery(
         remoteRoot: String, tree: MappedTree, torrent: ClientTorrent, definition: MappedPieces.V1Review,
@@ -291,9 +298,7 @@ internal object RemotePathMapper {
         val directory = torrent.downloadDirectory ?: return refuse(MappingCheck.Reason.NO_FOLDER_REPORTED)
         val below = RemotePaths.below(root, directory) ?: return refuse(MappingCheck.Reason.NOT_UNDER_ROOT, directory)
         if (declare == null) return refuse(MappingCheck.Reason.NO_METAINFO)
-        val declared = try {
-            declare()
-        } catch (_: IllegalArgumentException) { null } catch (_: IllegalStateException) { null } catch (_: ArithmeticException) { null }
+        val declared = declare()
         val finished = declared != null && declared.payload == torrent.totalBytes && torrent.completedBytes == torrent.totalBytes
         if (declared == null || !finished && files == null) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
         val listed = clientFiles(declared.layout, files.orEmpty().map { it.copy(path = it.path.removePrefix(directory.trimEnd('/') + "/")) })
