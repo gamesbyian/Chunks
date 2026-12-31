@@ -173,6 +173,18 @@ class LocalResumeSaveRequestsTest {
         assertTrue(second.awaitConfirmed(0))
     }
 
+    @Test fun settlementCannotConfirmAReplacementRequestForTheSameHandle() {
+        val saves = LocalResumeSaveRequests<Handle>()
+        val handle = Handle(1)
+        val captured = saves.acquire("hash", handle) {}
+        saves.cancel("hash", handle)
+        val replacement = saves.acquire("hash", handle) {}
+        assertFalse(saves.completeRequest("hash", captured, true))
+        assertFalse(replacement.awaitSettled(0))
+        assertTrue(saves.completeRequest("hash", replacement, true))
+        assertTrue(replacement.awaitConfirmed(0))
+    }
+
     @Test fun oldPendingHandleCannotBeCoalescedWithReaddedHandle() {
         val saves = LocalResumeSaveRequests<Handle>()
         val old = Handle(1)

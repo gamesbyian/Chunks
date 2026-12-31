@@ -937,62 +937,55 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 requestCompletionResumeSave(key, handle)
                 return
             }
-            var persisted = false
-            try {
-                // A magnet without metadata has nothing restorable yet; never persist it half-known.
-                if (alert is SaveResumeDataAlert && alert.params().torrentInfo?.isValid == true) {
-                    // Null: even without its leaf hashes the snapshot exceeds the store
-                    // limit. Keep the previous verified snapshot; this is not a save.
-                    // A reviewed per-file layout travels with every snapshot of its registration;
-                    // a snapshot that cannot carry it is not a save (restore would refuse it).
-                    val request = pendingSaves.pendingFor(key, handle)
-                    val native = persistableResume(alert.params())
-                    if (native == null) {
-                        oversizedResumeRefusals.incrementAndGet()
-                    } else {
-                        // The handle may have been removed while the alert was being decoded.
-                        // Lock across both identity recheck and disk commit; Remove uses this
-                        // same fence before recording durable retirement state.
-                        LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
-                            // Bind a staged layout only to the exact native save
-                            // dispatched by durablyRecorded. A completion alert may
-                            // predate staging or arrive after a failed promotion.
-                            if (key in indeterminateLayouts || request == null ||
-                                pendingSaves.pendingFor(key, handle) !== request ||
-                                promotingMaps[key] !== request.promotion) return@writeIfCurrent
-                            val record = request.promotion ?: effectiveMaps[key]
-                            val selection = deferredStartNotices[key]?.takeIf { it.selection }
-                            val digest = pendingRequestWitnesses[key]
-                            val bytes = LocalRetainedFileMap.amend(
-                                native, record, magnetOrderIds[key], digest,
-                                selectionNeedsReview = selection != null, requestedSelection = selection?.requested
-                            ) ?: return@writeIfCurrent
-                            if (!currentMagnetRequest(key, handle, alert.params())) return@writeIfCurrent
-                            writeResume(key, bytes)
-                            persisted = true
-                            bindMetadataIdentity(key, bytes, alert.params())
-                            // The resume store now restores this job with its metadata.
-                            if (currentMagnetRequest(key, handle) && pendingMagnets.present(key) &&
-                                pendingMagnets.clearMatching(key, LocalResumeIdentity.read(requireNotNull(alert.params().torrentInfo)),
-                                    File(alert.params().savePath), digest)) pendingRequestWitnesses.remove(key)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Corrupt native data or a failed durable transaction is not a
-                // confirmed save. Do not let an exception escape the alert
-                // dispatcher or overwrite the previous verified resume file.
-            } finally {
-                pendingSaves.complete(key, handle, persisted)
-                // A completion that coalesced into an OLDER in-flight request
-                // must not be satisfied by that pre-completion snapshot.
-                if (completionResaveWanted.remove(key)) requestCompletionResumeSave(key, handle)
+            when (alert.type()) {
+                AlertType.SAVE_RESUME_DATA -> settleResumeAlert(key, handle, alert as? SaveResumeDataAlert)
+                AlertType.SAVE_RESUME_DATA_FAILED -> settleResumeAlert(key, handle, null)
+                else -> Unit
             }
         }
     }
 
-    // Keys whose TORRENT_FINISHED arrived while an earlier save was pending.
-    private val completionResaveWanted = ConcurrentHashMap.newKeySet<String>()
+    /** Native alert data is borrowed only for this callback. */
+    private fun settleResumeAlert(key: String, handle: TorrentHandle, alert: SaveResumeDataAlert?) {
+        val request = pendingSaves.pendingFor(key, handle) ?: return
+        var persisted = false
+        try {
+            val params = alert?.params() ?: return
+            // A magnet still waiting for its metadata has no restorable resume data.
+            val info = params.torrentInfo?.takeIf { it.isValid } ?: return
+            val native = persistableResume(params)
+            if (native == null) {
+                oversizedResumeRefusals.incrementAndGet()
+                return
+            }
+            // Remove uses the same handle fence before recording retirement.
+            LocalResumeWriteFence.writeIfCurrent(handles, key, handle) {
+                if (key in indeterminateLayouts || pendingSaves.pendingFor(key, handle) !== request ||
+                    promotingMaps[key] !== request.promotion) return@writeIfCurrent
+                val record = request.promotion ?: effectiveMaps[key]
+                val selection = deferredStartNotices[key]?.takeIf { it.selection }
+                val digest = pendingRequestWitnesses[key]
+                val bytes = LocalRetainedFileMap.amend(
+                    native, record, magnetOrderIds[key], digest,
+                    selectionNeedsReview = selection != null, requestedSelection = selection?.requested
+                ) ?: return@writeIfCurrent
+                if (!currentMagnetRequest(key, handle, params)) return@writeIfCurrent
+                writeResume(key, bytes)
+                persisted = true
+                bindMetadataIdentity(key, bytes, params, info)
+                // Only the accepted resume record can retire the pending magnet.
+                if (currentMagnetRequest(key, handle) && pendingMagnets.present(key) &&
+                    pendingMagnets.clearMatching(key, LocalResumeIdentity.read(info),
+                        File(params.savePath), digest)) pendingRequestWitnesses.remove(key)
+            }
+        } catch (_: Exception) {
+            // A failed durable transaction cannot confirm a new resume record.
+        } finally {
+            if (pendingSaves.completeRequest(key, request, persisted) && request.saveAgainAfterCompletion)
+                requestCompletionResumeSave(key, handle)
+        }
+    }
+
     // A Start-off magnet can already be downloading metadata when the
     // edge-triggered STOP_WHEN_READY flag is set. Native may fire/clear it
     // before the resume() required to check existing files. Preserve the
@@ -1011,13 +1004,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[key] ?: return
             if (!started || handle != alertHandle || !handle.isValid || promotingMaps.containsKey(key) ||
                 magnetSelectOnly.containsKey(key)) return
-            if (pendingSaves.pendingFor(key, handle) != null) {
-                completionResaveWanted += key
+            pendingSaves.pendingFor(key, handle)?.let {
+                it.saveAgainAfterCompletion = true
                 return
             }
             pendingSaves.acquire(key, handle) {
-                handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT.or_(
-                    TorrentHandle.FLUSH_DISK_CACHE))
+                handle.saveFlushedResume()
             }
         }
     }
@@ -9139,6 +9131,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         )
     }
 
+    private fun TorrentHandle.saveFlushedResume() {
+        val flags = TorrentHandle.SAVE_INFO_DICT.or_(TorrentHandle.FLUSH_DISK_CACHE)
+        try {
+            saveResumeData(flags)
+        } finally {
+            flags.delete()
+        }
+    }
+
     /**
      * Persist the exact current job after a user-confirmed Stop, before the UI
      * offers crash/relaunch recovery as settled. Unlike the periodic bulk save,
@@ -9200,8 +9201,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     // libtorrent's documented cache-flush flag prevents a
                     // post-Stop fast-resume snapshot from racing disk writes
                     // and retaining inconsistent payload modification times.
-                    handle.saveResumeData(TorrentHandle.SAVE_INFO_DICT.or_(
-                        TorrentHandle.FLUSH_DISK_CACHE))
+                    handle.saveFlushedResume()
                 }
             }
         }
@@ -9260,7 +9260,6 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         checkpointTimer = null
         saveResumeData()
         pendingSaves.cancelAll()
-        completionResaveWanted.clear()
         pendingFlushes.cancelAll()
         storageFileErrors.clear()
         synchronized(handles) {
@@ -9690,10 +9689,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * have after downloading. Until then the row stays unbound, and the next save or cold
      * restore retries. Binding never changes the saved bytes; a failed proof binds nothing.
      */
-    private fun bindMetadataIdentity(key: String, bytes: ByteArray, params: AddTorrentParams) {
+    private fun bindMetadataIdentity(key: String, bytes: ByteArray, params: AddTorrentParams, info: TorrentInfo) {
         val store = resumeEvents as? LocalResumeDatabase ?: return
         try {
-            val info = params.torrentInfo?.takeIf { it.isValid } ?: return
             val observed = LocalResumeIdentity.read(info)
             if (observed.v2 == null || observed.legacyLocator() != key || store.boundIdentity(key) != null) return
             val metainfo = LocalResumeIdentity.exportNativeMetainfo(params)
