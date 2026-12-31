@@ -22,9 +22,7 @@ internal class MonitStatus(
         require(service.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")))
         require(user.isNotBlank() && password.isNotEmpty() && password.none(Char::isISOControl))
         val uri = URI(root.toASCIIString().trimEnd('/') + "/_status?service=$service")
-        check(current())
-        val pins = route.resolve(uri.host)
-        check(pins.isNotEmpty() && pins.all(TorrentLinkAddressPolicy::allowed) && current())
+        val pins = checkNotNull(route.publicPins(uri.host, current))
         val headers = mapOf("Accept" to "text/plain", "Cache-Control" to "no-cache")
         val auth = route.transport.getSigned(uri, pins, 8000, headers, current).use {
             val challenge = it.header("WWW-Authenticate")

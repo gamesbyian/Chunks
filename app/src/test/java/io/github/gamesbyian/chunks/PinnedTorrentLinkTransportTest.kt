@@ -17,6 +17,28 @@ class PinnedTorrentLinkTransportTest {
     private val privateIp = InetAddress.getByName("127.0.0.1")
     private val uri = URI("https://torrent.example:8443/get?token=privateFixture")
 
+    @Test fun declaredResponseLengthStillRequiresExactBytesAndEof() {
+        val bytes = ByteArray(20_000) { it.toByte() }
+        fun hop(length: Long) = object : TorrentLinkHop {
+            override val status = 200
+            override val contentLength = length
+            override fun header(name: String) = null
+            override fun body() = bytes.inputStream()
+            override fun close() = Unit
+        }
+        assertArrayEquals(bytes, hop(bytes.size.toLong()).requireCompleteBody(bytes.size) { true })
+        assertArrayEquals(bytes, hop(-1).requireCompleteBody(bytes.size) { true })
+        assertFalse(assertThrows(IncompletePinnedBody::class.java) {
+            hop(bytes.size - 1L).requireCompleteBody(bytes.size) { true }
+        }.exceedsLimit)
+        assertTrue(assertThrows(IncompletePinnedBody::class.java) {
+            hop(bytes.size - 1L).requireCompleteBody(bytes.size - 1) { true }
+        }.exceedsLimit)
+        assertNull(hop(bytes.size + 1L).readCompleteBody(bytes.size + 1) { true })
+        var currentChecks = 0
+        assertNull(hop(bytes.size.toLong()).readCompleteBody(bytes.size) { ++currentChecks < 3 })
+    }
+
     @Test fun actualOkHttpConnectionUsesTheSingleValidatedDnsSnapshot() {
         val attempted = mutableListOf<InetSocketAddress>()
         var resolutions = 0

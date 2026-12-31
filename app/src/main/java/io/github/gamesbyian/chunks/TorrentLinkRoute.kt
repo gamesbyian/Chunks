@@ -6,7 +6,12 @@ import java.net.InetAddress
 internal data class TorrentLinkRoute(
     val resolve: (String) -> List<InetAddress>,
     val transport: TorrentLinkTransport
-)
+) {
+    fun publicPins(host: String, current: () -> Boolean): List<InetAddress>? {
+        if (!current()) return null
+        return resolve(host).takeIf { current() && it.isNotEmpty() && it.all(TorrentLinkAddressPolicy::allowed) }
+    }
+}
 
 internal fun defaultTorrentLinkRoute(
     traffic: WebTraffic,

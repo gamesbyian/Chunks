@@ -47,23 +47,40 @@ internal fun TorrentLinkHop.requireCompleteBody(maxBytes: Int, current: () -> Bo
     val declared = contentLength
     if (declared > maxBytes) throw IncompletePinnedBody(exceedsLimit = true)
     if (!current()) throw IncompletePinnedBody()
-    val limit = if (declared < 0) maxBytes else declared.toInt()
-    val buffer = ByteArray(minOf(limit, 8191) + 1)
-    val output = ByteArrayOutputStream(minOf(limit, buffer.size))
+    if (declared >= 0) return body().use { it.readDeclaredBody(declared.toInt(), maxBytes, current) }
+
+    val buffer = ByteArray(minOf(maxBytes, 8191) + 1)
+    val output = ByteArrayOutputStream(minOf(maxBytes, buffer.size))
     body().use { input ->
         while (current()) {
-            val remaining = limit - output.size()
+            val remaining = maxBytes - output.size()
             val count = input.read(buffer, 0, minOf(buffer.size - 1, remaining) + 1)
             if (count < 0) {
-                if (!current() || (declared >= 0 && remaining != 0)) throw IncompletePinnedBody()
+                if (!current()) throw IncompletePinnedBody()
                 return output.toByteArray()
             }
             if (count == 0) throw IncompletePinnedBody()
-            if (count > remaining) throw IncompletePinnedBody(exceedsLimit = count > maxBytes - output.size())
+            if (count > remaining) throw IncompletePinnedBody(exceedsLimit = true)
             output.write(buffer, 0, count)
         }
     }
     throw IncompletePinnedBody()
+}
+
+private fun InputStream.readDeclaredBody(length: Int, maxBytes: Int, current: () -> Boolean): ByteArray {
+    val bytes = ByteArray(length)
+    var offset = 0
+    while (offset < length) {
+        if (!current()) throw IncompletePinnedBody()
+        val requested = minOf(length - offset, 8192)
+        val count = read(bytes, offset, requested)
+        if (count !in 1..requested) throw IncompletePinnedBody()
+        offset += count
+    }
+    if (!current()) throw IncompletePinnedBody()
+    if (read() != -1) throw IncompletePinnedBody(exceedsLimit = length == maxBytes)
+    if (!current()) throw IncompletePinnedBody()
+    return bytes
 }
 
 internal fun interface TorrentLinkTransport {
