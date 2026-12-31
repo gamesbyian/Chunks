@@ -4,6 +4,8 @@ import io.github.gamesbyian.chunks.LocalStorageLimits.Demand
 import io.github.gamesbyian.chunks.LocalStorageLimits.Limit
 import io.github.gamesbyian.chunks.LocalStorageLimits.Verdict.FITS
 import io.github.gamesbyian.chunks.LocalStorageLimits.Verdict.OVER
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -34,6 +36,23 @@ class LocalStorageLimitsTest {
         val limits = listOf(limit(cap = 10, used = 10))
         assertEquals(mapOf("sibling" to FITS, "inside" to OVER), LocalStorageLimits.project(limits,
             listOf(demand("inside", 6, "${root.path}/show"), demand("sibling", 5, "${root.path}-2")), emptySet()))
+    }
+
+    @Test fun allocationReadsAreLimitedToDownloadsUnderAMeasuredCap() {
+        fun row(id: Char, place: String) = LocalTransferStatus(id.toString().repeat(40), "test",
+            LocalTransferState.DOWNLOADING, false, 0, 42, 0, 0, 0, 0, place, null)
+        val covered = row('a', "/volume/downloads/show")
+        val unavailable = row('b', "/volume/other")
+        val outside = row('c', "/volume/downloads-other")
+        val limits = listOf(limit(10, 0), Limit(listOf(File(unavailable.savePath)), 10, null))
+        val measured = mutableListOf<String>()
+        val demands = LocalStorageLimits.demands(limits, listOf(covered, unavailable, outside), emptyMap()) {
+            measured += it.infoHash
+            42L
+        }
+        assertEquals(listOf(covered.infoHash), measured)
+        assertEquals(mapOf(covered.infoHash to OVER, outside.infoHash to FITS),
+            LocalStorageLimits.project(limits, demands, emptySet()))
     }
 
     @Test fun overcommittedOverridesCannotWrapAndMakeAnotherDownloadFit() {
