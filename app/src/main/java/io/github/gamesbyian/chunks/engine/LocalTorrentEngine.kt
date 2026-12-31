@@ -8417,20 +8417,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Synchronized
     internal fun readVerifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = synchronized(handles) {
         val key = normal(infoHash)
-        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return@synchronized null
-        val handle = handles[key]?.takeIf { it.isValid } ?: return@synchronized null
+        val handle = handles[key] ?: return@synchronized null
         verifiedInfohashes(key, handle)
     }
 
     /** Called with the engine and its handle roster held. Queue review already owns the native status read. */
     private fun verifiedInfohashes(key: String, handle: TorrentHandle, status: TorrentStatus? = null): LocalVerifiedInfohashes? {
+        if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return null
         return try {
+            if (!handle.isValid) return null
             val token = nativeReviewTokens[key]?.takeIf(String::isNotBlank) ?: return null
             val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
             val observed = LocalResumeIdentity.read(info)
             if (observed.legacyLocator() != key) return null
             if (observed.v2 == null) {
-                if (resumeEvents?.boundIdentity(key) != null) return null
+                val bound = resumeEvents?.boundIdentity(key)
+                if (bound != null && bound != observed) return null
             } else {
                 val store = resumeEvents as? LocalResumeDatabase ?: return null
                 requireRetainedIdentity(store, key, observed)
