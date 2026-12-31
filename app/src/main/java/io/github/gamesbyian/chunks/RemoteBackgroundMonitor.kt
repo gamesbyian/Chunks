@@ -18,6 +18,8 @@ import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.RemoteTorrentClients
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -337,12 +339,13 @@ internal object RemoteBackgroundMonitor {
     ): List<Found> {
         val store = Store(context)
         val found = mutableListOf<Found>()
-        // Automation acts only under the login generation in force before any saved client was read.
         val generation = RemoteCredentialLock.capture()
+        fun active() = !cancelled() && RemoteCredentialLock.current(generation)
         var unreadable = false
         val saved = profiles { unreadable = true }
         for (entry in store.entriesOrNull() ?: return found) {
-            if (cancelled()) break
+            currentCoroutineContext().ensureActive()
+            if (!active()) break
             val profile = saved.firstOrNull { it.id == entry.profileId }
             if (profile == null && unreadable) {
                 // The phone's key store can be briefly unavailable. Nothing the person chose or collected is dropped.
@@ -364,13 +367,18 @@ internal object RemoteBackgroundMonitor {
                 else -> null
             }
             if (problem != null) { store.update(entry, attempt.copy(problem = problem)); continue }
-            val client = try { clientFor(profile) } catch (_: Exception) {
-                store.update(entry, attempt.copy(problem = "This client cannot be read in the background."))
+            fun observationCurrent() = active() && !locked(profile)
+            val client = try {
+                clientFor(profile)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (observationCurrent()) store.update(entry, attempt.copy(problem = "This client cannot be read in the background."))
                 continue
             }
             fun missed() {
                 // A check Android stopped says nothing about the client.
-                if (cancelled() || locked(profile)) return
+                if (!observationCurrent()) return
                 val failures = entry.failures + 1
                 store.update(entry, change = { current ->
                     val tell = entry.alerts.unreachable && current.alerts.unreachable && failures >= UNREACHABLE_AFTER
@@ -380,10 +388,12 @@ internal object RemoteBackgroundMonitor {
                     if (!entry.unreachableNotified && result.unreachableNotified) connection(profile.id, profile.label)
                 })
             }
+            if (!observationCurrent()) continue
             val listed = try {
                 client.torrents()
             } catch (slow: kotlinx.coroutines.TimeoutCancellationException) {
                 // A client's own read deadline is an unreachable client, not a stop of the whole check.
+                currentCoroutineContext().ensureActive()
                 missed()
                 continue
             } catch (cancel: CancellationException) {
@@ -392,7 +402,7 @@ internal object RemoteBackgroundMonitor {
                 missed()
                 continue
             }
-            if (cancelled()) break
+            if (!active()) break
             if (locked(profile)) continue
             val completeHashes = linkedSetOf<String>()
             val errorHashes = linkedSetOf<String>()
@@ -414,6 +424,7 @@ internal object RemoteBackgroundMonitor {
                 return if (conditions.enabled) conditions.unmet(phone(conditions)) else emptyList()
             }
             val waiting = if (entry.automation && handsOff(profile)) unmet(entry) else emptyList()
+            if (!observationCurrent()) continue
             val updated = store.update(entry, change = { current ->
                 val notifying = willNotify(current.alerts)
                 val previousCompleted = if (unread) current.shownCompleted else 0
@@ -439,11 +450,12 @@ internal object RemoteBackgroundMonitor {
                     Found(profile.id, profile.label, result.shownCompleted, result.shownErrors).also { found += it; notify(it) }
                 }
             })
-            if (updated && entry.traffic && tracksTraffic(profile) && !cancelled() && !locked(profile)) recordTraffic(store, profile, entry.binding, client, now)
-            if (entry.automation && handsOff(profile) && waiting.isEmpty() && !cancelled()) {
+            if (updated && entry.traffic && tracksTraffic(profile) && observationCurrent())
+                recordTraffic(store, profile, entry.binding, client, now, ::observationCurrent)
+            if (entry.automation && handsOff(profile) && waiting.isEmpty() && observationCurrent()) {
                 // The same exact saved client, login generation, unlocked state and consent must hold through every write.
                 val owner: () -> Boolean = {
-                    !cancelled() && RemoteCredentialLock.current(generation) && !locked(profile) &&
+                    observationCurrent() &&
                         store.entriesOrNull()?.firstOrNull { it.profileId == profile.id }?.let {
                             it.automation && it.binding == entry.binding && unmet(it).isEmpty()
                         } == true
@@ -485,15 +497,17 @@ internal object RemoteBackgroundMonitor {
 
     /** One read of the client's own counters into its traffic history. A failed read leaves a gap, nothing else. */
     private suspend fun recordTraffic(store: Store, profile: RememberedRemoteProtocolProfiles.Profile, binding: String,
-                                      client: TorrentClient, now: () -> Long) {
+                                      client: TorrentClient, now: () -> Long, owner: () -> Boolean) {
         var byJob: io.github.gamesbyian.chunks.rpc.ClientJobTraffic? = null
         val totals = try {
-            client.trafficTotals().also { if (it == null) byJob = client.jobTraffic() }
+            client.trafficTotals().also { if (it == null && owner()) byJob = client.jobTraffic() }
         } catch (slow: kotlinx.coroutines.TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
             null
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) { null }
+        if (!owner()) return
         byJob?.let { store.addJobTraffic(profile.id, binding, now(), it) }
         if (totals == null) return
         // Rechecked under the store's lock: turning the history or monitoring off meanwhile keeps this sample out.

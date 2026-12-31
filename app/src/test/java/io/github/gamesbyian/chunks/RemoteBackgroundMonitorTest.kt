@@ -37,9 +37,11 @@ class RemoteBackgroundMonitorTest {
         var reads = 0
         var beforeList: () -> Unit = {}
         var totals: io.github.gamesbyian.chunks.rpc.ClientTrafficTotals? = null
-        override suspend fun trafficTotals() = totals
+        var beforeTraffic: () -> Unit = {}
+        override suspend fun trafficTotals() = totals.also { beforeTraffic() }
         var jobs: io.github.gamesbyian.chunks.rpc.ClientJobTraffic? = null
-        override suspend fun jobTraffic() = jobs
+        var jobTrafficReads = 0
+        override suspend fun jobTraffic() = jobs.also { jobTrafficReads++ }
         override suspend fun session() = error("read-only")
         override suspend fun torrents(): List<ClientTorrent> {
             reads++
@@ -75,6 +77,35 @@ class RemoteBackgroundMonitorTest {
     }
 
     private fun entry() = RemoteBackgroundMonitor.Store(context).entries().single()
+
+    @Test fun aSupersededLoginDiscardsThePendingInventoryAndRetiresTheBatch() {
+        val nextProfile = saved("https://next-seedbox.example/")
+        saved = listOf(profile, nextProfile)
+        val store = RemoteBackgroundMonitor.Store(context)
+        for (candidate in saved) assertTrue(store.set(candidate.id, CompletionHandoff.clientBinding(candidate)))
+        val client = Client().apply {
+            put(1)
+            beforeList = RemoteCredentialLock::invalidate
+        }
+
+        run(client)
+
+        assertEquals(1, client.reads)
+        assertTrue(store.entries().all { it.lastAttemptMillis == 0L && it.lastSuccessMillis == 0L })
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test fun aSupersededTrafficReadCannotDispatchTheFallbackRequest() {
+        val store = RemoteBackgroundMonitor.Store(context)
+        assertTrue(store.set(profile.id, CompletionHandoff.clientBinding(profile)))
+        assertTrue(store.setTraffic(profile.id, true))
+        val client = Client().apply { beforeTraffic = RemoteCredentialLock::invalidate }
+
+        run(client)
+
+        assertEquals(1, client.reads)
+        assertEquals(0, client.jobTrafficReads)
+    }
 
     @Test fun repeatedObservationsReuseDecodingAndSeeExternalEdits() {
         val name = "chunks_remote_background_monitor_v1"
