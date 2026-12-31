@@ -1,7 +1,7 @@
 import { readQr, renderQr, scanQr } from './qr.mjs'
 import WebTorrent from './webtorrent.js'
 import MemoryStore from './memory.js'
-import { PeerSession } from './session.mjs'
+import { PeerSession, captureCompletePieces } from './session.mjs'
 import { MissingPieces, checkPiece, completeFromCopy, resumePieces, recoverPieces, expectedChecksum, definitionLink, createDefinition, fileDigest, limit, fromCode, iceServers, parse, signaling, testPeer, toCode, verify } from './definition.mjs'
 
 const ui = Object.fromEntries(
@@ -478,14 +478,7 @@ ui.pause.onclick = async () => {
   ui.pause.hidden = true
   report('Closing connections and checking pieces…')
   try {
-    const reads = []
-    for (let index = 0; index < s.plan.pieces.length / 20; index++) {
-      if (!torrent.bitfield.get(index)) continue
-      reads.push(new Promise((resolve, reject) => {
-        store.get(index, (error, data) => error ? reject(error) : resolve([index, data]))
-      }))
-    }
-    const captured = await Promise.all(reads)
+    const captured = await captureCompletePieces(s.plan.pieces.length / 20, torrent.bitfield, store)
     if (!keepSession(s)) return
     await s.disconnect()
     if (!keepSession(s)) return

@@ -59,3 +59,26 @@ export class PeerSession {
     return this.disconnect()
   }
 }
+
+/** Capture only the pieces marked complete before the client is disconnected. */
+export function captureCompletePieces(pieceCount, bitfield, store) {
+  return new Promise((resolve, reject) => {
+    const captured = new Map()
+    let pending = 1
+    const received = () => {
+      if (--pending === 0) resolve(captured)
+    }
+    for (let index = 0; index < pieceCount; index++) {
+      if (!bitfield.get(index)) continue
+      pending++
+      store.get(index, (error, bytes) => {
+        if (error) reject(error)
+        else {
+          captured.set(index, bytes)
+          received()
+        }
+      })
+    }
+    received()
+  })
+}
