@@ -167,8 +167,13 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
     @get:OutputDirectory abstract val output: DirectoryProperty
 
     @TaskAction fun fetch() {
-        val pins = lock.get().asFile.readLines().filter { '=' in it && !it.startsWith("#") }
-            .associate { it.substringBefore('=') to it.substringAfter('=') }
+        val pins = mutableMapOf<String, String>()
+        lock.get().asFile.forEachLine { line ->
+            if (!line.startsWith("#") && '=' in line) {
+                val key = line.substringBefore('=')
+                require(pins.put(key, line.substringAfter('=')) == null) { "Duplicate native lock key" }
+            }
+        }
         val tag = requireNotNull(pins["release_tag"]?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) }) { "release_tag" }
         val assets = when (nativeTarget.get()) {
             PinnedNativeTarget.ANDROID -> listOf(
@@ -211,6 +216,7 @@ abstract class FetchPinnedLibtorrent4jNative : DefaultTask() {
             while (true) {
                 val count = input.read(chunk)
                 if (count < 0) break
+                if (count == 0) throw java.io.IOException("Native asset read made no progress")
                 total += count
                 if (total > limit) throw GradleException("$asset exceeds $limit bytes")
                 digest.update(chunk, 0, count)
@@ -350,18 +356,24 @@ abstract class VerifyChunksLauncherArtwork : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        fun gitBlob(bytes: ByteArray): String {
+        fun gitBlob(file: File): String {
             val sha1 = MessageDigest.getInstance("SHA-1")
-            sha1.update(("blob ${bytes.size}" + 0.toChar()).toByteArray(Charsets.UTF_8))
-            sha1.update(bytes)
-            return sha1.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            sha1.update(("blob ${file.length()}" + 0.toChar()).toByteArray(Charsets.UTF_8))
+            file.inputStream().use { input ->
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    sha1.update(buffer, 0, count)
+                }
+            }
+            return HexFormat.of().formatHex(sha1.digest())
         }
-        val svg = sourceSvg.get().asFile.readBytes()
-        check(svg.size in 1_000..100_000 && String(svg, Charsets.UTF_8).contains("<svg ")) {
+        val svg = sourceSvg.get().asFile
+        check(svg.length() in 1_000L..100_000L && svg.readText().contains("<svg ")) {
             "Canonical Chunks SVG source is missing or invalid"
         }
-        val reference = referencePng.get().asFile.readBytes()
-        check(gitBlob(reference) == referencePngBlob.get()) {
+        check(gitBlob(referencePng.get().asFile) == referencePngBlob.get()) {
             "Historical owner-supplied PNG reference was modified"
         }
         val vector = artwork.get().asFile.readText()
@@ -408,10 +420,10 @@ val verifyChunksWordmarkFont by tasks.registering {
     val packagedLicense = project.file("src/main/assets/licenses/Baloo2-OFL.txt")
     inputs.files(sourceFont, packagedFont, sourceLicense, packagedLicense)
     doLast {
-        check(sourceFont.readBytes().contentEquals(packagedFont.readBytes())) {
+        check(Files.mismatch(sourceFont.toPath(), packagedFont.toPath()) == -1L) {
             "Android approved ExtraBold is stale: packaged OTF must match reference-panel consolidated source"
         }
-        check(sourceLicense.readBytes().contentEquals(packagedLicense.readBytes())) {
+        check(Files.mismatch(sourceLicense.toPath(), packagedLicense.toPath()) == -1L) {
             "Bundled modified-font OFL license must remain byte-identical to its source"
         }
     }
