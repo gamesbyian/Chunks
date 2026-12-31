@@ -128,6 +128,17 @@ class MediaRecognizerTest {
         assertEquals(MediaKind.GAME, r("Some Game [FitGirl Repack]", "setup.exe" to 10L, "data.bin" to 1000L).kind)
     }
 
+    @Test fun fileCompositionKeepsTheWeightAndDisplayRulesForIncompleteMetadata() {
+        val weighted = r("Sample folder", "long.mkv" to 900L, "short.flac" to 10L, "short.mp3" to 10L)
+        assertEquals(MediaKind.VIDEO, weighted.kind)
+        assertTrue("Mostly .mkv files (1 of 3)" in weighted.evidence)
+        val byCount = r("Sample folder", "long.mkv" to 900L, "short.flac" to null, "short.mp3" to 10L)
+        assertEquals(MediaKind.MUSIC_ALBUM, byCount.kind)
+        assertTrue("Mostly .flac/.mp3 files (2 of 3)" in byCount.evidence)
+        assertEquals(MediaKind.ADULT, r("Sample folder", "short.flac" to 10L, "NSFW/blob" to null).kind)
+        assertEquals(MediaKind.UNKNOWN, r("Sample folder", "empty.mkv" to 0L, "empty.flac" to 0L).kind)
+    }
+
     @Test fun adultMarkersAreSensitiveAndNeverLookupable() {
         val x = r("Something.XXX.1080p.mp4")
         assertEquals(MediaKind.ADULT, x.kind); assertTrue(x.isSensitive)
