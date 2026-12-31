@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.media.HostMediaReadPort
 import io.github.gamesbyian.chunks.media.MediaFileHint
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -30,14 +31,14 @@ class LocalCompletedMediaFilesTest {
         write("Album/02.flac", ByteArray(90)) // completed per engine, wrong size on disk
         val files = listOf(file(0, "Album/cover.jpg", 1234, 1234), file(1, "Album/01.flac", 1000, 500),
             file(2, "Album/02.flac", 100, 100))
-        val local = LocalCompletedMediaFiles(root.absolutePath, files)
+        val local = LocalCompletedMediaFiles(root.absolutePath, files, HostMediaReadPort)
         assertEquals(3, local.hints.size)
-        assertEquals(File(root, "Album/cover.jpg").canonicalFile, local.resolve(MediaFileHint("Album/cover.jpg", 1234)))
-        assertNull("Partly downloaded files are never read", local.resolve(MediaFileHint("Album/01.flac")))
-        assertNull("A size mismatch is not the verified file", local.resolve(MediaFileHint("Album/02.flac")))
-        assertNull("Unlisted paths are refused", local.resolve(MediaFileHint("Album/other.jpg")))
-        assertNull("A contradictory size hint is refused", local.resolve(MediaFileHint("Album/cover.jpg", 100)))
-        assertEquals(File(root, "Album/cover.jpg").canonicalFile, local.resolve(MediaFileHint("Album/cover.jpg")))
+        assertArrayEquals(cover, local.read(MediaFileHint("Album/cover.jpg", 1234)))
+        assertNull("Partly downloaded files are never read", local.open(MediaFileHint("Album/01.flac")))
+        assertNull("A size mismatch is not the verified file", local.open(MediaFileHint("Album/02.flac")))
+        assertNull("Unlisted paths are refused", local.open(MediaFileHint("Album/other.jpg")))
+        assertNull("A contradictory size hint is refused", local.open(MediaFileHint("Album/cover.jpg", 100)))
+        assertArrayEquals(cover, local.read(MediaFileHint("Album/cover.jpg")))
     }
 
     @Test fun ambiguousRowsAndExcessCompletionNeverBecomeReadAuthority() {
@@ -61,6 +62,7 @@ class LocalCompletedMediaFilesTest {
         assertNotNull(open(listOf(selected, unrelated, unrelated)))
         assertNull(open(listOf(selected), selected.copy(doneBytes = 16)))
         assertNull(open(listOf(selected, unrelated.copy(index = selected.index))))
+        assertNull(open(listOf(selected, unrelated.copy(index = selected.index), selected)))
         assertNull(open(listOf(selected, unrelated.copy(path = selected.path))))
     }
 
@@ -69,10 +71,10 @@ class LocalCompletedMediaFilesTest {
         File(outside, "secret.jpg").writeBytes(ByteArray(10))
         Files.createSymbolicLink(File(root, "link.jpg").toPath(), File(outside, "secret.jpg").toPath())
         val files = listOf(file(0, "link.jpg", 10, 10), file(1, "../secret.jpg", 10, 10))
-        val local = LocalCompletedMediaFiles(root.absolutePath, files)
-        assertNull(local.resolve(MediaFileHint("link.jpg")))
-        assertNull(local.resolve(MediaFileHint("../secret.jpg")))
-        assertNull(LocalCompletedMediaFiles(File(root, "missing").absolutePath, files).resolve(MediaFileHint("link.jpg")))
-        assertNull(LocalCompletedMediaFiles("relative/path", files).resolve(MediaFileHint("link.jpg")))
+        val local = LocalCompletedMediaFiles(root.absolutePath, files, HostMediaReadPort)
+        assertNull(local.open(MediaFileHint("link.jpg")))
+        assertNull(local.open(MediaFileHint("../secret.jpg")))
+        assertNull(LocalCompletedMediaFiles(File(root, "missing").absolutePath, files, HostMediaReadPort).open(MediaFileHint("link.jpg")))
+        assertNull(LocalCompletedMediaFiles("relative/path", files, HostMediaReadPort).open(MediaFileHint("link.jpg")))
     }
 }
