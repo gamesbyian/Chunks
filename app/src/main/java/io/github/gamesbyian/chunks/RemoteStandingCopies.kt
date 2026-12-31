@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -101,12 +102,9 @@ internal object RemoteStandingCopies {
 
     private fun save(context: Context, next: List<Rule>): Boolean {
         val target = file(context)
-        val output = try { target.startWrite() } catch (_: IOException) { return false }
         try {
-            output.write(encode(next).toString().toByteArray(Charsets.UTF_8))
-            target.finishWrite(output)
+            target.writeVerifiedRecord(encode(next).toString().encodeToByteArray())
         } catch (_: IOException) {
-            target.failWrite(output)
             return false
         }
         rules = next

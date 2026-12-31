@@ -1,7 +1,9 @@
 package io.github.gamesbyian.chunks.storage
 
 import android.util.AtomicFile
+import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 
 /** Flush checked record bytes before committing an app-private AtomicFile replacement. */
 internal inline fun AtomicFile.writeDurableRecord(
@@ -21,5 +23,24 @@ internal inline fun AtomicFile.writeDurableRecord(
         committed = true
     } finally {
         if (!committed) failWrite(stream)
+    }
+}
+
+/** Require independent readback when a caller will act on the durable replacement. */
+internal fun AtomicFile.writeVerifiedRecord(expected: ByteArray) {
+    writeDurableRecord { it.write(expected) }
+    openRead().use { stream ->
+        val input = DataInputStream(stream)
+        val buffer = ByteArray(minOf(8192, expected.size))
+        var offset = 0
+        while (offset < expected.size) {
+            val count = minOf(buffer.size, expected.size - offset)
+            input.readFully(buffer, 0, count)
+            for (index in 0 until count) {
+                if (buffer[index] != expected[offset + index]) throw IOException("Record replacement did not persist")
+            }
+            offset += count
+        }
+        if (input.read() != -1) throw IOException("Record replacement did not persist")
     }
 }

@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.os.SystemClock
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import android.util.Base64
 import androidx.compose.runtime.mutableStateMapOf
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
@@ -356,15 +357,7 @@ internal object LocalFolderDeliveries {
     @Synchronized internal fun isHeld(owner: String) = owner in held
 
     private fun save(context: Context, rule: Rule) {
-        val target = file(context, rule.owner)
-        val output = target.startWrite()
-        try {
-            output.write(encode(rule).toString().toByteArray(Charsets.UTF_8))
-            target.finishWrite(output)
-        } catch (failure: IOException) {
-            target.failWrite(output)
-            throw failure
-        }
+        file(context, rule.owner).writeVerifiedRecord(encode(rule).toString().encodeToByteArray())
         rules[rule.owner] = rule
     }
 

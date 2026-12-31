@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.Context
 import android.os.SystemClock
 import android.util.AtomicFile
+import io.github.gamesbyian.chunks.storage.writeVerifiedRecord
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -61,12 +62,9 @@ internal object StandingFolderDeliveries {
 
     private fun save(context: Context, next: List<Standing>): Boolean {
         val target = file(context)
-        val output = try { target.startWrite() } catch (_: java.io.IOException) { return false }
         try {
-            output.write(encode(next).toString().toByteArray(Charsets.UTF_8))
-            target.finishWrite(output)
+            target.writeVerifiedRecord(encode(next).toString().encodeToByteArray())
         } catch (_: java.io.IOException) {
-            target.failWrite(output)
             return false
         }
         rules = next
