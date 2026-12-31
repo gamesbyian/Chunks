@@ -676,10 +676,22 @@ internal class WebDavDelivery(
 }
 
 /** One name as one URL segment. Every byte outside the unreserved set is escaped, so a name is never read as URL syntax. */
-internal fun encodedSegment(name: String) = name.toByteArray(Charsets.UTF_8).joinToString("") {
-    val char = (it.toInt() and 0xff).toChar()
-    if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~") char.toString()
-    else "%%%02X".format(it.toInt() and 0xff)
+internal fun encodedSegment(name: String): String {
+    val bytes = name.encodeToByteArray()
+    val hex = "0123456789ABCDEF"
+    return buildString(bytes.size) {
+        for (byte in bytes) {
+            val value = byte.toInt() and 0xff
+            val char = value.toChar()
+            if (char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in "-._~") {
+                append(char)
+            } else {
+                append('%')
+                append(hex[value ushr 4])
+                append(hex[value and 15])
+            }
+        }
+    }
 }
 
 /** The answer to a request for exactly [length] bytes from [offset], closed with its connection. */
