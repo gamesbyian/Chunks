@@ -62,6 +62,32 @@ class DownloadSignInsTest {
         assertSame(settings, DownloadSignInSource.shared(context))
     }
 
+    @Test fun connectionOwnersOpenTheirPreferencesWhenFirstUsed() {
+        val opened = mutableListOf<String>()
+        val application = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): android.content.SharedPreferences {
+                opened += name
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+        val downloads = DownloadSignInStore(application, Keys())
+        val signIns = ProxySignInStore(application, Keys())
+        val routes = ClientProxyStore(application)
+        val certificates = PrivateCertificateStore(application)
+        assertTrue(opened.isEmpty())
+
+        assertEquals(DownloadSignInLookup.None, downloads.lookup("https://example.test:443", 0))
+        assertEquals(io.github.gamesbyian.chunks.rpc.ProxySignInLookup.None, signIns.lookup("example.test:1080"))
+        assertEquals(io.github.gamesbyian.chunks.rpc.ClientRouteLookup.None, routes.lookup("https://example.test:443"))
+        val account = requireNotNull(io.github.gamesbyian.chunks.rpc.ClientAccount.of("https://example.test", ""))
+        assertEquals(io.github.gamesbyian.chunks.rpc.ClientTrustLookup.None, certificates.lookup(account))
+        assertEquals(listOf("chunks_download_signins_v1", "chunks_proxy_sign_ins_v1",
+            "chunks_client_proxies_v1", "chunks_client_certificates_v1"), opened)
+        downloads.lookup("https://example.test:443", 0)
+        assertEquals(4, opened.size)
+    }
+
     /** Records each request and the headers it carried; replies from [routes] by exact URI. */
     private class Recorder(val routes: Map<String, Pair<Int, Map<String, String>>>, val body: ByteArray) : TorrentLinkTransport {
         val requests = ArrayList<Pair<String, Map<String, String>>>()

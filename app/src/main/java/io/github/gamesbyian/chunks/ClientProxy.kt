@@ -39,9 +39,7 @@ import kotlinx.coroutines.withContext
  * accounts. A record that cannot be read stops that server's connections; it never falls back to a direct one.
  */
 internal class ClientProxyStore internal constructor(context: Context) : ClientRouteSource {
-    private val records = ClientConnectionRecords(
-        context.applicationContext.getSharedPreferences("chunks_client_proxies_v1", Context.MODE_PRIVATE)
-    )
+    private val records = ClientConnectionRecords(context, "chunks_client_proxies_v1")
 
     override fun lookup(origin: String): ClientRouteLookup = try {
         val text = records.read(origin)
