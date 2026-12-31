@@ -3,14 +3,6 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheKey
 import io.github.gamesbyian.chunks.model.MediaMetadataCacheReceipt
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.io.OutputStream
-import java.nio.channels.FileChannel
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.nio.file.StandardOpenOption.READ
 import java.security.MessageDigest
 
 /** A cached provider answer for one sanitized query: receipt + (for VERIFIED) normalized candidates. */
@@ -102,40 +94,5 @@ class FileMediaQueryCache(private val file: File, maxEntries: Int = 600) : InMem
         const val MAX_FILE_BYTES = 4_000_000
         val HEADER = """{"v":1,"entries":[""".toByteArray(Charsets.UTF_8)
         val FOOTER = "]}".toByteArray(Charsets.UTF_8)
-    }
-}
-
-internal object MediaFiles {
-    class UnconfirmedReplacement(cause: IOException) : IOException(cause)
-
-    fun atomicWrite(file: File, text: String, durable: Boolean = true) =
-        atomicWrite(file, text.toByteArray(Charsets.UTF_8), durable)
-
-    fun atomicWrite(file: File, bytes: ByteArray, durable: Boolean = true) =
-        atomicWrite(file, durable) { it.write(bytes) }
-
-    /** Replace within the same directory. Sync both staged bytes and the entry for retained decisions. */
-    fun atomicWrite(file: File, durable: Boolean = true, write: (OutputStream) -> Unit) {
-        val target = file.absoluteFile.toPath()
-        val parent = target.parent
-        Files.createDirectories(parent)
-        val staged = Files.createTempFile(parent, ".media-", ".tmp")
-        try {
-            val directory = if (durable) FileChannel.open(parent, READ) else null
-            directory.use {
-                FileOutputStream(staged.toFile()).use { output ->
-                    write(output)
-                    if (durable) output.fd.sync()
-                }
-                Files.move(staged, target, ATOMIC_MOVE, REPLACE_EXISTING)
-                try {
-                    directory?.force(true)
-                } catch (failure: IOException) {
-                    throw UnconfirmedReplacement(failure)
-                }
-            }
-        } finally {
-            staged.toFile().delete()
-        }
     }
 }

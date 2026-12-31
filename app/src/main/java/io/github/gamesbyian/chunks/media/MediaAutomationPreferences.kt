@@ -1,9 +1,7 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.rpc.readAtMost
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /** Explicit opt-outs are independent of the evictable assignment/artwork caches. Call off main. */
 interface MediaAutomationPreferences {
@@ -45,8 +43,10 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
     init {
         try {
             if (file.exists()) {
-                require(file.isFile && file.length() <= 1_000_000)
-                val json = Json.parse(file.readText())
+                require(file.isFile)
+                val bytes = file.inputStream().use { it.readAtMost(MAX_BYTES + 1) }
+                require(bytes.size <= MAX_BYTES)
+                val json = Json.parse(bytes.toString(Charsets.UTF_8))
                 val version = json["v"]?.int
                 require(version == 1 || version == 2)
                 val items = requireNotNull(json["excluded"]?.array)
@@ -71,7 +71,6 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
     }
     @Synchronized override fun isExcluded(key: MediaTransferKey) = !readable || rules.blocked(key)
     @Synchronized override fun setExcluded(key: MediaTransferKey, excluded: Boolean) {
-        var temporary: File? = null
         try {
             check(readable) { "Automatic lookup preferences need recovery" }
             val next = LookupRules(rules.excluded.toMutableSet(), rules.exceptions.toMutableSet())
@@ -79,20 +78,17 @@ class FileMediaAutomationPreferences(private val file: File) : MediaAutomationPr
             val text = Json.obj("v" to Json.num(2),
                 "excluded" to Json.arr(next.excluded.map { Json.Str(it.value) }),
                 "exceptions" to Json.arr(next.exceptions.map { Json.Str(it.value) })).encode()
-            require(text.toByteArray(Charsets.UTF_8).size <= 1_000_000)
-            val parent = requireNotNull(file.absoluteFile.parentFile)
-            check(parent.isDirectory || parent.mkdirs())
-            val candidate = File.createTempFile("automation-", ".tmp", parent)
-            temporary = candidate
-            FileOutputStream(candidate).use { out -> out.write(text.toByteArray(Charsets.UTF_8)); out.fd.sync() }
-            check(candidate.readText() == text)
-            Files.move(candidate.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            check(file.readText() == text)
+            val bytes = text.encodeToByteArray()
+            require(bytes.size <= MAX_BYTES)
+            MediaFiles.writeVerified(file, bytes)
             rules = next
         } catch (failure: Exception) {
             // Includes failures before temp creation: the reported pause must actually stop lookup.
             readable = false
             throw failure
-        } finally { temporary?.delete() }
+        }
+    }
+    private companion object {
+        const val MAX_BYTES = 1_000_000
     }
 }
