@@ -337,14 +337,14 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
                 OutlinedButton(modifier = touch, onClick = {
                     if (!current() || approval !== approved) return@OutlinedButton
                     approval = null
-                    val state = MergeProgress()
+                    val state = LocalMergeProgress()
                     val receipt = mergeReceipt(target.key, target.token)
                     if (!LocalDetailsRuns.run(receipt) {
                             activeMerges[receipt] = state
                             try {
                                 LocalStoppedReconstruction.run(engine, approved, storage, operation, {
                                     state.cancelled() || engine !== LocalEngineHolder.current() || !prefs.getBoolean(ENABLED, false)
-                                }, { state.switching = true }) { state.read = it }.message
+                                }, state::beginSwitch) { state.read = it }.message
                             } finally {
                                 activeMerges.remove(receipt)
                                 // Existing file lists observe the client locator for invalidation only.
@@ -365,21 +365,8 @@ internal fun LocalStoppedSwarmPanel(observation: UnifiedTransferObservation, own
     }
 }
 
-private class MergeProgress(val importCount: Int? = null) {
-    var dispatched by mutableStateOf(0)
-    var read by mutableStateOf(0L)
-    var switching by mutableStateOf(false)
-    var pause by mutableStateOf(false)
-    var cancel by mutableStateOf(false)
-    fun cancelled(): Boolean {
-        val deadline = System.nanoTime() + 30_000_000_000L
-        while (pause && !cancel && !switching && System.nanoTime() < deadline) Thread.sleep(100)
-        return cancel || pause && !switching
-    }
-}
-
 private fun mergeReceipt(key: UnifiedTransferKey, token: String) = "local-merge:${key.storedIdentity()}:$token"
-private val activeMerges = mutableStateMapOf<String, MergeProgress>()
+private val activeMerges = mutableStateMapOf<String, LocalMergeProgress>()
 
 @Composable
 internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: DetailCopyOwner?) {
@@ -409,10 +396,10 @@ internal fun LocalMergeStatus(observation: UnifiedTransferObservation, access: D
             else "Preparing independent copy · ${run.read} bytes read. A pause cancels after 30 seconds.")
         if (!run.switching && !run.cancel && (run.importCount == null || run.dispatched < run.importCount)) {
             ResponsiveActionGroup(maxColumns = 2) { place ->
-                OutlinedButton(modifier = place, onClick = { run.pause = !run.pause }) {
+                OutlinedButton(modifier = place, onClick = run::togglePause) {
                     Text(if (run.pause) "Continue merge" else "Pause merge")
                 }
-                OutlinedButton(modifier = place, onClick = { run.cancel = true }) { Text("Cancel merge") }
+                OutlinedButton(modifier = place, onClick = run::requestCancel) { Text("Cancel merge") }
             }
         }
         return
@@ -812,12 +799,12 @@ private fun StoppedMemberRecoveryPanel(engine: io.github.gamesbyian.chunks.engin
     OutlinedButton({
         if (ready && allowed() && review === approved) {
             review = null
-            val progress = MergeProgress()
+            val progress = LocalMergeProgress()
             LocalDetailsRuns.run(row.key.infoHash, receipt) {
                 activeMerges[receipt] = progress
                 try {
                     LocalMemberRecovery.run(engine, approved, app.noBackupFilesDir.canonicalFile,
-                        { progress.read = it }, { progress.switching = true }) {
+                        { progress.read = it }, progress::beginSwitch) {
                         !allowed() || !progress.switching && progress.cancelled()
                     }.message
                 } finally { activeMerges.remove(receipt) }
@@ -872,14 +859,14 @@ internal fun ActivePieceImport(engine: io.github.gamesbyian.chunks.engine.LocalT
     OutlinedButton({
         if (ready && allowed() && review === approved) {
             review = null
-            val progress = MergeProgress(approved.missing.size)
+            val progress = LocalMergeProgress(approved.missing.size)
             if (!LocalDetailsRuns.run(row.key.infoHash, receipt) {
                 activeMerges[receipt] = progress
                 try {
                     val result = LocalActiveMerge.execute(app.noBackupFilesDir.canonicalFile, engine, approved,
                         beforePiece = { index ->
                             if (progress.cancelled()) {
-                                progress.cancel = true
+                                progress.requestCancel()
                                 false
                             } else {
                                 progress.dispatched = index + 1
