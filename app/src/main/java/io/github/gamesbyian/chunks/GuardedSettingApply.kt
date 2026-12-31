@@ -111,7 +111,7 @@ internal fun rememberGuardedSettingApply(key: Any, ownerCurrent: () -> Boolean):
 
 /** The current read and its authority belong to the same refresh, including when an old callback runs. */
 internal class ReviewedSettingRead<S : Any>(private val guard: GuardedSettingApply) {
-    private class Observation<S>(val value: S, val witness: GuardedSettingApply.Witness)
+    private class Observation<S>(val value: S?, val witness: GuardedSettingApply.Witness)
 
     var revision by mutableIntStateOf(0)
         private set
@@ -121,6 +121,7 @@ internal class ReviewedSettingRead<S : Any>(private val guard: GuardedSettingApp
 
     val current: S? get() = observation?.takeIf { it.witness.current() }?.value
     val witness: GuardedSettingApply.Witness? get() = observation?.witness
+    val absent: Boolean get() = observation?.let { it.value == null && it.witness.current() } == true
 
     fun refresh() {
         observation = null
@@ -131,10 +132,8 @@ internal class ReviewedSettingRead<S : Any>(private val guard: GuardedSettingApp
     suspend fun read(revision: Int, load: suspend () -> S?) {
         val started = guard.capture()
         try {
-            val value = withTimeoutOrNull(45_000) { load() }
-            if (revision == this.revision && value != null && started.current()) {
-                observation = Observation(value, started)
-            }
+            val observed = withTimeoutOrNull(45_000) { Observation(load(), started) }
+            if (revision == this.revision && observed != null && started.current()) observation = observed
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
