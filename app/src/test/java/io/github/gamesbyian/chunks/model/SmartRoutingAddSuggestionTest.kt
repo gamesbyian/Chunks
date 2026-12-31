@@ -12,7 +12,7 @@ class SmartRoutingAddSuggestionTest {
     private fun rule(id: String, kind: SmartRoutingPreview.Kind, target: String, priority: Int) =
         SmartRoutingPreview.Rule(id, priority, kind, 60, target)
     private fun c(id: String, label: String, live: Boolean = true) =
-        SmartRoutingAddSuggestion.Candidate(id, label, live, true, true)
+        SmartRoutingPreview.Destination(id, live, true, true, label)
     private val policy = SmartRoutingPolicyStore.Policy(enabled = true, rules = listOf(
         rule("tv", SmartRoutingPreview.Kind.TV, qb, 2),
         rule("books", SmartRoutingPreview.Kind.BOOK, deluge, 1)))

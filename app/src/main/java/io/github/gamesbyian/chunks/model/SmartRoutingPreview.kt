@@ -58,13 +58,14 @@ internal object SmartRoutingPreview {
      */
     data class Destination(
         val environmentId: String,
-        val authenticated: Boolean,
+        val live: Boolean,
         val acceptsAdd: Boolean,
-        val verifiedPlace: Boolean
+        val placeKnown: Boolean,
+        val label: String = ""
     ) {
         init { require(environmentId.isNotBlank() && environmentId.length <= 256 &&
             environmentId.none { it.isISOControl() }) }
-        val usable: Boolean get() = authenticated && acceptsAdd && verifiedPlace
+        val usable: Boolean get() = live && acceptsAdd && placeKnown
     }
 
     data class Rule(
@@ -107,7 +108,7 @@ internal object SmartRoutingPreview {
         val classification: Classification,
         val ruleId: String? = null,
         /** A candidate only. Add still requires explicit user review/confirmation. */
-        val proposedEnvironmentId: String? = null,
+        val destination: Destination? = null,
         val reason: String,
         val missingEvidence: Set<RoutingEvidenceField> = emptySet()
     )
@@ -223,14 +224,14 @@ internal object SmartRoutingPreview {
             explicitEnvironmentId: String? = null,
             fallbackEnvironmentId: String? = null
         ): Decision {
-            require(destinations.size <= 100)
             val category = classification
-            // Multiple descriptors of the same account are ambiguous authority.
-            val targets = destinations.groupBy { it.environmentId }
+            // Only the selected environment matters. A second observation of it makes even a usable one ambiguous.
+            fun usableDestination(id: String) = destinations.singleOrNull { it.environmentId == id }
+                ?.takeIf { it.usable }
             if (explicitEnvironmentId != null) {
-                val exact = targets[explicitEnvironmentId]?.singleOrNull()
-                return if (exact?.usable == true)
-                    Decision(Outcome.PROPOSED, category, proposedEnvironmentId = exact.environmentId,
+                val exact = usableDestination(explicitEnvironmentId)
+                return if (exact != null)
+                    Decision(Outcome.PROPOSED, category, destination = exact,
                         reason = "explicit-user-target; review-required")
                 else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category,
                     reason = "explicit-exact-target-unavailable")
@@ -239,9 +240,9 @@ internal object SmartRoutingPreview {
             val chosen = selection?.value
             if (chosen == null) {
                 if (fallbackEnvironmentId != null) {
-                    val exact = targets[fallbackEnvironmentId]?.singleOrNull()
-                    return if (exact?.usable == true) Decision(Outcome.PROPOSED, category,
-                        proposedEnvironmentId = exact.environmentId, reason = "saved-fallback; review-required")
+                    val exact = usableDestination(fallbackEnvironmentId)
+                    return if (exact != null) Decision(Outcome.PROPOSED, category,
+                        destination = exact, reason = "saved-fallback; review-required")
                     else Decision(Outcome.EXPLICIT_TARGET_UNAVAILABLE, category, reason = "saved-fallback-unavailable")
                 }
                 val reason = when {
@@ -251,11 +252,11 @@ internal object SmartRoutingPreview {
                 }
                 return Decision(Outcome.ASK, category, reason = reason, missingEvidence = missing)
             }
-            val exact = targets[chosen.targetEnvironmentId]?.singleOrNull()
-            if (exact?.usable != true)
+            val exact = usableDestination(chosen.targetEnvironmentId)
+            if (exact == null)
                 return Decision(Outcome.TARGET_UNAVAILABLE, category, ruleId = chosen.id,
                     reason = "matched-rule-exact-target-unavailable")
-            return Decision(Outcome.PROPOSED, category, chosen.id, exact.environmentId,
+            return Decision(Outcome.PROPOSED, category, chosen.id, exact,
                 "matched-rule; review-required")
         }
     }
@@ -266,5 +267,8 @@ internal object SmartRoutingPreview {
         destinations: List<Destination>,
         explicitEnvironmentId: String? = null,
         fallbackEnvironmentId: String? = null
-    ): Decision = Observation(evidence).decide(RuleOrder(rules), destinations, explicitEnvironmentId, fallbackEnvironmentId)
+    ): Decision {
+        require(destinations.size <= 100)
+        return Observation(evidence).decide(RuleOrder(rules), destinations, explicitEnvironmentId, fallbackEnvironmentId)
+    }
 }
