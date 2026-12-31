@@ -12,7 +12,6 @@ import java.time.Instant
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -54,14 +53,19 @@ internal class CompletionWebhook(
         return Review(name, uri, pins, omitTime)
     }
 
-    fun deliver(review: Review, receipt: Receipt, secret: String, current: () -> Boolean): Outcome {
+    fun deliver(
+        review: Review, receipt: Receipt, secret: String, beforePost: () -> Unit = {}, current: () -> Boolean
+    ): Outcome {
         val id = eventId(receipt)
         val body = payload(receipt, review.omitTime, id).toByteArray(Charsets.UTF_8)
-        return post(review, id, body, secret, current).outcome
+        return post(review, id, body, secret, current, beforePost).outcome
     }
 
     /** One pinned POST after an exact, fresh address observation. */
-    fun post(review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean): Delivery {
+    fun post(
+        review: Review, eventId: String, body: ByteArray, secret: String, current: () -> Boolean,
+        beforePost: () -> Unit = {}
+    ): Delivery {
         val blocked = Delivery.Result(Outcome.WEBHOOK_BLOCKED)
         if (secret.length > 128 || secret.any { it.code !in 33..126 } || !current()) return blocked
         val answer = lookup(review.uri)
@@ -79,6 +83,8 @@ internal class CompletionWebhook(
             }
         }
         return try {
+            if (!current()) return blocked
+            beforePost()
             route.transport.postJsonSigned(review.uri, review.pins.toList(), 8_000, headers, body, current).use { response ->
                 Delivery.Result(if (response.status in 200..299) Outcome.WEBHOOK_ACKNOWLEDGED
                     else Outcome.WEBHOOK_UNACKNOWLEDGED)
@@ -121,29 +127,19 @@ internal class CompletionWebhook(
 internal suspend fun submitCompletionWebhook(
     context: Context, receipt: Receipt, review: CompletionWebhook.Review, secret: String,
     webhook: CompletionWebhook, current: () -> Boolean
-): String {
-    if (!current()) return "Review expired. Nothing sent."
-    val reservation = receipt.copy(outcome = Outcome.WEBHOOK_UNCERTAIN, omitTime = review.omitTime)
-    val reserved = withContext(Dispatchers.IO) {
-        LocalCompletionNotices.transitionHandoff(context, receipt, reservation.outcome, reservation.omitTime)
-    }
-    if (!reserved) return "Could not reserve this webhook. Nothing sent."
-    var result = Outcome.WEBHOOK_UNCERTAIN
-    var saved = false
-    try {
-        val job = currentCoroutineContext()
-        result = withContext(Dispatchers.IO) {
-            fun authorized() = current() && LocalCompletionNotices.activityVisible(context) &&
-                LocalCompletionNotices.reservedWebhook(context, reservation) && reservation.currentAt(System.currentTimeMillis())
-            job.ensureActive()
-            if (!authorized())
-                Outcome.WEBHOOK_BLOCKED
-            else webhook.deliver(review, receipt, secret) { job.ensureActive(); authorized() }
-        }
-    } finally {
-        saved = result == Outcome.WEBHOOK_UNCERTAIN || withContext(NonCancellable + Dispatchers.IO) {
-            LocalCompletionNotices.transitionHandoff(context, reservation, result)
+): String = settleCompletionDelivery(
+    context, receipt, CompletionDelivery.WEBHOOK, current, omitTime = review.omitTime
+) { reservation, settle ->
+    withContext(Dispatchers.IO) {
+        val worker = currentCoroutineContext()
+        fun authorized() = current() && LocalCompletionNotices.activityVisible(context) &&
+            LocalCompletionNotices.reservedWebhook(context, reservation) && reservation.currentAt(System.currentTimeMillis())
+        worker.ensureActive()
+        if (authorized()) {
+            settle(webhook.deliver(review, receipt, secret, beforePost = { settle(Outcome.WEBHOOK_UNCERTAIN) }) {
+                worker.ensureActive()
+                authorized()
+            })
         }
     }
-    return if (saved) result.description else "Webhook result could not be saved. Do not resend."
 }
