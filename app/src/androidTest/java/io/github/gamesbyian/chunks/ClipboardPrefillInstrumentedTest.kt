@@ -6,17 +6,15 @@ import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -157,11 +155,18 @@ class ClipboardPrefillInstrumentedTest {
         // device choice explicit, and retain the original clipboard proof.
         if (rule.onAllNodesWithText("On this device").fetchSemanticsNodes().isNotEmpty())
             rule.onNodeWithText("On this device").performClick()
-        waitOrExplain("the prefilled magnet", 10_000) {
-            rule.onAllNodes(hasSetTextAction() and hasText(link)).fetchSemanticsNodes().isNotEmpty()
+        // A valid prefill becomes the selected source, with editing available through Change source.
+        waitOrExplain("the selected clipboard source", 10_000, focusBoundary = true) {
+            rule.onAllNodes(hasText("Installed clipboard") and hasAnyAncestor(hasTestTag(ADD_CHOSEN_SOURCE)))
+                .fetchSemanticsNodes().isNotEmpty()
         }
         waitOrExplain("the clipboard note", 5_000) {
             rule.onAllNodes(hasText("Filled from your clipboard. Nothing is added until you confirm."))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag(ADD_CHANGE_SOURCE).performScrollTo().performClick()
+        waitOrExplain("the exact clipboard magnet in the editor", 5_000) {
+            rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD) and hasSetTextAction() and hasText(link))
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
