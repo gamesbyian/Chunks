@@ -1,4 +1,4 @@
-#include "rar_unrar_witness.manifest.hpp"
+#include "../app/src/main/cpp/rar/rar_member_manifest.hpp"
 #include <cassert>
 #include <iostream>
 #include <utility>

@@ -1,7 +1,14 @@
 // Exact descriptor roster for the app's isolated worker and disposable RAR probes.
-#define main chunks_original_path_witness_main
-#include "rar_unrar_witness.cpp"
-#undef main
+#include "../app/src/main/cpp/rar/reviewed_rar_decoder.hpp"
+#ifndef CHUNKS_APP_RAR_WORKER
+#include "rar_unrar_witness.fixtures.hpp"
+#endif
+#ifdef CHUNKS_UNRAR_JNI
+#include <jni.h>
+#endif
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cerrno>
 #include <climits>
 #include <fcntl.h>

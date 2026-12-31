@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/unrar-decoder-witness.yml"
       - "tools/rar_unrar_witness.*"
+      - "app/src/main/cpp/rar/**"
       - "tools/rar_unrar_fd_witness.*"
       - "tools/rar_unrar_corpus.py"
       - "tools/rar_store_volumes.py"

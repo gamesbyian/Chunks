@@ -1,4 +1,4 @@
-// Narrow metadata policy for the disposable staged RAR probe.
+// Bounded member metadata shared by the staged RAR decoder and its fixtures.
 #pragma once
 #include <array>
 #include <cstddef>
