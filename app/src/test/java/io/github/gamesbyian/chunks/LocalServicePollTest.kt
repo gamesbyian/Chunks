@@ -18,7 +18,7 @@ class LocalServicePollTest {
         )
 
     @Test fun failedReadIsNotTreatedAsIdle() {
-        assertSame(LocalServicePoll.Unavailable, LocalServicePoll.classify(null))
+        assertSame(LocalServicePoll.Unavailable, LocalServicePoll.classify(null) { error("No usable inventory") })
     }
 
     @Test fun observedEmptyOrStoppedQueueMayStopTheService() {
@@ -31,7 +31,7 @@ class LocalServicePollTest {
             LocalServicePoll.Active(2, 50),
             LocalServicePoll.classify(
                 listOf(transfer(false, 250_000), transfer(true, 0), transfer(false, 750_000))
-            )
+            ) { error("Active transfers already keep the service alive") }
         )
     }
 

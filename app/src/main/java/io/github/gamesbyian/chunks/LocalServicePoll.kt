@@ -17,23 +17,27 @@ internal sealed class LocalServicePoll {
     data class Active(val count: Int, val averagePercent: Long) : LocalServicePoll()
 
     companion object {
-        fun classify(transfers: List<LocalTransferStatus>?, retriesWaiting: Int = 0, delivering: Int = 0): LocalServicePoll {
+        inline fun classify(
+            transfers: List<LocalTransferStatus>?, retriesWaiting: Int = 0,
+            delivering: (List<LocalTransferStatus>) -> Boolean = { false }
+        ): LocalServicePoll {
             if (transfers == null) return Unavailable
-            val running = transfers.filterNot { it.stopped }
-            if (running.isEmpty()) return when {
-                delivering > 0 -> Delivering
+            var running = 0
+            var progress = 0L
+            for (transfer in transfers) {
+                if (!transfer.stopped) {
+                    running++
+                    // Native teardown can report malformed progress. Long also
+                    // keeps the aggregate safe for large inventories.
+                    progress += transfer.progressPpm.coerceIn(0, 1_000_000)
+                }
+            }
+            if (running == 0) return when {
+                delivering(transfers) -> Delivering
                 retriesWaiting > 0 -> Waiting(retriesWaiting)
                 else -> Idle
             }
-            return Active(
-                count = running.size,
-                // A native status can be temporarily malformed during teardown or
-                // recovery. Never expose impossible progress in the ongoing
-                // notification; calculate with Long to avoid Int overflow.
-                averagePercent = running.sumOf {
-                    it.progressPpm.toLong().coerceIn(0L, 1_000_000L)
-                } / running.size / 10_000
-            )
+            return Active(running, progress / running / 10_000)
         }
     }
 }

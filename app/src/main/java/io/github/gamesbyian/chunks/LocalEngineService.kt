@@ -409,8 +409,9 @@ class LocalEngineService : Service() {
                 if (result.endedWithNotice > 0) postWatchdogNotice()
             }
         } catch (_: Exception) {}
-        val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting,
-            LocalFolderDeliveryRunner.pending(this, inventoryForService.orEmpty()))
+        val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting) { settled ->
+            LocalFolderDeliveryRunner.hasPending(this, settled)
+        }
         // Earlier policy actions may have paused the last running job. Never renew from
         // their input inventory or from the time a delayed main-thread callback arrives.
         val deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
