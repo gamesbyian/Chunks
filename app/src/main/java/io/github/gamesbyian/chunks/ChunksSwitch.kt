@@ -13,6 +13,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithCache
@@ -87,6 +88,25 @@ internal fun ChunksSlider(
     val edge = ChunksColors.ProgressEdge
     val span = valueRange.endInclusive - valueRange.start
     val share = if (span > 0f) ((value - valueRange.start) / span).coerceIn(0f, 1f) else 0f
+    val drawnShare by rememberUpdatedState(share)
+    // Material ends the track under the middle of the block. Cache its shape at the measured size.
+    val trackDrawing = remember(seed, ground, filled, edge) {
+        Modifier.drawWithCache {
+            val unit = size.height / SLIDER_TRACK_UNITS
+            val shape = MouldedShapes.track(seed, size.width / unit + MouldedShapes.TRACK_INSET)
+                .apply { translate(Offset(-MouldedShapes.TRACK_INSET, 0f)) }
+            val reversed = layoutDirection == LayoutDirection.Rtl
+            val stroke = Stroke(1.5f)
+            onDrawBehind {
+                val done = size.width * drawnShare
+                scale(unit, Offset.Zero) { drawPath(shape, ground) }
+                clipRect(if (reversed) size.width - done else 0f, -size.height, if (reversed) size.width else done, size.height * 2) {
+                    scale(unit, Offset.Zero) { drawPath(shape, filled) }
+                }
+                scale(unit, Offset.Zero) { drawPath(shape, edge, style = stroke) }
+            }
+        }
+    }
     Slider(value, onValueChange, modifier.alpha(if (enabled) 1f else 0.45f), enabled, valueRange = valueRange, steps = steps,
         thumb = {
             // As tall as a touch target, because the slider can be dragged only where this and the track are.
@@ -97,23 +117,7 @@ internal fun ChunksSlider(
                 }
             }
         },
-        track = {
-            // Material ends the track under the middle of the block, so the block covers both ends.
-            Spacer(Modifier.fillMaxWidth().height(SLIDER_TRACK).drawWithCache {
-                val unit = size.height / SLIDER_TRACK_UNITS
-                val shape = MouldedShapes.track(seed, size.width / unit + MouldedShapes.TRACK_INSET)
-                    .apply { translate(Offset(-MouldedShapes.TRACK_INSET, 0f)) }
-                val reversed = layoutDirection == LayoutDirection.Rtl
-                onDrawBehind {
-                    val done = size.width * share
-                    scale(unit, Offset.Zero) { drawPath(shape, ground) }
-                    clipRect(if (reversed) size.width - done else 0f, -size.height, if (reversed) size.width else done, size.height * 2) {
-                        scale(unit, Offset.Zero) { drawPath(shape, filled) }
-                    }
-                    scale(unit, Offset.Zero) { drawPath(shape, edge, style = Stroke(1.5f)) }
-                }
-            })
-        })
+        track = { Spacer(Modifier.fillMaxWidth().height(SLIDER_TRACK).then(trackDrawing)) })
 }
 
 /** The part of a slider's track up to its value: the same neutral, slightly darker. A dark neutral needs a larger step to show. */

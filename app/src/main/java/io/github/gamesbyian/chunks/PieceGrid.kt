@@ -1,8 +1,11 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -18,16 +21,21 @@ internal data class PieceCell(val first: Int, val count: Int, val shares: List<P
 @Composable
 internal fun PieceGrid(transfer: String, cells: List<PieceCell>, background: Color) {
     if (cells.isEmpty()) return
-    val room = with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(cells.size) }
-    Canvas(room.testTag("whole-transfer-piece-grid").drawWithCache {
-        val grid = MouldedShapes.Grid(cells.size, size.width, density)
-        val tiles = grid.tiles(transfer)
-        onDrawBehind {
-            cells.forEachIndexed { index, cell ->
-                drawPieceCell(cell, grid.at(index), background, tiles)
+    val count = cells.size
+    val drawnCells by rememberUpdatedState(cells)
+    val drawing = remember(transfer, count, background) {
+        Modifier.drawWithCache {
+            val grid = MouldedShapes.Grid(count, size.width, density)
+            val tiles = grid.tiles(transfer)
+            onDrawBehind {
+                drawnCells.forEachIndexed { index, cell ->
+                    drawPieceCell(cell, grid.at(index), background, tiles)
+                }
             }
         }
-    }) {}
+    }
+    val room = with(MouldedShapes) { Modifier.fillMaxWidth().gridRoom(count) }
+    Spacer(room.testTag("whole-transfer-piece-grid").then(drawing))
 }
 
 private fun DrawScope.drawPieceCell(cell: PieceCell, at: Offset, background: Color, tiles: MouldedShapes.Tiles) =

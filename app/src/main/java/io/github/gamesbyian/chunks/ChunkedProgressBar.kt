@@ -1,10 +1,15 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -43,27 +48,42 @@ internal fun ChunkedProgressBar(
     val track = ChunksColors.ProgressTrack
     val slot = ChunksColors.ProgressSlot
     val edge = ChunksColors.ProgressEdge
-    Canvas(
-        modifier.fillMaxWidth().height(height).semantics(mergeDescendants = true) {
-            progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
-        }
-    ) {
-        val style = ChunksProgressStyle
-        val line = style.EdgeWidth.toPx()
-        val inset = style.Enclosure.toPx() * size.height / style.Height.toPx()
-        val gap = style.Gap.toPx()
-        if (size.width <= inset * 4 || size.height <= inset * 2) return@Canvas
-        val bar = ProgressBarShape(shape, size.width, size.height, inset)
-        drawPath(MouldedShapes.outline(bar.enclosure), track)
-        drawPath(MouldedShapes.outline(bar.within(line / 2)), edge, style = Stroke(line))
-        val slotPath = MouldedShapes.outline(bar.slot)
-        drawPath(slotPath, slot)
-        if (value <= 0f) return@Canvas
-        clipPath(slotPath) {
-            bar.chunks(value, ProgressChunks.seams(chunkEnds, (value.toDouble() * 1_000_000).toInt()), gap)
-                .forEach { drawPath(MouldedShapes.outline(it), fill) }
+    val drawnValue by rememberUpdatedState(value)
+    val drawnEnds by rememberUpdatedState(chunkEnds)
+    val drawing = remember(shape, fill, track, slot, edge) {
+        Modifier.drawWithCache {
+            val style = ChunksProgressStyle
+            val line = style.EdgeWidth.toPx()
+            val inset = style.Enclosure.toPx() * size.height / style.Height.toPx()
+            val gap = style.Gap.toPx()
+            if (size.width <= inset * 4 || size.height <= inset * 2) {
+                return@drawWithCache onDrawBehind {}
+            }
+            val bar = ProgressBarShape(shape, size.width, size.height, inset)
+            val enclosurePath = MouldedShapes.outline(bar.enclosure)
+            val edgePath = MouldedShapes.outline(bar.within(line / 2))
+            val edgeStroke = Stroke(line)
+            val slotPath = MouldedShapes.outline(bar.slot)
+            val chunks by derivedStateOf {
+                val current = drawnValue
+                if (current <= 0f) emptyList()
+                else bar.chunks(current, ProgressChunks.seams(drawnEnds, (current.toDouble() * 1_000_000).toInt()), gap)
+                    .map { MouldedShapes.outline(it) }
+            }
+            onDrawBehind {
+                drawPath(enclosurePath, track)
+                drawPath(edgePath, edge, style = edgeStroke)
+                drawPath(slotPath, slot)
+                val filled = chunks
+                if (filled.isNotEmpty()) clipPath(slotPath) {
+                    filled.forEach { drawPath(it, fill) }
+                }
+            }
         }
     }
+    Spacer(modifier.fillMaxWidth().height(height).semantics(mergeDescendants = true) {
+        progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+    }.then(drawing))
 }
 
 /**
