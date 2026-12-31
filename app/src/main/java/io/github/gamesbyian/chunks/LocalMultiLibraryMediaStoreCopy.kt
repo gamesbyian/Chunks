@@ -59,7 +59,9 @@ internal object LocalMultiLibraryMediaStoreCopy {
     /** One unambiguous video per original stem. Match sidecars only in its own folder. */
     fun plexTargets(parent: String, paths: List<String>, roster: List<String> = paths): Map<String, PlexTarget>? {
         if (paths.any { '/' in it }) return null // Folder context can contradict a leaf episode number.
-        val candidates = roster.filter { '/' !in it && it.substringAfterLast('.').lowercase() in plexVideoExtensions }
+        val candidates = SubtitlePairing.VideoStems()
+        for (path in roster) if ('/' !in path && path.substringAfterLast('.').lowercase() in plexVideoExtensions)
+            candidates.add(path)
         val videos = paths.filter { it.substringAfterLast('.') in plexVideoExtensions }
         if (videos.isEmpty() || videos.distinctBy { it.substringBeforeLast('.') }.size != videos.size) return null
         val proposed = videos.associate { path ->
@@ -74,7 +76,7 @@ internal object LocalMultiLibraryMediaStoreCopy {
         return paths.associateWith { path ->
             val extension = path.substringAfterLast('.')
             if (extension !in plexExtensions) return null
-            val (base, tag) = SubtitlePairing.match(path, candidates) ?: return null
+            val (base, tag) = candidates.match(path) ?: return null
             val stem = proposed[base] ?: return null
             val name = "$stem$tag.$extension"
             if (!outputs.add(name.lowercase()) || OwnedMediaStoreDocumentPublication.flatMemberMime(name) == null) return null

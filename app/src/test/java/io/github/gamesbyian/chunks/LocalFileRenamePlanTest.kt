@@ -40,6 +40,9 @@ class LocalFileRenamePlanTest {
         assertTrue(found("A/f.srt", "A/f.en.srt").isEmpty())
         assertTrue(found("A/f.mkv", "A/F.mp4", "A/f.en.srt").isEmpty())
         assertTrue(found("A/f.mkv", "A/f.EN.srt").isEmpty())
+        assertTrue(found("A/f.mkv", "A/f.en.mkv", "A/f.en.sdh.srt").isEmpty())
+        assertTrue(found("A/İ.mkv", "A/i.mp4", "A/İ.en.srt").isEmpty())
+        assertEquals(listOf("A/f.sdh.srt" to ".sdh"), found("A/f.mkv", "A/f.sdh.srt"))
     }
 
     @Test fun oneFolderObservationServesEveryVideoInThatFolder() {
@@ -51,7 +54,7 @@ class LocalFileRenamePlanTest {
         for (episode in 2..50) {
             assertEquals(listOf("Show/episode$episode.en.srt" to ".en"), subtitles.forVideo("Show/episode$episode.mkv"))
         }
-        assertEquals(400, readsForFolder)
+        assertEquals(paths.size, readsForFolder)
         assertEquals(readsForFolder, pathReads)
     }
 
