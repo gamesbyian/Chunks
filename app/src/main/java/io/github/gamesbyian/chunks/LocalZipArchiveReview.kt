@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -36,8 +35,9 @@ import io.github.gamesbyian.chunks.model.ZipPayloadVerification
 import io.github.gamesbyian.chunks.model.ZipPayloadVerifier
 import io.github.gamesbyian.chunks.model.ZipPreflightResult
 import io.github.gamesbyian.chunks.model.ZipPreflightStatus
-import java.io.File
 import io.github.gamesbyian.chunks.storage.AnonymousZipReviewStage
+import io.github.gamesbyian.chunks.storage.openableDocumentName
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -72,12 +72,7 @@ internal object LocalZipDocumentInspector {
 
         val resolver = context.contentResolver
         val label = try {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (column >= 0) cursor.getString(column) else null
-                } else null
-            }
+            resolver.openableDocumentName(uri)
         } catch (_: Exception) { null }
         val safeLabel = label?.take(160)?.filter { !it.isISOControl() && it != '/' && it != '\\' }
             ?.trim()?.takeIf { it.isNotBlank() } ?: "Selected document"

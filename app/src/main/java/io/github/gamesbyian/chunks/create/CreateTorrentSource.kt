@@ -2,10 +2,10 @@ package io.github.gamesbyian.chunks.create
 
 import android.content.Context
 import android.net.Uri
-import android.os.CancellationSignal
 import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import io.github.gamesbyian.chunks.ProviderReadLane
+import io.github.gamesbyian.chunks.storage.openableDocumentMetadata
+import io.github.gamesbyian.chunks.storage.openableDocumentName
 import java.io.IOException
 import java.util.BitSet
 
@@ -65,7 +65,6 @@ internal class CreateTorrentSource private constructor(
 
     companion object {
         private val listings = ProviderReadLane(2)
-        private val documentColumns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         private val childColumns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE
@@ -79,18 +78,11 @@ internal class CreateTorrentSource private constructor(
         /** One picked file becomes a single-file torrent named after it. */
         suspend fun fromDocument(context: Context, uri: Uri): CreateTorrentSource = listed { read ->
             val resolver = context.contentResolver
-            var name: String? = null
-            var size = -1L
-            resolver.query(uri, documentColumns, null as android.os.Bundle?, read.documentSignal())?.use { c ->
-                read.checkActive()
-                if (c.moveToFirst()) {
-                    name = c.getString(0)
-                    if (!c.isNull(1)) size = c.getLong(1)
-                }
-            }
+            val metadata = resolver.openableDocumentMetadata(uri, read.documentSignal())
             read.checkActive()
-            val fileName = requireNotNull(name?.takeIf { it.isNotBlank() }) { "This file has no name the provider will share" }
-            require(size >= 0) { "This file's provider does not report its size" }
+            val fileName = requireNotNull(metadata?.name?.takeIf { it.isNotBlank() }) { "This file has no name the provider will share" }
+            val size = metadata?.size
+            require(size != null && size >= 0) { "This file's provider does not report its size" }
             CreateTorrentSource(fileName, listOf(TorrentMetainfoBuilder.Entry(listOf(fileName), size) {
                 requireNotNull(resolver.openInputStream(uri)) { "The file could not be opened" }
             }))
@@ -104,7 +96,9 @@ internal class CreateTorrentSource private constructor(
             val resolver = context.contentResolver
             val signal = read.documentSignal()
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
-            val rootName = displayName(context, DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId), signal)
+            val rootName = resolver.openableDocumentName(
+                DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId), signal
+            )
                 ?: "Shared folder"
             val entries = ArrayList<TorrentMetainfoBuilder.Entry>()
             fun walk(documentId: String, path: List<String>) {
@@ -114,17 +108,21 @@ internal class CreateTorrentSource private constructor(
                 var fileRows = 0
                 resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId),
                     childColumns, null as android.os.Bundle?, signal)?.use { c ->
+                    val id = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val name = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mime = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val size = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
                     while (true) {
                         read.checkActive()
                         if (!c.moveToNext()) break
-                        val folder = c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
+                        val folder = c.getString(mime) == DocumentsContract.Document.MIME_TYPE_DIR
                         if (!folder) {
                             fileRows++
                             require(fileRows <= TorrentMetainfoBuilder.MAX_FILES - entries.size) {
                                 "More than ${TorrentMetainfoBuilder.MAX_FILES} files"
                             }
                         }
-                        rows += Child(c.getString(0), c.getString(1).orEmpty(), folder, if (c.isNull(3)) -1L else c.getLong(3))
+                        rows += Child(c.getString(id), c.getString(name).orEmpty(), folder, if (size < 0 || c.isNull(size)) -1L else c.getLong(size))
                     }
                     if (c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
                         throw IOException("The folder is still loading. Try again when the file list is ready.")
@@ -148,10 +146,5 @@ internal class CreateTorrentSource private constructor(
             require(entries.isNotEmpty()) { "This folder has no files" }
             CreateTorrentSource(rootName, entries)
         }
-
-        private fun displayName(context: Context, uri: Uri, signal: CancellationSignal): String? =
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null as android.os.Bundle?, signal)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
     }
 }

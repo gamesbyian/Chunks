@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +19,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.privacy.activityOrNull
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
+import io.github.gamesbyian.chunks.storage.openableDocumentSize
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.UUID
@@ -144,7 +144,7 @@ internal object SaveFile {
     }
 
     private fun sizeOf(resolver: ContentResolver, uri: Uri): Long? = try {
-        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+        resolver.openableDocumentSize(uri)
     } catch (_: Exception) { null }
 }
 

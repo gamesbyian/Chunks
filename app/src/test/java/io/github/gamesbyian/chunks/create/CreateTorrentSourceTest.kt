@@ -41,10 +41,12 @@ class CreateTorrentSourceTest {
             beforeQuery?.invoke()
             val segments = uri.pathSegments
             val docId = segments[3]
-            val cursor = MatrixCursor(projection)
+            // Some providers return extra columns, or ignore the requested order.
+            val columns = (listOf("provider_extra") + projection.orEmpty().reversed()).toTypedArray()
+            val cursor = MatrixCursor(columns)
             fun row(id: String) {
                 val doc = docs.getValue(id)
-                cursor.addRow(projection!!.map { column -> when (column) {
+                cursor.addRow(columns.map { column -> when (column) {
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID -> id
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME, OpenableColumns.DISPLAY_NAME -> doc.name
                     DocumentsContract.Document.COLUMN_MIME_TYPE ->
