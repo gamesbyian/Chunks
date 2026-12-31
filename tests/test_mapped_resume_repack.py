@@ -24,7 +24,7 @@ class MappedResumeRepackTest(unittest.TestCase):
                     archive.writestr(member, b"stock")
                     target = overlay / member
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(bytes(range(251)) * 19)
+                    target.write_bytes(bytes(range(251)) * 4190)
                 archive.writestr("META-INF/DEBUG.SF", b"old signature")
                 archive.writestr("AndroidManifest.xml", unchanged["AndroidManifest.xml"])
 
