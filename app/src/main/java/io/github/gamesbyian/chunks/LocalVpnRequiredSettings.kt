@@ -127,7 +127,8 @@ internal class LocalVpnRouteMonitor(
     private val context: Context,
     readRoute: () -> LocalRequiredRoute = { LocalVpnRouteSource.read(context) },
     apply: (LocalRequiredRoute) -> Unit
-) {
+) : AutoCloseable {
+    private var registeredWith: ConnectivityManager? = null
     // Callbacks carry no route data. One queued read will see the latest network after the active apply returns.
     private val executor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
         { task -> Thread(task, "chunks-vpn-route").apply { isDaemon = true } }, ThreadPoolExecutor.DiscardPolicy())
@@ -140,10 +141,26 @@ internal class LocalVpnRouteMonitor(
     }
 
     fun start(): Boolean = try {
-        context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(callback) != null
-    } catch (_: RuntimeException) { false }
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        if (manager == null) {
+            false
+        } else {
+            manager.registerDefaultNetworkCallback(callback)
+            registeredWith = manager
+            true
+        }
+    } catch (_: RuntimeException) {
+        false
+    }
 
     fun refresh() = executor.execute(sample)
+
+    override fun close() {
+        executor.shutdownNow()
+        val manager = registeredWith ?: return
+        registeredWith = null
+        try { manager.unregisterNetworkCallback(callback) } catch (_: RuntimeException) { }
+    }
 }
 
 internal interface LocalVpnRequiredPort {

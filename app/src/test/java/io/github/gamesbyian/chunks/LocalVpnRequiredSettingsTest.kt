@@ -83,7 +83,10 @@ class LocalVpnRequiredSettingsTest {
             assertNull(sampled.poll(250, TimeUnit.MILLISECONDS))
         } finally {
             release.countDown()
+            monitor.close()
         }
+        monitor.refresh()
+        assertNull("a retired monitor admits no new sample", sampled.poll(250, TimeUnit.MILLISECONDS))
     }
 
     @Test fun requiringIsSavedFirstAndRefusedWithAPeerProxy() {
