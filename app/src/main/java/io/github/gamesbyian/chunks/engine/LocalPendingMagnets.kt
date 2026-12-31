@@ -82,16 +82,28 @@ internal class LocalPendingMagnets(
     /** Bind a live metadata fetch to its admitted request without retaining network addresses. */
     internal fun witness(entry: Entry): ByteArray? {
         val folder = LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null
-        return MessageDigest.getInstance("SHA-256").digest(encode(entry, entry.version, folder).toByteArray(Charsets.UTF_8))
+        return digest(encode(entry, entry.version, folder).toByteArray(Charsets.UTF_8))
     }
 
     internal fun current(key: String, expected: ByteArray, place: File, identity: TorrentIdentity,
                          metadata: TorrentIdentity? = null, resume: TorrentIdentity? = null): Boolean {
-        val entry = saved(key) ?: return false
-        val topics = entry.topics(key) ?: return false
-        return entry.saveDirectory == place && topics.matches(identity) &&
+        val dir = directory ?: return false
+        if (!KEY.matches(key)) return false
+        val record = readRecord(file(dir, key)) ?: return false
+        val topics = record.entry.topics(key) ?: return false
+        return record.entry.saveDirectory == place && topics.matches(identity) &&
             (metadata == null || topics.matches(metadata)) && (resume == null || topics.matches(resume)) &&
-            witness(entry)?.contentEquals(expected) == true
+            record.witness()?.contentEquals(expected) == true
+    }
+
+    /** A missed cold registration can be reviewed only against its own current, folder-bound record bytes. */
+    internal fun returned(key: String, expected: ByteArray): Entry? {
+        val dir = directory ?: return null
+        if (!KEY.matches(key)) return null
+        val record = readRecord(file(dir, key)) ?: return null
+        return record.entry.takeIf {
+            record.version == it.version && it.topics(key) != null && record.witness()?.contentEquals(expected) == true
+        }
     }
 
     fun present(key: String): Boolean {
@@ -108,9 +120,9 @@ internal class LocalPendingMagnets(
     /** A matching locator alone never retires a pending intent after restore or save. */
     fun clearMatching(key: String, observed: TorrentIdentity, place: File, expected: ByteArray? = null): Boolean {
         if (!present(key)) return true
-        val entry = read(file(requireNotNull(directory), key)) ?: return false
-        if (entry.saveDirectory != place || entry.topics(key)?.matches(observed) != true) return false
-        if (expected != null && witness(entry)?.contentEquals(expected) != true) return false
+        val record = readRecord(file(requireNotNull(directory), key)) ?: return false
+        if (record.entry.saveDirectory != place || record.entry.topics(key)?.matches(observed) != true) return false
+        if (expected != null && record.witness()?.contentEquals(expected) != true) return false
         return clear(key)
     }
 
@@ -160,25 +172,28 @@ internal class LocalPendingMagnets(
         val dir = directory ?: return null
         if (!KEY.matches(key)) return null
         val bytes = readBytes(file(dir, key)) ?: return null
-        return MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest(bytes)
     }
 
-    private fun readBytes(file: File): ByteArray? {
-        return try {
-            if (!ownedDirectory(requireNotNull(file.parentFile)) ||
-                !Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return null
-            FileChannel.open(file.toPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { input ->
-                val length = input.size()
-                if (length !in 1..MAX_BYTES) return null
-                val buffer = ByteBuffer.allocate(length.toInt())
-                while (buffer.hasRemaining()) if (input.read(buffer) <= 0) return null
-                if (input.size() != length) return null
-                buffer.array()
-            }
-        } catch (_: Exception) { null }
+    private fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private fun readBytes(file: File): ByteArray? = try {
+        if (!ownedDirectory(requireNotNull(file.parentFile))) null else LocalResumeFileReader.read(file, MAX_BYTES)
+    } catch (_: Exception) { null }
+
+    private inner class ReadRecord(
+        val entry: Entry, val version: String, val folder: LocalExclusiveRename.Folder?, val bytes: ByteArray
+    ) {
+        fun witness(): ByteArray? {
+            val now = LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null
+            if (version == entry.version) return if (now == folder) digest(bytes) else null
+            return digest(encode(entry, entry.version, now).toByteArray(Charsets.UTF_8))
+        }
     }
 
-    private fun read(file: File): Entry? {
+    private fun read(file: File): Entry? = readRecord(file)?.entry
+
+    private fun readRecord(file: File): ReadRecord? {
         val bytes = readBytes(file) ?: return null
         return try {
             val lines = bytes.toString(Charsets.UTF_8).split('\n')
@@ -199,7 +214,8 @@ internal class LocalPendingMagnets(
             // Recompute the folder witness, never trust a device/inode supplied by the saved text.
             val folder = if (version == VERSION || version == ORDERED)
                 LocalExclusiveRename.folder(entry.saveDirectory.toPath()) ?: return null else null
-            entry.takeIf { encode(it, version, folder).toByteArray(Charsets.UTF_8).contentEquals(bytes) }
+            if (!encode(entry, version, folder).toByteArray(Charsets.UTF_8).contentEquals(bytes)) return null
+            ReadRecord(entry, version, folder, bytes)
         } catch (_: Exception) { null }
     }
 
