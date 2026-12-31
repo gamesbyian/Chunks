@@ -263,7 +263,7 @@ internal class BiglyBtRpc(
         val instance = session.instance
         suspend fun observe(tag: Long): BiglyBtLimits {
             val values = arguments(exchange(accessor("session-get", fields, tag), session.authorization, session.csrf), tag)
-            val queue = BiglyBtQueueRoster.forQueues(queueRows(session, tag + 1), splitStart).withoutLiveCounters()
+            val queue = BiglyBtQueueRoster.read(queueRows(session, tag + 1), splitStart).withoutLiveCounters()
             return BiglyBtLimits.from(queueBinding, instance, queue, values)
         }
         val first = observe(12L)
@@ -397,7 +397,7 @@ internal class BiglyBtRpc(
     }
 
     private suspend fun readQueue(session: Session, tag: Long): BiglyBtQueueRoster =
-        BiglyBtQueueRoster.forQueues(queueRows(session, tag), null)
+        BiglyBtQueueRoster.read(queueRows(session, tag))
 
     private suspend fun queueRows(session: Session, tag: Long, id: Long? = null): JSONArray {
         val fields = BiglyBtQueueRoster.fields + listOf("totalSize", "sizeWhenDone", "leftUntilDone")
