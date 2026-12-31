@@ -4,6 +4,14 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 
+/** The folder syntax shared by explicit rTorrent Add and its saved or observed suggestions. */
+internal fun rTorrentAddDestinationProblem(path: String): String? = when {
+    !path.startsWith('/') || path.length !in 2..1024 -> "Choose a specific absolute remote destination"
+    path.splitToSequence('/').drop(1).any { it.isBlank() || it == "." || it == ".." } -> "Invalid remote destination path"
+    path.any { it.code < 32 || it in ",;=\\\"'\u0060\$()\\\\" } -> "Unsupported characters in rTorrent destination"
+    else -> null
+}
+
 /** A validated v1 Add target. Keep as a normal class: a data-class copy() bypasses private-constructor validation. */
 class StoppedRemoteAddPlan private constructor(
     val source: String,
@@ -22,15 +30,7 @@ class StoppedRemoteAddPlan private constructor(
         private val TRACKER_PARAMETER = Regex("[?&]tr(?:\\.[^=&]*)?=[^&]", RegexOption.IGNORE_CASE)
         private val hashPattern = Regex("[0-9a-fA-F]{40}")
         private fun validatePath(path: String): String {
-            require(path.startsWith("/") && path.length in 2..1024) {
-                "Choose a specific absolute remote destination"
-            }
-            require(path.split('/').drop(1).all { it.isNotBlank() && it != "." && it != ".." }) {
-                "Invalid remote destination path"
-            }
-            require(path.none { it.code < 32 || it in ",;=\\\"'\u0060\$()\\\\" }) {
-                "Unsupported characters in rTorrent destination"
-            }
+            rTorrentAddDestinationProblem(path)?.let { throw IllegalArgumentException(it) }
             return path
         }
 
