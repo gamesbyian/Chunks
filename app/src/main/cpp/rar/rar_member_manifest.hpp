@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <utility>
 
 class BoundedMemberManifest {
 public:
@@ -66,6 +67,7 @@ public:
     }
 
     const std::string &wire() const { return wire_; }
+    std::string takeWire() && { return std::move(wire_); }
 
 private:
     static bool validComponent(uint32_t first, uint32_t last) {

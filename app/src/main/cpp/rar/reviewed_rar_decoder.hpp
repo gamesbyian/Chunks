@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -119,24 +120,16 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
     open.MaxAllocate = 128;
     open.MaxRuntime = runtime;
     open.MaxDiskWrite = 1;
-    auto handle = RAROpenArchiveEx(&open);
-    if (!handle || open.OpenResult != ERAR_SUCCESS) {
-        if (handle) RARCloseArchive(handle);
-        return 3;
-    }
-    // The handle is closed on every normal failure, including invalid metadata.
-    auto finish = [&](int code) {
-        const int closed = RARCloseArchive(handle);
-        return code == 0 && closed != ERAR_SUCCESS ? 3 : code;
-    };
+    std::unique_ptr<void, decltype(&RARCloseArchive)> archive(RAROpenArchiveEx(&open), RARCloseArchive);
+    if (!archive || open.OpenResult != ERAR_SUCCESS) return 3;
+    auto handle = archive.get();
     const unsigned volume = ROADF_VOLUME | ROADF_FIRSTVOLUME;
     if (w.refused || (names.size() == 1 ? (open.Flags & ROADF_VOLUME) != 0 :
         (open.Flags & volume) != volume) || (!length && (open.Flags & ROADF_ENCHEADERS)))
-        return finish(3);
+        return 3;
     BoundedMemberManifest members;
     // RAR4 empty entries can pass RAR_TEST even with an incorrect password.
     bool testedEncryptedBytes = false;
-    size_t count = 0;
     for (;;) {
         RARHeaderDataEx h{};
         const int status = RARReadHeaderEx(handle, &h);
@@ -144,11 +137,11 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
         if (status != ERAR_SUCCESS || w.refused ||
             (!length && (h.Flags & RHDF_ENCRYPTED)) || (h.Flags & (RHDF_DIRECTORY | RHDF_SPLITBEFORE)) ||
             h.RedirType != 0 || !regularMember(h))
-            return finish(3);
+            return 3;
         const uint64_t unpacked = (static_cast<uint64_t>(h.UnpSizeHigh) << 32) | h.UnpSize;
         if (unpacked > limit - w.written ||
             !members.begin(h.FileNameW, sizeof(h.FileNameW) / sizeof(h.FileNameW[0]), static_cast<size_t>(unpacked)))
-            return finish(3);
+            return 3;
         sha256_context memberDigest{};
         sha256_init(&memberDigest);
         w.memberDigest = &memberDigest;
@@ -157,17 +150,16 @@ static int decodeReviewedRoster(const std::vector<std::string> &names, size_t li
         const int decoded = RARProcessFile(handle, RAR_TEST, nullptr, nullptr);
         w.memberDigest = nullptr;
         if (decoded != ERAR_SUCCESS || w.refused || w.written - before != unpacked)
-            return finish(3);
+            return 3;
         BoundedMemberManifest::Digest digest{};
         sha256_done(&memberDigest, digest.data());
-        if (!members.confirm(digest)) return finish(3);
-        if ((h.Flags & RHDF_ENCRYPTED) && h.UnpSize > 0) testedEncryptedBytes = true;
+        if (!members.confirm(digest)) return 3;
+        if ((h.Flags & RHDF_ENCRYPTED) && unpacked > 0) testedEncryptedBytes = true;
         w.limit = limit;
-        ++count;
     }
-    if (!count || (length && (!w.requests || !testedEncryptedBytes)) || w.refused || w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
-        return finish(3);
-    if (finish(0) != 0) return 3;
-    manifest = members.wire();
+    if (members.wire().empty() || (length && (!w.requests || !testedEncryptedBytes)) || w.refused || w.narrowSeen != w.next.size() || w.wideSeen != w.nextWide.size())
+        return 3;
+    if (RARCloseArchive(archive.release()) != ERAR_SUCCESS) return 3;
+    manifest = std::move(members).takeWire();
     return 0;
 }
