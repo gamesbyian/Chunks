@@ -24,7 +24,7 @@ internal class TransferNotesStore(context: Context) {
     }
 
     enum class SaveStatus { VERIFIED, CONFLICT, UNVERIFIED }
-    data class SaveResult(val status: SaveStatus, val observed: String)
+    data class SaveResult<T>(val status: SaveStatus, val observed: T)
     data class Observation(val text: String, val writeUnverified: Boolean)
     data class Annotations(val values: List<TransferAnnotation>, val writeUnverified: Boolean)
 
@@ -79,7 +79,7 @@ internal class TransferNotesStore(context: Context) {
         if (current == null || current != selection.owner || earlierAnnotations(current)?.rows != selection.rows)
             return@synchronized false
         saveAnnotations(TransferCollectionStore.LOCAL_ENGINE_SCOPE, current.identity.encode(),
-            emptyList(), selection.rows, allowed) == SaveStatus.VERIFIED
+            emptyList(), selection.rows, allowed).status == SaveStatus.VERIFIED
     }
 
     fun sharingAllowed(scope: String): Boolean = readSharingPermission(sharingKey(scope, "note"))
@@ -122,8 +122,14 @@ internal class TransferNotesStore(context: Context) {
     }
 
     /** Compare the last reviewed value, commit explicitly, then observe the same key. */
-    fun save(scope: String, hash: String, expected: String, proposed: String): SaveResult =
-        saveCompared(key(scope, hash), expected, proposed)
+    fun save(scope: String, hash: String, expected: String, proposed: String): SaveResult<String> =
+        synchronized(lock) {
+            val key = key(scope, hash)
+            require(valid(proposed)) { "Invalid private transfer data" }
+            val before = readKey(key)
+            if (before != expected) SaveResult(SaveStatus.CONFLICT, before)
+            else commitValue(key, before, proposed)
+        }
 
     fun readAnnotations(scope: String, hash: String): Annotations = synchronized(lock) {
         val key = key(scope, hash, "annotations")
@@ -131,12 +137,25 @@ internal class TransferNotesStore(context: Context) {
     }
 
     fun saveAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>,
-        proposed: List<TransferAnnotation>, authorize: () -> Boolean = { true }): SaveStatus = synchronized(lock) {
-        val key = key(scope, hash, "annotations")
-        val encoded = readKey(key)
-        if (TransferAnnotation.decode(encoded) != reviewed || !authorize()) return@synchronized SaveStatus.CONFLICT
-        saveCompared(key, encoded, TransferAnnotation.encode(proposed)).status
-    }
+        proposed: List<TransferAnnotation>, authorize: () -> Boolean = { true }): SaveResult<Annotations> =
+        synchronized(lock) {
+            val key = key(scope, hash, "annotations")
+            val before = readKey(key)
+            val observed = TransferAnnotation.decode(before)
+            if (observed != reviewed || !authorize()) {
+                return@synchronized SaveResult(SaveStatus.CONFLICT, Annotations(observed, key in unverifiedKeys))
+            }
+            val rows = proposed.toList()
+            val encoded = TransferAnnotation.encode(rows)
+            require(valid(encoded)) { "Invalid private transfer data" }
+            val result = commitValue(key, before, encoded)
+            val values = when (result.observed) {
+                before -> observed
+                encoded -> rows
+                else -> TransferAnnotation.decode(result.observed)
+            }
+            SaveResult(result.status, Annotations(values, key in unverifiedKeys))
+        }
 
     fun reviewedAnnotations(scope: String, hash: String, reviewed: List<TransferAnnotation>): Pair<String, Long>? =
         synchronized(lock) {
@@ -156,25 +175,20 @@ internal class TransferNotesStore(context: Context) {
         return !saved.writeUnverified && saved.values == reviewed
     }
 
-    private fun saveCompared(key: String, expected: String, proposed: String): SaveResult =
-        synchronized(lock) {
-            require(valid(proposed)) { "Invalid private transfer data" }
-            val before = readKey(key)
-            if (before != expected) return@synchronized SaveResult(SaveStatus.CONFLICT, before)
-            if (before == proposed && key !in unverifiedKeys)
-                return@synchronized SaveResult(SaveStatus.VERIFIED, before)
-            // Explicit same-value recovery must actually re-commit; no cached no-op
-            // may clear an uncertain write. Exceptions after this point retain the fence.
-            exportEpoch.value++
-            unverifiedKeys.add(key)
-            val editor = prefs.edit()
-            if (proposed.isEmpty()) editor.remove(key) else editor.putString(key, proposed)
-            val committed = editor.commit()
-            val observed = readKey(key)
-            val verified = committed && observed == proposed
-            if (verified) unverifiedKeys.remove(key)
-            SaveResult(if (verified) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, observed)
-        }
+    /** Called under [lock] with the exact observed value and validated proposal. */
+    private fun commitValue(key: String, before: String, proposed: String): SaveResult<String> {
+        if (before == proposed && key !in unverifiedKeys) return SaveResult(SaveStatus.VERIFIED, before)
+        // Explicit same-value recovery must actually re-commit. Exceptions retain the fence.
+        exportEpoch.value++
+        unverifiedKeys.add(key)
+        val editor = prefs.edit()
+        if (proposed.isEmpty()) editor.remove(key) else editor.putString(key, proposed)
+        val committed = editor.commit()
+        val observed = readKey(key)
+        val verified = committed && observed == proposed
+        if (verified) unverifiedKeys.remove(key)
+        return SaveResult(if (verified) SaveStatus.VERIFIED else SaveStatus.UNVERIFIED, observed)
+    }
 
     private fun readKey(key: String): String {
         val value = prefs.getString(key, null).orEmpty()

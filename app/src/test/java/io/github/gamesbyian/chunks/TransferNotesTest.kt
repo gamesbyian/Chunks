@@ -73,7 +73,7 @@ class TransferNotesTest {
         assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.save(scope, hash, "", "Legacy").status)
         assertEquals("", notes.read(scope, pair).text)
         assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.save(scope, pair, "", "Pair").status)
-        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.saveAnnotations(scope, pair, emptyList(), annotations))
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, notes.saveAnnotations(scope, pair, emptyList(), annotations).status)
         assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, outcomes.save(scope, pair, null, outcome).status)
         assertTrue(notes.setSharingAllowed(scope, true))
         assertTrue(notes.setAnnotationExportAllowed(scope, true))
@@ -169,15 +169,16 @@ class TransferNotesTest {
             TransferAnnotation("Date", AnnotationType.DATE, "2028-02-29")
         )
         assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.save(remote, hash, "", "Separate note").status)
-        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, emptyList(), annotations))
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, emptyList(), annotations).status)
         assertEquals(annotations, second.readAnnotations(remote, hash.uppercase()).values)
         assertTrue(second.readAnnotations(remote + "-other", hash).values.isEmpty())
         assertTrue(second.readAnnotations(remote, "b".repeat(40)).values.isEmpty())
         assertEquals("Separate note", second.read(remote, hash).text)
+        val stale = second.saveAnnotations(remote, hash, emptyList(), annotations.take(1))
+        assertEquals(TransferNotesStore.SaveStatus.CONFLICT, stale.status)
+        assertEquals(TransferNotesStore.Annotations(annotations, writeUnverified = false), stale.observed)
         assertEquals(TransferNotesStore.SaveStatus.CONFLICT,
-            second.saveAnnotations(remote, hash, emptyList(), annotations.take(1)))
-        assertEquals(TransferNotesStore.SaveStatus.CONFLICT,
-            second.saveAnnotations(remote, hash, annotations, emptyList()) { false })
+            second.saveAnnotations(remote, hash, annotations, emptyList()) { false }.status)
 
         assertTrue(first.setSharingAllowed(remote, true))
         assertNull(first.reviewedAnnotations(remote, hash, annotations))
@@ -200,7 +201,7 @@ class TransferNotesTest {
         assertNull(second.reviewedAnnotations(remote, hash, annotations))
         assertTrue(TransferNotesStore.exportRevision.value > revision)
         assertTrue(first.sharingAllowed(remote))
-        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, annotations, emptyList()))
+        assertEquals(TransferNotesStore.SaveStatus.VERIFIED, first.saveAnnotations(remote, hash, annotations, emptyList()).status)
         assertTrue(second.readAnnotations(remote, hash).values.isEmpty())
         assertEquals("Separate note", second.read(remote, hash).text)
     }
