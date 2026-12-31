@@ -131,6 +131,33 @@ class RemoteBatchLifecycleLargeTextTest {
     }
 
     @Test
+    fun replacingOneSelectedJobClosesBothBatchReviewsEvenWhenCountsMatch() {
+        val rows = mutableStateOf(selected)
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    RemoteBatchLifecyclePanel(rows.value, enabled = true,
+                        onMutationStarted = { error("The review did not authorize a command") },
+                        onSettled = {}, performLifecycle = { _, _ -> error("No command was authorized") })
+                    RemoteBatchLocalCopyPanel(rows.value, enabled = true,
+                        run = { error("The review did not authorize a copy") })
+                }
+            }
+        }
+        rule.onNodeWithText("Start 1").performScrollTo().performClick()
+        rule.onNodeWithText("Copy Transfer to the local device (2)…").performScrollTo().performClick()
+        rule.onNodeWithText("Confirm Start").assertExists()
+        rule.onNodeWithText("Confirm copy to the local device").assertExists()
+
+        rule.runOnIdle { rows.value = listOf(selected.first().copy(hash = "3".repeat(40)), selected.last()) }
+
+        rule.onNodeWithText("Confirm Start").assertDoesNotExist()
+        rule.onNodeWithText("Confirm copy to the local device").assertDoesNotExist()
+        rule.onNodeWithText("Start 1").assertExists()
+        rule.onNodeWithText("Copy Transfer to the local device (2)…").assertExists()
+    }
+
+    @Test
     @Config(sdk = [35], qualifiers = "w412dp-h892dp-mdpi")
     fun largeTextRetainsLegibleBatchReviewOnWiderLocals() {
         rule.setContent {
