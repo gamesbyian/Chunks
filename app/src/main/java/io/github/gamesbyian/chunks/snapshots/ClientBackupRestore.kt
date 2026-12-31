@@ -40,12 +40,9 @@ import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientHashes
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ReviewedFilePriority
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import kotlinx.coroutines.CancellationException
@@ -199,32 +196,10 @@ internal suspend fun restoreBackupTo(
         val request = ClientAddRequest(source, directory.takeUnless { ClientHashes.sameDirectory(it, plan.defaultDirectory) }, startNow = false,
             skippedFiles = choices?.skipped.orEmpty().associateWith { files[it].path },
             filePriorities = choices?.priorities.orEmpty().mapValues { (file, level) -> ReviewedFilePriority(files[file].path, level) })
-        val ticket = if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, hash),
-            RemoteCredentialLock.capture().toString(), ProtocolOperationKind.COPY_TARGET)
-        if (ticket == null) {
-            onResult(notAttempted(name, chosen.size - index))
-            return
-        }
-        val line = try {
-            var sent = false
-            val outcome = withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-                if (!ownerCurrent() || !sent && !receipts.possibleWrite(ticket).also { sent = it })
-                    throw ClientRefusedException("The selected connection changed")
-            }) { operations.add(request, reviewedDefaultDirectory = directory) }
-            receipts.complete(ticket, outcome)
-            when (outcome) {
-                is ClientOperationOutcome.Verified -> added(plan, hash, name, saved?.let { choices != null }, saveName, ownerCurrent)
-                is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
-                is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
-                    "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details",
-                    done = false, stopped = true)
-            }
-        } catch (_: CancellationException) {
-            // The write fence cancels when the connection changes. This run itself may still be active.
-            currentCoroutineContext().ensureActive()
-            receipts.cancel(ticket)
-            interrupted(name)
-        } finally { receipts.cancel(ticket) }
+        val line = restoreStep(receipts, clientId, plan, hash, name, chosen.size - index,
+            ProtocolOperationKind.COPY_TARGET, saveName, ownerCurrent,
+            add = { operations.add(request, reviewedDefaultDirectory = directory) },
+            restoreChoices = { saved?.let { choices != null } })
         onResult(line)
         if (line.stopped) return
     }
@@ -255,29 +230,35 @@ private suspend fun restoreFull(
     val stored = row.identity.storedIdentity()
     val definition = withContext(Dispatchers.Default) { runCatching { plan.archive.originalDefinition(row) }.getOrNull() }
     if (definition == null || port == null) return ClientBatchResult(name, "Not changed. Its definition cannot be used here", done = false)
-    val ticket = (if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, stored),
-        RemoteCredentialLock.capture().toString(), ProtocolOperationKind.FULL_COPY_TARGET)) ?: return notAttempted(name, left)
-    return try {
-        var sent = false
-        val beforeWrite = {
-            if (!ownerCurrent() || !sent && !receipts.possibleWrite(ticket).also { sent = it })
-                throw ClientRefusedException("The selected connection changed")
-        }
-        withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary { beforeWrite() }) {
-            val outcome = when (val result = port.add(row, definition, directory, beforeWrite)) {
-                is ClientOperationOutcome.Verified -> result.copy(hash = stored)
-                is ClientOperationOutcome.Pending -> result.copy(hash = stored)
-                is ClientOperationOutcome.Refused -> result.copy(hash = stored)
-                is ClientOperationOutcome.Uncertain -> result.copy(hash = stored)
-            }
-            val job = (outcome as? ClientOperationOutcome.Verified)?.observed
+    return restoreStep(receipts, clientId, plan, stored, name, left, ProtocolOperationKind.FULL_COPY_TARGET,
+        saveName, ownerCurrent, add = { beforeWrite -> port.add(row, definition, directory, beforeWrite).under(stored) },
+        restoreChoices = { verified ->
+            val job = verified.observed
             val saved = if (job == null) null else withContext(Dispatchers.Default) {
                 runCatching { SnapshotAddChoices.from(plan.archive, stored, row, definition) }.getOrNull()
             }
-            val chosen = saved?.let { port.choose(requireNotNull(job), it) }
+            saved?.let { port.choose(requireNotNull(job), it) }
+        })
+}
+
+private suspend fun restoreStep(
+    receipts: ProtocolOperationReceiptOwner, clientId: String, plan: ClientBackupPlan,
+    hash: String, name: String, left: Int, kind: ProtocolOperationKind,
+    saveName: suspend (String, String) -> Boolean, ownerCurrent: () -> Boolean,
+    add: suspend (beforeWrite: () -> Unit) -> ClientOperationOutcome,
+    restoreChoices: suspend (ClientOperationOutcome.Verified) -> Boolean?
+): ClientBatchResult {
+    val ticket = if (!ownerCurrent()) null else receipts.begin(ProtocolOperationReceiptOwner.Key(clientId, hash),
+        RemoteCredentialLock.capture().toString(), kind)
+    if (ticket == null) return notAttempted(name, left)
+    val sequence = receipts.writeSequence(ticket, ownerCurrent, "The selected connection changed")
+    return try {
+        withContext(sequence.context) {
+            val outcome = add(sequence.beforeWrite)
+            val choices = (outcome as? ClientOperationOutcome.Verified)?.let { restoreChoices(it) }
             receipts.complete(ticket, outcome)
             when (outcome) {
-                is ClientOperationOutcome.Verified -> added(plan, stored, name, chosen, saveName, ownerCurrent)
+                is ClientOperationOutcome.Verified -> added(plan, hash, name, choices, saveName, ownerCurrent)
                 is ClientOperationOutcome.Refused -> ClientBatchResult(name, "Not changed. ${outcome.reason}", done = false)
                 is ClientOperationOutcome.Pending, is ClientOperationOutcome.Uncertain -> ClientBatchResult(name,
                     "Not confirmed. The restore stopped here and nothing is repeated. Check this transfer in Details",
@@ -285,8 +266,8 @@ private suspend fun restoreFull(
             }
         }
     } catch (_: CancellationException) {
+        // A revoked connection and a cancelled restore have distinct UI lifetimes.
         currentCoroutineContext().ensureActive()
-        receipts.cancel(ticket)
         interrupted(name)
     } finally { receipts.cancel(ticket) }
 }
