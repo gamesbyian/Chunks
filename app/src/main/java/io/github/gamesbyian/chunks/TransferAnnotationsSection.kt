@@ -115,8 +115,7 @@ private fun TransferAnnotationEditor(scope: String, hash: String, owner: DetailC
         perform("The annotation change could not be confirmed. Review the current saved values.") {
             try {
                 val (status, observed) = withContext(Dispatchers.IO) {
-                    val result = store.saveAnnotations(scope, hash, shown, proposed, ::current)
-                    result to store.readAnnotations(scope, hash)
+                    store.saveAnnotations(scope, hash, shown, proposed, ::current)
                 }
                 if (!current()) return@perform false
                 saved = observed
