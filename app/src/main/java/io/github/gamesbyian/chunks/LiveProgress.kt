@@ -126,7 +126,14 @@ internal fun rememberLiveProgress(sources: List<EnvironmentTransferSnapshot>, re
     val latestReread by rememberUpdatedState(reread)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val authorization = TransferPrivacyPolicyStore.revision to TransferPrivacyRuntime.lifecycleRevision
-    if (mode == RemoteInventoryRefresh.ADAPTIVE) readers.forEach { (id, reader) ->
+    val active = remember(sources, mode) {
+        if (mode != RemoteInventoryRefresh.ADAPTIVE) emptySet()
+        else sources.asSequence()
+            .filter { it.availability == EnvironmentAvailability.LIVE && it.transfers.any(LiveProgressCadence::eligible) }
+            .map { it.environment }.toSet()
+    }
+    readers.forEach { (id, reader) ->
+        if (id !in active) return@forEach
         key(id) {
             LaunchedEffect(reader.owner, authorization, lifecycle) {
                 fun current() = latestReaders[id]?.owner == reader.owner && authorization ==

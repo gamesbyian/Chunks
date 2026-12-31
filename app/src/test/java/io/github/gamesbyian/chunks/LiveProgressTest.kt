@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -68,6 +69,25 @@ class LiveProgressTest {
         assertEquals(emptyList<Any>(), LiveProgressCadence.wanted(source(availability = EnvironmentAvailability.STALE)))
         assertEquals(emptyList<Any>(), LiveProgressCadence.wanted(source(row(started = false))))
         assertEquals(1, LiveProgressCadence.wanted(source()).size)
+    }
+
+    @Test fun aNewDownloadingRowStartsWithoutWaitingForAnIdlePoll() {
+        val reads = AtomicInteger()
+        val observed = mutableStateOf(source(row(started = false)))
+        val reader = LiveProgressReader("owner") {
+            LiveProgressRead { reads.incrementAndGet(); listOf(numbers(200)) }
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            rememberLiveProgress(listOf(observed.value), mapOf(client to reader), RemoteInventoryRefresh.ADAPTIVE) {}
+        }
+        rule.mainClock.advanceTimeBy(100)
+        rule.runOnIdle {
+            assertEquals(0, reads.get())
+            observed.value = source()
+        }
+        rule.mainClock.advanceTimeBy(100)
+        rule.waitUntil(5_000) { reads.get() == 1 }
     }
 
     @Test fun aChosenSlowerRefreshIsRespected() {
