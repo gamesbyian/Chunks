@@ -18,38 +18,57 @@ LABELS={
  'small_labels':('Local','Remote','42 peers','Files (156)','Seeding'),
 }
 
-def get_mask(pil, ch):
-    mask, pos=pil.getmask2(ch,mode='L',anchor='ls')
-    img=np.asarray(mask,dtype=np.uint8).reshape((mask.size[1],mask.size[0]))
-    if img.ndim!=2 or not img.size:return None
-    ys,xs=np.where(img>=115)
-    if not len(xs):return None
-    return {int(pos[1]+y):(int(pos[0]+xs[ys==y].min()),int(pos[0]+xs[ys==y].max()+1)) for y in np.unique(ys)}
+def glyph_ink_rows(pil, character):
+    """Half-open ink bounds per nonempty row, relative to the glyph's baseline."""
+    mask, (x, y) = pil.getmask2(character, mode='L', anchor='ls')
+    width, height = mask.size
+    if not width or not height:
+        return {}
+    ink = np.asarray(mask, dtype=np.uint8).reshape(height, width) >= 115
+    rows = np.flatnonzero(ink.any(axis=1))
+    left = ink.argmax(axis=1)
+    right = width - ink[:, ::-1].argmax(axis=1)
+    return {y + int(row): (x + int(left[row]), x + int(right[row])) for row in rows}
+
+
+class GlyphSpacing:
+    """Baseline ink and native shaping facts for the glyphs of one font at one size."""
+
+    def __init__(self, fontpath, characters, px=126):
+        self.font = ImageFont.truetype(str(fontpath), px, layout_engine=ImageFont.Layout.RAQM)
+        self.ink = {char: glyph_ink_rows(self.font, char) for char in dict.fromkeys(characters)}
+        self.unkerned = {char: self.font.getlength(char, features=['-kern']) for char in self.ink}
+        self.shaped = {char: self.font.getlength(char) for char in self.ink}
+
+    def gap(self, first, second, *, minimum_rows, vertical=None):
+        left = self.ink[first]
+        right = self.ink[second]
+        common = left.keys() & right.keys()
+        if vertical is not None:
+            low, high = vertical
+            common = [row for row in common if low <= row <= high]
+        if len(common) < minimum_rows:
+            return None
+        advance = self.unkerned[first]
+        distances = [advance + right[row][0] - left[row][1] for row in common]
+        shaping = self.font.getlength(first + second) - self.shaped[first] - self.shaped[second]
+        return float(np.percentile(distances, 18)) + shaping
+
+    def sample(self, strings):
+        for text in strings:
+            for first, second in zip(text, text[1:]):
+                if first.isspace() or second.isspace():
+                    continue
+                gap = self.gap(first, second, minimum_rows=6)
+                if gap is not None:
+                    yield gap
 
 
 def ink_gaps_at_size(fontpath: Path, samples, px=126):
-    """Measure shaped clearance between adjacent glyphs via baseline-aligned masks.
-
-    Collapsing pairs with no ink overlap in Y would bias the spacing estimator,
-    so those pairs are excluded (but remain shaped by the native GPOS feature).
-    """
-    
-    pil=ImageFont.truetype(str(fontpath),px,layout_engine=ImageFont.Layout.RAQM)
-    chars={ch for s in samples for ch in s if not ch.isspace()}
-    masks={ch:get_mask(pil,ch) for ch in chars}
-    unkerned={ch:float(pil.getlength(ch,features=['-kern'])) for ch in chars}
-    gaps=[]
-    for s in samples:
-        for a,b in zip(s,s[1:]):
-            if a.isspace() or b.isspace(): continue
-            left=masks.get(a);right=masks.get(b)
-            if not left or not right:continue
-            common=left.keys() & right.keys()
-            if len(common)<6:continue
-            sep=np.array([unkerned[a]+right[y][0]-left[y][1] for y in common])
-            existing=float(pil.getlength(a+b)-pil.getlength(a)-pil.getlength(b))
-            gaps.append(float(np.percentile(sep,18))+existing)
-    return gaps
+    """Measure shaped clearance between adjacent glyphs with overlapping ink."""
+    strings = tuple(samples)
+    characters = (char for text in strings for char in text if not char.isspace())
+    return list(GlyphSpacing(fontpath, characters, px).sample(strings))
 
 
 def safe_line_height(font):
@@ -79,8 +98,10 @@ def measured_presets(fontpath, font, weight):
     limits={'display':(-.022,.010),'heading':(-.015,.014),
             'body':(-.004,.018),'small_labels':(0,.024)}
     track={}; details={}
+    chars = (ch for strings in LABELS.values() for text in strings for ch in text if not ch.isspace())
+    measurement = GlyphSpacing(fontpath, chars)
     for role, strings in LABELS.items():
-        gaps=ink_gaps_at_size(fontpath,strings)
+        gaps = list(measurement.sample(strings))
         q20=float(np.percentile(gaps,20)) / 126 if gaps else goals[role]
         lo,hi=limits[role]
         delta=max(lo,min(hi,goals[role]-q20))

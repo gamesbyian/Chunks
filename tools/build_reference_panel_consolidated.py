@@ -13,21 +13,19 @@ import gzip
 import hashlib
 import json
 import tempfile
-import unicodedata
 from pathlib import Path
 
-import numpy as np
-from PIL import ImageFont, features
+from PIL import features
 from fontTools.ttLib import TTFont
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 
-from build_chunks_fonts import CANDIDATE_ALPHABET, get_mask
+from build_chunks_fonts import CANDIDATE_ALPHABET
 from build_reference_accent_kerned import WEIGHTS, _append_kern
 from build_reference_panel_weight_studies import (
     SCALE, draw_geometry, source_polygons, subtract_stroke, topology,
 )
-from spacing_optimizer import ink_gaps_at_size, measured_presets
+from spacing_optimizer import GlyphSpacing, ink_gaps_at_size, measured_presets
 
 PUNCT_BASELINE = 568  # normalized source-image row, matching manifest
 LEFT_OFFSET = 52
@@ -130,9 +128,7 @@ def punctuation_kern(raw: Path, output: Path, weight: int) -> dict:
     # leaving unrelated scripts and bare letter-to-letter kerning untouched.
     chars = list(dict.fromkeys(CANDIDATE_ALPHABET + ALL_PUNCTUATION))
     chars = [c for c in chars if ord(c) in cmap]
-    pil = ImageFont.truetype(str(raw), 126, layout_engine=ImageFont.Layout.RAQM)
-    masks = {c: get_mask(pil, c) for c in chars}
-    base_advances = {c: pil.getlength(c, features=['-kern']) for c in chars}
+    measurement = GlyphSpacing(raw, chars)
     target = 126 * (0.115 - 0.030 * (weight - 400) / 400)
     minimum = 126 * 0.022
     records = []
@@ -140,23 +136,12 @@ def punctuation_kern(raw: Path, output: Path, weight: int) -> dict:
     clipped = 0
     clipped_pairs = []
     for first in chars:
-        if not masks[first]:
-            continue
         for second in chars:
             if first not in punct and second not in punct:
                 continue
-            if not masks[second]:
+            shaped_gap = measurement.gap(first, second, minimum_rows=8, vertical=(-110, 30))
+            if shaped_gap is None:
                 continue
-            useful = [y for y in masks[first].keys() & masks[second].keys()
-                      if -110 <= y <= 30]
-            if len(useful) < 8:
-                continue
-            distances = [base_advances[first] + masks[second][y][0]
-                         - masks[first][y][1] for y in useful]
-            raw_gap = float(np.percentile(distances, 18))
-            shaping = (pil.getlength(first + second) -
-                       pil.getlength(first) - pil.getlength(second))
-            shaped_gap = raw_gap + shaping
             change = target - shaped_gap
             if change < 0:
                 change = max(change, minimum - shaped_gap)

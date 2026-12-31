@@ -7,15 +7,12 @@ No network required; source is a checked-in OFL variable TrueType master.
 from __future__ import annotations
 import argparse
 import json
-import math
-import os
 import tempfile
-import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from PIL import ImageFont, features
+from PIL import features
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools.fontBuilder import FontBuilder
@@ -24,15 +21,10 @@ from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables.otBase import ValueRecord
 from brand_glyphs import apply_brand_glyphs
-from spacing_optimizer import measured_presets
+from spacing_optimizer import GlyphSpacing, measured_presets
 from latin_class_kerning import extend_latin_kerning
 
 WEIGHTS = {400:'Regular',500:'Medium',600:'Semibold',700:'Bold',800:'ExtraBold'}
-# Sample identical across weights for a fair trend comparison.
-PROBES = ['Chunks', 'Torrent Details', 'Cleanup Wizard', 'Downloading 68%',
-          'The.Wanderer.2024.mkv', 'Résumé – télévision', 'AÇÚ ÑØ ÅÉ çà ñü',
-          'AVATAR To Wa Yo Ty f. fi ff 100%']
-EXCEPTIONS = {'\u200b','\u200c','\u200d','\ufeff'}
 CANDIDATE_ALPHABET = (
  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
  '.,;:!?-()[]{}&+/@#%$€£¥' +
@@ -87,21 +79,6 @@ def optimize_vertical_metrics(font):
     return dict(ascender=top,descender=-bottom,lineGap=0,em=upem)
 
 
-def get_mask(font, ch, px=126):
-    mask, pos=font.getmask2(ch,mode='L',anchor='ls')
-    img=np.asarray(mask, dtype=np.uint8).reshape((mask.size[1], mask.size[0]))
-    if img.ndim !=2 or not img.size:
-        return None
-    ys,xs=np.where(img >= 115)
-    if not len(xs): return None
-    # A tight, downsampled optical silhouette at the source baseline.
-    byrow={}
-    for y in np.unique(ys):
-        sel=xs[ys==y]
-        byrow[int(pos[1]+y)]=(int(pos[0]+sel.min()),int(pos[0]+sel.max()+1))
-    return byrow
-
-
 def optical_kerning(fontpath, font, weight):
     """Calibrate Latin pair spacing to an optical reference, retaining native kern.
 
@@ -110,35 +87,22 @@ def optical_kerning(fontpath, font, weight):
     """
     if not features.check_feature('raqm'):
         raise RuntimeError('Pillow must have libraqm/HarfBuzz to measure native kerning')
-    px=126; pil=ImageFont.truetype(str(fontpath),px,layout_engine=ImageFont.Layout.RAQM)
-    upem=font['head'].unitsPerEm
-    chars=list(dict.fromkeys(ch for ch in CANDIDATE_ALPHABET if ord(ch) in font.getBestCmap()))
-    # Balanced basic Latin plus accents; only glyphs whose outlines actually intersect
-    # in vertical space generate a kerning recommendation.
-    masks={ch:get_mask(pil,ch,px) for ch in chars}
-    advance={ch:pil.getlength(ch,features=['-kern']) for ch in chars}
-    # Continuous weight-dependent design target, not raw minimum gap (which makes
-    # 'To' or rounded forms look too loose).
+    px = 126
+    upem = font['head'].unitsPerEm
+    cmap = font.getBestCmap()
+    chars = list(dict.fromkeys(ch for ch in CANDIDATE_ALPHABET if ord(ch) in cmap))
+    measurement = GlyphSpacing(fontpath, chars, px)
+    # Continuous weight-dependent design target, not raw minimum gap.
     reference_gap = px * (0.115 - .030*(weight-400)/400)
     min_gap = px*.022
     records=[]; residuals=[]; altered=[]
     for a in chars:
-        left=masks[a]
-        if not left: continue
         for b in chars:
-            right=masks[b]
-            if not right: continue
-            common=left.keys() & right.keys()
             # Diacritics far above ascender should not dominate spacing analysis.
-            useful=[y for y in common if -110<=y<=30]
-            if len(useful)<8: continue
-            sep=np.array([advance[a]+right[y][0]-left[y][1] for y in useful])
-            # Low quantile captures tight part; mitigates a single antialiased pixel.
-            raw=float(np.percentile(sep,18))
-            existing=float(pil.getlength(a+b)-pil.getlength(a)-pil.getlength(b))
-            # Source kerning is already present in shaping. Correct the *shaped*
-            # clearance, not unkerned clearance, to avoid double-applying base kern.
-            shaped=raw+existing
+            # Correct native shaped clearance to avoid applying base kerning twice.
+            shaped = measurement.gap(a, b, minimum_rows=8, vertical=(-110, 30))
+            if shaped is None:
+                continue
             delta=(reference_gap-shaped)
             # Prevent overly mechanical tightening; never push two ink bodies together.
             if delta<0: delta=max(delta,min_gap-shaped)
@@ -147,7 +111,7 @@ def optical_kerning(fontpath, font, weight):
             delta=max(-px*.072,min(px*.072,delta))
             units=int(round(delta*upem/px))
             if abs(units) >= 13:
-                records.append((font.getBestCmap()[ord(a)],font.getBestCmap()[ord(b)],units))
+                records.append((cmap[ord(a)], cmap[ord(b)], units))
                 altered.append(abs(units))
                 residuals.append(round((shaped+units*px/upem-reference_gap)*upem/px,2))
     # Accented glyphs often share similar edges; all direct pairs are measured,
