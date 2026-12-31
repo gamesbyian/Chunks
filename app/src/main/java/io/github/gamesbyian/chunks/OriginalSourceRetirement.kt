@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.storage.sha256
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,7 +69,7 @@ internal object OriginalSourceRetirement {
         suspend fun request(archivedCopy: Boolean) = withContext(Dispatchers.IO) {
             OriginalDeletionRequest(frozen.document,
                 OriginalTorrentDocuments.displayName(context.contentResolver, frozen.document),
-                OriginalTorrentDocuments.sha256(definition),
+                definition.size.toLong(), sha256(definition),
                 TorrentMetainfoReader.reviewLocalFile(definition).name,
                 archived = archivedCopy)
         }
@@ -104,9 +105,7 @@ internal class OriginalAddDocumentState {
         deleting = true
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    OriginalTorrentDocuments.deleteReviewed(resolver, request)
-                }
+                val result = OriginalTorrentDocuments.deleteReviewed(resolver, request, current = { deletion === request })
                 if (deletion === request) {
                     note = originalDeletionMessage(result, request.archived)
                     problem = result != OriginalDeletionOutcome.DELETED

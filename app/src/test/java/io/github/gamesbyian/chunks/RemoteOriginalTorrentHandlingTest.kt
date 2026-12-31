@@ -12,6 +12,7 @@ import io.github.gamesbyian.chunks.rpc.RemoteAddAndStart
 import io.github.gamesbyian.chunks.rpc.RemoteAddOutcome
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
+import io.github.gamesbyian.chunks.storage.sha256
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -105,7 +106,8 @@ class RemoteOriginalTorrentHandlingTest {
         val request = requireNotNull(session.originalDeletion)
         assertTrue(request.archived)
         assertEquals(document, request.document)
-        assertArrayEquals(OriginalTorrentDocuments.sha256(bytes), request.reviewedSha256)
+        assertEquals(bytes.size.toLong(), request.reviewedSize)
+        assertEquals(sha256(bytes), request.reviewedSha256)
     }
 
     @Test fun deleteOnlyBecomesASeparateConfirmationRequest() = runBlocking {

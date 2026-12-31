@@ -81,6 +81,7 @@ on:
           - artwork-lifecycle-cohort
           - native-peer-ownership
           - move-reminder-recovery
+          - original-torrent-deletion
         default: artwork-toggle
       apk_producer_run:
         type: string

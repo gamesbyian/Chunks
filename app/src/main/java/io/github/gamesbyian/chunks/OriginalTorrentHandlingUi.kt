@@ -1,10 +1,6 @@
 package io.github.gamesbyian.chunks
 
-import android.content.ContentResolver
 import android.content.Context
-import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,8 +22,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.io.FileNotFoundException
-import java.security.MessageDigest
 
 /**
  * Saved default for what happens to a user's original .torrent *document*
@@ -114,82 +108,6 @@ internal fun OriginalTorrentHandlingSummary(effective: OriginalTorrentHandling) 
     Text("Original .torrent file: " + effective.label + " · change in Options",
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.fillMaxWidth().testTag(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY))
-}
-
-/** Process-memory only: a lost request after process death simply keeps the original. */
-internal class OriginalDeletionRequest(
-    val document: Uri,
-    val displayName: String,
-    val reviewedSha256: ByteArray,
-    val transferName: String,
-    /** Archive-as-move: a verified private copy already exists, so this only removes the original. */
-    val archived: Boolean = false
-)
-
-internal enum class OriginalDeletionOutcome { DELETED, CHANGED, REFUSED, UNCONFIRMED }
-
-internal fun originalDeletionMessage(outcome: OriginalDeletionOutcome, archived: Boolean = false): String = when (outcome) {
-    OriginalDeletionOutcome.DELETED -> if (archived)
-        "The original .torrent file was moved into Chunks: its archived copy stays and the original was removed."
-        else "The original .torrent file was deleted. The transfer and its downloaded files are unchanged."
-    OriginalDeletionOutcome.CHANGED -> "The original .torrent changed or couldn't be read, so Chunks kept it."
-    OriginalDeletionOutcome.REFUSED -> "Android didn't allow Chunks to delete the original .torrent. It was kept."
-    OriginalDeletionOutcome.UNCONFIRMED -> "Chunks couldn't confirm deletion. Check your Files app; Chunks won't retry automatically."
-}
-
-internal object OriginalTorrentDocuments {
-    fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
-
-    /**
-     * The document's own provider advertises deletion (DocumentsContract
-     * FLAG_SUPPORTS_DELETE). Most shared-content URIs are not documents or carry only a
-     * read grant, so Delete is not offered for them. Read-only; call off the UI thread.
-     */
-    fun supportsDelete(context: Context, document: Uri): Boolean = try {
-        DocumentsContract.isDocumentUri(context, document) &&
-            context.contentResolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
-                null, null, null)?.use {
-                it.moveToFirst() &&
-                    (it.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
-            } == true
-    } catch (_: Exception) { false }
-
-    /** Display name only, for the confirmation; never logged or persisted. */
-    fun displayName(resolver: ContentResolver, document: Uri): String = try {
-        resolver.query(document, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
-    } catch (_: Exception) { null }?.takeIf { it.isNotBlank() }?.take(160) ?: "this .torrent file"
-
-    /**
-     * Deletes exactly the reviewed document, only after its bytes still match the
-     * reviewed SHA-256 and only through the document provider's own delete. Absence
-     * on a fresh read is required before DELETED is reported. Never retried.
-     */
-    fun deleteReviewed(
-        resolver: ContentResolver,
-        request: OriginalDeletionRequest,
-        delete: (Uri) -> Boolean = { DocumentsContract.deleteDocument(resolver, it) }
-    ): OriginalDeletionOutcome {
-        val current = try {
-            SharedTorrentDocument.read(resolver, request.document).bytes
-        } catch (_: Exception) { return OriginalDeletionOutcome.CHANGED }
-        if (!MessageDigest.isEqual(sha256(current), request.reviewedSha256))
-            return OriginalDeletionOutcome.CHANGED
-        val accepted = try { delete(request.document) } catch (_: Exception) { false }
-        if (!accepted) return OriginalDeletionOutcome.REFUSED
-        return try {
-            resolver.openInputStream(request.document)?.close()
-            OriginalDeletionOutcome.UNCONFIRMED
-        } catch (_: FileNotFoundException) {
-            OriginalDeletionOutcome.DELETED
-        } catch (_: SecurityException) {
-            // A revoked grant after deletion cannot prove absence.
-            OriginalDeletionOutcome.UNCONFIRMED
-        } catch (_: Exception) {
-            OriginalDeletionOutcome.UNCONFIRMED
-        }
-    }
 }
 
 /** The separate, explicit approval that a Delete-original choice always needs. */

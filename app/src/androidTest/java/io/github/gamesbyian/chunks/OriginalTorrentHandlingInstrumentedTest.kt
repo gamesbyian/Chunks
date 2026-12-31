@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasTestTag
@@ -77,32 +76,21 @@ class OriginalTorrentHandlingInstrumentedTest {
         return document
     }
 
-    private fun addStoppedFromShare(document: Uri, handling: OriginalTorrentHandling) {
+    private fun addStoppedFromShare(handling: OriginalTorrentHandling) {
         if (Build.VERSION.SDK_INT >= 33)
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         if (Build.VERSION.SDK_INT == 29) LocalDownloadPlaces.ANDROID_10_STORAGE_PERMISSIONS.forEach {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it)
         }
-        // The read-only effective policy replaces the former per-Add radios (#1786).
+        AddFormActions.awaitReviewedSource(rule, 30_000)
+        AddFormActions.options(rule)
         waitFor { rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY))
             .fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(ChunksSemantics.ADD_ORIGINAL_HANDLING_SUMMARY).performScrollTo()
             .assert(hasText(handling.label, substring = true))
-        // A stopped Add is part of every case here: drive the exact tagged control and prove Off.
-        // The control is disabled until a fresh local inventory is confirmed; a tap before
-        // then is ignored, so wait for it to become actionable first.
-        waitFor { rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_START_PREFERENCE)).fetchSemanticsNodes()
-            .any { it.config.getOrElseNullable(SemanticsProperties.Disabled) { null } == null } }
-        val start = rule.onNodeWithTag(ChunksSemantics.ADD_START_PREFERENCE).performScrollTo()
-        if (start.fetchSemanticsNode().config
-                .getOrElseNullable(SemanticsProperties.ToggleableState) { null }?.name != "Off")
-            start.performClick()
-        rule.onNodeWithTag(ChunksSemantics.ADD_START_PREFERENCE).assertIsOff()
-        val add = hasText("Add transfer") and hasClickAction()
-        waitFor { rule.onAllNodes(add).fetchSemanticsNodes().any {
-            it.config.getOrElseNullable(SemanticsProperties.Disabled) { null } == null } }
-        rule.onNode(add).performScrollTo().performClick()
-        assertTrue(document.toString().isNotEmpty())
+        val journey = InstalledUniversalAddJourney(rule)
+        journey.chooseStopped()
+        journey.submit()
     }
 
     /**
@@ -144,7 +132,7 @@ class OriginalTorrentHandlingInstrumentedTest {
         hashes += hash
         val document = shareDocument(bytes, "archive-me.torrent")
         ActivityScenario.launch<MainActivity>(intent(document, OriginalTorrentHandling.ARCHIVE)).use {
-            addStoppedFromShare(document, OriginalTorrentHandling.ARCHIVE)
+            addStoppedFromShare(OriginalTorrentHandling.ARCHIVE)
             waitForExactStoppedJob(hash)
             waitForText("archived in Chunks; the original was kept")
             // Archive prefers a move: removing the original is a separate question.
@@ -167,7 +155,7 @@ class OriginalTorrentHandlingInstrumentedTest {
         val document = shareDocument(bytes, "delete-me.torrent")
         val sibling = shareDocument("unrelated".toByteArray(), "unrelated.torrent")
         ActivityScenario.launch<MainActivity>(intent(document, OriginalTorrentHandling.DELETE)).use {
-            addStoppedFromShare(document, OriginalTorrentHandling.DELETE)
+            addStoppedFromShare(OriginalTorrentHandling.DELETE)
             waitForExactStoppedJob(hash)
             waitFor { rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_ORIGINAL_DELETE_PROMPT))
                 .fetchSemanticsNodes().isNotEmpty() }
@@ -200,6 +188,8 @@ class OriginalTorrentHandlingInstrumentedTest {
             ActivityScenario.launch<MainActivity>(intent(document, OriginalTorrentHandling.KEEP)).use {
                 rule.waitUntil(30_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag(ADD_CHOSEN_SOURCE)).fetchSemanticsNodes().isNotEmpty() }
                 AddFormActions.options(rule)
+                AddFormActions.awaitReviewedSource(rule, 30_000)
+                AddFormActions.options(rule)
                 waitForText("Original .torrent file")
                 // The review states the exact folder this Add writes into.
                 val saves = rule.onAllNodes(hasText("Folder: ", substring = true)).fetchSemanticsNodes()
@@ -212,7 +202,7 @@ class OriginalTorrentHandlingInstrumentedTest {
                 // Six whole valid pieces at the exact torrent path; nothing else.
                 target.writeBytes(payload.copyOf(6 * 16 * 1024))
                 placed = target
-                addStoppedFromShare(document, OriginalTorrentHandling.KEEP)
+                addStoppedFromShare(OriginalTorrentHandling.KEEP)
                 waitForText("Checking the files already in this folder")
                 waitFor(60_000) {
                     LocalEngineHolder.current()?.status(hash)?.let {
@@ -236,12 +226,13 @@ class OriginalTorrentHandlingInstrumentedTest {
         hashes += hash
         val document = shareDocument(bytes, "move-me.torrent")
         ActivityScenario.launch<MainActivity>(intent(document, OriginalTorrentHandling.ARCHIVE)).use {
-            addStoppedFromShare(document, OriginalTorrentHandling.ARCHIVE)
+            addStoppedFromShare(OriginalTorrentHandling.ARCHIVE)
             waitForExactStoppedJob(hash)
             waitFor { rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_ORIGINAL_DELETE_CONFIRM))
                 .fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag(ChunksSemantics.ADD_ORIGINAL_DELETE_CONFIRM).performScrollTo().performClick()
-            waitForText("moved into Chunks")
+            // A successful Archive-and-remove can close Add before a status label is rendered.
+            waitFor { !stillReadable(document) }
         }
         if (stillReadable(document)) fail("The confirmed original must be gone")
         val archived = File(context.filesDir, SourceTorrentArchive.DIRECTORY).listFiles().orEmpty()
@@ -267,7 +258,7 @@ class OriginalTorrentHandlingInstrumentedTest {
             waitForText("skip.bin")
             rule.onNode(hasText("skip.bin") and hasClickAction()).performScrollTo().performClick()
             waitForText("Files to download (1 of 2")
-            addStoppedFromShare(document, OriginalTorrentHandling.KEEP)
+            addStoppedFromShare(OriginalTorrentHandling.KEEP)
             waitForExactStoppedJob(hash)
             waitForText("Skipping 1 file as chosen")
         }
