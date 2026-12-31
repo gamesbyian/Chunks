@@ -15,6 +15,8 @@ import io.github.gamesbyian.chunks.media.MediaPrivacySettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -227,16 +229,14 @@ internal object DevicePreferences {
         { it[slot] ?: UNSET }, { all, count -> if (count == UNSET) all - slot else all + (slot to count) },
         show = { when (it) { UNSET -> "Engine default"; -1 -> "Unlimited"; else -> it.toString() } })
 
-    /** One owner per kind: each default is its own saved value. */
+    private val orderCategories = PreferenceOwner(NOW, { FinishInOrderStore(it).categoryDefaults() }) { context, reviewed, target ->
+        FinishInOrderStore(context).saveCategoryDefaults(reviewed, target)
+    }
+
     private fun orderKind(setting: SettingDescriptor, kind: FinishOrderCategory) = DevicePreference(
-        PreferenceOwner<Map<FinishOrderCategory, Boolean>>(NOW, { context ->
-            FinishInOrderStore(context).categoryDefault(kind)?.let { mapOf(kind to it) } ?: emptyMap()
-        }) { context, reviewed, target ->
-            FinishInOrderStore(context).saveCategoryDefault(kind, reviewed[kind], target[kind])
-        }, setting, "general",
-        PreferenceCodec.choice(listOf("general", "on", "off")) { it },
+        orderCategories, setting, "general", PreferenceCodec.choice(listOf("general", "on", "off")) { it },
         { saved -> when (saved[kind]) { true -> "on"; false -> "off"; null -> "general" } },
-        { _, text -> if (text == "general") emptyMap() else mapOf(kind to (text == "on")) },
+        { saved, text -> if (text == "general") saved - kind else saved + (kind to (text == "on")) },
         show = { when (it) { "on" -> "On"; "off" -> "Off"; else -> "Use the general default" } })
 
     private const val UNSET = Int.MIN_VALUE
@@ -482,8 +482,10 @@ internal object DevicePreferences {
     suspend fun apply(context: Context, reviewed: Map<String, String>, targets: Map<String, String>): Map<String, Result> {
         val results = linkedMapOf<String, Result>()
         try {
-            for ((owner, fields) in all.filter { it.id in targets }.groupBy { it.owner })
+            for ((owner, fields) in all.filter { it.id in targets }.groupBy { it.owner }) {
+                currentCoroutineContext().ensureActive()
                 results += withContext(NonCancellable) { apply(context, owner, fields, reviewed, targets) }
+            }
         } finally { changes.update { it + 1 } }
         return results
     }
@@ -495,7 +497,13 @@ internal object DevicePreferences {
         val before = owner.open(context) ?: return fields.associate { it.id to Result.NOT_SAVED }
         val results = linkedMapOf<String, Result>()
         var waiting = fields.filter { field ->
-            (field.current(before) == reviewed[field.id]).also { if (!it) results[field.id] = Result.CHANGED }
+            val observed = field.current(before)
+            val expected = reviewed[field.id]
+            if (observed != null && observed == expected) true
+            else {
+                results[field.id] = if (observed == null || expected == null) Result.NOT_SAVED else Result.CHANGED
+                false
+            }
         }
         val taken = mutableListOf<DevicePreference<P, *>>()
         var target = before

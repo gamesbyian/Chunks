@@ -30,6 +30,26 @@ class FinishInOrderDefaultTest {
         assertFalse(FinishInOrderStore(context).defaultForNewAdds())
     }
 
+    @Test fun portableCategoryDefaultsShareOneExactScopeAndSettleTogether() {
+        val local = FinishInOrderStore(context)
+        val remote = FinishInOrderStore(context, "https://host.example/RPC2\u0000user")
+        val video = FinishOrderCategory.VIDEO
+        val audio = FinishOrderCategory.AUDIO
+        val initial = mapOf(video to true, audio to false)
+        assertTrue(local.saveCategoryDefaults(emptyMap(), initial))
+        assertEquals(initial, FinishInOrderStore(context).categoryDefaults())
+        assertEquals(emptyMap<FinishOrderCategory, Boolean>(), remote.categoryDefaults())
+
+        assertTrue(local.saveCategoryDefault(video, true, false))
+        assertFalse(local.saveCategoryDefaults(initial, mapOf(audio to true)))
+        assertEquals(mapOf(video to false, audio to false), local.categoryDefaults())
+        val current = requireNotNull(local.categoryDefaults())
+        assertTrue(local.saveCategoryDefaults(current, mapOf(audio to true)))
+        assertEquals(mapOf(audio to true), local.categoryDefaults())
+        assertNull(local.categoryDefault(video))
+        assertNull(local.get(hash))
+    }
+
     @Test fun choosingTheDefaultCreatesNoPolicyOrRequest() {
         val local = FinishInOrderStore(context)
         assertTrue(local.setDefaultForNewAdds(true))
