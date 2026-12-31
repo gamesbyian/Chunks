@@ -219,7 +219,7 @@ class LocalEngineService : Service() {
             // A forged/replayed PendingIntent cannot bypass a locally enabled
             // privacy gate. Android's mandatory onTimeout is intentionally
             // separate and must still be allowed to stop the engine.
-            if (!LocalServicePrivacyPolicy.allowUserStopCommand(privacyMode())) {
+            if (!LocalServicePrivacyPolicy.mayStopFromNotification(privacyMode())) {
                 handler.removeCallbacks(tick)
                 handler.post(tick)
                 return START_NOT_STICKY
@@ -585,7 +585,7 @@ class LocalEngineService : Service() {
         // NoSuchMethodError and takes the download service down with it.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S)
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (LocalServicePrivacyPolicy.allowStopAllNotificationAction(policy)) {
+        if (LocalServicePrivacyPolicy.mayStopFromNotification(policy)) {
             builder.addAction(Notification.Action.Builder(null, "Stop all", stopAll).build())
         }
         return builder.build()
