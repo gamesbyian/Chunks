@@ -85,6 +85,14 @@ class LocalReachabilityTest {
         }
     }
 
+    @Test fun reachabilityAndImportedPeerAddressesRetainTheirOwnLiteralRules() {
+        assertEquals(LocalReachability.AddressKind.UNKNOWN, LocalReachability.addressKind("001.002.003.004"))
+        assertEquals("1.2.3.4", LocalPeerAddress.canonical("001.002.003.004"))
+        assertEquals(0x01020304L, LocalPeerBlocklist.parseV4("001.002.003.004"))
+        assertEquals(51413, LocalPeerAddress.endpoint("[::1]:51413")?.port)
+        assertNull(LocalPeerAddress.endpoint("peer.example:51413"))
+    }
+
     @Test fun addressKindsNeverLookUpANameAndCarrierNatIsNotPublic() {
         assertEquals(AddressKind.PUBLIC, LocalReachability.addressKind("8.8.8.8:6881"))
         assertEquals(AddressKind.PRIVATE, LocalReachability.addressKind("192.168.1.20:6881"))

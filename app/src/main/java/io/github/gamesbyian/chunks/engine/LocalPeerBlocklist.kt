@@ -1,12 +1,12 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.NumericAddress
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet6Address
-import java.net.InetAddress
 import java.util.zip.GZIPInputStream
 
 /**
@@ -70,25 +70,9 @@ internal class LocalPeerBlocklist private constructor(
         private fun v4(text: String): Long = parseV4(text)!!
 
         /** Dotted IPv4 with 1–3 digit octets (DAT files pad them with zeros); never a name. */
-        fun parseV4(text: String): Long? {
-            val parts = text.trim().split('.')
-            if (parts.size != 4) return null
-            var value = 0L
-            for (p in parts) {
-                if (p.isEmpty() || p.length > 3 || !p.all { it in '0'..'9' }) return null
-                val octet = p.toInt()
-                if (octet > 255) return null
-                value = (value shl 8) or octet.toLong()
-            }
-            return value
-        }
+        fun parseV4(text: String): Long? = NumericAddress.ipv4Bits(text.trim(), allowPadded = true)
 
-        fun parseV6(text: String): ByteArray? {
-            val t = text.trim()
-            if (':' !in t || t.length > 45 || !t.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) return null
-            val a = try { InetAddress.getByName(t) } catch (_: Exception) { return null }
-            return (a as? Inet6Address)?.address
-        }
+        fun parseV6(text: String): ByteArray? = (NumericAddress.parse(text.trim()) as? Inet6Address)?.address
 
         fun compare(a: ByteArray, b: ByteArray): Int {
             for (i in 0 until 16) { val d = (a[i].toInt() and 255) - (b[i].toInt() and 255); if (d != 0) return d }
