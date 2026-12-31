@@ -264,7 +264,7 @@ class TransferRowArtworkTest {
         rule.setContent {
             CompositionLocalProvider(LocalTransferMediaController provides c) {
                 ChunksTheme { Surface {
-                    io.github.gamesbyian.chunks.SimilarTransfersHost(obs(local, name), sources,
+                    io.github.gamesbyian.chunks.SimilarTransfersHost(obs(local, name).key, { sources },
                         environmentLabel = { if (it.value == "local") "This local" else "Seedbox 2" },
                         environmentColor = { androidx.compose.ui.graphics.Color.Cyan },
                         onOpen = { opened = it })

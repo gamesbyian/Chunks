@@ -1985,7 +1985,7 @@ internal fun CombinedTransfersScreen(
             stallReport = detailProbes.stallReport,
             stallCheckError = detailProbes.stallError,
             similar = { transfer ->
-                SimilarTransfersHost(transfer, sources,
+                SimilarTransfersHost(transfer.key, { sources },
                     environmentLabel = { labels[it] },
                     environmentColor = { id -> hueFor(id)?.let { it.displayColor } ?: ChunksColors.Outline },
                     onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })

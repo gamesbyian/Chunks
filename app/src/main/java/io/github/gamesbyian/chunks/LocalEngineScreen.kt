@@ -2637,9 +2637,17 @@ internal fun LocalEngineScreen(
                 stale = inventoryStale,
                 // Same-list relations; opening one filters this list to that exact local job.
                 similar = {
-                    val source = remember(transfers, inventoryStale) { localSimilarSource(transfers, inventoryStale) }
-                    source.transfers.firstOrNull { it.key == localTransferKey(transfer) }?.let { self ->
-                        SimilarTransfersHost(self, listOf(source),
+                    localTransferKey(transfer)?.let { key ->
+                        SimilarTransfersHost(key, observedSources = {
+                            val frame = inventory.frame
+                            val confirmed = inventory.confirmed
+                            val observed = inventory.acceptedAt.takeIf { it > 0L }
+                            remember(frame, inventoryStale, confirmed, observed) {
+                                listOf(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.local(
+                                    frame.copy(stale = inventoryStale), confirmed, locked = false,
+                                    observedAtEpochMillis = observed))
+                            }
+                        },
                             environmentLabel = { "This local" },
                             environmentColor = { ChunksColors.Cyan },
                             onOpen = { key -> listSettings.query = key.infoHash })

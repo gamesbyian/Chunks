@@ -81,7 +81,7 @@ class SimilarTransfersHostTest {
         rule.setContent {
             ChunksTheme {
                 CompositionLocalProvider(LocalTransferMediaController provides c) {
-                    SimilarTransfersHost(source, listOf(snapshot(source), snapshot(target)),
+                    SimilarTransfersHost(source.key, { listOf(snapshot(source), snapshot(target)) },
                         { it.value }, { ChunksColors.Cyan }, {})
                 }
             }
@@ -101,13 +101,22 @@ class SimilarTransfersHostTest {
         rule.setContent {
             ChunksTheme {
                 CompositionLocalProvider(LocalTransferMediaController provides c) {
-                    SimilarTransfersHost(source, inventory.value,
+                    SimilarTransfersHost(source.key, { inventory.value },
                         { it.value }, { ChunksColors.Cyan }, { opened = it })
                 }
             }
         }
         rule.onNodeWithText(label).assertExists()
         rule.onRoot().captureRoboImage("build/chunks-visual/details-exact-similar-host-412x900.png")
+        rule.runOnIdle {
+            inventory.value = listOf(snapshot(source), snapshot(duplicate).copy(inventoryComplete = false))
+        }
+        rule.onNodeWithText(label).assertExists()
+        rule.onNodeWithContentDescription("cached, may be out of date", substring = true).assertDoesNotExist()
+        rule.runOnIdle {
+            inventory.value = listOf(snapshot(source), snapshot(duplicate, EnvironmentAvailability.STALE))
+        }
+        rule.onNodeWithContentDescription("cached, may be out of date", substring = true).assertExists()
         rule.onNodeWithContentDescription(label, substring = true).performClick()
         assertEquals(duplicate.key, opened)
         rule.runOnIdle {
@@ -142,7 +151,7 @@ class SimilarTransfersHostTest {
         rule.setContent {
             ChunksTheme {
                 CompositionLocalProvider(LocalTransferMediaController provides c) {
-                    SimilarTransfersHost(source, inventory.value,
+                    SimilarTransfersHost(source.key, { inventory.value },
                         { it.value }, { ChunksColors.Cyan }, { opened = it })
                 }
             }
@@ -211,7 +220,7 @@ class SimilarTransfersHostTest {
         rule.setContent {
             ChunksTheme {
                 CompositionLocalProvider(LocalTransferMediaController provides c) {
-                    SimilarTransfersHost(source, listOf(snapshot(source)) + others,
+                    SimilarTransfersHost(source.key, { listOf(snapshot(source)) + others },
                         { it.value }, { ChunksColors.Cyan }, {})
                 }
             }
