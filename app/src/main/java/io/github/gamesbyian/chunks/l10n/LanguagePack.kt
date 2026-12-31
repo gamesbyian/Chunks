@@ -76,6 +76,7 @@ internal data class LanguagePack(val identity: Identity, val version: String, va
         const val MAX_MESSAGES = 40_000
         const val MAX_MESSAGE = 8_000
         const val MAX_NAME = 60
+        private const val MIN_VALUE_ALLOWANCE = 16
         private const val MAX_PROBLEMS = 20
         private val ID = Regex("[a-z0-9_]{1,60}(?:\\.[a-z0-9_]{1,80}){1,3}")
         private val CUSTOM_ID = Regex("x-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
@@ -143,6 +144,9 @@ internal data class LanguagePack(val identity: Identity, val version: String, va
                 if (parameter.kind == select && !known.choices.containsAll(parameter.choices))
                     return tr("l10n.pack.wrong_choice", "{name} has a choice that English does not have", "{$name}")
             }
+            // Each value may be long, such as a transfer name, so repeating one many times would swamp the screen.
+            if (pattern.mostValues > maxOf(MIN_VALUE_ALLOWANCE, 4 * expected.mostValues))
+                return tr("l10n.pack.too_many_parameters", "a parameter is repeated too often")
             // A name, number or state that English always shows cannot disappear from the translation.
             val needed = expected.always + expected.parameters.filterValues { it.kind == MessagePattern.Kind.SELECT }.keys
             val shown = pattern.always + pattern.parameters.filterValues { it.kind == MessagePattern.Kind.SELECT }.keys

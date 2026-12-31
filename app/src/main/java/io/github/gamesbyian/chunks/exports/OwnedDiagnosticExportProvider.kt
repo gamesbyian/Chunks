@@ -56,6 +56,8 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                 tr("exports.owned_diagnostic_export_provider.invalid_diagnostic_export", "Invalid diagnostic export")
             }
             val root = PrivateShareFiles.prepare(folder(context))
+            // A process can live for days, so app start alone would leave an old copy with passwords here.
+            io.github.gamesbyian.chunks.retireSharedSignIns(context)
             // The random suffix prevents misleading reuse across simultaneous
             // exports, while CREATE_NEW is the actual no-replace protection.
             // The provider also validates the *generated* basename on every

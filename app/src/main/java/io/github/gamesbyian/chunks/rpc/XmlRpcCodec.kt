@@ -336,5 +336,6 @@ internal fun RpcFault.isUnknownInfoHash(): Boolean {
 class XmlRpcSizeLimitExceeded(message: String, cause: Throwable? = null) :
     IllegalArgumentException(message, cause)
 
-private val ELEMENT_BUDGET: String get() = tr("rpc.xml_rpc_codec.xml_rpc_element_budget_exceeded", "XML-RPC element budget exceeded")
+// Matched against a parser exception below, so it is never translated.
+private const val ELEMENT_BUDGET = "XML-RPC element budget exceeded"
 private class ElementBudgetExceeded : SAXException(ELEMENT_BUDGET)

@@ -61,7 +61,10 @@ internal class GuardedSettingApply internal constructor(private val ownerCurrent
         settle: (SettingEditOutcome<S>) -> Unit, release: () -> Unit
     ): Boolean {
         if (!inFlight.compareAndSet(false, true)) return false
-        if (!stillReviewed()) {
+        // Lost authority also empties the reviewed reading, so it must be told apart from a review
+        // that was merely replaced: the first is refused aloud, the second is ignored.
+        val lost = witness != null && !witness.current()
+        if (!lost && !stillReviewed()) {
             inFlight.set(false)
             return false
         }
