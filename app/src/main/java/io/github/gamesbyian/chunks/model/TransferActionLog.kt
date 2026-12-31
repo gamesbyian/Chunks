@@ -76,18 +76,18 @@ object TransferActionLog {
         }
     }
 
-    private fun record(environment: String, identity: String, kind: TransferActionKind,
-                       by: TransferActionOrigin?): Recorded? {
-        val target = sink ?: return null
-        return try {
-            target.requested(environment, identity, kind, by ?: origin.get() ?: TransferActionOrigin.PERSON)
-                ?.let { Recorded(target, it) }
-        } catch (_: Exception) { null }
-    }
+    private fun record(target: Sink, environment: String, identity: String, kind: TransferActionKind,
+                       by: TransferActionOrigin?): Recorded? = try {
+        target.requested(environment, identity, kind, by ?: origin.get() ?: TransferActionOrigin.PERSON)
+            ?.let { Recorded(target, it) }
+    } catch (_: Exception) { null }
 
     private fun request(environment: String, identity: String, kind: TransferActionKind,
-                        by: TransferActionOrigin?): Recorded? =
-        if (covered.containsKey(transfer(environment, identity))) null else record(environment, identity, kind, by)
+                        by: TransferActionOrigin?): Recorded? {
+        val target = sink ?: return null
+        return if (covered.containsKey(transfer(environment, identity))) null
+            else record(target, environment, identity, kind, by)
+    }
 
     /** One reviewed command that settles later, possibly after a restart of the screen that sent it. */
     class Pending internal constructor(private val record: Recorded?, private var coveredTransfer: String?) {
@@ -104,9 +104,10 @@ object TransferActionLog {
 
     /** Call immediately before dispatch, and settle the returned command exactly as its receipt settles. */
     fun begin(environment: String, identity: String, kind: TransferActionKind, by: TransferActionOrigin? = null): Pending {
+        val target = sink ?: return Pending(null, null)
         val key = transfer(environment, identity)
         val outer = covered.merge(key, 1) { count, _ -> count + 1 } == 1
-        val id = if (outer) record(environment, identity, kind, by) else null
+        val id = if (outer) record(target, environment, identity, kind, by) else null
         return Pending(id, key)
     }
 
