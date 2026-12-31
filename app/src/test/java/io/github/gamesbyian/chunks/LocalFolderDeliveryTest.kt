@@ -94,15 +94,15 @@ class LocalFolderDeliveryTest {
         return (engine!!.addStoppedChecked(torrent, save, TorrentMetainfoReader.inspectV2(torrent).identity) as LocalAddResult.AddedStopped).status
     }
 
-    private fun rule(row: LocalTransferStatus, root: File, folder: String): LocalFolderDeliveries.Rule {
+    private fun rule(row: LocalTransferStatus, root: File, folder: String): FolderDeliveryRecord.Rule {
         val ssh = server!!
         val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${ssh.port}", ssh.user, ssh.pin, root.path))
-        return LocalFolderDeliveries.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
+        return FolderDeliveryRecord.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
             SftpReadRoutes.encode(place), folder, unmetered = false, charging = false)
     }
 
     /** The service's repeated accepted observations. */
-    private fun observeUntil(owner: String, wanted: LocalFolderDeliveries.Phase) {
+    private fun observeUntil(owner: String, wanted: FolderDeliveryRecord.Phase) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
         while (LocalFolderDeliveries.rules[owner]?.phase != wanted) {
             check(System.nanoTime() < deadline) { "${LocalFolderDeliveries.rules[owner]} ${server!!.log.readText()}" }
@@ -124,7 +124,7 @@ class LocalFolderDeliveryTest {
         assertFalse(prior.owns(row))
         assertTrue(LocalFolderDeliveries.confirm(app, prior, "secret", keepPassword = true))
 
-        observeUntil(prior.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(prior.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertEquals("This torrent was removed and added again.", LocalFolderDeliveries.rules.getValue(prior.owner).note)
         assertFalse(File(disk, prior.folder).exists())
     }
@@ -151,7 +151,7 @@ class LocalFolderDeliveryTest {
             val complete = inventory.single()
             assertTrue(LocalFolderDeliveryRunner.hasPending(app, inventory))
             assertFalse(LocalFolderDeliveryRunner.hasPending(app, listOf(complete, complete)))
-            observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+            observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
             assertFalse(LocalFolderDeliveryRunner.hasPending(app, engine!!.list()))
             assertDelivered(File(disk, name))
             assertTrue(File(save, "Show/one.mkv").isFile)
@@ -225,7 +225,7 @@ class LocalFolderDeliveryTest {
             }
             fun phase(row: LocalTransferStatus) = LocalFolderDeliveries.rules[row.seedingIdentity()]?.phase
             val first = download("first", offer("one.bin", 11))
-            until("the refusal") { phase(first) == LocalFolderDeliveries.Phase.SIGN_IN }
+            until("the refusal") { phase(first) == FolderDeliveryRecord.Phase.SIGN_IN }
             assertEquals(StandingFolderDeliveries.REFUSED, StandingFolderDeliveries.rules!!.single().problem)
             val second = download("second", offer("two.bin", 12))
             until("the second download") { engine!!.status(second.infoHash)?.progressPpm == 1_000_000 }
@@ -239,7 +239,7 @@ class LocalFolderDeliveryTest {
             StandingFolderDeliveries.restart()
             observe()
             assertTrue(StandingFolderDeliveries.signIn(app, rule.id, "secret"))
-            until("both deliveries") { phase(first) == LocalFolderDeliveries.Phase.DONE && phase(second) == LocalFolderDeliveries.Phase.DONE }
+            until("both deliveries") { phase(first) == FolderDeliveryRecord.Phase.DONE && phase(second) == FolderDeliveryRecord.Phase.DONE }
             assertArrayEquals(bytes(11, 200_000), File(disk, "one.bin/one.bin").readBytes())
             assertArrayEquals(bytes(12, 200_000), File(disk, "two.bin/two.bin").readBytes())
             assertEquals(setOf("one.bin", "two.bin"), disk.list().orEmpty().toSet())
@@ -261,9 +261,9 @@ class LocalFolderDeliveryTest {
             val skippedFile = engine!!.reviewFile(third.infoHash, 1)
             assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, skippedFile, false))
             engine!!.resume(third.infoHash)
-            until("the first file") { phase(third) == LocalFolderDeliveries.Phase.DONE }
+            until("the first file") { phase(third) == FolderDeliveryRecord.Phase.DONE }
             val delivered = LocalFolderDeliveries.rules.getValue(third.seedingIdentity()!!)
-            assertEquals(delivered, LocalFolderDeliveries.decode(LocalFolderDeliveries.encode(delivered)))
+            assertEquals(delivered, FolderDeliveryRecord.decode(FolderDeliveryRecord.encode(delivered)))
             assertEquals(listOf("a.bin"), File(disk, "set").list().orEmpty().toList())
             val written = File(disk, "set/a.bin").lastModified()
             // The first seeder's connection has closed, and its address may not be tried again for a minute.
@@ -277,7 +277,7 @@ class LocalFolderDeliveryTest {
                 val reviewedFile = engine!!.reviewFile(third.infoHash, skippedFile.index)
                 assertEquals(LocalCommandOutcome.VERIFIED, engine!!.setFileWanted(third.infoHash, reviewedFile, true))
                 engine!!.connectPeer(third.infoHash, java.net.InetSocketAddress("127.0.0.2", fresh.listenPort()))
-                until("the added file") { File(disk, "set/b.bin").isFile && phase(third) == LocalFolderDeliveries.Phase.DONE }
+                until("the added file") { File(disk, "set/b.bin").isFile && phase(third) == FolderDeliveryRecord.Phase.DONE }
             }
             parts.forEach { (name, seed) -> assertArrayEquals(bytes(seed, 200_000), File(disk, "set/$name").readBytes()) }
             assertEquals(written, File(disk, "set/a.bin").lastModified())
@@ -306,14 +306,14 @@ class LocalFolderDeliveryTest {
         assertEquals(route, io.github.gamesbyian.chunks.storage.SafRoute.of(route.encode()))
         val row = v1(payload("one"))
         assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
-        val rule = LocalFolderDeliveries.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
+        val rule = FolderDeliveryRecord.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
             route.encode(), "Show", unmetered = false, charging = false)
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "", keepPassword = false))
         LocalFolderDeliveries.restart()
         StandingFolderDeliveries.load(app)
         LocalFolderDeliveries.load(app)
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(File(disk, "Show"))
         // Another folder feature that ends does not take the access away.
         AndroidTreeReadGrants.releaseUnused(app, tree)
@@ -321,16 +321,16 @@ class LocalFolderDeliveryTest {
         // A changed copy is replaced only after the review, with no sign-in.
         File(disk, "Show/one.mkv").writeText("changed")
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, "", keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.REVIEW)
         val review = LocalFolderDeliveries.rules.getValue(rule.owner)
         assertEquals("changed", File(disk, "Show/one.mkv").readText())
         assertTrue(LocalFolderDeliveries.replace(app, rule.owner, review.id, review.state.held, review.state.held.keys))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(File(disk, "Show"))
         // Without access nothing is tried again and again.
         resolver.releasePersistableUriPermission(tree, io.github.gamesbyian.chunks.storage.SafRoute.FLAGS)
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, "", keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         LocalFolderDeliveries.forget(app, rule.owner)
         assertTrue(resolver.persistedUriPermissions.isEmpty())
@@ -349,31 +349,31 @@ class LocalFolderDeliveryTest {
             TorrentMetainfoBuilder.Entry(path.split('/'), size.toLong()) { bytes(seed, size).inputStream() } }, pieceLength = 16384)).torrent
         val row = (engine!!.addStoppedChecked(torrent, save) as LocalAddResult.AddedStopped).status
         assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
-        fun rule(files: LocalFolderDeliveries.Files, folder: String, standing: String? = null) = LocalFolderDeliveries.Rule(
+        fun rule(files: FolderDeliveryRecord.Files, folder: String, standing: String? = null) = FolderDeliveryRecord.Rule(
             requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis, route.encode(), folder,
             unmetered = false, charging = false, files = files, standing = standing)
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
-        val video = rule(LocalFolderDeliveries.Files.VIDEO, "Video")
+        val video = rule(FolderDeliveryRecord.Files.VIDEO, "Video")
         assertTrue(LocalFolderDeliveries.confirm(app, video, "", keepPassword = false))
         // The choice survives a restart. A delivery saved before it existed sends everything.
         LocalFolderDeliveries.restart()
         StandingFolderDeliveries.load(app)
         LocalFolderDeliveries.load(app)
-        assertEquals(LocalFolderDeliveries.Files.VIDEO, LocalFolderDeliveries.rules.getValue(video.owner).files)
-        assertEquals(LocalFolderDeliveries.Files.ALL, LocalFolderDeliveries.decode(LocalFolderDeliveries.encode(video).apply { remove("files") }).files)
-        val standing = StandingFolderDeliveries.Standing(route.encode(), null, false, false, files = LocalFolderDeliveries.Files.MUSIC)
+        assertEquals(FolderDeliveryRecord.Files.VIDEO, LocalFolderDeliveries.rules.getValue(video.owner).files)
+        assertEquals(FolderDeliveryRecord.Files.ALL, FolderDeliveryRecord.decode(FolderDeliveryRecord.encode(video).apply { remove("files") }).files)
+        val standing = StandingFolderDeliveries.Standing(route.encode(), null, false, false, files = FolderDeliveryRecord.Files.MUSIC)
         assertEquals(listOf(standing), StandingFolderDeliveries.decode(StandingFolderDeliveries.encode(listOf(standing))))
-        observeUntil(video.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(video.owner, FolderDeliveryRecord.Phase.DONE)
         assertEquals(setOf("one.MKV", "Subs", "en.srt"), File(disk, "Video").walk().drop(1).map { it.name }.toSet())
 
         // With none of the chosen files, one's own delivery says so and a standing rule leaves the download alone.
         LocalFolderDeliveries.forget(app, video.owner)
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
-        assertTrue(LocalFolderDeliveries.confirm(app, rule(LocalFolderDeliveries.Files.MUSIC, "Music"), "", keepPassword = false))
-        observeUntil(video.owner, LocalFolderDeliveries.Phase.REVIEW)
+        assertTrue(LocalFolderDeliveries.confirm(app, rule(FolderDeliveryRecord.Files.MUSIC, "Music"), "", keepPassword = false))
+        observeUntil(video.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertTrue(LocalFolderDeliveries.rules.getValue(video.owner).note!!.contains("none of the chosen files"))
         LocalFolderDeliveries.forget(app, video.owner)
-        assertTrue(LocalFolderDeliveries.arm(app, rule(LocalFolderDeliveries.Files.MUSIC, "Music", "gone"), ""))
+        assertTrue(LocalFolderDeliveries.arm(app, rule(FolderDeliveryRecord.Files.MUSIC, "Music", "gone"), ""))
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
         while (LocalFolderDeliveries.rules[video.owner] != null) {
             check(System.nanoTime() < deadline)
@@ -381,7 +381,7 @@ class LocalFolderDeliveryTest {
             Thread.sleep(50)
         }
         assertEquals(listOf("Video"), disk.list()!!.toList())
-        assertTrue("music" , LocalFolderDeliveries.Files.MUSIC.takes("A/b.FLAC") && !LocalFolderDeliveries.Files.MUSIC.takes("a.flac/b"))
+        assertTrue("music" , FolderDeliveryRecord.Files.MUSIC.takes("A/b.FLAC") && !FolderDeliveryRecord.Files.MUSIC.takes("a.flac/b"))
     }
 
     @Test fun aDeliveryCanNameItsCopiesForPlexAndTheTransferKeepsItsNames() {
@@ -396,7 +396,7 @@ class LocalFolderDeliveryTest {
         val rule = rule(row, disk, "Show").copy(plex = true)
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = true))
         LocalFolderDeliveries.restart()
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertEquals(setOf("Season 01/Show.s01e01.mkv", "Season 01/Show.s01e01.de.srt", "notes.nfo"),
             File(disk, "Show").walk().filter { it.isFile }.map { it.relativeTo(File(disk, "Show")).path }.toSet())
         assertArrayEquals(bytes(200_000, 200_000), File(disk, "Show/Season 01/Show.s01e01.mkv").readBytes())
@@ -415,17 +415,17 @@ class LocalFolderDeliveryTest {
             LocalFolderDeliveries.confirm(app, rule(row, disk, "other"), "secret", keepPassword = false))
         LocalFolderDeliveries.restart()
         LocalFolderDeliveries.load(app)
-        observeUntil(refused.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        observeUntil(refused.owner, FolderDeliveryRecord.Phase.SIGN_IN)
         assertFalse(LocalFolderDeliveryRunner.hasPending(app, engine!!.list()))
         assertTrue(LocalFolderDeliveries.signIn(app, refused.owner, "again"))
-        observeUntil(refused.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(refused.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertEquals(0, taken.list()!!.size)
         // The person frees the name and asks for another try.
         assertTrue(taken.delete())
         LocalFolderDeliveries.again(app, refused.owner)
-        observeUntil(refused.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        observeUntil(refused.owner, FolderDeliveryRecord.Phase.SIGN_IN)
         assertTrue(LocalFolderDeliveries.signIn(app, refused.owner, "again"))
-        observeUntil(refused.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(refused.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(taken)
         assertEquals(setOf("again"), passwords.toSet())
     }
@@ -457,9 +457,9 @@ class LocalFolderDeliveryTest {
         assertTrue(part.mkdir())
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
         assertTrue(LocalFolderDeliveryRunner.end(app, rule.owner))
-        while (LocalFolderDeliveries.rules[rule.owner]?.phase != LocalFolderDeliveries.Phase.REVIEW &&
+        while (LocalFolderDeliveries.rules[rule.owner]?.phase != FolderDeliveryRecord.Phase.REVIEW &&
             System.nanoTime() < deadline) Thread.sleep(20)
-        assertEquals(LocalFolderDeliveries.Phase.REVIEW, LocalFolderDeliveries.rules[rule.owner]?.phase)
+        assertEquals(FolderDeliveryRecord.Phase.REVIEW, LocalFolderDeliveries.rules[rule.owner]?.phase)
         assertTrue(part.isDirectory)
     }
 
@@ -469,7 +469,7 @@ class LocalFolderDeliveryTest {
         val rule = rule(row, disk, "never")
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = true))
         engine!!.removeKeepingData(row.infoHash)
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertFalse(File(disk, "never").exists())
         assertTrue(app.getSharedPreferences("folder_delivery_sign_in", Context.MODE_PRIVATE).all.isEmpty())
     }
@@ -489,7 +489,7 @@ class LocalFolderDeliveryTest {
             val rule = rule(row, disk, name).copy(state = io.github.gamesbyian.chunks.storage.FolderDelivery.State(
                 io.github.gamesbyian.chunks.storage.FolderDelivery.Folder.CREATED, part.name, "one.mkv"))
             assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
-            observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+            observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
             assertDelivered(folder)
             // Only a matching start is continued in the same file.
             assertEquals(name, name == "kept",
@@ -500,16 +500,16 @@ class LocalFolderDeliveryTest {
         // A file removed from the server is sent again; the others are only read back.
         val rule = rule(row, disk, "update")
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "secret", keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         val folder = File(disk, "update")
         assertTrue(File(folder, "Subs/en.srt").delete())
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(folder)
         // Something else changed there: nothing is replaced and the person decides.
         File(folder, "one.mkv").writeBytes(bytes(3, 300_000))
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.REVIEW)
         assertArrayEquals(bytes(3, 300_000), File(folder, "one.mkv").readBytes())
         assertFalse(LocalFolderDeliveries.update(app, rule.owner, "secret", keepPassword = false))
         // The review survives a restart. Only this exact review can allow the exact file to be replaced.
@@ -524,9 +524,9 @@ class LocalFolderDeliveryTest {
         assertFalse(LocalFolderDeliveries.replace(app, rule.owner, review.id, emptyMap(), held.keys))
         assertFalse(LocalFolderDeliveries.replace(app, rule.owner, review.id, held, setOf("Subs/en.srt")))
         assertTrue(LocalFolderDeliveries.replace(app, rule.owner, review.id, held, held.keys))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.SIGN_IN)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.SIGN_IN)
         assertTrue(LocalFolderDeliveries.signIn(app, rule.owner, "secret"))
-        observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
+        observeUntil(rule.owner, FolderDeliveryRecord.Phase.DONE)
         assertDelivered(folder)
     }
 }

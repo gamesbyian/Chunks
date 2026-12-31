@@ -82,7 +82,7 @@ class RemoteFolderServerCopyTest {
                 requireNotNull(found.checkedBytes)(tree, live) } }
     }
 
-    private fun until(owner: String, phase: LocalFolderDeliveries.Phase?) {
+    private fun until(owner: String, phase: FolderDeliveryRecord.Phase?) {
         for (i in 1..400) { if (RemoteFolderCopies.copies[owner]?.phase == phase && RemoteFolderCopies.active == 0) return; Thread.sleep(50) }
         throw AssertionError("${RemoteFolderCopies.copies[owner]}")
     }
@@ -116,7 +116,7 @@ class RemoteFolderServerCopyTest {
         assertTrue(RemoteFolderCopies.copies.isEmpty())
 
         assertTrue(start("Show", "wrong"))
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         assertTrue(RemoteFolderCopies.copies.getValue(owner).note!!.contains("refused the sign-in"))
         assertFalse(RemoteFolderCopies.signedIn(owner, route))
         assertTrue(disk.list()!!.isEmpty())
@@ -124,7 +124,7 @@ class RemoteFolderServerCopyTest {
         // Stopped inside the second file, then the process ends.
         stopInside(File(disk, "Show"), owner)
         assertTrue(start("Show", "typed once"))
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         onRead = {}
         assertTrue("kept while Chunks runs", RemoteFolderCopies.signedIn(owner, route))
         val part = File(disk, "Show").listFiles()!!.single { it.name.endsWith(".part") }
@@ -136,7 +136,7 @@ class RemoteFolderServerCopyTest {
         assertFalse(record, "typed once" in record)
         assertFalse(start("Show", null))
         assertTrue(start("Show", "typed again", items()))
-        until(owner, LocalFolderDeliveries.Phase.DONE)
+        until(owner, FolderDeliveryRecord.Phase.DONE)
         assertCopied(File(disk, "Show"))
         assertFalse("a finished copy keeps no sign-in", RemoteFolderCopies.signedIn(owner, route))
 
@@ -145,7 +145,7 @@ class RemoteFolderServerCopyTest {
         until(owner, null)
         stopInside(File(disk, "Ended"), owner)
         assertTrue(start("Ended", "typed", items()))
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         onRead = {}
         RemoteFolderCopies.restart()
         RemoteFolderCopies.load(app)
@@ -159,7 +159,7 @@ class RemoteFolderServerCopyTest {
         val stale = items()
         File(temp.root, "client/Show/sub/e2.mkv").writeBytes(ByteArray(3_000_000))
         assertTrue(start("Changed", "typed", stale))
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         assertFalse(File(disk, "Changed/sub/e2.mkv").exists())
     }
 
@@ -181,7 +181,7 @@ class RemoteFolderServerCopyTest {
         rule.onNodeWithTag("$REMOTE_COPY_TAG.confirm").performScrollTo().assertIsNotEnabled()
         type("password", "typed in Details")
         tap("confirm")
-        rule.waitUntil(20_000) { RemoteFolderCopies.copies[owner]?.phase == LocalFolderDeliveries.Phase.DONE }
+        rule.waitUntil(20_000) { RemoteFolderCopies.copies[owner]?.phase == FolderDeliveryRecord.Phase.DONE }
         assertCopied(File(disk, "Show"))
         assertTrue(passwords.toSet() == setOf("typed in Details"))
     }
@@ -196,13 +196,13 @@ class RemoteFolderServerCopyTest {
         val owner = RemoteFolderCopies.owner("studio", fx.infoHashV1)
         val name = "copy-" + java.lang.Long.toString(System.nanoTime() and Long.MAX_VALUE, 36)
         assertTrue(RemoteFolderCopies.startTo(app, owner, fx.infoHashV1, route, "not the password", name, items()) { true })
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         assertTrue(RemoteFolderCopies.copies.getValue(owner).note!!.contains("refused the sign-in"))
         transport.cutUploadAfter = 1_000_000
         assertTrue(RemoteFolderCopies.startTo(app, owner, fx.infoHashV1, route, password, name, items()) { true })
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         assertTrue(RemoteFolderCopies.startTo(app, owner, fx.infoHashV1, route, null, name, items()) { true })
-        until(owner, LocalFolderDeliveries.Phase.DONE)
+        until(owner, FolderDeliveryRecord.Phase.DONE)
         assertCopied(File(root, name))
     }
 }

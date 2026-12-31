@@ -101,15 +101,15 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
     val button = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     var password by remember(rule.id) { mutableStateOf("") }
     Text("${source?.title ?: rule.remoteRoot} → ${copyTargetLabel(rule.target)}" + (if (rule.unmetered) " · Unmetered only" else "") +
-        (if (rule.charging) " · While charging" else "") + (if (rule.files == LocalFolderDeliveries.Files.ALL) "" else " · ${rule.files.label}") +
+        (if (rule.charging) " · While charging" else "") + (if (rule.files == FolderDeliveryRecord.Files.ALL) "" else " · ${rule.files.label}") +
         if (rule.plex) " · Named for Plex" else "")
     if (source != null) FilterChip(rule.background, { act("The rule could not be changed.") { RemoteStandingCopies.setBackground(app, rule.id, !rule.background) } },
         { Text("Also during background checks") }, modifier = Modifier.testTag("$STANDING_COPY_TAG.background"))
     if (rule.background) Text("This also needs background monitoring and background handoffs turned on for ${source?.label ?: "the client"} in Connections. " +
         "Android allows each check some minutes. A file too large for that is copied when Chunks is open.", style = MaterialTheme.typography.bodySmall)
     val own = RemoteFolderCopies.copies.values.filter { it.standing == rule.id }
-    Text("${own.count { it.phase == LocalFolderDeliveries.Phase.SENDING }} copying or next, " +
-        "${own.count { it.phase == LocalFolderDeliveries.Phase.DONE }} copied", style = MaterialTheme.typography.bodySmall)
+    Text("${own.count { it.phase == FolderDeliveryRecord.Phase.SENDING }} copying or next, " +
+        "${own.count { it.phase == FolderDeliveryRecord.Phase.DONE }} copied", style = MaterialTheme.typography.bodySmall)
     (retryLine(rule.failures, rule.note, rule.nextDue).takeUnless { rule.stopped } ?: rule.note)?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (rule.stopped && rule.note != RemoteStandingCopies.CLIENT_CHANGED) {
         val toServer = rule.note == RemoteStandingCopies.TARGET_REFUSED || rule.note == RemoteStandingCopies.TARGET_PASSWORD_NEEDED
@@ -121,7 +121,7 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
             act("The rule could not continue. The password could not be saved.") { RemoteStandingCopies.resume(app, rule.id, typed.takeIf { !toServer }, typed.takeIf { toServer }) }
         }, button, enabled = source != null && (!asks || password.isNotEmpty())) { Text("Continue copying") }
     }
-    own.filter { it.phase != LocalFolderDeliveries.Phase.SENDING && it.phase != LocalFolderDeliveries.Phase.DONE }.forEach { copy ->
+    own.filter { it.phase != FolderDeliveryRecord.Phase.SENDING && it.phase != FolderDeliveryRecord.Phase.DONE }.forEach { copy ->
         Text("${SafFolderDelivery.shown(copy.folder)}: ${copy.note.orEmpty()}", style = MaterialTheme.typography.bodySmall)
         OutlinedButton({ act("The copy could not be ended.") {
             RemoteStandingCopies.leave(app, copy.owner)
@@ -142,7 +142,7 @@ private fun StandingCopyForm(sources: List<StandingCopySource>, close: () -> Uni
     var server by remember { mutableStateOf<CopyServer?>(null) }
     var serverPassword by remember { mutableStateOf("") }
     var conditions by remember { mutableStateOf(FolderRequirements(unmetered = true)) }
-    var files by remember { mutableStateOf(LocalFolderDeliveries.Files.ALL) }
+    var files by remember { mutableStateOf(FolderDeliveryRecord.Files.ALL) }
     var plex by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }

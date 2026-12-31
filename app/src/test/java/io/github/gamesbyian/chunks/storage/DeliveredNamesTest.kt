@@ -226,8 +226,8 @@ class DeliveredNamesTest {
             read = 0
             WritableTreeProvider.opened.clear()
             // What is saved survives the process.
-            return io.github.gamesbyian.chunks.LocalFolderDeliveries.decode(org.json.JSONObject(
-                io.github.gamesbyian.chunks.LocalFolderDeliveries.encode(io.github.gamesbyian.chunks.LocalFolderDeliveries.Rule("o", "h", null, "r", name,
+            return io.github.gamesbyian.chunks.FolderDeliveryRecord.decode(org.json.JSONObject(
+                io.github.gamesbyian.chunks.FolderDeliveryRecord.encode(io.github.gamesbyian.chunks.FolderDeliveryRecord.Rule("o", "h", null, "r", name,
                     unmetered = false, charging = false, state = saved)).toString())).state
         }
         fun finish(name: String, from: State): State {

@@ -31,7 +31,7 @@ internal object RemoteStandingCopies {
         /** The client folder, exactly as its mapping in Details names it. */
         val remoteRoot: String,
         val target: String, val unmetered: Boolean, val charging: Boolean,
-        val files: LocalFolderDeliveries.Files = LocalFolderDeliveries.Files.ALL,
+        val files: FolderDeliveryRecord.Files = FolderDeliveryRecord.Files.ALL,
         /** [RemoteFolderCopies.owner] of every transfer settled for good. It does not reveal the transfer. */
         val settled: Set<String> = emptySet(),
         /** The first checks record what is finished already, twice because a client may still be loading its list. */
@@ -251,9 +251,9 @@ internal object RemoteStandingCopies {
                     val copy = RemoteFolderCopies.copies[owner]
                     when {
                         copy == null -> put(owner, row)
-                        copy.standing != rule.id || copy.phase == LocalFolderDeliveries.Phase.DONE ||
-                            copy.phase == LocalFolderDeliveries.Phase.REVIEW -> settled.add(owner)
-                        copy.phase != LocalFolderDeliveries.Phase.SENDING -> put(owner, row)
+                        copy.standing != rule.id || copy.phase == FolderDeliveryRecord.Phase.DONE ||
+                            copy.phase == FolderDeliveryRecord.Phase.REVIEW -> settled.add(owner)
+                        copy.phase != FolderDeliveryRecord.Phase.SENDING -> put(owner, row)
                     }
                 }
             }
@@ -365,7 +365,7 @@ internal object RemoteStandingCopies {
             val one = stored.getJSONObject(index)
             val settled = one.getJSONArray("settled")
             Rule(one.getString("profile"), one.getString("binding"), one.getString("root"), one.getString("target"),
-                one.getBoolean("unmetered"), one.getBoolean("charging"), LocalFolderDeliveries.Files.valueOf(one.getString("files")),
+                one.getBoolean("unmetered"), one.getBoolean("charging"), FolderDeliveryRecord.Files.valueOf(one.getString("files")),
                 (0 until settled.length()).mapTo(LinkedHashSet()) { settled.getString(it) }, one.getInt("checks"), one.getInt("failures"),
                 one.getLong("due"), if (one.isNull("note")) null else one.getString("note"), one.getBoolean("stopped"), one.optBoolean("plex"), one.optBoolean("background"),
                 one.optJSONObject("begun")?.let { begun -> begun.keys().asSequence().associateWith(begun::getLong) }.orEmpty(), one.getString("id"),

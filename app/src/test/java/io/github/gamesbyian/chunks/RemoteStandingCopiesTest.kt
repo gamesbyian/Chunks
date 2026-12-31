@@ -184,7 +184,7 @@ class RemoteStandingCopiesTest {
             assertTrue(RemoteStandingCopies.resume(app, rule.id, null, "new"))
             pass()
             assertEquals(setOf("One", "Two", "Three"), disk.list()!!.toSet())
-            assertTrue(waiting.all { RemoteFolderCopies.copies[it]?.phase == LocalFolderDeliveries.Phase.DONE })
+            assertTrue(waiting.all { RemoteFolderCopies.copies[it]?.phase == FolderDeliveryRecord.Phase.DONE })
             assertTrue(RemoteStandingCopies.remove(app, rule.id))
             assertEquals(null, RemoteStandingCopies.targetPassword(app, rule.id))
         } finally {
@@ -278,7 +278,7 @@ class RemoteStandingCopiesTest {
         val mapping = map("content://server/tree")
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         val rule = RemoteStandingCopies.Rule("studio", binding, "/data", route.encode(), unmetered = false, charging = false,
-            files = LocalFolderDeliveries.Files.VIDEO)
+            files = FolderDeliveryRecord.Files.VIDEO)
         assertTrue(RemoteStandingCopies.add(app, rule, mapping, ""))
         pass(); pass()
         val hash = offer("Show")
@@ -297,10 +297,10 @@ class RemoteStandingCopiesTest {
             for (i in 1..400) if (RemoteFolderCopies.active > 0) Thread.sleep(25)
         }
         repeat(7) { interrupted() }
-        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(owner).phase)
+        assertEquals(FolderDeliveryRecord.Phase.RETRY, RemoteFolderCopies.copies.getValue(owner).phase)
         assertFalse(owner in RemoteStandingCopies.rules!!.single().settled)
         pass()
-        assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.getValue(owner).phase)
+        assertEquals(FolderDeliveryRecord.Phase.DONE, RemoteFolderCopies.copies.getValue(owner).phase)
         assertTrue("some files are not the whole transfer", TransferActionStore.shared(app).of("studio", setOf(hash)).isEmpty())
         assertEquals("only the chosen kind", listOf("a.mkv"), File(card, "Show").list()!!.toList())
 
@@ -309,7 +309,7 @@ class RemoteStandingCopiesTest {
         val before = card.list()!!.toSet()
         interruptedThenLeft(ended)
         pass()
-        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(ended).phase)
+        assertEquals(FolderDeliveryRecord.Phase.RETRY, RemoteFolderCopies.copies.getValue(ended).phase)
         assertEquals(before + "Second", card.list()!!.toSet())
         assertFalse(File(card, "Second/a.mkv").exists())
 
@@ -338,7 +338,7 @@ class RemoteStandingCopiesTest {
         assertEquals(setOf("Season 02/Show.s02e01.mkv", "Season 02/Show.s02e01.en.srt"),
             File(card, "Show").walk().filter { it.isFile }.map { it.relativeTo(File(card, "Show")).path }.toSet())
         assertArrayEquals(File(server, "Show/Staffel 02/Show.2x01.mkv").readBytes(), File(card, "Show/Season 02/Show.s02e01.mkv").readBytes())
-        assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.values.single().phase)
+        assertEquals(FolderDeliveryRecord.Phase.DONE, RemoteFolderCopies.copies.values.single().phase)
         assertEquals(RemoteStandingCopies.rules, RemoteStandingCopies.decode(RemoteStandingCopies.encode(RemoteStandingCopies.rules!!)))
     }
 
@@ -374,13 +374,13 @@ class RemoteStandingCopiesTest {
         assertTrue(RemoteStandingCopies.setBackground(app, rule.id, true))
         check()
         assertTrue(File(card, "First/a.mkv").isFile)
-        assertEquals(LocalFolderDeliveries.Phase.DONE, RemoteFolderCopies.copies.getValue(RemoteFolderCopies.owner("studio", first)).phase)
+        assertEquals(FolderDeliveryRecord.Phase.DONE, RemoteFolderCopies.copies.getValue(RemoteFolderCopies.owner("studio", first)).phase)
 
         // Android ends the check during the first file. Later checks leave it for when Chunks is open.
         val large = RemoteFolderCopies.owner("studio", offer("Large"))
         ends = true
         check()
-        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(large).phase)
+        assertEquals(FolderDeliveryRecord.Phase.RETRY, RemoteFolderCopies.copies.getValue(large).phase)
         assertFalse(File(card, "Large/a.mkv").exists())
         ends = false
         began = 0

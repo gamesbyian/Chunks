@@ -40,7 +40,7 @@ class RemoteFolderCopyTest {
         LocalFolderDeliveries.load(app); RemoteStandingCopies.load(app); StandingFolderDeliveries.load(app)
     }
 
-    private fun until(owner: String, phase: LocalFolderDeliveries.Phase?) {
+    private fun until(owner: String, phase: FolderDeliveryRecord.Phase?) {
         for (i in 1..200) { if (RemoteFolderCopies.copies[owner]?.phase == phase && RemoteFolderCopies.active == 0) return; Thread.sleep(50) }
         throw AssertionError("${RemoteFolderCopies.copies[owner]}")
     }
@@ -85,7 +85,7 @@ class RemoteFolderCopyTest {
         onRead = { if (RemoteFolderCopies.copies[owner]?.state?.verified == setOf("e1.mkv")) RemoteFolderCopies.stop(app, owner) }
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Show", found) { true })
         assertFalse("one copy at a time", RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Show", found) { true })
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         onRead = {}
         assertEquals(listOf("e1.mkv", "sub"), File(card, "Show").list()!!.sorted())
         RemoteFolderCopies.restart()
@@ -96,7 +96,7 @@ class RemoteFolderCopyTest {
         FolderDeliveryTreeGrants.release(app, route.encode())
         assertEquals(1, app.contentResolver.persistedUriPermissions.size)
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Show", items()) { true })
-        until(owner, LocalFolderDeliveries.Phase.DONE)
+        until(owner, FolderDeliveryRecord.Phase.DONE)
         assertEquals(setOf("Show", "e1.mkv", "sub", "e2.mkv"), File(card, "Show").walk().map { it.name }.toSet())
         for (name in listOf("e1.mkv", "sub/e2.mkv")) assertArrayEquals(files.getValue(name), File(card, "Show/$name").readBytes())
         assertTrue(RemoteFolderCopies.copies.getValue(owner).note!!.contains("could not be checked"))
@@ -110,7 +110,7 @@ class RemoteFolderCopyTest {
         val real = files.getValue("sub/e2.mkv")
         File(server, "Show/sub/e2.mkv").writeBytes(ByteArray(real.size))
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Other", again) { true })
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         assertFalse(File(card, "Other").walk().any { it.name == "e2.mkv" })
         RemoteFolderCopies.forget(app, owner)
         until(owner, null)
@@ -120,7 +120,7 @@ class RemoteFolderCopyTest {
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         onRead = { if (RemoteFolderCopies.copies[owner]?.state?.verified == setOf("e1.mkv")) RemoteFolderCopies.stop(app, owner) }
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Ended", items()) { true })
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         onRead = {}
         assertTrue(File(card, "Ended/sub").list()!!.single().endsWith(".part"))
         RemoteFolderCopies.forget(app, owner)
@@ -137,9 +137,9 @@ class RemoteFolderCopyTest {
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "First", real2) { true })
         assertTrue(RemoteFolderCopies.start(app, waiting, "e".repeat(40), route, "Second", real2) { true })
         RemoteFolderCopies.stop(app, waiting)
-        assertEquals(LocalFolderDeliveries.Phase.RETRY, RemoteFolderCopies.copies.getValue(waiting).phase)
+        assertEquals(FolderDeliveryRecord.Phase.RETRY, RemoteFolderCopies.copies.getValue(waiting).phase)
         gate.countDown()
-        until(owner, LocalFolderDeliveries.Phase.DONE)
+        until(owner, FolderDeliveryRecord.Phase.DONE)
         for (ended in listOf(waiting, owner)) { RemoteFolderCopies.forget(app, ended); until(ended, null) }
         assertFalse(File(card, "Second").exists())
         assertArrayEquals(real, File(card, "First/sub/e2.mkv").readBytes())
@@ -147,13 +147,13 @@ class RemoteFolderCopyTest {
         // An existing folder is never taken over, and a removed mapping reads nothing.
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Show", again) { true })
-        until(owner, LocalFolderDeliveries.Phase.REVIEW)
+        until(owner, FolderDeliveryRecord.Phase.REVIEW)
         RemoteFolderCopies.forget(app, owner)
         until(owner, null)
         assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         reads = 0
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "None", again) { false })
-        until(owner, LocalFolderDeliveries.Phase.RETRY)
+        until(owner, FolderDeliveryRecord.Phase.RETRY)
         assertEquals(0, reads)
         assertFalse(File(card, "None").exists())
     }
