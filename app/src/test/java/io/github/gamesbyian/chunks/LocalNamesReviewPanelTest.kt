@@ -48,6 +48,9 @@ class LocalNamesReviewPanelTest {
     @Before fun before() { prefs.edit().clear().commit() }
     @After fun after() { prefs.edit().clear().commit() }
 
+    private fun localAliasIdentity(identity: String) =
+        isAliasIdentity(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, identity)
+
     @Test fun retiredNameReviewCannotSaveOrUndoItsBatch() {
         val store = TransferAliasStore(ApplicationProvider.getApplicationContext())
         val scope = "retired-name-review"
@@ -65,27 +68,27 @@ class LocalNamesReviewPanelTest {
     }
 
     @Test fun localIdentitiesAreAcceptedExactlyAndSavedAsReviewedBatchWithUndo() {
-        assertTrue(isLocalAliasIdentity("c".repeat(40)))
-        assertTrue(isLocalAliasIdentity("d".repeat(64)))
-        assertTrue(isLocalAliasIdentity(hybrid))
-        assertFalse(isLocalAliasIdentity("C".repeat(40)))
-        assertFalse(isLocalAliasIdentity("1:" + "a".repeat(40) + ":"))
-        assertFalse(isLocalAliasIdentity("not-a-hash"))
+        assertTrue(localAliasIdentity("c".repeat(40)))
+        assertTrue(localAliasIdentity("d".repeat(64)))
+        assertTrue(localAliasIdentity(hybrid))
+        assertFalse(localAliasIdentity("C".repeat(40)))
+        assertFalse(localAliasIdentity("1:" + "a".repeat(40) + ":"))
+        assertFalse(localAliasIdentity("not-a-hash"))
         val store = TransferAliasStore(context)
         val writes = listOf(AliasReviewWrite(hybrid, "Show.S01E01.1080p.mkv", "Show S01E01"),
             AliasReviewWrite("d".repeat(64), "Album.FLAC", "Album"))
         assertTrue("The remote default stays v1-only",
             runCatching { store.saveReviewedBatch(scope, writes.take(1)) }.exceptionOrNull() is IllegalArgumentException)
-        assertTrue(store.saveReviewedBatch(scope, writes, ::isLocalAliasIdentity))
+        assertTrue(store.saveReviewedBatch(scope, writes, ::localAliasIdentity))
         assertEquals("Show S01E01", store.get(scope, hybrid))
         assertEquals("Album", store.get(scope, "d".repeat(64)))
-        assertFalse("Existing names are never replaced", store.saveReviewedBatch(scope, writes, ::isLocalAliasIdentity))
+        assertFalse("Existing names are never replaced", store.saveReviewedBatch(scope, writes, ::localAliasIdentity))
         assertTrue(store.undoReviewedBatch(scope, writes))
         assertNull(store.get(scope, hybrid))
         // A staged Add label for the exact pair already names it; the batch refuses.
         val pair = TorrentIdentity("e".repeat(40), "f".repeat(64))
         assertTrue(store.stageMagnetAlias(pair, "Staged"))
-        assertFalse(store.saveReviewedBatch(scope, listOf(AliasReviewWrite(pair.encode(), "x.mkv", "X")), ::isLocalAliasIdentity))
+        assertFalse(store.saveReviewedBatch(scope, listOf(AliasReviewWrite(pair.encode(), "x.mkv", "X")), ::localAliasIdentity))
     }
 
     @Test fun panelProposesReviewsAndSavesOnlySelectedNames() {
