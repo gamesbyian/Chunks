@@ -89,6 +89,17 @@ class TransferSeenHistoryTest {
         assertTrue(seen(10).isEmpty())
     }
 
+    @Test fun combinedMembershipChangesCollapseWithoutHidingRetainedJobEvents() {
+        assertTrue(store().setEnabled(true))
+        list(row(1), *(2..14).map { row(it) }.toTypedArray())
+        // Thirteen removals and thirteen arrivals exceed the limit together.
+        list(row(1, started = false), *(15..27).map { row(it) }.toTypedArray())
+        assertEquals(listOf(TransferSeenEvent.MANY, TransferSeenEvent.STOPPED), store().read().map { it.event })
+        assertEquals(listOf(TransferSeenEvent.STOPPED), seen(1))
+        assertTrue(seen(2).isEmpty())
+        assertTrue(seen(15).isEmpty())
+    }
+
     @Test fun onlySilenceTowardsThatClientSupportsTheConclusionThatItWasNotChunks() {
         store().setEnabled(true)
         fun stopped(commands: List<TransferAction>?): TransferSeenCause {
