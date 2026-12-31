@@ -22,9 +22,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.test.core.app.ApplicationProvider
+import io.github.gamesbyian.chunks.storage.sha256
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -53,12 +56,16 @@ class OriginalTorrentHandlingTest {
         "6:pieces20:01234567890123456789ee").toByteArray()
 
     class Provider : ContentProvider() {
-        companion object { lateinit var root: File }
+        companion object {
+            lateinit var root: File
+            var onOpen: () -> Unit = {}
+        }
         override fun onCreate() = true
         override fun getType(uri: Uri) = "application/x-bittorrent"
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
             val file = File(root, requireNotNull(uri.lastPathSegment))
             if (!file.exists()) throw FileNotFoundException(uri.lastPathSegment)
+            onOpen()
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         }
         override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
@@ -70,10 +77,11 @@ class OriginalTorrentHandlingTest {
     private val root get() = File(context.cacheDir, "original-handling").apply { mkdirs() }
     private fun uri(name: String) = Uri.parse("content://$authority/$name")
     private fun request(name: String, reviewed: ByteArray = metainfo) =
-        OriginalDeletionRequest(uri(name), name, OriginalTorrentDocuments.sha256(reviewed), "Show")
+        OriginalDeletionRequest(uri(name), name, reviewed.size.toLong(), sha256(reviewed), "Show")
 
     @Before fun register() {
         Provider.root = root
+        Provider.onOpen = {}
         val provider = Robolectric.buildContentProvider(Provider::class.java)
             .create(ProviderInfo().apply { authority = this@OriginalTorrentHandlingTest.authority }).get()
         ShadowContentResolver.registerProviderInternal(authority, provider)
@@ -86,7 +94,7 @@ class OriginalTorrentHandlingTest {
         assertEquals(OriginalTorrentHandling.KEEP, OriginalTorrentHandlingStore(context).default)
     }
 
-    @Test fun deleteRemovesOnlyAnUnchangedReviewedDocumentAndNeedsFreshAbsence() {
+    @Test fun deleteRemovesOnlyAnUnchangedReviewedDocumentAndNeedsFreshAbsence() = runBlocking {
         val resolver = context.contentResolver
         val file = File(root, "exact.torrent").apply { writeBytes(metainfo) }
         val calls = AtomicInteger()
@@ -99,6 +107,11 @@ class OriginalTorrentHandlingTest {
         assertEquals(OriginalDeletionOutcome.CHANGED, OriginalTorrentDocuments.deleteReviewed(
             resolver, request("changed.torrent")) { calls.incrementAndGet(); true })
         assertEquals("no delete call for a changed document", 1, calls.get())
+        // A matching prefix with appended bytes cannot authorize deletion.
+        File(root, "appended.torrent").writeBytes(metainfo + byteArrayOf(0))
+        assertEquals(OriginalDeletionOutcome.CHANGED, OriginalTorrentDocuments.deleteReviewed(
+            resolver, request("appended.torrent")) { calls.incrementAndGet(); true })
+        assertEquals(1, calls.get())
         // Unreadable: kept, not deleted.
         assertEquals(OriginalDeletionOutcome.CHANGED, OriginalTorrentDocuments.deleteReviewed(
             resolver, request("missing.torrent")) { calls.incrementAndGet(); true })
@@ -114,6 +127,17 @@ class OriginalTorrentHandlingTest {
         assertEquals(OriginalDeletionOutcome.UNCONFIRMED, OriginalTorrentDocuments.deleteReviewed(
             resolver, request("refused.torrent")) { true })
         assertTrue(File(root, "refused.torrent").exists())
+    }
+
+    @Test fun expiredOriginalReviewCannotDispatchAProviderDeletion() = runBlocking {
+        val file = File(root, "expired.torrent").apply { writeBytes(metainfo) }
+        val current = AtomicBoolean(true)
+        Provider.onOpen = { current.set(false) }
+        val result = OriginalTorrentDocuments.deleteReviewed(context.contentResolver, request(file.name),
+            current = current::get) { error("Expired review must not call the provider") }
+        assertEquals(OriginalDeletionOutcome.CHANGED, result)
+        assertTrue("The provider opened the reviewed document", !current.get())
+        assertTrue(file.exists())
     }
 
     @Test fun choiceIsOneAccessibleSingleSelectGroupOf48dpRows() {
@@ -166,7 +190,7 @@ class OriginalTorrentHandlingTest {
 
     @Test fun archiveAsMoveAsksToRemoveAndReportsTheMoveOnlyOnVerifiedAbsence() {
         val moved = OriginalDeletionRequest(uri("m.torrent"), "m.torrent",
-            OriginalTorrentDocuments.sha256(metainfo), "Show", archived = true)
+            metainfo.size.toLong(), sha256(metainfo), "Show", archived = true)
         rule.setContent { ChunksTheme { OriginalDeletionPrompt(moved, busy = false, onDelete = {}, onKeep = {}) } }
         rule.onNodeWithTag(ChunksSemantics.ADD_ORIGINAL_DELETE_CONFIRM).assertHeightIsAtLeast(48.dp)
         rule.onNode(androidx.compose.ui.test.hasText("Remove original .torrent")).assertExists()
