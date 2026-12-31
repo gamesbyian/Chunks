@@ -39,11 +39,11 @@ internal object ProgressChunks {
     private const val WHOLE = 1_000_000
     const val MAX_ENDS = WHOLE / MINIMUM + 1
 
-    /** The ends after [value] was seen. [due]: at least one interval has passed since the last look that could add one. */
+    /** Update ascending ends after [value] was seen. [due] means an interval for adding a new end has elapsed. */
     fun next(ends: List<Int>, value: Int, due: Boolean): List<Int> {
         val now = value.coerceIn(0, WHOLE)
         // Less than before, as after a recheck: nothing may end beyond what is there now.
-        val kept = ends.filter { it <= now }
+        val kept = if ((ends.lastOrNull() ?: 0) <= now) ends else ends.takeWhile { it <= now }
         val last = kept.lastOrNull() ?: 0
         return when {
             // The whole bar: a last piece too small for a chunk of its own joins its neighbour.
@@ -125,7 +125,8 @@ internal class ProgressChunkStore(path: File) {
 
 /** One owner for every bar of a transfer, so its row and its Details always show the same chunks. */
 internal object TransferProgressChunks {
-    private data class Observation(val digest: String, val observedAt: Long, val lookedAt: Long)
+    /** Updated only while holding [work]. */
+    private class Observation(val digest: String, var observedAt: Long, var lookedAt: Long)
     private val shown = mutableStateMapOf<UnifiedTransferKey, List<Int>>()
     private val recent = LinkedHashMap<UnifiedTransferKey, Observation>(16, 0.75f, true)
     private val work = Mutex()
@@ -156,11 +157,18 @@ internal object TransferProgressChunks {
                         if (previous != null && now < previous.observedAt) continue
                         val digest = previous?.digest ?: runCatching { privateTransferRecordKey(key.environment.value, key.storedIdentity()) }
                             .getOrNull() ?: continue
-                        val before = shown[key] ?: saved.read(digest)
+                        val visible = shown[key]
+                        val before = visible ?: saved.read(digest)
                         val due = previous == null || now - previous.lookedAt >= ProgressChunks.INTERVAL_MS
                         val after = ProgressChunks.next(before, value, due)
-                        recent[key] = Observation(digest, now, if (due) now else requireNotNull(previous).lookedAt)
-                        if (after.isEmpty()) shown.remove(key) else if (shown[key] != after) shown[key] = after
+                        if (previous == null) recent[key] = Observation(digest, now, now)
+                        else {
+                            previous.observedAt = now
+                            if (due) previous.lookedAt = now
+                        }
+                        if (after.isEmpty()) {
+                            if (visible != null) shown.remove(key)
+                        } else if (visible != after) shown[key] = after
                         if (after != before) saved.update(digest, after)
                         if (recent.size > MAX_TRANSFERS) {
                             val evicted = recent.keys.first()
@@ -188,7 +196,7 @@ internal object TransferProgressChunks {
     /** The device's own screen reads the same rows without the combined list. */
     suspend fun observeLocal(context: Context, rows: List<io.github.gamesbyian.chunks.engine.LocalTransferStatus>) =
         observe(context, EnvironmentSnapshots.local(io.github.gamesbyian.chunks.model.LocalInventoryFrame(rows, stale = false),
-            confirmed = true, locked = false, observedAtEpochMillis = 1L).transfers.current())
+            confirmed = true, locked = false, observedAtEpochMillis = 1L).transfers.asSequence().current())
 
     internal suspend fun flushForTest(): Int = withContext(Dispatchers.IO) {
         work.withLock {
@@ -214,12 +222,13 @@ internal object TransferProgressChunks {
 internal fun RecordProgressChunks(sources: List<EnvironmentTransferSnapshot>) {
     val context = LocalContext.current.applicationContext
     LaunchedEffect(sources) {
-        TransferProgressChunks.observe(context, sources.filter { it.availability == EnvironmentAvailability.LIVE }
+        TransferProgressChunks.observe(context, sources.asSequence()
+            .filter { it.availability == EnvironmentAvailability.LIVE }
             .flatMap { it.transfers }.current())
     }
 }
 
-private fun List<UnifiedTransferObservation>.current(): Map<UnifiedTransferKey, Int> = buildMap {
+private fun Sequence<UnifiedTransferObservation>.current(): Map<UnifiedTransferKey, Int> = buildMap {
     this@current.forEach { row ->
         val key = row.privateRecordKey
         val value = row.progressPpm
