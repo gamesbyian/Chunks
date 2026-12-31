@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicReference
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -92,18 +94,16 @@ internal class LocalScreenObservationPump<T>(
 internal class LocalScreenObservationRevision {
     private var revision = 0L
     private var commandPending = false
-    private var awaitingReadback = false
+    private var freshObservation: CompletableDeferred<Unit>? = null
     /** Compose-observable mirror of [blocksMutations], so controls re-enable when it clears. */
     private val blocking = androidx.compose.runtime.mutableStateOf(false)
 
-    private fun publish() { blocking.value = commandPending || awaitingReadback }
-
     @Synchronized fun beginMutation(): Boolean {
-        if (commandPending || awaitingReadback) return false
+        if (freshObservation != null) return false
         commandPending = true
-        awaitingReadback = true
+        freshObservation = CompletableDeferred()
         ++revision
-        publish()
+        blocking.value = true
         return true
     }
 
@@ -111,21 +111,36 @@ internal class LocalScreenObservationRevision {
         if (commandPending) {
             commandPending = false
             ++revision
-            publish()
         }
     }
 
     @Synchronized fun snapshot(): Long = revision
 
     /** Null means the list read failed, not an authoritative empty inventory. */
-    @Synchronized fun <T> acceptObservation(sampleRevision: Long, list: List<T>?): Boolean {
-        if (commandPending || sampleRevision != revision) return false
-        if (list != null) awaitingReadback = false
-        publish()
+    fun <T> acceptObservation(sampleRevision: Long, list: List<T>?): Boolean {
+        val accepted = synchronized(this) {
+            if (commandPending || sampleRevision != revision) return false
+            if (list == null) return true
+            val waiting = freshObservation
+            freshObservation = null
+            blocking.value = false
+            waiting
+        }
+        accepted?.complete(Unit)
         return true
     }
 
-    @Synchronized fun blocksMutations(): Boolean = commandPending || awaitingReadback
+    /** Wait for an accepted post-command inventory. A cancelled waiter leaves the fence intact. */
+    suspend fun awaitFresh(timeoutMs: Long): Boolean = withTimeoutOrNull(timeoutMs) {
+        var observation = synchronized(this@LocalScreenObservationRevision) { freshObservation }
+        while (observation != null) {
+            observation.await()
+            observation = synchronized(this@LocalScreenObservationRevision) { freshObservation }
+        }
+        true
+    } == true
+
+    @Synchronized fun blocksMutations(): Boolean = freshObservation != null
 
     /**
      * Read-only: a sample taken at [sampleRevision] is still current (no
@@ -147,4 +162,7 @@ internal class LocalScreenObservationRevision {
  */
 internal object LocalMutationFence {
     val revision = LocalScreenObservationRevision()
+
+    suspend fun awaitInventory(clientId: String): Boolean =
+        clientId != EnvironmentSnapshots.LOCAL.value || revision.awaitFresh(20_000L)
 }

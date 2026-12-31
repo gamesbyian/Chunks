@@ -278,7 +278,7 @@ internal fun ruTorrentRemoval(hash: String, outcome: RemoteDeleteDataOutcome): P
 private suspend fun removeFromDevice(
     row: UnifiedTransferObservation, engine: () -> LocalDetailsPort?, deleteFiles: Boolean, owner: () -> Boolean
 ): RemovalResult {
-    if (!awaitLocalList(row.key.environment.value)) return notRemoved("This device is still finishing another change.")
+    if (!LocalMutationFence.awaitInventory(row.key.environment.value)) return notRemoved("This device is still finishing another change.")
     val done = CompletableDeferred<RemovalResult>()
     val started = LocalDetailsRuns.run(row.key.infoHash, row.key.storedIdentity()) {
         try {

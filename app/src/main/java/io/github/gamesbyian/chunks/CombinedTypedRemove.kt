@@ -115,7 +115,7 @@ internal suspend fun removeOneJob(
     if (!owner()) return@withContext TypedRemoveLine("Not removed. The connection changed.", true)
     val clientId = row.key.environment.value
     // The device list must have been read again since its previous change.
-    if (!awaitLocalList(clientId))
+    if (!LocalMutationFence.awaitInventory(clientId))
         return@withContext TypedRemoveLine("Not removed. Waiting for a fresh list of this device.", true)
     try {
         val read = readClient { target.createOperations(row.key.infoHash) }
