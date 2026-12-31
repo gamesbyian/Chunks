@@ -25,8 +25,8 @@ bash tools/verify_installed_apk_bytes.sh \
   --package io.github.gamesbyian.chunks app/build/outputs/apk/debug/app-debug.apk "$out/installed-app.apk" \
   | tee "$out/installed-apk-identity.txt"
 bash tools/verify_installed_apk_bytes.sh \
-  app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
-  "$test_path" "$out/installed-test.apk" \
+  --package io.github.gamesbyian.chunks.test app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+  "$out/installed-test.apk" \
   | tee -a "$out/installed-apk-identity.txt"
 
 adb shell pm clear io.github.gamesbyian.chunks >/dev/null
