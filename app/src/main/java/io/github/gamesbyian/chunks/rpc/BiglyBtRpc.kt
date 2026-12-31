@@ -77,6 +77,15 @@ internal class BiglyBtRpc(
         override fun toString() = "BiglyBT file (redacted)"
     }
 
+    /** File identities and priorities must agree. Completed counters can advance while both reads are current. */
+    private fun List<FileFact>.sameFileSelection(other: List<FileFact>): Boolean =
+        size == other.size && indices.all { index ->
+            val file = this[index]
+            val compared = other[index]
+            file.path == compared.path && file.sizeBytes == compared.sizeBytes &&
+                file.wanted == compared.wanted && file.priority == compared.priority
+        }
+
     private class Session(val authorization: String, val csrf: String) {
         val instance = MessageDigest.getInstance("SHA-256").digest(csrf.toByteArray()).toHexString()
     }
@@ -808,7 +817,7 @@ internal class BiglyBtRpc(
             requireNotNull(sameRegistration(session, row))
             val first = fileFacts(session, row, FILES_TAG, priorities = true)
             val latest = fileFacts(session, row, FILES_READBACK_TAG, priorities = true)
-            require(first.map { it.copy(completedBytes = 0) } == latest.map { it.copy(completedBytes = 0) })
+            require(first.sameFileSelection(latest))
             latest.mapIndexed { index, fact ->
                 ClientFile(index, fact.path, fact.sizeBytes, fact.completedBytes,
                     if (fact.wanted) requireNotNull(fact.priority) else ClientFilePriority.SKIP)
@@ -1066,7 +1075,7 @@ internal class BiglyBtRpc(
         val session = authenticate()
         val first = fileFacts(session, reviewed, FILES_TAG)
         val latest = fileFacts(session, reviewed, FILES_READBACK_TAG)
-        if (first.map { it.copy(completedBytes = 0) } != latest.map { it.copy(completedBytes = 0) })
+        if (!first.sameFileSelection(latest))
             throw IOException("The BiglyBT file selection changed during inspection")
         latest
     }

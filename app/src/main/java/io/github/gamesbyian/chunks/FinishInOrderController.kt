@@ -10,6 +10,7 @@ import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
 import io.github.gamesbyian.chunks.engine.FinishInOrderRunner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.engine.samePriorityRoster
 import java.security.MessageDigest
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
@@ -327,7 +328,7 @@ internal object FinishInOrderController {
         val owner = localTransferKey(row)?.storedIdentity() ?: return@exclusive false
         synchronized(engine) {
             if (!engine.registrationCurrent(row) || row.selectionHeld || files.isEmpty() ||
-                engine.files(row.infoHash)?.map { it.copy(doneBytes = 0L) } != files.map { it.copy(doneBytes = 0L) })
+                engine.files(row.infoHash)?.samePriorityRoster(files) != true)
                 return@synchronized false
             if (expected == null) store.saveNew(owner, next)
             else store.get(owner) == expected && store.update(owner, next)
