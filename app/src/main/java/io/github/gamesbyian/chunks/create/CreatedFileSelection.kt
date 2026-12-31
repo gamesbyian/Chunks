@@ -8,18 +8,26 @@ import io.github.gamesbyian.chunks.engine.withDecodedNativeDefinition
 /** Built off main, with no extra source reads. The link never contains a name or tracker. */
 internal class CreatedFileSelection private constructor(
     val choices: List<TorrentMetainfoBuilder.MagnetFile>,
-    val selectiveMagnet: (Set<Int>) -> String?
+    identity: TorrentIdentity
 ) {
+    private val topics = TorrentIdentityHandoff.topics(identity)
+
+    fun selectiveMagnet(selected: Set<Int>): String? {
+        if (selected.isEmpty() || selected.size >= choices.size) return null
+        val indices = choices.mapNotNull { it.index.takeIf(selected::contains) }
+        if (indices.size != selected.size) return null
+        return topics + "&so=" + indices.joinToString(",")
+    }
+
     companion object {
         fun prepare(created: TorrentMetainfoBuilder.Created): CreatedFileSelection? {
             if (created.magnet == null) return null
+            val identity = TorrentIdentity((created as? TorrentMetainfoBuilder.Result)?.infoHashV1, created.infoHashV2)
             if (created is TorrentMetainfoBuilder.Result && created.infoHashV2 == null) {
-                return if (created.choices.size > 1) CreatedFileSelection(created.choices, created::selectiveMagnet)
+                return if (created.choices.size > 1) CreatedFileSelection(created.choices, identity)
                     else null
             }
             return try {
-                val identity = TorrentIdentity((created as? TorrentMetainfoBuilder.Result)?.infoHashV1,
-                    created.infoHashV2 ?: return null)
                 val bytes = created.torrent
                 val choices = withDecodedNativeDefinition(bytes) { info ->
                     val definition = LocalResumeIdentity.verifyV2Definition(bytes, info) ?: return null
@@ -35,11 +43,7 @@ internal class CreatedFileSelection private constructor(
                     }
                 }
                 if (choices.size < 2) return null
-                val indices = choices.map { it.index }
-                CreatedFileSelection(choices) { selected ->
-                    if (selected.isEmpty() || selected.size >= indices.size || !indices.containsAll(selected)) null
-                    else TorrentIdentityHandoff.topics(identity) + "&so=" + indices.filter { it in selected }.joinToString(",")
-                }
+                CreatedFileSelection(choices, identity)
             } catch (_: Exception) { null }
               catch (_: LinkageError) { null } // Creation itself does not require the native engine.
         }

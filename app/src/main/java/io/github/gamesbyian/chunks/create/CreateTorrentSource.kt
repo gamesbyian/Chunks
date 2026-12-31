@@ -27,10 +27,13 @@ internal class CreateTorrentSource private constructor(
 
     fun included(index: Int) = index in catalog.indices && !omitted[index]
 
-    fun includedEntries(limit: Int): List<TorrentMetainfoBuilder.Entry> {
-        val count = minOf(selectedCount, limit)
+    fun includedEntries(limit: Int, offset: Int = 0): List<TorrentMetainfoBuilder.Entry> {
+        if (offset >= selectedCount) return emptyList()
+        val count = minOf(selectedCount - offset, limit)
+        if (omitted.isEmpty) return catalog.subList(offset, offset + count)
         return buildList(count) {
             var index = omitted.nextClearBit(0)
+            repeat(offset) { index = omitted.nextClearBit(index + 1) }
             repeat(count) {
                 add(catalog[index])
                 index = omitted.nextClearBit(index + 1)

@@ -721,10 +721,10 @@ private fun SelectiveMagnetPicker(result: CreatedFileSelection, copy: (String) -
         if (start > 0) OutlinedButton(onClick = { start -= 12 }, modifier = place) { Text("Previous files") }
         if (end < files.size) OutlinedButton(onClick = { start = end }, modifier = place) { Text("Next files") }
     }
-    val link = result.selectiveMagnet(selected)
+    val link = remember(result, selected) { result.selectiveMagnet(selected) }
     if (link != null) Text("Selected file numbers · " + link.substringAfter("&so="))
     if (selected.size == files.size) Text("For all files, use Copy magnet link above.")
-    OutlinedButton(onClick = { result.selectiveMagnet(selected)?.let(copy) },
+    OutlinedButton(onClick = { link?.let(copy) },
         enabled = link != null, modifier = button) { Text("Copy selective magnet link") }
 }
 
