@@ -5983,12 +5983,35 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read-only inspection. Cold admission can bind records, so never invoke it here. */
     @Synchronized
-    internal fun recoveryRecord(reviewed: LocalVerifiedInfohashes): LocalRecoveryRecord? {
+    internal fun recoveryRecord(reviewed: LocalVerifiedInfohashes): LocalRecoveryRecord? =
+        withRecoveryEvidence(reviewed, accept = { true }) { evidence -> evidence.report() }
+
+    @Synchronized
+    internal fun stoppedRecoveryRates(owner: LocalFolderOwner): Pair<LocalTransferStatus, LocalRecoveryRates>? {
+        if (owner.token.isBlank() || owner.place.isBlank()) return null
+        return withRecoveryEvidence(LocalVerifiedInfohashes(owner.identity, owner.token), accept = { row ->
+            row.savePath == owner.place && row.nativeReviewToken == owner.token && row.stopped &&
+                !row.automaticallyManaged && !row.waitingForSlot && !row.stopsAfterCheck &&
+                row.metadataKnown && !row.identityUnresolved && row.error == null &&
+                (row.state == LocalTransferState.DOWNLOADING || row.state == LocalTransferState.FINISHED ||
+                    row.state == LocalTransferState.SEEDING)
+        }) { evidence ->
+            if (evidence.layout?.verified == false || evidence.layout?.prior != null) null
+            else evidence.row to evidence.rates()
+        }
+    }
+
+    /** Keep the saved layout and native registration checks common to both projections. */
+    private inline fun <T> withRecoveryEvidence(
+        reviewed: LocalVerifiedInfohashes,
+        accept: (LocalTransferStatus) -> Boolean,
+        observe: (RecoveryEvidence) -> T?
+    ): T? {
         val key = reviewed.identity.legacyLocator()
         val store = resumeEvents ?: return null
         return try {
             if (readVerifiedInfohashes(key) != reviewed) return null
-            val row = status(key) ?: return null
+            val row = status(key, readAvailability = false, readTrackers = false)?.takeIf(accept) ?: return null
             val bytes = store.current(key) ?: return null
             readNativeResume(bytes) { raw ->
                 val params = AddTorrentParams(raw)
@@ -6004,32 +6027,49 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                         true
                     }
                 }
-                val have = raw.get_have_pieces()
-                try {
-                    val count = info.numPieces()
-                    val claimed = if (savedPieceWidth(count, have.size(), have::get_bit)) have.count() else null
-                    val handle = handles[key] ?: return null
-                    val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
-                    val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
-                        handle.withVerifiedPieceStatus(count) { _, live ->
-                            LocalPieceDifference.observe(count, have::get_bit, live::getBit) { files }
-                        }
-                    }
-                    val partial = LocalSavedBlocks.read(raw, have, info.totalSize(), info.pieceLength(), count) { files }
-                    val selection = LocalSavedSelection.describe(params, handle)
-                    val rates = LocalRecoveryRates(
-                        LocalRateLimits(params.downloadLimit.coerceAtLeast(0), params.uploadLimit.coerceAtLeast(0)),
-                        LocalRateLimits(handle.downloadLimit.coerceAtLeast(0), handle.uploadLimit.coerceAtLeast(0)))
-                    if (readVerifiedInfohashes(key) != reviewed || status(key)?.savePath != row.savePath ||
-                        store.current(key)?.contentEquals(bytes) != true) return null
-                    LocalRecoveryRecord(bytes.size, count, claimed, layout?.map?.size ?: 0,
-                        layout?.verified == false, layout?.prior != null, retained, selection, difference, rates,
-                        partial)
-                } finally {
-                    have.delete()
-                }
+                val handle = handles[key] ?: return null
+                val result = observe(RecoveryEvidence(row, bytes.size, params, info, handle, layout, retained)) ?: return null
+                if (readVerifiedInfohashes(key) != reviewed ||
+                    status(key, readAvailability = false, readTrackers = false)?.takeIf(accept)?.savePath != row.savePath ||
+                    store.current(key)?.contentEquals(bytes) != true) return null
+                result
             }
         } catch (_: Exception) { null }
+    }
+
+    /** The borrowed resume objects are only usable within withRecoveryEvidence. */
+    private class RecoveryEvidence(
+        val row: LocalTransferStatus,
+        private val savedBytes: Int,
+        private val params: AddTorrentParams,
+        private val info: TorrentInfo,
+        private val handle: TorrentHandle,
+        val layout: LocalRetainedFileMap.Record?,
+        private val retainedV2: Boolean?
+    ) {
+        fun rates() = LocalRecoveryRates(
+            LocalRateLimits(params.downloadLimit.coerceAtLeast(0), params.uploadLimit.coerceAtLeast(0)),
+            LocalRateLimits(handle.downloadLimit.coerceAtLeast(0), handle.uploadLimit.coerceAtLeast(0)))
+
+        fun report(): LocalRecoveryRecord {
+            val have = params.swig().get_have_pieces()
+            try {
+                val count = info.numPieces()
+                val claimed = if (savedPieceWidth(count, have.size(), have::get_bit)) have.count() else null
+                val files by lazy { LocalNativePieceEvidence.fileLayout(info, count) }
+                val difference = if (claimed == null || count !in 1..LocalVerifiedPieceMap.MAX_PIECES) null else {
+                    handle.withVerifiedPieceStatus(count) { _, live ->
+                        LocalPieceDifference.observe(count, have::get_bit, live::getBit) { files }
+                    }
+                }
+                val partial = LocalSavedBlocks.read(params.swig(), have, info.totalSize(), info.pieceLength(), count) { files }
+                val selection = LocalSavedSelection.describe(params, handle)
+                return LocalRecoveryRecord(savedBytes, count, claimed, layout?.map?.size ?: 0,
+                    layout?.verified == false, layout?.prior != null, retainedV2, selection, difference, rates(), partial)
+            } finally {
+                have.delete()
+            }
+        }
     }
 
     /** Read-only recovery evidence. Never authorize a switch or cleanup from the path alone. */
