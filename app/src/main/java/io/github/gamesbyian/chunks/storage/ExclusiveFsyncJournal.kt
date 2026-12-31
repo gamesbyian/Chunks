@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.storage
 import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -69,7 +70,13 @@ internal class ExclusiveFsyncJournal private constructor(
     @Synchronized fun appendSnapshot(records: List<String>) {
         require(records.isNotEmpty())
         records.forEach(::validate)
-        records.forEach(::writeLine)
+        // Flush the buffer into the already owned channel without closing it.
+        val output = Channels.newOutputStream(channel).buffered()
+        for (record in records) {
+            output.write(record.toByteArray(Charsets.UTF_8))
+            output.write('\n'.code)
+        }
+        output.flush()
         channel.force(true)
     }
 
