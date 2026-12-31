@@ -10,7 +10,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from public_fixture_collector import MAX_TORRENT, torrent_summary, parse_bencode, NoRedirect
+from public_fixture_collector import MAX_TORRENT, parse_bencode, public_metainfo_trackers, torrent_summary
 
 HOST = "linuxtracker.org"
 HASH = re.compile(r"^/torrents/([0-9a-fA-F]{40})/?$")
@@ -103,35 +103,14 @@ def parse_rows(data):
                "category": cells[1], "reported_size": size_text}
 
 def safe_trackers(root):
-    # BEP 12: announce-list, when present, replaces announce completely.
-    # Preserve the order of its approved public tiers for magnet handoff;
-    # never smuggle in a misleading top-level announce as a fallback.
-    if b"announce-list" in root:
-        tiers = root[b"announce-list"]
-        values = (url for tier in tiers[:16] if isinstance(tier, list)
-                  for url in tier[:64]) if isinstance(tiers, list) else ()
-    else:
-        values = (root.get(b"announce"),)
     unique = []
-    for raw in values:
-        if not isinstance(raw, bytes) or not 1 <= len(raw) <= 2048:
-            continue
-        try:
-            url = raw.decode("utf-8", errors="strict")
-            if any(ord(char) < 32 or ord(char) == 127 for char in url):
-                continue
-            p = urllib.parse.urlsplit(url)
-            if (p.scheme not in ("http", "https", "udp")
-                or p.hostname not in ALLOWED_TRACKERS or p.username
-                or p.password or p.query or p.fragment or p.port == 0
-                or (p.scheme == "udp" and p.port is None)
-                or p.path != "/announce"):
-                continue
-        except ValueError:
-            continue
+    for url in public_metainfo_trackers(root, ALLOWED_TRACKERS):
         if url not in unique:
             unique.append(url)
-    return unique[:6]
+            if len(unique) == 6:
+                break
+    return unique
+
 
 def harvest(limit, max_bytes, pages=8, delay=0.2):
     """Yield authentic public metainfo identities. At most `limit` torrents."""
