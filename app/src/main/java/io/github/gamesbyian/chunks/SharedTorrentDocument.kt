@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.readTorrentDefinition
@@ -92,18 +93,18 @@ internal object SharedTorrentDocument {
     /** The selected document and the owning screen share the bounded provider read lifetime. */
     suspend fun readPickedLocal(
         resolver: ContentResolver, uri: Uri, current: () -> Boolean = { true }
-    ): PendingLocalAdd = preparePickedLocal(resolver, uri, current) { reviewed ->
-        PendingLocalAdd(reviewed.preview, reviewed.bytes, originalDocument = uri)
+    ): PendingLocalAdd = preparePickedLocal(resolver, uri, current) { preview, bytes ->
+        PendingLocalAdd(preview, bytes, originalDocument = uri)
     }
 
     suspend fun preparePickedLocal(
         resolver: ContentResolver, uri: Uri, current: () -> Boolean,
-        prepare: (Reviewed) -> PendingLocalAdd
+        prepare: (LocalMetainfoPreview, ByteArray) -> PendingLocalAdd
     ): PendingLocalAdd {
         val bytes = readPickedCandidate(resolver, uri, current)
         return withContext(Dispatchers.Default) {
             if (!current()) throw IOException("Document review expired")
-            prepare(Reviewed(TorrentMetainfoReader.reviewLocalFile(bytes), bytes))
+            prepare(TorrentMetainfoReader.reviewLocalFile(bytes), bytes)
         }
     }
 

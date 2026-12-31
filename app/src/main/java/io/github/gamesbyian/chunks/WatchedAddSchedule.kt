@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.time.Instant
@@ -31,8 +32,7 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
         private fun portableName(name: String) = portable.matches(name) && !name.endsWith('.') && !name.endsWith(' ')
 
         // Called on the document reader's IO lane. Exclude tracker, web seed and DHT node lists.
-        fun eligible(folder: Uri, entry: LocalWatchedFolder.Entry, read: SharedTorrentDocument.Reviewed): WatchedOrigin? {
-            val p = read.preview
+        fun eligible(folder: Uri, entry: LocalWatchedFolder.Entry, p: LocalMetainfoPreview, bytes: ByteArray): WatchedOrigin? {
             if (p.isPrivate || p.trackerCount != 0 || p.name.isBlank() ||
                 LocalOwnedAddFolder.normalizedName(p.name) != p.name) return null
             val members = p.files.filterNot { it.padding }
@@ -53,16 +53,16 @@ internal class WatchedOrigin private constructor(val folder: Uri, val entry: Loc
                         !names.add(leaf.lowercase())) return null
                 }
             } else if (p.fileCount != 1 || (p.infoHashV1 != null && p.files.isNotEmpty())) return null
-            if (TorrentMetainfoReader.publicLinks(read.bytes, p.identity) == null) return null
+            if (TorrentMetainfoReader.publicLinks(bytes, p.identity) == null) return null
             if (p.v2InfoHash != null) {
                 return runCatching {
-                    TorrentMetainfoReader.checkScheduledV2(read.bytes, p.identity)
+                    TorrentMetainfoReader.checkScheduledV2(bytes, p.identity)
                     WatchedOrigin(folder, entry)
                 }.getOrNull()
             }
             val copy = runCatching {
-                if (directory) TorrentMetainfoReader.checkScheduledV1Folder(read.bytes)
-                TorrentMetainfoReader.infoOnlyCopy(read.bytes)
+                if (directory) TorrentMetainfoReader.checkScheduledV1Folder(bytes)
+                TorrentMetainfoReader.infoOnlyCopy(bytes)
             }.getOrNull() ?: return null
             if (copy.namesSource || copy.droppedKeys.any { it !in setOf("created by", "creation date", "comment", "encoding") })
                 return null

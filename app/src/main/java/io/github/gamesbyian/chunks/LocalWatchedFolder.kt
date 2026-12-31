@@ -234,9 +234,8 @@ internal class LocalWatchedFolder(
         if (entry !in fresh.files || selectedGeneration(folder) != generation || !mayRead()) return null
         return try {
             val read = SharedTorrentDocument.preparePickedLocal(app.contentResolver, entry.uri,
-                current = { mayRead() && selectedGeneration(folder) == generation }) { document ->
-                PendingLocalAdd(document.preview, document.bytes,
-                    watchedOrigin = WatchedOrigin.eligible(folder, entry, document))
+                current = { mayRead() && selectedGeneration(folder) == generation }) { preview, bytes ->
+                PendingLocalAdd(preview, bytes, watchedOrigin = WatchedOrigin.eligible(folder, entry, preview, bytes))
             }
             currentCoroutineContext().ensureActive()
             if (entry.sizeBytes != null && entry.sizeBytes != read.bytes.size.toLong()) return null
