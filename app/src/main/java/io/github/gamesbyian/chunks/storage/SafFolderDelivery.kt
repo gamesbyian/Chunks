@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.storage
 
 import android.content.ContentResolver
+import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -241,15 +242,19 @@ internal class SafFolderDelivery(
     }
 
     private fun create(parent: String, mime: String, wanted: String): Doc {
-        val before = children(parent).mapTo(HashSet()) { it.id }
+        val before = HashSet<String>()
+        scanChildren(parent) { _, id -> before.add(id) }
         active()
         val made = provider { DocumentsContract.createDocument(resolver, uri(parent), mime, wanted) }
             ?: throw IOException("The folder's app did not create a file.")
         val id = DocumentsContract.getDocumentId(made)
         if (id in before) throw Conflict("The app behind this folder offered an existing file as a new one. Nothing was written.")
-        val doc = children(parent).singleOrNull { it.id == id } ?: throw IOException("The new file is not listed.")
+        val doc = oneChild(parent, { IOException("The new file is not listed exactly once.") }) { _, listedId ->
+            listedId == id
+        } ?: throw IOException("The new file is not listed.")
         if (doc.name != wanted) throw Conflict("The app behind this folder used the name ${doc.name} instead of $wanted.")
-        if (doc.folder != (mime == Document.MIME_TYPE_DIR) || !doc.folder && (doc.size ?: 0) != 0L || doc.folder && children(id).isNotEmpty())
+        if (doc.folder != (mime == Document.MIME_TYPE_DIR) || !doc.folder && (doc.size ?: 0) != 0L ||
+            doc.folder && scanChildren(id) { _, _ -> } != 0)
             throw Conflict("The app behind this folder did not create an empty $wanted. Nothing was written.")
         return doc
     }
@@ -272,24 +277,37 @@ internal class SafFolderDelivery(
 
     private fun find(path: List<String>): Doc? = folder(path.dropLast(1))?.let { child(it, shown(path.last())) }
 
-    private fun child(parent: String, name: String): Doc? {
-        val found = children(parent).filter { it.name == name }
-        if (found.size > 1) throw Conflict("There are several files named $name.")
-        return found.singleOrNull()
+    private fun child(parent: String, name: String): Doc? =
+        oneChild(parent, { Conflict("There are several files named $name.") }) { row, _ ->
+            row.getString(1).orEmpty() == name
+        }
+
+    private inline fun oneChild(
+        parent: String, ambiguous: () -> Exception, matches: (Cursor, String) -> Boolean
+    ): Doc? {
+        var found: Doc? = null
+        scanChildren(parent) { row, id ->
+            if (matches(row, id)) {
+                if (found != null) throw ambiguous()
+                found = Doc(id, row.getString(1).orEmpty(), row.getString(2) == Document.MIME_TYPE_DIR,
+                    if (row.isNull(3)) null else row.getLong(3), row.getInt(4))
+            }
+        }
+        return found
     }
 
-    private fun children(parent: String): List<Doc> {
+    /** A successful lookup sees the complete bounded provider listing, even when the match comes first. */
+    private inline fun scanChildren(parent: String, observe: (Cursor, String) -> Unit): Int {
         active()
         return provider {
             resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), COLUMNS, null as android.os.Bundle?, null)?.use { rows ->
                 if (rows.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException("The folder is still loading.")
-                val found = ArrayList<Doc>()
+                var count = 0
                 while (rows.moveToNext()) {
-                    if (found.size == MAX_ROWS) throw Conflict("This folder has too many files to check.")
-                    found += Doc(rows.getString(0) ?: throw IOException("The folder could not be read."), rows.getString(1).orEmpty(),
-                        rows.getString(2) == Document.MIME_TYPE_DIR, if (rows.isNull(3)) null else rows.getLong(3), rows.getInt(4))
+                    if (++count > MAX_ROWS) throw Conflict("This folder has too many files to check.")
+                    observe(rows, rows.getString(0) ?: throw IOException("The folder could not be read."))
                 }
-                found
+                count
             } ?: throw IOException("The folder could not be read.")
         }
     }

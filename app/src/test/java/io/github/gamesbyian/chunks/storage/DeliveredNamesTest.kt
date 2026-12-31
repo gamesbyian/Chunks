@@ -186,6 +186,26 @@ class DeliveredNamesTest {
         }
     }
 
+    @Test fun aLateDuplicateDocumentNameRefusesTheDeliveryBeforeOpeningThatFile() {
+        val disk = temp.newFolder("duplicates")
+        val folder = File(disk, "target").apply { mkdir() }
+        val existing = File(folder, "notes.txt").apply { writeText("existing") }
+        File(folder, "bystander.txt").writeText("unrelated")
+        val tree = WritableTreeProvider.install(disk)
+        app.contentResolver.takePersistableUriPermission(tree, SafRoute.FLAGS)
+        WritableTreeProvider.duplicateListingFor = "root/target/notes.txt"
+        val delivery = SafFolderDelivery(app.contentResolver, tree, "target", { true }) {
+            error("An ambiguous destination cannot advance the journal")
+        }
+
+        val problem = assertThrows(FolderDelivery.Conflict::class.java) {
+            delivery.run(listOf(member("notes.txt", notes)), State(FolderDelivery.Folder.CREATED)) {}
+        }
+        assertEquals("There are several files named notes.txt.", problem.message)
+        assertEquals("existing", existing.readText())
+        assertTrue(WritableTreeProvider.opened.isEmpty())
+    }
+
     @Test fun anInterruptedFileContinuesInAnAndroidFolderOnlyFromTheBytesChunksWrote() {
         val disk = temp.newFolder("card")
         val tree = WritableTreeProvider.install(disk)

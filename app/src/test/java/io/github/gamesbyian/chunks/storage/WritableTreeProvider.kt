@@ -25,6 +25,7 @@ class WritableTreeProvider : DocumentsProvider() {
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor =
         MatrixCursor(projection ?: COLUMNS).apply {
             (file(parentDocumentId).listFiles() ?: throw FileNotFoundException(parentDocumentId)).forEach { row(this, "$parentDocumentId/${it.name}") }
+            duplicateListingFor?.takeIf { it.substringBeforeLast('/') == parentDocumentId }?.let { row(this, it) }
         }
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         opened += mode to documentId
@@ -82,6 +83,7 @@ class WritableTreeProvider : DocumentsProvider() {
     companion object {
         lateinit var root: File
         var fault = Fault.NONE
+        var duplicateListingFor: String? = null
         /** As cloud drives do: a file can be written from its start, but not continued. */
         var writesOnce = false
         /** Every open, by mode. */
@@ -93,6 +95,7 @@ class WritableTreeProvider : DocumentsProvider() {
         fun install(dir: File): Uri {
             root = dir
             fault = Fault.NONE
+            duplicateListingFor = null
             writesOnce = false
             opened.clear()
             Robolectric.buildContentProvider(WritableTreeProvider::class.java).create(ProviderInfo().apply {
