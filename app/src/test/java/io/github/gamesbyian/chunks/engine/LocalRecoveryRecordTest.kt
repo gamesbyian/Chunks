@@ -103,6 +103,17 @@ class LocalRecoveryRecordTest {
         assertTrue(change.describe().contains("14–16 · 32759 more pieces"))
     }
 
+    @Test fun aFullChangedRangeRetainsItsLastPieceAndMatchingMapsNeedNoFileLayout() {
+        val count = LocalVerifiedPieceMap.MAX_PIECES
+        val changed = requireNotNull(LocalPieceDifference.observe(count, { true }, { false }))
+        assertEquals(count, changed.savedOnly)
+        assertEquals(listOf(0 until count), changed.savedRanges)
+        val matching = LocalPieceDifference.observe(count, { true }, { true }) {
+            throw AssertionError("Matching piece maps need no file layout")
+        }
+        assertEquals(LocalPieceDifference(0, 0, emptyList(), emptyList()), matching)
+    }
+
     @Test fun equalTotalsCanConcealDifferentPieces() {
         val change = LocalPieceDifference.observe(4, { it < 2 }, { it == 0 || it == 3 })
         assertEquals(LocalPieceDifference(1, 1, listOf(1..1), listOf(3..3)), change)
