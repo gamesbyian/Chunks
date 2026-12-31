@@ -201,7 +201,7 @@ internal object RemoteFolderCopies {
         signOut(owner)
         file(app, owner).delete()
         copies = copies - owner
-        route?.let { LocalFolderDeliveries.releaseTree(app, it) }
+        route?.let { FolderDeliveryTreeGrants.release(app, it) }
     }
 
     private fun writer(app: Context, rule: LocalFolderDeliveries.Rule, current: () -> Boolean,
@@ -292,7 +292,7 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) {
-        LocalFolderDeliveries.load(app); StandingFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) } }
+        FolderDeliveryTreeGrants.loadOwners(app) } }
     val saved = RemoteFolderCopies.copies[owner]
     var open by remember(owner) { mutableStateOf(false) }
     var chosen by remember(owner) { mutableStateOf<SafRoute?>(null) }
@@ -306,8 +306,8 @@ internal fun RemoteFolderCopyPanel(owner: String, hash: String, name: String, it
     fun begin(route: String, into: String, named: Boolean, typed: String?) { scope.launch {
         val picked = SafRoute.of(route)
         val started = withContext(Dispatchers.IO) {
-            (picked == null || keepDeliveryFolder(app, picked)) && RemoteFolderCopies.startTo(app, owner, hash, route, typed, into, items, null, named, wholeFrom, allowed = allowed).also {
-                if (!it) LocalFolderDeliveries.releaseTree(app, route)
+            FolderDeliveryTreeGrants.confirm(app, picked) {
+                RemoteFolderCopies.startTo(app, owner, hash, route, typed, into, items, null, named, wholeFrom, allowed = allowed)
             }
         }
         message = if (started) null else if (picked == null) "Check the server and sign-in. Nothing was written." else "The copy could not start. Nothing was written."

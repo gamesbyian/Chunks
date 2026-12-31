@@ -308,7 +308,7 @@ class LocalFolderDeliveryTest {
         assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
         val rule = LocalFolderDeliveries.Rule(requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis,
             route.encode(), "Show", unmetered = false, charging = false)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         assertTrue(LocalFolderDeliveries.confirm(app, rule, "", keepPassword = false))
         LocalFolderDeliveries.restart()
         StandingFolderDeliveries.load(app)
@@ -331,7 +331,7 @@ class LocalFolderDeliveryTest {
         resolver.releasePersistableUriPermission(tree, io.github.gamesbyian.chunks.storage.SafRoute.FLAGS)
         assertTrue(LocalFolderDeliveries.update(app, rule.owner, "", keepPassword = false))
         observeUntil(rule.owner, LocalFolderDeliveries.Phase.REVIEW)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         LocalFolderDeliveries.forget(app, rule.owner)
         assertTrue(resolver.persistedUriPermissions.isEmpty())
         assertDelivered(File(disk, "Show"))
@@ -352,7 +352,7 @@ class LocalFolderDeliveryTest {
         fun rule(files: LocalFolderDeliveries.Files, folder: String, standing: String? = null) = LocalFolderDeliveries.Rule(
             requireNotNull(row.seedingIdentity()), row.infoHash, row.addedAtEpochMillis, route.encode(), folder,
             unmetered = false, charging = false, files = files, standing = standing)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         val video = rule(LocalFolderDeliveries.Files.VIDEO, "Video")
         assertTrue(LocalFolderDeliveries.confirm(app, video, "", keepPassword = false))
         // The choice survives a restart. A delivery saved before it existed sends everything.
@@ -368,7 +368,7 @@ class LocalFolderDeliveryTest {
 
         // With none of the chosen files, one's own delivery says so and a standing rule leaves the download alone.
         LocalFolderDeliveries.forget(app, video.owner)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         assertTrue(LocalFolderDeliveries.confirm(app, rule(LocalFolderDeliveries.Files.MUSIC, "Music"), "", keepPassword = false))
         observeUntil(video.owner, LocalFolderDeliveries.Phase.REVIEW)
         assertTrue(LocalFolderDeliveries.rules.getValue(video.owner).note!!.contains("none of the chosen files"))

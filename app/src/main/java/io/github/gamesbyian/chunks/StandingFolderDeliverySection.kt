@@ -45,7 +45,7 @@ internal fun StandingFolderDeliverySection() {
     var adding by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { StandingFolderDeliveries.load(app); LocalFolderDeliveries.load(app); RemoteFolderCopies.load(app); RemoteStandingCopies.load(app) }
+        withContext(Dispatchers.IO) { FolderDeliveryTreeGrants.loadOwners(app) }
         ready = true
     }
     fun act(failure: String, action: () -> Boolean) {
@@ -139,8 +139,8 @@ private fun StandingDeliveryEdit(rule: StandingFolderDeliveries.Standing, close:
         busy = true
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                (place == null || keepDeliveryFolder(app, place)) && StandingFolderDeliveries.edit(app, reviewed, wanted).also {
-                    if (!it && place != null) LocalFolderDeliveries.releaseTree(app, wanted.route)
+                FolderDeliveryTreeGrants.confirm(app, place) {
+                    StandingFolderDeliveries.edit(app, reviewed, wanted)
                 }
             }
             busy = false
@@ -231,8 +231,8 @@ private fun StandingDeliveryForm(close: () -> Unit) {
         busy = true
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
-                (place == null || keepDeliveryFolder(app, place)) && StandingFolderDeliveries.add(app, rule, password).also {
-                    if (!it && place != null) LocalFolderDeliveries.releaseTree(app, rule.route)
+                FolderDeliveryTreeGrants.confirm(app, place) {
+                    StandingFolderDeliveries.add(app, rule, password)
                 }
             }
             busy = false

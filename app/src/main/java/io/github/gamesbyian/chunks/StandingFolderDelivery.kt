@@ -125,7 +125,7 @@ internal object StandingFolderDeliveries {
         // The rule goes first. Interrupted here, waiting downloads keep their earlier phone conditions.
         if (!save(context, now.map { if (it.id == current.id) changed else it })) return false
         LocalFolderDeliveries.standingConditions(context, changed)
-        if (changed.route != current.route) LocalFolderDeliveries.releaseTree(context, current.route)
+        if (changed.route != current.route) FolderDeliveryTreeGrants.release(context, current.route)
         nextCheck = 0L
         return true
     }
@@ -149,7 +149,7 @@ internal object StandingFolderDeliveries {
         val now = rules ?: return false
         if (!save(context, now.filter { it.id != id })) return false
         LocalFolderDeliveries.endStanding(context, id)
-        now.firstOrNull { it.id == id }?.let { LocalFolderDeliveries.releaseTree(context, it.route) }
+        now.firstOrNull { it.id == id }?.let { FolderDeliveryTreeGrants.release(context, it.route) }
         return true
     }
 

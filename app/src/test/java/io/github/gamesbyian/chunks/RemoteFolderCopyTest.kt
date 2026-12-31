@@ -45,6 +45,18 @@ class RemoteFolderCopyTest {
         throw AssertionError("${RemoteFolderCopies.copies[owner]}")
     }
 
+    @Test fun releaseWaitsForAFolderConfirmationToPublishItsOwner() {
+        FolderDeliveryTreeGrants.loadOwners(app)
+        val tree = WritableTreeProvider.install(temp.newFolder("confirming-card"))
+        val route = SafRoute(tree.toString(), "My card")
+        assertFalse(FolderDeliveryTreeGrants.confirm(app, route) {
+            FolderDeliveryTreeGrants.release(app, route.encode())
+            assertTrue(app.contentResolver.persistedUriPermissions.single().isWritePermission)
+            false
+        })
+        assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
+    }
+
     @Test fun aPartialServerTransferIsCopiedStoppedContinuedAndReleased() = runBlocking {
         val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show", files.map { (path, b) ->
             TorrentMetainfoBuilder.Entry(path.split('/'), b.size.toLong()) { b.inputStream() } }, pieceLength = 64 * 1024))
@@ -66,7 +78,7 @@ class RemoteFolderCopyTest {
         val picked = WritableTreeProvider.install(card)
         val route = SafRoute(picked.toString(), "My card")
         val owner = RemoteFolderCopies.owner("studio", fx.infoHashV1)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         val found = items()
 
         // Stopped in the middle of the second file, then the process ends.
@@ -81,7 +93,7 @@ class RemoteFolderCopyTest {
         assertEquals(setOf("e1.mkv"), RemoteFolderCopies.copies.getValue(owner).state.verified)
 
         // Another feature that ends does not take the folder away from a copy that can continue.
-        LocalFolderDeliveries.releaseTree(app, route.encode())
+        FolderDeliveryTreeGrants.release(app, route.encode())
         assertEquals(1, app.contentResolver.persistedUriPermissions.size)
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Show", items()) { true })
         until(owner, LocalFolderDeliveries.Phase.DONE)
@@ -93,7 +105,7 @@ class RemoteFolderCopyTest {
         assertTrue(app.contentResolver.persistedUriPermissions.isEmpty())
 
         // A server file that changed since it was found never gets its name here.
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         val again = items()
         val real = files.getValue("sub/e2.mkv")
         File(server, "Show/sub/e2.mkv").writeBytes(ByteArray(real.size))
@@ -105,7 +117,7 @@ class RemoteFolderCopyTest {
 
         // Ending a stopped copy removes only its unfinished private file.
         File(server, "Show/sub/e2.mkv").writeBytes(real)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         onRead = { if (RemoteFolderCopies.copies[owner]?.state?.verified == setOf("e1.mkv")) RemoteFolderCopies.stop(app, owner) }
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Ended", items()) { true })
         until(owner, LocalFolderDeliveries.Phase.RETRY)
@@ -117,7 +129,7 @@ class RemoteFolderCopyTest {
         assertArrayEquals(files.getValue("e1.mkv"), File(card, "Ended/e1.mkv").readBytes())
 
         // A copy that waits for another one ends at once and never writes.
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         val waiting = RemoteFolderCopies.owner("studio", "e".repeat(40))
         val gate = java.util.concurrent.CountDownLatch(1)
         val real2 = items()
@@ -133,12 +145,12 @@ class RemoteFolderCopyTest {
         assertArrayEquals(real, File(card, "First/sub/e2.mkv").readBytes())
 
         // An existing folder is never taken over, and a removed mapping reads nothing.
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "Show", again) { true })
         until(owner, LocalFolderDeliveries.Phase.REVIEW)
         RemoteFolderCopies.forget(app, owner)
         until(owner, null)
-        assertTrue(keepDeliveryFolder(app, route))
+        assertTrue(FolderDeliveryTreeGrants.keep(app, route))
         reads = 0
         assertTrue(RemoteFolderCopies.start(app, owner, fx.infoHashV1, route, "None", again) { false })
         until(owner, LocalFolderDeliveries.Phase.RETRY)
