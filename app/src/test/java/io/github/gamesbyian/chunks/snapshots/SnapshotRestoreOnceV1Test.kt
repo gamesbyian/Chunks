@@ -64,6 +64,33 @@ class SnapshotRestoreOnceV1Test {
         }
     }
 
+    @Test fun aChangedDestinationCannotBecomeTheReviewedPlaceAfterAdd() {
+        val source = original()
+        val first = temp.newFolder("first")
+        val second = temp.newFolder("second")
+        File(first, "place").mkdir()
+        val replacement = File(second, "place").apply { mkdir() }
+        val alias = File(temp.root, "choice").toPath()
+        java.nio.file.Files.createSymbolicLink(alias, first.toPath())
+        val chosen = File(alias.toFile(), "place")
+        val reviewed = placeFor(chosen)
+        val journal = SnapshotRestoreJournalV1.open(Store(), archive, targetId, listOf(source.infoHashV1))
+        val target = object : SnapshotRestoreOnceV1.LocalTarget {
+            private var submitted = false
+            override fun completeHashes() = if (submitted) listOf(source.infoHashV1) else emptyList()
+            override fun observedStoppedPlace(infoHashV1: String) = replacement
+            override fun submitStopped(original: SnapshotRestoreOnceV1.FrozenOriginal, chosenPlace: File): Boolean {
+                java.nio.file.Files.delete(alias)
+                java.nio.file.Files.createSymbolicLink(alias, second.toPath())
+                submitted = true
+                return true
+            }
+        }
+        assertEquals(SnapshotRestoreOnceV1.Outcome.UNCERTAIN,
+            SnapshotRestoreOnceV1.execute(journal, source, chosen, reviewed, emptyList(), true, target))
+        assertEquals(SnapshotRestoreJournalV1.Phase.ACK_UNVERIFIED, journal.entries().single().phase)
+    }
+
     @Test fun realLocalEngineSubmitsExactlyOnceStoppedAndJournalSurvivesReopen() {
         val source = original()
         val folder = temp.newFolder("reviewed-original-place")
