@@ -83,7 +83,8 @@ internal object LocalZipPack {
             val split = SplitZip.sets(entries.map { it.second.name }.distinct()).flatten().toSet()
             val volumes = entries.filter { LocalZipInnerSets.isVolume(it.second.name) || it.second.name in split }
             val set = LocalZipInnerSets.find(volumes.map { it.second.name to it.second.size }.distinctBy { it.first }).singleOrNull()
-            if (set == null || set.volumes.size != volumes.size || volumes.map { it.first }.toSet().size != zips.size) refuse(NOT_ONE)
+            if (set == null || set.volumes.size != volumes.size || volumes.map { it.first }.toSet().size != zips.size)
+                throw LocalZipTransferExtraction.Refusal(NOT_ONE, notOne = true)
             val byName = volumes.associate { it.second.name to it.second }
             return use(set, set.volumes.associateWith { path ->
                 val entry = byName.getValue(path)

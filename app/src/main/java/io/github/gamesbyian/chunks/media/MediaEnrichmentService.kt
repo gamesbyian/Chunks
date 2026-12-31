@@ -462,7 +462,7 @@ class MediaEnrichmentService(
                 attempts.add(ProviderAttempt(id, tr("media.media_enrichment_service.rejected_key_or_access", "Rejected key or access"))); FetchResult.KeyRefused
             }
             is MediaProviderOutcome.Failed -> {
-                if (outcome.reason == "Offline") { attempts.add(ProviderAttempt(id, tr("common.offline", "Offline"))); return FetchResult.Offline }
+                if (outcome.offline) { attempts.add(ProviderAttempt(id, tr("common.offline", "Offline"))); return FetchResult.Offline }
                 if (outcome.retryable) store(MediaMetadataReceiptState.TEMPORARY_FAILURE, FAILURE_TTL_MS, now + FAILURE_TTL_MS)
                 attempts.add(ProviderAttempt(id, outcome.reason))
                 if (outcome.retryable) FetchResult.Retryable else FetchResult.Nothing

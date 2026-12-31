@@ -285,11 +285,13 @@ internal fun ConnectionScreen(
         showNewConnectionForm = true
     }
     // Only a prefilled, unsaved form: the person signs in and connects themselves.
-    val prefillForm: (PortableSetup.Entry) -> Unit = { entry ->
+    val prefillForm: (PortableSetup.Entry, PortableSignIn?) -> Unit = { entry, signIn ->
         openNewConnection()
         onChosenBackend(entry.client)
         onEndpoint(entry.address)
         onConnectionName(entry.label)
+        signIn?.username?.let(onUsername)
+        signIn?.secret?.let(secret::useSupplied)
     }
     fun returnToRoster() {
         tool = null
@@ -1067,15 +1069,19 @@ internal fun ConnectionScreen(
                 ActionTile(tr("remote_screens.create_a_torrent_from_the_local_device", "Create a torrent from the local device files"), ChunksColors.Green,
                     onClick = onCreateTorrent, modifier = Modifier.fillMaxWidth(),
                     icon = R.drawable.chunks_glyph_add_torrent, stacked = false)
-                // Nonsecret setup: saved clients' type, name and HTTPS address only.
+                // Secrets stay behind PortableSignIns, which gives them only to a reviewed file.
+                val signIns = remember(savedProfiles, readOnlySavedProfiles) { PortableSignIns { id ->
+                    savedProfiles.firstOrNull { it.id == id }?.credentials ?: readOnlySavedProfiles.firstOrNull { it.id == id }?.credentials } }
                 val portable = remember(savedProfiles, readOnlySavedProfiles) {
                     savedProfiles.mapNotNull { p -> PortableSetup.address(p.credentials.endpoint)
                         ?.let { p.id to PortableSetup.Entry(RemoteBackendKind.RTORRENT, p.label, it) } } +
                         readOnlySavedProfiles.mapNotNull { p -> PortableSetup.address(p.credentials.endpoint)
                             ?.let { p.id to PortableSetup.Entry(p.backend, p.label, it) } }
                 }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSetupSignIn provides setupSignIn) {
                 PortableSetupPanel(portable.map { it.second }, enableAdditionalProtocols, setupImport,
-                    canUse = !loading, savedIds = portable.map { it.first }, onComplete = { tool = ConnectionTool.SETUP }.takeIf { setupSignIn != null }, onUse = prefillForm)
+                    canUse = !loading, savedIds = portable.map { it.first }, onComplete = { tool = ConnectionTool.SETUP }.takeIf { setupSignIn != null }, signIns = signIns, onUse = prefillForm)
+                }
                 RecoveryPanel(enabled = !loading, onRestored = onRestoredConnections)
             }
         }

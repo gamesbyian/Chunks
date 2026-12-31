@@ -63,6 +63,59 @@ def literals(source, at, where):
         at = more.end()
 
 
+CHOSEN_BEFORE = re.compile(r"(?:[!=]==?\s*|\bin\s+(?:setOf|listOf)\([^()]*|\.(?:contains|startsWith|endsWith|equals)\(\s*)$")
+CHOSEN_AFTER = re.compile(r"\s*\)\s*(?:[!=]==?(?=[\s(\w])|->)")
+GETTER = re.compile(r"\bval (\w+)(?:: String)?\s*(?:get\(\)\s*=|by localized \{)\s*(?:(?:setOf|listOf)\()?tr\(")
+
+
+def closing(source, at):
+    """Where the argument list that holds this position ends."""
+    depth = 0
+    while at < len(source):
+        literal = LITERAL.match(source, at)
+        if literal:
+            at = literal.end()
+            continue
+        if source[at] in "([{":
+            depth += 1
+        elif source[at] in ")]}":
+            if not depth:
+                return at
+            depth -= 1
+        at += 1
+    return at
+
+
+def decisions(sources):
+    """Places where the program chooses by a text that a language pack may change."""
+    problems, getters = [], {}
+    for name, source in sources.items():
+        for m in GETTER.finditer(source):
+            getters.setdefault(m.group(1), []).append(name)
+    owners = {name: set(re.findall(r"(?<!enum )\b(?:object|class|interface) (\w+)", source)) for name, source in sources.items()}
+    # An enum entry may have the name of a text beside it. It is told apart by the enum before it.
+    enums = {kind for source in sources.values() for kind in re.findall(r"\benum class (\w+)", source)}
+    for name, source in sources.items():
+        def report(at, what):
+            problems.append(f"{name}.kt:{source.count(chr(10), 0, at) + 1}: {what} is shown text, so nothing may be decided by it")
+        for call in CALL.finditer(source):
+            if CHOSEN_BEFORE.search(source[max(0, call.start() - 160):call.start()]) or \
+                    CHOSEN_AFTER.match(source, closing(source, call.end())):
+                report(call.start(), LITERAL.match(source, call.end()).group(1))
+        for getter, places in getters.items():
+            if getter not in source:
+                continue
+            here = name in places
+            holders = "|".join(sorted(set().union(*(owners[place] for place in places)) - {"companion"})) or "$"
+            term = rf"(?:(?:\w+\.)*(?:{holders})\.){'?' if here else ''}{getter}\b(?!\s*[.(])"
+            own = "" if here else r"(?<![\w.])"
+            for m in re.finditer(rf"(?:[!=]==?\s*|\bin\s+){own}{term}|(?<![\w.]){term}\s*(?:[!=]==?\s|->)", source):
+                holder = re.search(rf"(\w+)\.{getter}\b", m.group(0))
+                if not (holder and holder.group(1) in enums):
+                    report(m.start(), getter)
+    return problems
+
+
 def collect():
     found, problems = {}, []
     for path in sorted(SOURCE.rglob("*.kt")):
@@ -93,6 +146,8 @@ def collect():
             row["spoken"] &= spoken
             if name not in row["areas"]:
                 row["areas"].append(name)
+    problems += decisions({path.relative_to(SOURCE).as_posix().removesuffix(".kt"): path.read_text(encoding="utf-8")
+                           for path in sorted(SOURCE.rglob("*.kt"))})
     if problems:
         raise SystemExit("\n".join(problems))
     return found
@@ -126,4 +181,5 @@ def main():
     print(f"{len(found)} messages, {len(wanted.encode()) // 1024} KiB, parts of {', '.join(str(size // 1024) for size in sizes)} KiB")
 
 
-main()
+if __name__ == "__main__":
+    main()

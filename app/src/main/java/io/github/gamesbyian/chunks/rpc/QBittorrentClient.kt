@@ -1740,9 +1740,9 @@ internal class QBittorrentClient(
         return first != null
     }
 
-    enum class CapDirection(private val labelMessage: Message, val readPath: String, val writePath: String) {
-        UPLOAD(message("common.upload_2", "upload"), "torrents/uploadLimit", "torrents/setUploadLimit"),
-        DOWNLOAD(message("common.download_2", "download"), "torrents/downloadLimit", "torrents/setDownloadLimit");
+    enum class CapDirection(/** Its name in a copied settings file. */ val wire: String, private val labelMessage: Message, val readPath: String, val writePath: String) {
+        UPLOAD("upload", message("common.upload_2", "upload"), "torrents/uploadLimit", "torrents/setUploadLimit"),
+        DOWNLOAD("download", message("common.download_2", "download"), "torrents/downloadLimit", "torrents/setDownloadLimit");
         val label: String get() = labelMessage.text
     }
 

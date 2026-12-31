@@ -128,6 +128,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.seeding.shownNote
 
 // A2611-02: the Local screen's supporting composables, moved unchanged out of LocalEngineScreen.kt.
 /** Latest local action outcome, announced to accessibility services once per change. */
@@ -955,6 +956,7 @@ internal fun parseSpeedLimit(text: String): Int? {
 }
 
 /** The file list could not be read yet, so a later pass tries again. */
+internal enum class AddOrderRefusal { FILES_UNREADABLE, NO_ORDER }
 internal val FINISH_FILES_UNREADABLE: String get() = tr("local_engine_parts.finish_in_order_was_not_set_up",
     "Finish in Order was not set up: the file list is not readable yet.")
 
@@ -1130,15 +1132,17 @@ internal fun FinishInOrderAddChoice(
  */
 internal suspend fun enableFinishInOrderAfterAdd(
     context: Context, engine: io.github.gamesbyian.chunks.engine.LocalTorrentEngine, row: io.github.gamesbyian.chunks.engine.LocalTransferStatus,
-    arranged: AddFinishOrder? = null
+    arranged: AddFinishOrder? = null,
+    /** Told why nothing was set up when a later try could differ, or never can. */ onRefused: (AddOrderRefusal) -> Unit = {}
 ): String {
     val infoHash = row.infoHash
     val owner = localTransferKey(row)?.storedIdentity()
         ?: return tr("local_engine_parts.finish_in_order_was_not_set_up_2",
             "Finish in Order was not set up. Confirm the transfer identity first.")
-    val files = engine.files(infoHash) ?: return FINISH_FILES_UNREADABLE
+    val files = engine.files(infoHash) ?: return FINISH_FILES_UNREADABLE.also { onRefused(AddOrderRefusal.FILES_UNREADABLE) }
     val plan = AddFinishOrder.plan(files, arranged)
-    val policy = plan.policy ?: return plan.refusal ?: AddFinishOrder.NO_ORDER
+    val policy = plan.policy ?: return (plan.refusal ?: AddFinishOrder.NO_ORDER)
+        .also { if (arranged == null) onRefused(AddOrderRefusal.NO_ORDER) }
     val store = FinishInOrderStore(context)
     if (!FinishInOrderController.exclusive {
             engine.registrationCurrent(row) && store.saveForNewAdd(owner,
@@ -1153,7 +1157,7 @@ internal suspend fun enableFinishInOrderAfterAdd(
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Idle ->
             tr("common.finish_in_order_is_on_for_files", "Finish in Order is on for {orderCount} files.", policy.order.size)
         is io.github.gamesbyian.chunks.engine.FinishInOrderRunner.Step.Suspended ->
-            tr("common.finish_in_order_is_paused", "Finish in Order is paused: {suspendedReason}", step.record.suspendedReason)
+            tr("common.finish_in_order_is_paused", "Finish in Order is paused: {suspendedReason}", step.record.shownSuspension())
         else -> tr("local_engine_parts.finish_in_order_is_saved_and_will",
             "Finish in Order is saved and will apply once the engine reports this transfer.")
     }
@@ -1214,7 +1218,7 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
     var why by remember(hash) { mutableStateOf(false) }
     val policy = assignment.policy
     if (policy == null) {
-        Text(assignment.note ?: tr("local_engine_parts.seeding_not_managed_by_rules_it_was",
+        Text(assignment.shownNote() ?: tr("local_engine_parts.seeding_not_managed_by_rules_it_was",
             "Seeding: not managed by rules (it was here before Smart Seeding started)."),
             style = MaterialTheme.typography.bodySmall)
         return
@@ -1231,8 +1235,8 @@ internal fun SeedingSnapshotSummary(hash: String, assignment: io.github.gamesbyi
     if (assignment.capPending) Text(tr("local_engine_parts.upload_limit_unconfirmed_chunks_will_check_it",
         "Upload limit unconfirmed. Chunks will check it without resending it."),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    assignment.note?.takeUnless { assignment.capPending && it == io.github.gamesbyian.chunks.seeding.CAP_UNCONFIRMED }
-        ?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    assignment.note?.takeUnless { assignment.capPending && it == io.github.gamesbyian.chunks.seeding.CAP_UNCONFIRMED.english }
+        ?.let { Text(assignment.shownNote().orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     if (assignment.reasons.isNotEmpty()) {
         TextButton(onClick = { why = !why }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (why) tr("common.hide_why", "Hide why") else tr("local_engine_parts.why_this_rule", "Why this rule?"))

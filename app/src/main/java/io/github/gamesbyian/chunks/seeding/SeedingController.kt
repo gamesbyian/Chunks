@@ -1,12 +1,17 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.l10n.savedNoteText
+import io.github.gamesbyian.chunks.l10n.message
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import io.github.gamesbyian.chunks.l10n.tr
 
-internal val CAP_UNCONFIRMED: String get() = tr("seeding.seeding_controller.the_client_did_not_confirm_the_upload",
+internal val CAP_UNCONFIRMED = message("seeding.seeding_controller.the_client_did_not_confirm_the_upload",
     "The client did not confirm the upload limit.")
+private val CAP_UNREADABLE = message("seeding.seeding_controller.the_client_could_not_check_this_transfers",
+    "The client could not check this transfer's upload limit; it was left unchanged.")
+internal fun SeedingController.Assignment.shownNote() = note?.let { savedNoteText(it, CAP_UNCONFIRMED, CAP_UNREADABLE) }
 
 /**
  * Applies Smart Seeding Rules to one engine's transfers, without retroactive
@@ -153,23 +158,20 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                 // exceptions to null; a thrown error and a null response are
                 // equally unknown, never permission to send a cap setter.
                 val currentLimit = policyAttempt { engine.uploadLimit(hash) }.getOrNull()
-                val readFailureNote =
-                    tr("seeding.seeding_controller.the_client_could_not_check_this_transfers",
-                        "The client could not check this transfer's upload limit; it was left unchanged.")
                 if (currentLimit == null) {
                     // Existing notes can record a lost-ACK Pause or
                     // unconfirmed cap write. A read fault must never erase
                     // that more important safety warning.
-                    if (assignment.note == null) save(assignment.copy(note = readFailureNote))
+                    if (assignment.note == null) save(assignment.copy(note = CAP_UNREADABLE.english))
                 } else {
                     val clean = assignment.copy(capPending = false,
-                        note = assignment.note?.takeUnless { it == readFailureNote || it == CAP_UNCONFIRMED })
+                        note = assignment.note?.takeUnless { it == CAP_UNREADABLE.english || it == CAP_UNCONFIRMED.english })
                     if (currentLimit == bytes.toInt()) {
                         if (assignment != clean) save(clean)
                     } else if (!assignment.capPending && engine.mayMutate()) {
                         if (!policyAttempt { engine.readyForCapWrite(hash) }.getOrDefault(false)) return@let
                         currentCoroutineContext().ensureActive()
-                        val pending = assignment.copy(capPending = true, note = clean.note ?: CAP_UNCONFIRMED)
+                        val pending = assignment.copy(capPending = true, note = clean.note ?: CAP_UNCONFIRMED.english)
                         if (!save(pending)) return@let
                         if (!engine.mayMutate()) return
                         val confirmed = policyAttempt { engine.setUploadLimit(hash, bytes) }.getOrDefault(false)

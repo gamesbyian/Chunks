@@ -222,7 +222,7 @@ internal fun finishInOrderStatus(
             "Finish in Order (Sequential Playback) is on. ")
     })
     when {
-        record.suspendedReason != null -> append(tr("finish_in_order_panel.paused", "Paused: ")).append(record.suspendedReason)
+        record.suspendedReason != null -> append(tr("finish_in_order_panel.paused", "Paused: ")).append(record.shownSuspension())
         record.finished || plan?.finished == true ->
             append(tr("finish_in_order_panel.every_file_in_the_order_is_complete", "Every file in the order is complete and hash-verified."))
         plan?.active != null -> {
@@ -333,7 +333,7 @@ private fun RegisteredFinishInOrderPanel(
         is FinishInOrderRunner.Step.Idle -> null
         is FinishInOrderRunner.Step.Reconciled -> tr("finish_in_order_panel.checked_the_interrupted_change_nothing_was_repeated",
             "Checked the interrupted change. Nothing was repeated.")
-        is FinishInOrderRunner.Step.Suspended -> step.record.suspendedReason
+        is FinishInOrderRunner.Step.Suspended -> step.record.shownSuspension()
         is FinishInOrderRunner.Step.StorageFailed ->
             if (step.record.pending.isNotEmpty())
                 tr("finish_in_order_panel.couldnt_save_the_interrupted_changes_recovery_its",

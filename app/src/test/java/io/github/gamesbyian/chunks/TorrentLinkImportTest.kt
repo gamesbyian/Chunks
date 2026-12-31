@@ -71,8 +71,8 @@ class TorrentLinkImportTest {
 
     @Test fun classificationAndRedactedDisplay() {
         assertEquals(TorrentLinkCheck.NotALink, TorrentLinkCheck.inspect("magnet:?xt=urn:btih:" + "a".repeat(40)))
-        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.PLAIN_HTTP), TorrentLinkCheck.inspect("http://example.com/a.torrent"))
-        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.CREDENTIALS), TorrentLinkCheck.inspect("https://u:p@example.com/a.torrent"))
+        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.PLAIN_HTTP, TorrentLinkCheck.Problem.Kind.PLAIN_HTTP), TorrentLinkCheck.inspect("http://example.com/a.torrent"))
+        assertEquals(TorrentLinkCheck.Problem(TorrentLinkCheck.CREDENTIALS, TorrentLinkCheck.Problem.Kind.CREDENTIALS), TorrentLinkCheck.inspect("https://u:p@example.com/a.torrent"))
         val tokened = link("https://Tracker.Example/download.php?id=7&passkey=SECRET123")
         assertEquals("tracker.example · download.php", tokened.display)
         assertFalse("a passkey never reaches the display", "SECRET" in tokened.display)
@@ -244,7 +244,7 @@ class TorrentLinkImportTest {
         val stopped = fetcher(mapOf(
             a to { u -> opened += a; allowed = false; FakeConnection(u, 302, mapOf("Location" to b)) },
             b to { u -> opened += b; FakeConnection(u, 200, body = torrent) })).fetch(link(a), proceed = { allowed })
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.STOPPED), stopped)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.STOPPED), stopped)
         assertEquals(listOf(a), opened)
     }
 
@@ -254,13 +254,12 @@ class TorrentLinkImportTest {
             FakeConnection(u, 302, mapOf("Location" to "https://other.example/file.torrent"))
         })).fetch(link(first), sameSiteOnly = true)
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.FEED_REDIRECT), result)
-        assertFalse(io.github.gamesbyian.chunks.discovery.FeedAutoIntake.retryable(TorrentLinkResult.FEED_REDIRECT, first))
         assertEquals(listOf(first), opened)
         var active = true
         val withdrawn = TorrentLinkFetcher(resolve = { active = false; listOf(publicIp) },
             transport = TorrentLinkTransport { _, _, _ -> error("opened after withdrawal") })
             .fetch(link(first), sameSiteOnly = true, proceed = { active })
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.STOPPED), withdrawn)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.STOPPED), withdrawn)
     }
 
     @Test fun everyRedirectReappliesCredentialPortAndBoundedUrlAdmission() {
@@ -304,14 +303,14 @@ class TorrentLinkImportTest {
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.REFUSED), with { FakeConnection(it, 403) })
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.REFUSED), with { FakeConnection(it, 401) })
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.NOT_FOUND), with { FakeConnection(it, 404) })
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.BUSY), with { FakeConnection(it, 503) })
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.TIMEOUT), with { FakeConnection(it, 200, timeout = true) })
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.BUSY), with { FakeConnection(it, 503) })
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.TIMEOUT), with { FakeConnection(it, 200, timeout = true) })
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.WEB_PAGE),
             with { FakeConnection(it, 200, body = "  <!doctype html><title>Login</title>".toByteArray()) })
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.NOT_TORRENT),
             with { FakeConnection(it, 200, body = "d3:fooi1ee".toByteArray()) })
         val noDns = TorrentLinkFetcher(resolve = { throw UnknownHostException() }, transport = TorrentLinkTransport { _, _, _ -> error("no") }).fetch(link(url))
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST), noDns)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.NO_HOST), noDns)
     }
 
     @Test fun sizeIsCappedWhetherOrNotTheServerDeclaresIt() {
@@ -335,7 +334,7 @@ class TorrentLinkImportTest {
                 }
             }
         }) })).fetch(link(url))
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE), stalled)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.OFFLINE), stalled)
         assertEquals("The HTTPS response must not spin indefinitely", 17, emptyReadCount)
 
         var firstRead = true

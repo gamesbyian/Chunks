@@ -124,8 +124,9 @@ internal object OfflineHelp {
                 "sees.")),
         Topic(tr("offline_help.moving_to_another_device", "Moving to another device"),
             tr("offline_help.connections_more_offline_tools_export_setup_shares",
-                "Connections → More offline tools → Export setup shares each saved client's type, name and HTTPS address. Usernames " +
-                "and passwords are never included; after Import setup you sign in to each client yourself.")),
+                "Connections → More offline tools → Export setup shares each saved client's type, name, HTTPS address and username. You can " +
+                "leave usernames out. Passwords are left out unless you choose them for that one file, where they are readable. After " +
+                "Import setup you enter only what the file does not have.")),
         Topic(tr("offline_help.privacy", "Privacy"),
             tr("offline_help.remote_client_passwords_are_encrypted_and_kept",
                 "Remote client passwords are encrypted and kept on this device unless you opt out of remembering them. The diagnostic " +

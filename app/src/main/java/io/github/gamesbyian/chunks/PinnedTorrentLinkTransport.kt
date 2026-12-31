@@ -143,7 +143,9 @@ internal fun interface TorrentLinkTransport {
 /** An upload that continues the caller's own file at [start] of [total] bytes, instead of creating one. */
 internal data class DavRange(val start: Long, val total: Long)
 
-internal class TorrentLinkTransportRefusal(val reason: String) : IOException(reason)
+internal class TorrentLinkTransportRefusal(val reason: String, val kind: Kind = Kind.OTHER) : IOException(reason) {
+    enum class Kind { OTHER, LOCAL_NETWORK, PROXY }
+}
 
 internal val SOURCE_AUTHORITY_CHANGED: String get() = tr("pinned_torrent_link_transport.the_source_review_changed_before_the_connection",
     "The source review changed before the connection.")
@@ -311,16 +313,16 @@ internal class PinnedTorrentLinkTransport(
         val permitted = HomeServices.peerPermission(uri, homeUse)
         fun requirePermitted() {
             if (pins.isEmpty() || !pins.all(permitted))
-                throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
+                throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK, TorrentLinkTransportRefusal.Kind.LOCAL_NETWORK)
         }
         requirePermitted()
         val proxyRoute = routeLease?.route()
         // A system PAC selector can observe the whole URL and perform DNS.
         val routes = try { if (proxyRoute == null) proxies(uri) else listOf(Proxy.NO_PROXY) } catch (_: Exception) {
-            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY, TorrentLinkTransportRefusal.Kind.PROXY)
         }
         if (routes.isEmpty() || routes.any { it.type() != Proxy.Type.DIRECT })
-            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY, TorrentLinkTransportRefusal.Kind.PROXY)
         if (uri.scheme.equals("http", ignoreCase = true)) {
             // Only an anonymous read may travel unencrypted: nothing signed, posted or uploaded.
             if (headers.isNotEmpty() || postBody != null || dav != null)
@@ -343,7 +345,7 @@ internal class PinnedTorrentLinkTransport(
             throw TorrentLinkTransportRefusal(TorrentLinkResult.UNEXPECTED)
 
         if (proxyRoute != null && proxyRoute.resolve(host).toSet() != pins)
-            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY, TorrentLinkTransportRefusal.Kind.PROXY)
         val pool = ConnectionPool(0, 1, TimeUnit.SECONDS)
         val client = base.newBuilder()
             .connectionPool(pool)
@@ -430,7 +432,7 @@ internal object CleartextTorrentSource {
         val path = ascii.rawPath.orEmpty().ifEmpty { "/" }
         val address = pins.first()
         if (route != null && route.resolve(host).toSet() != pins)
-            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY)
+            throw TorrentLinkTransportRefusal(TorrentLinkResult.PROXY, TorrentLinkTransportRefusal.Kind.PROXY)
         val socket = PinnedTorrentSocketFactory(pins, port, route?.forHost(host)) {
             requireCurrent(); beforeConnect(it); requireCurrent()
         }.createSocket()
@@ -527,9 +529,9 @@ internal class PinnedTorrentSocketFactory(
             // never the inherited Java Socket.getPort() property.
             if (target == null || peer == null || target.port != expectedPort ||
                 peer !in pins || !permitted(peer))
-                throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
+                throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK, TorrentLinkTransportRefusal.Kind.LOCAL_NETWORK)
             beforeConnect(target)
-            if (!permitted(peer)) throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
+            if (!permitted(peer)) throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK, TorrentLinkTransportRefusal.Kind.LOCAL_NETWORK)
             val proxy = route
             if (proxy == null) super.connect(target, timeout)
             else {
@@ -539,7 +541,7 @@ internal class PinnedTorrentSocketFactory(
         }
         override fun connect(endpoint: SocketAddress?) = connect(endpoint, 0)
     }
-    private fun refused(): Nothing = throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK)
+    private fun refused(): Nothing = throw TorrentLinkTransportRefusal(TorrentLinkResult.LOCAL_NETWORK, TorrentLinkTransportRefusal.Kind.LOCAL_NETWORK)
     override fun createSocket(host: String?, port: Int): Socket = refused()
     override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket = refused()
     override fun createSocket(host: InetAddress?, port: Int): Socket = refused()

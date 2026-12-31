@@ -282,7 +282,7 @@ internal class RTorrentClientAdapter(
         }
         val outcome = (result as? RemoteAddAndStart.AddedStopped)?.result ?: result
         when (outcome) {
-            is RemoteAddOutcome.AlreadyPresent -> throw ClientRefusedException(tr("common.already_in_this_client", "Already in this client"))
+            is RemoteAddOutcome.AlreadyPresent -> throw ClientAlreadyHasException()
             is RemoteAddOutcome.Uncertain -> throw ClientWriteUncertainException(tr("rpc.r_torrent_client_adapter.rtorrent_add_reply_lost",
                 "rTorrent Add reply lost"))
             is RemoteAddAndStart.StartNotVerified ->

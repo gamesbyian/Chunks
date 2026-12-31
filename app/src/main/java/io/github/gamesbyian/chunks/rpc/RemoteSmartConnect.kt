@@ -36,7 +36,7 @@ object RemoteSmartConnect {
     )
 
     /** One tried candidate, safe to show: description, path only, outcome. */
-    data class Attempt(val description: String, val path: String, val outcome: String)
+    data class Attempt(val description: String, val path: String, val outcome: String, val notFound: Boolean = false)
 
     class ConnectionFailed(
         val category: Category,
@@ -136,7 +136,7 @@ object RemoteSmartConnect {
                     "Check that this exact address opens ruTorrent or your provider's RPC page in a browser."))
                 add(tr("rpc.remote_smart_connect.if_your_provider_documents_an_xml_rpc",
                     "If your provider documents an XML-RPC address (often ending in /RPC2 or /RPC1), paste that instead."))
-                if (failure.attempts.any { it.outcome == NO_GATEWAY })
+                if (failure.attempts.any { it.notFound })
                     add(tr("rpc.remote_smart_connect.addresses_answering_not_found_are_not_the",
                         "Addresses answering “not found” are not the right path on this server."))
             }
@@ -339,7 +339,7 @@ object RemoteSmartConnect {
                         "Server gateway error; no further paths tried")
                     Category.PROTOCOL -> tr("rpc.remote_smart_connect.could_not_verify_rtorrent_identity_no_further",
                         "Could not verify rTorrent identity; no further paths tried")
-                })
+                }, notFound = category == Category.ENDPOINT)
                 if (category != Category.ENDPOINT)
                     throw ConnectionFailed(category, attempted, attempts,
                         if (category == Category.NETWORK || category == Category.TLS)

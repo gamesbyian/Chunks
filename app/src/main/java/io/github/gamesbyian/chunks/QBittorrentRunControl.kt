@@ -489,7 +489,7 @@ internal fun ReportedCapForm(
         val proposed = if (saved.value == 0L) tr("common.unlimited", "Unlimited") else tr("q_bittorrent_run_control.b_s_2", "{savedValue} B/s", saved.value)
         ResponsiveActionGroup(maxColumns = 2) { place ->
             OutlinedButton(enabled = enabled, modifier = place, onClick = {
-                if (draft === saved && saved.key == direction.label) apply(saved.value)
+                if (draft === saved && saved.key == direction.wire) apply(saved.value)
             }) { Text(tr("q_bittorrent_run_control.apply_saved_limit",
                 "Apply saved {directionLabel} limit · {proposed}",
                 direction.label, proposed)) }
@@ -500,10 +500,10 @@ internal fun ReportedCapForm(
     }
     if (shown.current in 0L..Int.MAX_VALUE.toLong()) {
         PortableNativeSettingsControls(PortableNativeSettings.Client.QBITTORRENT_TRANSFER, shown,
-            mapOf(direction.label to shown.current), tr("q_bittorrent_run_control.copy_or_compare_this_limit",
+            mapOf(direction.wire to shown.current), tr("q_bittorrent_run_control.copy_or_compare_this_limit",
                 "Copy or compare this {directionLabel} limit",
                 direction.label),
-            reviewable = { field, target -> field == direction.label && target != shown.current },
+            reviewable = { field, target -> field == direction.wire && target != shown.current },
             onReview = { draft = it }) { enabled && current() }
     }
     OutlinedTextField(input, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) input = it },

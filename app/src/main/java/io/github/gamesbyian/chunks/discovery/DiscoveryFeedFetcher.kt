@@ -69,7 +69,7 @@ class DiscoveryFeedFetcher private constructor(
         if (!current()) return FeedFetch.Stopped
         val start = when (val check = TorrentLinkCheck.inspect(feedUrl)) {
             is TorrentLinkCheck.Fetchable -> check.uri
-            is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))
+            is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.kind))
             TorrentLinkCheck.NotALink -> return FeedFetch.Refused(NOT_HTTPS)
         }
         val signIn = source?.signIn
@@ -91,7 +91,7 @@ class DiscoveryFeedFetcher private constructor(
             val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {
                 is TorrentLinkCheck.Fetchable -> check
                 is TorrentLinkCheck.Problem -> return FeedFetch.Refused(
-                    if (check.message == TorrentLinkCheck.PLAIN_HTTP) DOWNGRADE else feedProblem(check.message))
+                    if (check.kind == TorrentLinkCheck.Problem.Kind.PLAIN_HTTP) DOWNGRADE else feedProblem(check.kind))
                 TorrentLinkCheck.NotALink -> return FeedFetch.Refused(UNEXPECTED)
             }
             // A redirect may introduce a Chunks snapshot but cannot remove or replace its digest.
@@ -144,10 +144,10 @@ class DiscoveryFeedFetcher private constructor(
             } catch (refused: TorrentLinkTransportRefusal) {
                 if (!current()) return FeedFetch.Stopped
                 if (expired()) return FeedFetch.Refused(SIGN_IN_EXPIRED)
-                return FeedFetch.Refused(when (refused.reason) {
-                    TorrentLinkResult.LOCAL_NETWORK -> LOCAL_NETWORK
-                    TorrentLinkResult.PROXY -> PROXY
-                    else -> UNEXPECTED
+                return FeedFetch.Refused(when (refused.kind) {
+                    TorrentLinkTransportRefusal.Kind.LOCAL_NETWORK -> LOCAL_NETWORK
+                    TorrentLinkTransportRefusal.Kind.PROXY -> PROXY
+                    TorrentLinkTransportRefusal.Kind.OTHER -> UNEXPECTED
                 })
             } catch (failure: IOException) {
                 if (!current()) return FeedFetch.Stopped
@@ -170,10 +170,10 @@ class DiscoveryFeedFetcher private constructor(
         return "$scheme://$host:$port"
     }
 
-    private fun feedProblem(message: String) = when (message) {
-        TorrentLinkCheck.PLAIN_HTTP -> NOT_HTTPS
-        TorrentLinkCheck.CREDENTIALS -> CREDENTIALS
-        else -> UNSUPPORTED
+    private fun feedProblem(kind: TorrentLinkCheck.Problem.Kind) = when (kind) {
+        TorrentLinkCheck.Problem.Kind.PLAIN_HTTP -> NOT_HTTPS
+        TorrentLinkCheck.Problem.Kind.CREDENTIALS -> CREDENTIALS
+        TorrentLinkCheck.Problem.Kind.OTHER -> UNSUPPORTED
     }
 
     companion object {

@@ -1332,7 +1332,7 @@ private fun FeedsSection(
                     check.uri.host, indexerForm),
                 style = MaterialTheme.typography.bodySmall)
             is TorrentLinkCheck.Problem -> Text(
-                if (check.message == TorrentLinkCheck.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS else DiscoveryFeedFetcher.NOT_HTTPS,
+                if (check.kind == TorrentLinkCheck.Problem.Kind.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS else DiscoveryFeedFetcher.NOT_HTTPS,
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             TorrentLinkCheck.NotALink -> if (url.isNotBlank()) Text(DiscoveryFeedFetcher.NOT_HTTPS,
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

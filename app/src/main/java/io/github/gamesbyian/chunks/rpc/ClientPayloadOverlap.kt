@@ -4,6 +4,8 @@ import io.github.gamesbyian.chunks.model.checkedByteTotal
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -22,14 +24,30 @@ import io.github.gamesbyian.chunks.l10n.tr
 internal object ClientPayloadOverlap {
     const val MAX_SIBLINGS = 300
 
-    val UNREADABLE: String get() = tr("rpc.client_payload_overlap.could_not_check_this_clients_other_transfers",
-        "Could not check this client's other transfers for shared files. Nothing was deleted")
-    val CHANGED: String get() = tr("rpc.client_payload_overlap.this_clients_transfers_changed_while_checking_for",
-        "This client's transfers changed while checking for shared files. Nothing was deleted")
-    val SHARED: String get() = tr("rpc.client_payload_overlap.another_transfer_in_this_client_uses_some",
-        "Another transfer in this client uses some of these files. Nothing was deleted")
-    val TOO_MANY: String get() = tr("rpc.client_payload_overlap.too_many_other_transfers_share_this_folder",
-        "Too many other transfers share this folder to check their files. Nothing was deleted")
+    val UNREADABLE: String get() = Refusal.UNREADABLE.deletion
+    val CHANGED: String get() = Refusal.CHANGED.deletion
+    val SHARED: String get() = Refusal.SHARED.deletion
+
+    private enum class Refusal(private val delete: Message, private val rename: Message) {
+        UNREADABLE(message("rpc.client_payload_overlap.could_not_check_this_clients_other_transfers",
+            "Could not check this client's other transfers for shared files. Nothing was deleted"),
+            message("rpc.client_payload_overlap.could_not_check_this_clients_other_transfers_2",
+                "Could not check this client's other transfers for shared files. Nothing was renamed")),
+        CHANGED(message("rpc.client_payload_overlap.this_clients_transfers_changed_while_checking_for",
+            "This client's transfers changed while checking for shared files. Nothing was deleted"),
+            message("rpc.client_payload_overlap.this_clients_transfers_changed_while_checking_for_2",
+                "This client's transfers changed while checking for shared files. Nothing was renamed")),
+        SHARED(message("rpc.client_payload_overlap.another_transfer_in_this_client_uses_some",
+            "Another transfer in this client uses some of these files. Nothing was deleted"),
+            message("rpc.client_payload_overlap.another_transfer_in_this_client_uses_one",
+                "Another transfer in this client uses one of these names. Nothing was renamed")),
+        TOO_MANY(message("rpc.client_payload_overlap.too_many_other_transfers_share_this_folder",
+            "Too many other transfers share this folder to check their files. Nothing was deleted"),
+            message("rpc.client_payload_overlap.too_many_other_transfers_share_this_folder_2",
+                "Too many other transfers share this folder to check their files. Nothing was renamed"));
+        val deletion get() = delete.text
+        val renaming get() = rename.text
+    }
 
     /** [address] is what the client's file list takes. For a v2 or hybrid job it is shortened, so it is used only between
      * inventories that hold the same complete registrations, which the roster keys name. */
@@ -38,54 +56,44 @@ internal object ClientPayloadOverlap {
     private data class Scan(
         val targetFiles: List<ClientFile> = emptyList(),
         val layouts: Map<String, String> = emptyMap(),
-        val refusal: String? = null
+        val refusal: Refusal? = null
     )
 
     /** Null only after two matching, disjoint observations of the reported mappings. */
-    suspend fun refusal(client: TorrentClient, target: ClientTorrent): String? = check(client, target, null)
+    suspend fun refusal(client: TorrentClient, target: ClientTorrent): String? = check(client, target, null)?.deletion
 
     /**
      * The same check before a rename. [touches] says whether an absolute, lower-case path is one that the rename
      * takes away, creates or moves along with its folder.
      */
     suspend fun renameRefusal(client: TorrentClient, target: ClientTorrent, touches: (String) -> Boolean): String? =
-        when (val reason = check(client, target, touches)) {
-            SHARED -> tr("rpc.client_payload_overlap.another_transfer_in_this_client_uses_one",
-                "Another transfer in this client uses one of these names. Nothing was renamed")
-            UNREADABLE -> tr("rpc.client_payload_overlap.could_not_check_this_clients_other_transfers_2",
-                "Could not check this client's other transfers for shared files. Nothing was renamed")
-            CHANGED -> tr("rpc.client_payload_overlap.this_clients_transfers_changed_while_checking_for_2",
-                "This client's transfers changed while checking for shared files. Nothing was renamed")
-            TOO_MANY -> tr("rpc.client_payload_overlap.too_many_other_transfers_share_this_folder_2",
-                "Too many other transfers share this folder to check their files. Nothing was renamed")
-            else -> reason
-        }
+        check(client, target, touches)?.renaming
 
-    private suspend fun check(client: TorrentClient, target: ClientTorrent, touches: ((String) -> Boolean)?): String? {
+    private suspend fun check(client: TorrentClient, target: ClientTorrent, touches: ((String) -> Boolean)?): Refusal? {
         try {
             val exact = ClientHashes.requireHash(target.hash)
-            val reviewed = safeDirectory(target.downloadDirectory) ?: return UNREADABLE
-            val initial = inventory(client) ?: return UNREADABLE
+            val reviewed = safeDirectory(target.downloadDirectory) ?: return Refusal.UNREADABLE
+            val initial = inventory(client) ?: return Refusal.UNREADABLE
             // A v2 or hybrid job is listed under its complete registration, never its shortened address.
             val own = key(target)
-            if (initial[own]?.directory != reviewed) return CHANGED
+            if (initial[own]?.directory != reviewed) return Refusal.CHANGED
             val first = scan(client, exact, own, reviewed, initial, touches)
             first.refusal?.let { return it }
 
-            val confirming = inventory(client) ?: return UNREADABLE
-            if (confirming != initial) return CHANGED
+            val confirming = inventory(client) ?: return Refusal.UNREADABLE
+            if (confirming != initial) return Refusal.CHANGED
             val second = scan(client, exact, own, reviewed, confirming, touches)
             second.refusal?.let { return it }
-            if (first.targetFiles != second.targetFiles || first.layouts != second.layouts) return CHANGED
+            if (first.targetFiles != second.targetFiles || first.layouts != second.layouts) return Refusal.CHANGED
 
             // A registration or directory change during the last file reads is
             // also a refusal, not permission to operate on the earlier target.
-            val final = inventory(client) ?: return UNREADABLE
-            return if (final == initial) null else CHANGED
+            val final = inventory(client) ?: return Refusal.UNREADABLE
+            return if (final == initial) null else Refusal.CHANGED
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            return UNREADABLE
+            return Refusal.UNREADABLE
         }
     }
 
@@ -168,19 +176,19 @@ internal object ClientPayloadOverlap {
         jobs: Map<String, Job>, touches: ((String) -> Boolean)?
     ): Scan {
         val targetFiles = client.files(targetHash)
-        if (layoutSignature(targetFiles) == null) return Scan(refusal = UNREADABLE)
+        if (layoutSignature(targetFiles) == null) return Scan(refusal = Refusal.UNREADABLE)
         val selected = if (touches == null) targetFiles.mapTo(HashSet()) { full(targetDirectory, it.path) } else emptySet()
         val siblings = jobs.filter { (hash, job) ->
             hash != targetKey &&
                 (nested(targetDirectory, job.directory) || nested(job.directory, targetDirectory))
         }
-        if (siblings.size > MAX_SIBLINGS) return Scan(refusal = TOO_MANY)
+        if (siblings.size > MAX_SIBLINGS) return Scan(refusal = Refusal.TOO_MANY)
         val layouts = mutableMapOf<String, String>()
         for ((hash, job) in siblings) {
             val (directory, address) = job
             val otherFiles = client.files(address)
-            val layout = layoutSignature(otherFiles) ?: return Scan(refusal = UNREADABLE)
-            if (otherFiles.any { row -> full(directory, row.path).let { touches?.invoke(it) ?: (it in selected) } }) return Scan(refusal = SHARED)
+            val layout = layoutSignature(otherFiles) ?: return Scan(refusal = Refusal.UNREADABLE)
+            if (otherFiles.any { row -> full(directory, row.path).let { touches?.invoke(it) ?: (it in selected) } }) return Scan(refusal = Refusal.SHARED)
             layouts[hash] = layout
         }
         return Scan(targetFiles, layouts)

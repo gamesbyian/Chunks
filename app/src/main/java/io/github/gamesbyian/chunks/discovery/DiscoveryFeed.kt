@@ -330,7 +330,7 @@ object FeedParser {
                 !url.substringBefore('?').lowercase(Locale.ROOT).endsWith(".torrent")) return
             when (val check = TorrentLinkCheck.inspect(url)) {
                 is TorrentLinkCheck.Fetchable -> link = AddSourceScheme.HTTPS.canonical(url.trim())
-                is TorrentLinkCheck.Problem -> if (check.message == TorrentLinkCheck.PLAIN_HTTP) insecure = true
+                is TorrentLinkCheck.Problem -> if (check.kind == TorrentLinkCheck.Problem.Kind.PLAIN_HTTP) insecure = true
                 TorrentLinkCheck.NotALink -> Unit
             }
         }

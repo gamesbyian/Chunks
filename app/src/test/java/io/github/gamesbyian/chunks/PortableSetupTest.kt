@@ -45,7 +45,7 @@ class PortableSetupTest {
         clipboard.clearPrimaryClip()
         rule.setContent {
             ChunksTheme {
-                PortableSetupPanel(listOf(raw), true) { error("Copy must never import setup") }
+                PortableSetupPanel(listOf(raw), true) { _, _ -> error("Copy must never import setup") }
             }
         }
         rule.onNodeWithTag("chunks.connections.portable_setup.export").performClick()
@@ -65,7 +65,7 @@ class PortableSetupTest {
         val second = first.copy(label = "Second")
         val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
         val tag = "chunks.connections.portable_setup"
-        rule.setContent { ChunksTheme { PortableSetupPanel(listOf(first, second), true) { error("Unexpected import") } } }
+        rule.setContent { ChunksTheme { PortableSetupPanel(listOf(first, second), true) { _, _ -> error("Unexpected import") } } }
         rule.onNodeWithTag("$tag.export").performClick()
         rule.onNodeWithTag("$tag.include.0").performClick()
         rule.onNodeWithTag("$tag.copy").performClick()
@@ -84,7 +84,7 @@ class PortableSetupTest {
         val tag = "chunks.connections.portable_setup"
         var ids by mutableStateOf(listOf("a".repeat(64), "b".repeat(64)))
         rule.setContent { ChunksTheme {
-            PortableSetupPanel(listOf(entry, entry), true, savedIds = ids) { error("No import") }
+            PortableSetupPanel(listOf(entry, entry), true, savedIds = ids) { _, _ -> error("No import") }
         } }
         rule.onNodeWithTag("$tag.export").performClick()
         rule.onNodeWithText("Account · bbbbb bbbbb").assertExists()
@@ -115,7 +115,7 @@ class PortableSetupTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val app = shadowOf(context)
         val tag = "chunks.connections.portable_setup"
-        rule.setContent { ChunksTheme { PortableSetupPanel(listOf(first, second), true) { error("No import") } } }
+        rule.setContent { ChunksTheme { PortableSetupPanel(listOf(first, second), true) { _, _ -> error("No import") } } }
         rule.onNodeWithTag("$tag.export").performClick()
         rule.onNodeWithTag("$tag.include.0").performClick()
         assertNull(app.peekNextStartedActivity())
@@ -172,7 +172,7 @@ class PortableSetupTest {
             {"client":"rtorrent","label":"Plain","address":"http://r.example.com/RPC2"},
             {"client":"utorrent","label":"Unknown","address":"https://u.example.com/"},
             {"client":"rtorrent","label":"","address":"https://r.example.com/RPC2"},
-            {"client":"rtorrent","label":"Ok","address":"https://r.example.com/RPC2","password":"ignored"}]}""") as Parsed.Ok
+            {"client":"rtorrent","label":"Ok","address":"https://r.example.com/RPC2"}]}""") as Parsed.Ok
         assertEquals(listOf(Entry(RemoteBackendKind.DELUGE, "Deluge", "https://d.example.com/json"),
             Entry(RemoteBackendKind.DELUGE, "Again", "https://d.example.com/json"),
             Entry(RemoteBackendKind.RTORRENT, "Ok", "https://r.example.com/RPC2")), parsed.entries)
@@ -241,7 +241,7 @@ class PortableSetupTest {
             ChunksTheme {
                 androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
                     .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    PortableSetupPanel(listOf(first), true) { chosen = it }
+                    PortableSetupPanel(listOf(first), true) { entry, _ -> chosen = entry }
                 }
             }
         }
@@ -265,7 +265,7 @@ class PortableSetupTest {
             ChunksTheme {
                 androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
                     .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    PortableSetupPanel(listOf(saved), true, review) { chosen.add(it) }
+                    PortableSetupPanel(listOf(saved), true, review) { entry, _ -> chosen.add(entry) }
                 }
             }
         }
@@ -306,7 +306,7 @@ class PortableSetupTest {
             ChunksTheme {
                 if (open) androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier
                     .verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    PortableSetupPanel(chosen.toList(), true, review) { chosen += it; open = false }
+                    PortableSetupPanel(chosen.toList(), true, review) { entry, _ -> chosen += entry; open = false }
                 }
             }
         }

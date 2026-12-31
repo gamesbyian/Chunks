@@ -250,7 +250,7 @@ class LocalFolderDeliveryPanelTest {
         // The saved client is another one now, so the rule stops. It can only be removed.
         kotlinx.coroutines.runBlocking { RemoteStandingCopies.tick(app, "studio", "changed", { true }) { error("not read") } }
         compose.waitForIdle()
-        compose.onNodeWithText(RemoteStandingCopies.CLIENT_CHANGED).assertExists()
+        compose.onNodeWithText(RemoteStandingCopies.CLIENT_CHANGED.text).assertExists()
         compose.onNodeWithText("Continue copying").assertDoesNotExist()
         compose.onNodeWithText("Stop copying these").performScrollTo().performClick()
         compose.waitUntil(5_000) { RemoteStandingCopies.rules?.isEmpty() == true }

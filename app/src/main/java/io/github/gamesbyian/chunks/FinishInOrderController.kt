@@ -478,10 +478,11 @@ internal object FinishInOrderController {
             val orderId = checkpoint.confirmedId ?: continue
             val request = store.matchingRequest(hash, t.verifiedV2Identity, orderId) ?: continue
             if (!engine.registrationCurrent(t)) continue
-            val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) } }
+            var refusal: AddOrderRefusal? = null
+            val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) { refusal = it } } }
                 catch (_: Exception) { null }
-            if (note == AddFinishOrder.NO_ORDER) localTransferKey(t)?.let { store.setUnordered(it.storedIdentity(), true) }
-            if (note != null && note != FINISH_FILES_UNREADABLE) store.clearAfterMetadata(request)
+            if (refusal == AddOrderRefusal.NO_ORDER) localTransferKey(t)?.let { store.setUnordered(it.storedIdentity(), true) }
+            if (note != null && refusal != AddOrderRefusal.FILES_UNREADABLE) store.clearAfterMetadata(request)
         }
         if (requested.any { pending -> transfers.none { it.infoHash == pending } } &&
             LocalEngineHolder.current() === engine) store.removeAbsentRequests(engine)

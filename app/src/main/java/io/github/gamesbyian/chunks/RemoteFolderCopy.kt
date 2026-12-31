@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.message
 import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
@@ -91,7 +92,7 @@ internal object RemoteFolderCopies {
         copies = directory(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }.mapNotNull { stored ->
             FolderDeliveryRecord.read(stored)
                 ?.takeIf { it.owner == stored.name.removeSuffix(".json") }
-                ?.let { if (it.phase == FolderDeliveryRecord.Phase.SENDING) it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED) else it }
+                ?.let { if (it.phase == FolderDeliveryRecord.Phase.SENDING) it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED.english) else it }
         }.associateBy { it.owner }
         loaded = true
     }
@@ -170,7 +171,7 @@ internal object RemoteFolderCopies {
         running.remove(owner)
         try {
             copies[owner]?.takeIf { it.id == pending.id }?.let {
-                save(context.applicationContext, it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED))
+                save(context.applicationContext, it.copy(phase = FolderDeliveryRecord.Phase.RETRY, note = INTERRUPTED.english))
             }
         } finally {
             pending.settled?.complete()
@@ -261,7 +262,7 @@ internal object RemoteFolderCopies {
             refused(app, rule.owner, byRule)
             settle(FolderDeliveryRecord.Phase.RETRY, SIGN_IN_REFUSED)
         } catch (_: Exception) {
-            settle(FolderDeliveryRecord.Phase.RETRY, if (!current()) INTERRUPTED else tr("remote_folder_copy.the_server_or_the_folder_could_not",
+            settle(FolderDeliveryRecord.Phase.RETRY, if (!current()) INTERRUPTED.english else tr("remote_folder_copy.the_server_or_the_folder_could_not",
                 "The server or the folder could not be read or written."))
         } finally {
             try {
@@ -285,7 +286,7 @@ internal object RemoteFolderCopies {
         byRule?.let { RemoteStandingCopies.targetRefused(app, it) }
     }
 
-    internal val INTERRUPTED: String get() = tr("remote_folder_copy.stopped_before_it_finished", "Stopped before it finished.")
+    internal val INTERRUPTED = message("remote_folder_copy.stopped_before_it_finished", "Stopped before it finished.")
 
     private val SIGN_IN_REFUSED: String get() = tr("common.the_server_refused_the_sign_in", "The server refused the sign-in.")
 }

@@ -474,7 +474,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt",
   "kind": "broad-catch",
-  "fingerprint": "41074cd9d05a5332900893e9",
+  "fingerprint": "b5ae000a44705692c919eda7",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Cancellation is caught first and rethrown. Before the shared file and folder dispatch guard admits the exact source, filter and requested Start consent, withdraw only an unsent claim. After admission retain uncertainty for read-only reconciliation."

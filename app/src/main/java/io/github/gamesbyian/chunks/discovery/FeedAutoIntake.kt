@@ -54,18 +54,6 @@ internal object FeedAutoIntake {
         "Automatic intake stopped before sending")
     private const val LABEL_TRIES = 20
     private const val LABEL_WAIT_MS = 500L
-    private val TRANSIENT_REFUSALS by localized { setOf(tr("common.client_session_unavailable", "Client session unavailable"), tr("common.could_not_verify_the_client_first",
-        "Could not verify the client first")) }
-    /**
-     * Refusals worth another try at the next check: the site or network was unavailable, the check stopped, or a saved
-     * sign-in the person can renew was expired or unreadable (those make no request). Anything else is final.
-     */
-    internal fun retryable(refusal: String, link: String): Boolean = with(io.github.gamesbyian.chunks.TorrentLinkResult) {
-        val host = try { java.net.URI(link).host.orEmpty() } catch (_: Exception) { "" }
-        refusal in setOf(TIMEOUT, OFFLINE, BUSY, NO_HOST, PROXY, STOPPED) || refusal == signInExpired(host) ||
-            refusal == signInUnreadable(host)
-    }
-
     internal suspend fun fetchTorrentLink(link: String, proceed: () -> Boolean,
                                          signIns: io.github.gamesbyian.chunks.DownloadSignInSource): io.github.gamesbyian.chunks.TorrentLinkResult =
         when (val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(link)) {
@@ -591,7 +579,7 @@ internal object FeedAutoIntake {
                         var approved = false
                         return recorded(item.key, eligible, { approved }) { ops ->
                             full(ops.client)?.add(item, folder, start) { beforeAdd().also { approved = it == null } }
-                                ?: ClientOperationOutcome.Refused(item.key, STOPPED)
+                                ?: ClientOperationOutcome.Refused(item.key, STOPPED, ClientOperationOutcome.Why.UNAVAILABLE)
                         }
                     }
                     private suspend fun recorded(hash: String, eligible: () -> Boolean, approved: () -> Boolean,
@@ -608,13 +596,13 @@ internal object FeedAutoIntake {
                                     io.github.gamesbyian.chunks.model.TransferActionKind.ADD,
                                     io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED) {
                                     val ops = operations()
-                                    exclusive.run { command(ops) } ?: ClientOperationOutcome.Refused(hash, STOPPED)
+                                    exclusive.run { command(ops) } ?: ClientOperationOutcome.Refused(hash, STOPPED, ClientOperationOutcome.Why.UNAVAILABLE)
                                 }
                             }
                         } catch (_: IntakeRevoked) {
                             if (approved()) ClientOperationOutcome.Uncertain(hash, tr("discovery.feed_auto_intake.authorization_ended_during_add",
                                 "Authorization ended during Add"))
-                            else ClientOperationOutcome.Refused(hash, STOPPED)
+                            else ClientOperationOutcome.Refused(hash, STOPPED, ClientOperationOutcome.Why.UNAVAILABLE)
                         }
                     }
                     override suspend fun label(hash: String, label: String, eligible: () -> Boolean): Boolean {
@@ -800,8 +788,7 @@ internal object FeedAutoIntake {
                             true -> Unit
                         } else {
                             // A file that is not exactly this torrent, or a final refusal, is left alone for good.
-                            val refusal = (fetched as? io.github.gamesbyian.chunks.TorrentLinkResult.Refused)?.message
-                            if (refusal != null && retryable(refusal, exact.second)) deferred += digest
+                            if ((fetched as? io.github.gamesbyian.chunks.TorrentLinkResult.Refused)?.retry == true) deferred += digest
                             continue
                         }
                         if (rule.maxPayloadMiB != null && (fetched as io.github.gamesbyian.chunks.TorrentLinkResult.Fetched)
@@ -838,16 +825,16 @@ internal object FeedAutoIntake {
                     throw cancel
                 } catch (_: Exception) {
                     if (attempted) ClientOperationOutcome.Uncertain(hash, tr("common.no_confirmed_reply", "No confirmed reply"))
-                    else ClientOperationOutcome.Refused(hash, STOPPED)
+                    else ClientOperationOutcome.Refused(hash, STOPPED, ClientOperationOutcome.Why.UNAVAILABLE)
                 }
                 when (outcome) {
                     is ClientOperationOutcome.Verified -> State.ADDED
                     is ClientOperationOutcome.Pending -> State.PENDING
-                    is ClientOperationOutcome.Refused -> when (outcome.reason) {
-                        tr("common.already_in_this_client", "Already in this client") -> State.PRESENT
+                    is ClientOperationOutcome.Refused -> when (outcome.why) {
+                        ClientOperationOutcome.Why.ALREADY_PRESENT -> State.PRESENT
                         // Nothing was sent. Forget the record and keep the item for the next check.
-                        in TRANSIENT_REFUSALS, STOPPED -> null
-                        else -> State.REFUSED
+                        ClientOperationOutcome.Why.UNAVAILABLE -> null
+                        ClientOperationOutcome.Why.OTHER -> State.REFUSED
                     }
                     is ClientOperationOutcome.Uncertain -> State.UNCERTAIN
                 }?.let { state ->

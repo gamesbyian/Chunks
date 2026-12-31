@@ -44,10 +44,11 @@ Never add a member that this kit does not name. JSON member names must not repea
 ]}
 ```
 
-One to 24 profiles. Each has exactly these three members.
+One to 24 profiles. A file from you has exactly these three members in each.
 
 - `client` is one of `rtorrent`, `qbittorrent`, `transmission`, `deluge`, `aria2`, `biglybt`.
 - `label` is the person's own name for it, 1 to 100 characters, on one line.
+- Chunks also reads sign-in members in files that a person makes or edits themselves. They are not for you: never write, ask for or accept `username`, `password` or `rpcSecret` in a profile, also when the person offers them. Leave them out, and Chunks asks for them on the device.
 - `address` is an HTTPS address of at most 512 characters: host, optional port and path. No user name, password, query or fragment. HTTP is not accepted.
 
 | Client | Address to use | Usual form |
@@ -201,7 +202,7 @@ At least one of the three members, each not empty. Up to 50 feeds with a name of
 - Templates arrive unused. Proxies need their own choice each.
 - Clients arrive as templates without a sign-in. Existing sign-ins stay.
 - A part name from a newer version is counted and not used. Do not rely on this: use only the parts in this kit.
-- Not in this format: usernames, passwords, tokens, folders, file access, notification, widget and lock settings, Smart Seeding assignments, naming rules, delivery rules, private feeds and indexers. Explain these as steps in Chunks and leave them out of the file.
+- Not in a file from you: usernames, passwords, tokens. Not in this format: folders, file access, notification, widget and lock settings, Smart Seeding assignments, naming rules, delivery rules, private feeds and indexers. Explain these as steps in Chunks and leave them out of the file.
 
 ## Worked valid and invalid examples
 
@@ -221,7 +222,7 @@ Refused as a whole, with the reason:
 
 - `"address": "http://192.0.2.10:8080"`: not HTTPS.
 - `"address": "https://user:secret@server.example/"`: contains a sign-in.
-- `"password": "..."` in a profile: a member that this kit does not name.
+- `"apiKey": "..."`, `"cookie": "..."` or `"daemon": "..."` in a profile: a member that no client has. `"username"` and `"password"` do not belong in a file from you either.
 - `"client": "utorrent"`: not a supported client.
 - `"speed.localDownload=2 MB"`: the value is not in the form of the table.
 - `"minSeconds": 5000`: not a whole number of hours.
@@ -260,7 +261,7 @@ Tell the person:
 2. In Chunks, open {{text:common.options}}, then {{text:options_categories.about_chunks}}, and press {{text:portable_settings_file.import_a_settings_file}}. Choose the file, or paste its text. {{text:common.connections}}, {{text:connection_destinations.more_offline_tools}}, {{text:portable_setup.import_setup}} accepts the same file..
 3. Chunks reads the file on the device. Reading it changes nothing and contacts nobody.
 4. Review each part and choose what to use.
-5. For clients, press {{text:setup_completion.start}}. The screen {{text:setup_completion.title}} lists each client with the sign-in it needs. The person enters it there, checks it and saves it, one client at a time. A client that fails does not stop the others. The rest can wait: the list stays in {{text:common.connections}} and is there again after a restart, without the typed sign-ins.
+5. For clients, press {{text:setup_completion.start}}. The screen {{text:setup_completion.title}} lists each client with the sign-in it needs. The person enters it there, checks it and saves it, one client at a time. A client that fails does not stop the others. If a person's own file already has a sign-in, Chunks shows its username, hides its password and asks only for what is missing. The rest can wait: the list stays in {{text:common.connections}} and is there again after a restart, without the typed sign-ins.
 6. Seeding rules, routing rules and templates stay inactive until the person applies them.
 
 If Chunks refuses the file, nothing was changed. Compare the file with this kit, correct it and return it again. Nothing in this file moves, starts or deletes a transfer.

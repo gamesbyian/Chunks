@@ -54,7 +54,8 @@ import io.github.gamesbyian.chunks.l10n.tr
  */
 internal object CarryJobRules {
     /** What the source has now. A null limit could not be read; 0 is no limit. */
-    data class Rules(val download: Long?, val upload: Long?, val seeding: SeedingPolicy?, val clientLabel: String) {
+    data class Rules(val download: Long?, val upload: Long?, val seeding: SeedingPolicy?, val clientLabel: String,
+                     /** This device: Chunks' own rules are all there is. */ val local: Boolean = false) {
         val none get() = download == 0L && upload == 0L && seeding == null
 
         /** Every rule in words, with the ones that cannot be read. */
@@ -71,7 +72,7 @@ internal object CarryJobRules {
             tr("carry_job_rules.a_ratio_or_time_limit_set_in",
                 "A ratio or time limit set in {clientLabel} itself is not read or carried",
                 clientLabel)
-                .takeIf { clientLabel != tr("common.this_device_2", "This device") })
+                .takeIf { !local })
     }
 
     /** One rule to mention. [carried]: it is in place, and only applies under the stated condition. */
@@ -85,7 +86,8 @@ internal object CarryJobRules {
         suspend fun limit(direction: CapDirection) = own(client, identity, registration, direction)?.current
         val key = registration?.receiptHash ?: identity.storedIdentity()
         return Rules(limit(CapDirection.DOWNLOAD), limit(CapDirection.UPLOAD),
-            withContext(Dispatchers.IO) { SeedingAddChoice.current(context, environment(clientId), key) }, clientLabel)
+            withContext(Dispatchers.IO) { SeedingAddChoice.current(context, environment(clientId), key) }, clientLabel,
+            local = clientId == EnvironmentSnapshots.LOCAL.value)
     }
 
     /** Applies [rules] to the exact copy on [target], each once. Returns what a person should know; empty when everything carried over. */

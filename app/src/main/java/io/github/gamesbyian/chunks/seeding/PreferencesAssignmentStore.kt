@@ -124,7 +124,7 @@ class PreferencesAssignmentStore(
             stoppedByRule = if (o.isNull("stopped")) null else o.getString("stopped"),
             note = if (o.isNull("note")) null else o.getString("note"),
             stopAttemptedReason = if (o.isNull("stopAttempt")) null else o.getString("stopAttempt"),
-            capPending = if (!o.has("capPending")) o.opt("note") == CAP_UNCONFIRMED
+            capPending = if (!o.has("capPending")) o.opt("note") == CAP_UNCONFIRMED.english
                 else o.get("capPending") as Boolean)
     } catch (_: Exception) { unreadableAssignment() }
 

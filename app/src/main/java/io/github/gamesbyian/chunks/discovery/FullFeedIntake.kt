@@ -66,13 +66,14 @@ internal class QBittorrentFullIntake(private val client: QBittorrentClient) : Fu
         val key = item.key
         val identity = item.identity
         fun unsure() = ClientOperationOutcome.Refused(key, tr("common.could_not_verify_the_client_first",
-            "Could not verify the client first"))
+            "Could not verify the client first"), ClientOperationOutcome.Why.UNAVAILABLE)
         val place = try {
             // Either half of a hybrid already here is the same torrent.
             val present = setOfNotNull(identity.v1, requireNotNull(identity.v2).take(40))
             if (client.torrents().any { it.hash.lowercase() in present || it.reportedBep52?.identity?.let { job ->
                     job.v2 == identity.v2 || job.v1 != null && job.v1 == identity.v1 } == true })
-                return ClientOperationOutcome.Refused(key, tr("common.already_in_this_client", "Already in this client"))
+                return ClientOperationOutcome.Refused(key, tr("common.already_in_this_client", "Already in this client"),
+                    ClientOperationOutcome.Why.ALREADY_PRESENT)
             folder ?: ClientHashes.requireDirectory(client.session().defaultDownloadDirectory ?: return unsure())
         } catch (cancel: CancellationException) { throw cancel
         } catch (_: IOException) { return unsure()
@@ -84,7 +85,7 @@ internal class QBittorrentFullIntake(private val client: QBittorrentClient) : Fu
             if (stopped != null) throw ClientRefusedException(tr("common.stopped_2", "Stopped"))
             boundary?.beforeWrite()
         }
-        stopped?.let { return ClientOperationOutcome.Refused(key, it) }
+        stopped?.let { return ClientOperationOutcome.Refused(key, it, ClientOperationOutcome.Why.UNAVAILABLE) }
         if (added !is ClientOperationOutcome.Verified || !start) return added.under(key)
         val registration = added.observed?.reportedBep52
             ?: return ClientOperationOutcome.Pending(key, null, tr("discovery.full_feed_intake.added_stopped_start_was_not_sent",

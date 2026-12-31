@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.savedNoteText
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -196,7 +197,12 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
 
         companion object {
             const val MAX_NAME_LENGTH = 48
-            val SUGGESTED_NAME: String get() = tr("local_completion_watches.selected_files_completion", "Selected files completion")
+            private val SUGGESTED = message("local_completion_watches.selected_files_completion", "Selected files completion")
+            private val SUGGESTED_ERROR = message("local_completion_notice_panel.download_error", "Download error")
+            /** These two names are kept as built in and only shown in the chosen language. */
+            val SUGGESTED_NAME: String = SUGGESTED.english
+            val SUGGESTED_ERROR_NAME: String = SUGGESTED_ERROR.english
+            fun shownName(name: String) = savedNoteText(name, SUGGESTED, SUGGESTED_ERROR)
             val DEFAULT = Rule(SUGGESTED_NAME)
             fun validName(name: String) =
                 name.isNotBlank() && name.length <= MAX_NAME_LENGTH && name.none(Char::isISOControl)
@@ -233,7 +239,7 @@ internal class LocalCompletionWatches(private val capacity: Int = 32) {
         val id: Long, val wantedBytes: Long, val files: List<Int>, val outcome: Outcome, val rule: Rule, val collection: CollectionAction?,
         val webhook: WebhookAction? = null, val omitTime: Boolean = false
     ) {
-        fun entry() = Entry(id, outcome, omitTime = omitTime, onError = rule.onError, activeName = rule.name.takeIf { outcome == Outcome.WATCHING })
+        fun entry() = Entry(id, outcome, omitTime = omitTime, onError = rule.onError, activeName = Rule.shownName(rule.name).takeIf { outcome == Outcome.WATCHING })
     }
 
     private var nextId = 1L

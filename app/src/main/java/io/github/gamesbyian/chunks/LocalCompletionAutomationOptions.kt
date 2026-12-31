@@ -274,7 +274,7 @@ private fun ActiveCompletionRuleDetails(
         val rule = reviewed.rule
         val conditions = rule.checks(DeviceTransferConditions(null, null, null, null)).map { it.label }
         buildList {
-            add(rule.name)
+            add(LocalCompletionWatches.Rule.shownName(rule.name))
             add(tr("local_completion_automation_options.scope_this_device_current_download_session",
                 "Scope · This device, current download session"))
             add(if (rule.onError) tr("local_completion_automation_options.when_retryable_engine_error", "When · Retryable engine error") else tr("local_completion_automation_options.when_the_selected_files_are_verified_complete",
@@ -326,7 +326,7 @@ private fun ActiveCompletionRuleDetails(
             confirmButton = {},
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(reviewed.rule.name)
+                    Text(LocalCompletionWatches.Rule.shownName(reviewed.rule.name))
                     Text(tr("local_completion_automation_options.selected_files_bytes",
                         "{selectedFiles} selected files · {selectedBytes} bytes",
                         reviewed.selectedFiles, reviewed.selectedBytes))

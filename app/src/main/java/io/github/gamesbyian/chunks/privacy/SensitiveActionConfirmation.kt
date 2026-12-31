@@ -55,7 +55,7 @@ internal object SensitiveActionConfirmation {
 
     private var waiting: Confirmation? = null
 
-    /** [always] asks even with no transfer lock on: for the one action that lets saved passwords leave the app. */
+    /** [always] asks even with no transfer lock on: for the actions that let saved passwords leave the app. */
     fun request(context: Context, title: String, scope: String?, always: Boolean = false, action: () -> Unit) {
         val policy = TransferPrivacyPolicyStore(context)
         fun requiredMethods() = policy.sensitiveMethods(scope)

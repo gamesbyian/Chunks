@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.savedNoteText
+import io.github.gamesbyian.chunks.l10n.message
 import io.github.gamesbyian.chunks.model.sortedByNaturalPath
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import androidx.compose.foundation.layout.Arrangement
@@ -243,7 +245,7 @@ private suspend fun enableServerFinishInOrderAfterAdd(
             tr("common.finish_in_order_is_on_for_files", "Finish in Order is on for {orderCount} files.", policy.order.size)
         is FinishInOrderRunner.Step.Suspended -> tr("common.finish_in_order_is_paused",
             "Finish in Order is paused: {suspendedReason}",
-            applied.record.suspendedReason)
+            applied.record.shownSuspension())
         else -> tr("remote_finish_in_order_panel.finish_in_order_is_saved_the_remote",
             "Finish in Order is saved; the remote client did not confirm its first change. Check the transfer before relying on it.")
     }
@@ -351,7 +353,7 @@ internal fun ServerFinishInOrderPanel(
         is FinishInOrderRunner.Step.Idle -> null
         is FinishInOrderRunner.Step.Reconciled -> tr("remote_finish_in_order_panel.the_last_interrupted_change_was_checked_nothing",
             "The last interrupted change was checked; nothing was repeated.")
-        is FinishInOrderRunner.Step.Suspended -> step.record.suspendedReason
+        is FinishInOrderRunner.Step.Suspended -> step.record.shownSuspension()
         is FinishInOrderRunner.Step.StorageFailed ->
             if (step.record.pending.isNotEmpty())
                 tr("remote_finish_in_order_panel.chunks_could_not_save_recovery_of_the",
@@ -405,7 +407,7 @@ internal fun ServerFinishInOrderPanel(
                             val saved = FinishInOrderController.exclusive {
                                 withContext(Dispatchers.IO) {
                                     store.get(hash) == current && mutationCurrent() &&
-                                        store.update(hash, current.copy(suspendedReason = USER_PAUSE))
+                                        store.update(hash, current.copy(suspendedReason = FINISH_ORDER_USER_PAUSE.english))
                                 }
                             }
                             if (saved) tr("remote_finish_in_order_panel.scheduling_paused_existing_priorities_remain_in_place",
@@ -415,7 +417,7 @@ internal fun ServerFinishInOrderPanel(
                         }
                     }, enabled = !stale && !working) { Text(tr("remote_finish_in_order_panel.pause_finish_in_order",
                         "Pause Finish in Order")) }
-                } else if (current.suspendedReason == USER_PAUSE) {
+                } else if (current.suspendedReason == FINISH_ORDER_USER_PAUSE.english) {
                     Text(tr("remote_finish_in_order_panel.only_scheduling_is_paused_the_transfer_can",
                         "Only scheduling is paused. The transfer can keep downloading. Saved edits take effect after Resume."))
                     if (!reviewing) OutlinedButton({ reviewing = true }, enabled = !stale && !working) {
@@ -523,11 +525,13 @@ internal fun ServerFinishInOrderPanel(
     }
 }
 
-private val USER_PAUSE: String get() = tr("remote_finish_in_order_panel.finish_in_order_paused_by_you", "Finish in Order paused by you.")
+internal val FINISH_ORDER_USER_PAUSE = message("remote_finish_in_order_panel.finish_in_order_paused_by_you", "Finish in Order paused by you.")
+
+internal fun FinishInOrderRecord.shownSuspension() = suspendedReason?.let { savedNoteText(it, FINISH_ORDER_USER_PAUSE) }
 
 internal fun pausedRemoteOrder(record: FinishInOrderRecord, files: List<LocalTransferFile>,
                                mode: FinishInOrderPlanner.Mode, indices: List<Int>): FinishInOrderRecord? {
-    if (record.suspendedReason != USER_PAUSE || record.pending.isNotEmpty() || record.finished ||
+    if (record.suspendedReason != FINISH_ORDER_USER_PAUSE.english || record.pending.isNotEmpty() || record.finished ||
         mode == FinishInOrderPlanner.Mode.SEQUENTIAL_PLAYBACK || files.distinctBy { it.index }.size != files.size ||
         indices.size != record.policy.order.size || indices.distinct().size != indices.size) return null
     val existing = record.policy.order.associateBy { it.index }

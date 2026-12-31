@@ -176,12 +176,12 @@ class DownloadSignInsTest {
 
     @Test fun expiredUnreadableOrRefusedStopsWithoutFetchingAnonymously() {
         val expired = Recorder(emptyMap(), torrent)
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.signInExpired("tracker.example")),
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.signInExpired("tracker.example")),
             fetch(expired, { o, _ -> DownloadSignInLookup.Expired(o, 10L) }, "https://tracker.example/dl?id=7"))
         assertTrue("no request at all", expired.requests.isEmpty())
 
         val unreadable = Recorder(emptyMap(), torrent)
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.signInUnreadable("tracker.example")),
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.signInUnreadable("tracker.example")),
             fetch(unreadable, { _, _ -> throw IllegalStateException("keystore") }, "https://tracker.example/dl?id=7"))
         assertTrue(unreadable.requests.isEmpty())
 

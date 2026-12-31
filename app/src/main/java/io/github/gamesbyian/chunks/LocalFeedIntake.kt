@@ -83,8 +83,9 @@ internal class LocalFeedTarget(
     private suspend fun submit(request: ClientAddRequest, eligible: () -> Boolean, beforeAdd: suspend () -> String?,
                                folder: Boolean): ClientOperationOutcome {
         val hash = request.source.infoHash
-        fun refused(reason: String) = ClientOperationOutcome.Refused(hash, reason)
-        fun defer() = refused(tr("common.client_session_unavailable", "Client session unavailable"))
+        fun refused(reason: String, why: ClientOperationOutcome.Why = ClientOperationOutcome.Why.OTHER) =
+            ClientOperationOutcome.Refused(hash, reason, why)
+        fun defer() = refused(tr("common.client_session_unavailable", "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE)
         if (!eligible()) return defer()
         val place = downloads() ?: return defer()
         val uri = (request.source as? ClientAddSource.Magnet)?.uri
@@ -119,7 +120,8 @@ internal class LocalFeedTarget(
         if (!eligible() || !fence.beginMutation()) return defer()
         try {
             val inventory = engine.completeIdentityInventory() ?: return defer()
-            if (hash in inventory) return refused(tr("common.already_in_this_client", "Already in this client"))
+            if (hash in inventory) return refused(tr("common.already_in_this_client", "Already in this client"),
+                ClientOperationOutcome.Why.ALREADY_PRESENT)
             val session = LocalAddAttemptSession()
             val submission = withContext(Dispatchers.Main.immediate +
                 io.github.gamesbyian.chunks.model.TransferActionRule(io.github.gamesbyian.chunks.model.TransferActionOrigin.FEED)) {

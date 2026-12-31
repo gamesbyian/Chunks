@@ -74,6 +74,7 @@ jobs:
           python3 tools/check_network_traffic_census.py
           python3 tools/check_coroutine_cancellation.py --reviews tools/coroutine_cancellation_reviews.json
           python3 tools/build_language_catalog.py --check
+          python3 -m unittest discover -s tests -p test_language_decisions.py
           python3 tools/check_aya_pin.py
       - uses: actions/setup-java@v4
         with:

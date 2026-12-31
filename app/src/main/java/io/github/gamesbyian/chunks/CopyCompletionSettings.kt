@@ -34,7 +34,7 @@ internal fun CopyCompletionSettings(
     ReviewableAlertDialog(onDismissRequest = cancel, title = { Text(tr("copy_completion_settings.apply_rule_settings",
         "Apply rule settings")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(tr("copy_completion_settings.from_rule", "From rule {id} · {ruleName}", source.id, source.rule.name))
+            Text(tr("copy_completion_settings.from_rule", "From rule {id} · {ruleName}", source.id, LocalCompletionWatches.Rule.shownName(source.rule.name)))
             Text(source.rule.settingsSummary())
             Text(if (source.rule.onError) tr("copy_completion_settings.apply_conditions_to_error_rules_only_each",
                 "Apply conditions to error rules only. Each rule keeps its name, download and selected files.")
@@ -46,7 +46,7 @@ internal fun CopyCompletionSettings(
             if (reviewed != null) Text(tr("copy_completion_settings.replace_these_settings_immediately",
                 "Replace these settings immediately"))
             for (target in reviewed ?: choices) {
-                val label = tr("copy_completion_settings.rule", "Rule {id} · {ruleName}", target.id, target.rule.name)
+                val label = tr("copy_completion_settings.rule", "Rule {id} · {ruleName}", target.id, LocalCompletionWatches.Rule.shownName(target.rule.name))
                 if (reviewed == null) FilterChip(target.id in selected, {
                     selected = if (target.id in selected) selected - target.id else selected + target.id
                 }, { Text(label) }, modifier = button)

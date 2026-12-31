@@ -53,7 +53,7 @@ class PinnedTorrentLinkTransportTest {
             if (resolutions == 1) listOf(publicIp) else listOf(privateIp)
         }, transport = transport)
         val result = fetcher.fetch(TorrentLinkCheck.inspect(uri.toString()) as TorrentLinkCheck.Fetchable)
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE), result)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.OFFLINE), result)
         assertEquals("No second DNS lookup can replace the validated answer", 1, resolutions)
         assertEquals(listOf(InetSocketAddress(publicIp, 8443)), attempted)
     }
@@ -107,7 +107,7 @@ class PinnedTorrentLinkTransportTest {
         val transport = PinnedTorrentLinkTransport(proxies = { listOf(proxy, Proxy.NO_PROXY) },
             beforeConnect = { connects++ })
         val link = TorrentLinkCheck.inspect(uri.toString()) as TorrentLinkCheck.Fetchable
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.PROXY),
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.PROXY),
             TorrentLinkFetcher(resolve = { listOf(publicIp) }, transport = transport).fetch(link))
         assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.LOCAL_NETWORK),
             TorrentLinkFetcher(resolve = { listOf(publicIp, privateIp) }, transport = transport).fetch(link))

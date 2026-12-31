@@ -39,7 +39,7 @@ internal fun reviewedChangeReport(changes: List<ObservedChange>, saved: Boolean,
             "Observations from this app session."))
         add(tr("reviewed_transfer_change_report.times_are_in_utc_changes_between_reads",
             "Times are in UTC. Changes between reads may be missed, and their cause is unknown."))
-        changes.asReversed().forEach { add("${Instant.ofEpochMilli(it.atEpochMillis)} · ${it.text}") }
+        changes.asReversed().forEach { add("${Instant.ofEpochMilli(it.atEpochMillis)} · ${it.shown}") }
         if (dropped > 0) add(tr("reviewed_transfer_change_report.older_observations_are_no_longer_kept",
             "{dropped} older observations are no longer kept.",
             dropped))

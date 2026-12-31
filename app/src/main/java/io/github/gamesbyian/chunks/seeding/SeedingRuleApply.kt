@@ -70,7 +70,7 @@ object SeedingRuleApply {
             val sameCap = current.policy?.uploadLimit?.bytesPerSecond == plan.rule.policy.uploadLimit?.bytesPerSecond
             val next = current.copy(
                 capPending = current.capPending && sameCap,
-                note = current.note?.takeUnless { !sameCap && it == CAP_UNCONFIRMED },
+                note = current.note?.takeUnless { !sameCap && it == CAP_UNCONFIRMED.english },
                 policy = plan.rule.policy, source = SeedingResolution.Source.RULE, ruleId = plan.rule.id,
                 reasons = change.reasons + tr("seeding.seeding_rule_apply.applied_to_this_existing_transfer_at_your",
                     "Applied to this existing transfer at your request."),

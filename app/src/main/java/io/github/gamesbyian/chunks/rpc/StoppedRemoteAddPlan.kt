@@ -3,18 +3,28 @@ package io.github.gamesbyian.chunks.rpc
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.Message
+import io.github.gamesbyian.chunks.l10n.message
 import io.github.gamesbyian.chunks.l10n.tr
 
 /** The folder syntax shared by explicit rTorrent Add and its saved or observed suggestions. */
-internal fun rTorrentAddDestinationProblem(path: String): String? = when {
-    !path.startsWith('/') || path.length !in 2..1024 -> tr("verified_add_screen.choose_a_specific_absolute_remote_destination",
-        "Choose a specific absolute remote destination")
-    path.splitToSequence('/').drop(1).any { it.isBlank() || it == "." || it == ".." } -> tr("verified_add_screen.invalid_remote_destination_path",
-        "Invalid remote destination path")
-    path.any { it.code < 32 || it in ",;=\\\"'\u0060\$()\\\\" } -> tr("verified_add_screen.unsupported_characters_in_rtorrent_destination",
-        "Unsupported characters in rTorrent destination")
+internal fun rTorrentAddDestinationProblem(path: String): RTorrentDestinationProblem? = when {
+    !path.startsWith('/') || path.length !in 2..1024 -> RTorrentDestinationProblem.NOT_ABSOLUTE
+    path.splitToSequence('/').drop(1).any { it.isBlank() || it == "." || it == ".." } -> RTorrentDestinationProblem.SEGMENTS
+    path.any { it.code < 32 || it in ",;=\\\"'\u0060\$()\\\\" } -> RTorrentDestinationProblem.CHARACTERS
     else -> null
 }
+
+internal enum class RTorrentDestinationProblem(private val message: Message) {
+    NOT_ABSOLUTE(message("verified_add_screen.choose_a_specific_absolute_remote_destination",
+        "Choose a specific absolute remote destination")),
+    SEGMENTS(message("verified_add_screen.invalid_remote_destination_path", "Invalid remote destination path")),
+    CHARACTERS(message("verified_add_screen.unsupported_characters_in_rtorrent_destination",
+        "Unsupported characters in rTorrent destination"));
+    val text: String get() = message.text
+}
+
+internal class RTorrentDestinationRefusal(val problem: RTorrentDestinationProblem) : IllegalArgumentException(problem.text)
 
 /** A validated v1 Add target. Keep as a normal class: a data-class copy() bypasses private-constructor validation. */
 class StoppedRemoteAddPlan private constructor(
@@ -34,7 +44,7 @@ class StoppedRemoteAddPlan private constructor(
         private val TRACKER_PARAMETER = Regex("[?&]tr(?:\\.[^=&]*)?=[^&]", RegexOption.IGNORE_CASE)
         private val hashPattern = Regex("[0-9a-fA-F]{40}")
         private fun validatePath(path: String): String {
-            rTorrentAddDestinationProblem(path)?.let { throw IllegalArgumentException(it) }
+            rTorrentAddDestinationProblem(path)?.let { throw RTorrentDestinationRefusal(it) }
             return path
         }
 

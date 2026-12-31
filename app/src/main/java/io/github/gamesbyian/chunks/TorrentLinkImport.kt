@@ -35,7 +35,10 @@ import io.github.gamesbyian.chunks.l10n.tr
  */
 internal sealed class TorrentLinkCheck {
     object NotALink : TorrentLinkCheck()
-    data class Problem(val message: String) : TorrentLinkCheck()
+    data class Problem(val message: String, val kind: Kind = Kind.OTHER) : TorrentLinkCheck() {
+        /** What a caller may act on; [message] is only shown. */
+        enum class Kind { OTHER, PLAIN_HTTP, CREDENTIALS }
+    }
     /** [display] is the host and last path segment only; queries (tokens, passkeys) are never shown. */
     data class Fetchable(val uri: URI, val display: String, val expectedV2: String? = null,
                          val selected: Set<Int>? = null, val expectedV1: String? = null) : TorrentLinkCheck() {
@@ -75,8 +78,8 @@ internal sealed class TorrentLinkCheck {
                 return Problem(tr("torrent_link_import.in_local_add_choose_paste_browser_peer",
                     "In Local Add, choose Paste browser peer code or link to check this definition offline."))
             val cleartext = uri.scheme.equals("http", ignoreCase = true)
-            if (cleartext && !allowHttp) return Problem(PLAIN_HTTP)
-            if (uri.rawUserInfo != null) return Problem(CREDENTIALS)
+            if (cleartext && !allowHttp) return Problem(PLAIN_HTTP, Problem.Kind.PLAIN_HTTP)
+            if (uri.rawUserInfo != null) return Problem(CREDENTIALS, Problem.Kind.CREDENTIALS)
             if (cleartext && !carriesNothingPrivate(uri)) return Problem(PRIVATE_HTTP)
             val host = uri.host?.takeIf { it.isNotBlank() } ?: return Problem(UNSUPPORTED)
             if (uri.port != -1 && uri.port !in 1..65535) return Problem(UNSUPPORTED)
@@ -181,9 +184,14 @@ internal sealed class TorrentLinkResult {
     data class Fetched(val bytes: ByteArray, val preview: LocalMetainfoPreview, val display: String,
                        val proposedFiles: LocalMagnetFiles? = null) :
         TorrentLinkResult()
-    data class Refused(val message: String) : TorrentLinkResult()
+    /**
+     * [retry]: worth another try later. The site or network was unavailable, the check stopped, or a saved sign-in the
+     * person can renew was expired or unreadable (those make no request). Anything else is final.
+     */
+    data class Refused(val message: String, val retry: Boolean = false) : TorrentLinkResult()
 
     companion object {
+        fun later(message: String) = Refused(message, retry = true)
         val LOCAL_NETWORK: String get() = tr("torrent_link_import.this_link_points_to_this_device_or",
             "This link points to this device or a private network. Chunks only fetches torrent links from public sites.")
         val PROXY: String get() = tr("torrent_link_import.chunks_cannot_verify_the_destination_behind_this",
@@ -273,12 +281,12 @@ internal class TorrentLinkFetcher(
             try { signIns.lookup(origin, clock()) } catch (_: Exception) { DownloadSignInLookup.Unreadable(origin) }) {
             DownloadSignInLookup.None -> null
             is DownloadSignInLookup.Usable -> found.signIn
-            is DownloadSignInLookup.Expired -> return TorrentLinkResult.Refused(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))
-            is DownloadSignInLookup.Unreadable -> return TorrentLinkResult.Refused(TorrentLinkResult.signInUnreadable(start.uri.host.orEmpty()))
+            is DownloadSignInLookup.Expired -> return TorrentLinkResult.later(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))
+            is DownloadSignInLookup.Unreadable -> return TorrentLinkResult.later(TorrentLinkResult.signInUnreadable(start.uri.host.orEmpty()))
         }
         repeat(maxRedirects + 1) {
             // An unattended caller can withdraw before any further request.
-            if (!proceed()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
+            if (!proceed()) return TorrentLinkResult.later(TorrentLinkResult.STOPPED)
             val encrypted = uri.scheme.equals("https", ignoreCase = true)
             val permittedCleartext = start.cleartext && !secured && uri.scheme.equals("http", ignoreCase = true)
             if (!encrypted && !permittedCleartext)
@@ -296,11 +304,11 @@ internal class TorrentLinkFetcher(
             secured = secured || encrypted
             val host = hop.uri.host ?: return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
             val addresses = try { route.resolve(host).toList() } catch (_: UnknownHostException) {
-                return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
+                return TorrentLinkResult.later(TorrentLinkResult.NO_HOST)
             } catch (_: SecurityException) {
-                return TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE)
+                return TorrentLinkResult.later(TorrentLinkResult.OFFLINE)
             }
-            if (addresses.isEmpty()) return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
+            if (addresses.isEmpty()) return TorrentLinkResult.later(TorrentLinkResult.NO_HOST)
             if (!(if (HomeServices.origin(hop.uri) == HomeServices.origin(start.uri) && encrypted) 
                     HomeServices.admits(hop.uri, addresses, HomeServices.Use.SOURCES)
                 else addresses.all(TorrentLinkAddressPolicy::allowed))) return TorrentLinkResult.Refused(TorrentLinkResult.LOCAL_NETWORK)
@@ -315,7 +323,7 @@ internal class TorrentLinkFetcher(
                     if (!sameSiteOnly || signIn == null) return true
                     return signIns.lookup(signIn.origin, clock()) == DownloadSignInLookup.Usable(signIn) && proceed()
                 }
-                if (!current()) return TorrentLinkResult.Refused(TorrentLinkResult.STOPPED)
+                if (!current()) return TorrentLinkResult.later(TorrentLinkResult.STOPPED)
                 route.transport.getSigned(uri, addresses, timeoutMs, headers, ::current).use { response ->
                     when (response.status) {
                         in 300..399 -> {
@@ -329,21 +337,21 @@ internal class TorrentLinkFetcher(
                         401, 403 -> return TorrentLinkResult.Refused(
                             if (signIn != null) TorrentLinkResult.signInRefused(start.uri.host.orEmpty()) else TorrentLinkResult.REFUSED)
                         404, 410 -> return TorrentLinkResult.Refused(TorrentLinkResult.NOT_FOUND)
-                        429, in 500..599 -> return TorrentLinkResult.Refused(TorrentLinkResult.BUSY)
+                        429, in 500..599 -> return TorrentLinkResult.later(TorrentLinkResult.BUSY)
                         200 -> return read(response, start, local || qBittorrentDocument, !encrypted)
                         else -> return TorrentLinkResult.Refused(TorrentLinkResult.UNEXPECTED)
                     }
                 }
             } catch (refused: TorrentLinkTransportRefusal) {
-                return TorrentLinkResult.Refused(refused.reason)
+                return TorrentLinkResult.Refused(refused.reason, retry = refused.kind == TorrentLinkTransportRefusal.Kind.PROXY)
             } catch (_: SocketTimeoutException) {
-                return TorrentLinkResult.Refused(TorrentLinkResult.TIMEOUT)
+                return TorrentLinkResult.later(TorrentLinkResult.TIMEOUT)
             } catch (_: java.io.InterruptedIOException) {
-                return TorrentLinkResult.Refused(TorrentLinkResult.TIMEOUT)
+                return TorrentLinkResult.later(TorrentLinkResult.TIMEOUT)
             } catch (_: UnknownHostException) {
-                return TorrentLinkResult.Refused(TorrentLinkResult.NO_HOST)
+                return TorrentLinkResult.later(TorrentLinkResult.NO_HOST)
             } catch (_: IOException) {
-                return TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE)
+                return TorrentLinkResult.later(TorrentLinkResult.OFFLINE)
             }
         }
         return TorrentLinkResult.Refused(TorrentLinkResult.TOO_MANY_REDIRECTS)

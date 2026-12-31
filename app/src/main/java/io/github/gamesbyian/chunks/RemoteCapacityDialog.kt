@@ -225,9 +225,9 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
     val predicted = plan.active.size - selected.size + if (chosen == Mode.WAIT) 0 else 1
     val afterSeeds = plan.active.count { it.seed && it.hash !in selected } +
         if (plan.target.seed && chosen != Mode.WAIT) 1 else 0
-    fun cap(title: String, value: NativeQueue.Limit, before: Int, after: Int): String =
+    fun cap(title: String, value: NativeQueue.Limit, before: Int, after: Int, checking: Boolean = false): String =
         "$title · $before → $after · " + (if (value.limited) tr("remote_capacity_dialog.limit", "limit {slots}", value.slots) else tr("common.unlimited_2", "unlimited")) +
-            (if (value.limited && before >= value.slots && title != tr("common.checking_2", "Checking")) " · full" else "")
+            (if (value.limited && before >= value.slots && !checking) " · full" else "")
     Dialog(onDismissRequest = { finish(null) }) {
         Surface(shape = MaterialTheme.shapes.large) {
             LazyColumn(state = list, modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -249,7 +249,7 @@ internal fun RemoteCapacityPrompt(plan: RemoteAdmission, label: String,
                     plan.limits.total?.let { Text(cap(tr("common.overall", "Overall"), it, plan.active.size, predicted)) }
                         ?: Text(tr("remote_capacity_dialog.no_overall_or_checking_limit_reported", "No overall or checking limit reported."))
                     Text(cap(tr("common.seeds", "Seeds"), plan.limits.seeds, plan.seeds, afterSeeds))
-                    plan.limits.checking?.let { Text(cap(tr("common.checking_2", "Checking"), it, 0, 0)) }
+                    plan.limits.checking?.let { Text(cap(tr("common.checking_2", "Checking"), it, 0, 0, checking = true)) }
                     Text(tr("remote_capacity_dialog.selected_of_active",
                         "{selectedCount} selected of {activeCount} active",
                         selected.size, plan.active.size), Modifier.semantics {

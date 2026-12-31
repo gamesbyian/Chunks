@@ -276,10 +276,11 @@ internal fun distinctAccountLabels(labels: Map<EnvironmentId, String>): Map<Envi
         if (id == EnvironmentSnapshots.LOCAL || counts.getValue(keys.getValue(id)) == 1) continue
         val original = labels.getValue(id)
         val plain = original.withoutRemotePrefix()
-        val reference = protocolAccountReference(id.value)?.let { tr("common.account", "Account {value}", it) } ?: tr("common.account_2", "Account")
+        val known = protocolAccountReference(id.value)
+        val reference = known?.let { tr("common.account", "Account {value}", it) } ?: tr("common.account_2", "Account")
         var ordinal = 1
         while (true) {
-            val suffix = if (reference == tr("common.account_2", "Account") || ordinal > 1) " ($ordinal)" else ""
+            val suffix = if (known == null || ordinal > 1) " ($ordinal)" else ""
             val name = "$reference$suffix · $plain".let { if (plain == original) it else remoteLabel(it) }
             if (reserved.add(displayKey(id, name))) {
                 result[id] = name

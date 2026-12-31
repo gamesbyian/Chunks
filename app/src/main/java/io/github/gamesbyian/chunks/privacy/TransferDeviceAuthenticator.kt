@@ -24,7 +24,11 @@ internal object TransferPrivacyRuntime {
     /** Bumped when an unlock or lock changes what a scope may show (observable by Compose). */
     var visibilityRevision by mutableIntStateOf(0)
         private set
-    val session = TransferPrivacySession(onVisibilityChanged = { visibilityRevision++ }) { SystemClock.elapsedRealtime() }
+    val session = TransferPrivacySession(onVisibilityChanged = {
+        visibilityRevision++
+        // A sign-in from an imported file waits only while the same screens stay open.
+        io.github.gamesbyian.chunks.SetupCompletion.dropSignIns()
+    }) { SystemClock.elapsedRealtime() }
     /**
      * Bumped on every background and foreground transition. Consequential writes and one-shot
      * reviews compare it so nothing authorized before an app switch runs after it. Drafts, open

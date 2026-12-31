@@ -81,7 +81,7 @@ class SharedTorrentLinkIntakeInstrumentedTest {
         val result = TorrentLinkFetcher(resolve = {
             if (lookups.incrementAndGet() == 1) listOf(allowed) else listOf(forbidden)
         }, transport = transport).fetch(TorrentLinkCheck.inspect(url) as TorrentLinkCheck.Fetchable)
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.OFFLINE), result)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.OFFLINE), result)
         assertEquals(1, lookups.get())
         assertEquals(listOf(java.net.InetSocketAddress(allowed, 443)), attempts.toList())
     }
@@ -95,7 +95,7 @@ class SharedTorrentLinkIntakeInstrumentedTest {
             beforeConnect = { org.junit.Assert.fail("No connection behind an unverifiable proxy") })
         val result = TorrentLinkFetcher(resolve = { listOf(allowed) }, transport = transport)
             .fetch(TorrentLinkCheck.inspect(url) as TorrentLinkCheck.Fetchable)
-        assertEquals(TorrentLinkResult.Refused(TorrentLinkResult.PROXY), result)
+        assertEquals(TorrentLinkResult.later(TorrentLinkResult.PROXY), result)
     }
 
     @Test fun destinationChooserDescribesALinkWithoutClaimingToAddIt() {

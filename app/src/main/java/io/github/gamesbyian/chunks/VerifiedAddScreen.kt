@@ -63,6 +63,8 @@ import io.github.gamesbyian.chunks.rpc.RemoteAddAndStart
 import io.github.gamesbyian.chunks.rpc.StoppedRemoteAddPlan
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.rpc.RTorrentDestinationProblem
+import io.github.gamesbyian.chunks.rpc.RTorrentDestinationRefusal
 import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -503,25 +505,25 @@ internal fun VerifiedAddScreen(
             else StoppedRemoteAddPlan.fromMagnet(link, effectiveDestination)
         }
     } catch (failure: IllegalArgumentException) {
-        // Match only our fixed validation messages, never display arbitrary
+        // Match only our own validation problems, never display arbitrary
         // untrusted magnet input or server-provided exception text.
-        addGuidance = when (failure.message) {
-            tr("verified_add_screen.choose_a_specific_absolute_remote_destination", "Choose a specific absolute remote destination") -> {
+        addGuidance = when ((failure as? RTorrentDestinationRefusal)?.problem) {
+            RTorrentDestinationProblem.NOT_ABSOLUTE -> {
                 invalidDestination = true
                 tr("verified_add_screen.choose_an_absolute_remote_folder_starting_with",
                     "Choose an absolute remote folder starting with / (for example, /downloads).")
             }
-            tr("verified_add_screen.invalid_remote_destination_path", "Invalid remote destination path") -> {
+            RTorrentDestinationProblem.SEGMENTS -> {
                 invalidDestination = true
                 tr("verified_add_screen.invalid_destination_remove_repeated_slashes_and_path",
                     "Invalid destination: remove repeated slashes, '.' and '..' path segments.")
             }
-            tr("verified_add_screen.unsupported_characters_in_rtorrent_destination", "Unsupported characters in rTorrent destination") -> {
+            RTorrentDestinationProblem.CHARACTERS -> {
                 invalidDestination = true
                 tr("verified_add_screen.invalid_destination_this_folder_path_contains_unsupporte",
                     "Invalid destination: this folder path contains unsupported punctuation or control characters.")
             }
-            else -> addGuidance
+            null -> addGuidance
         }
         null
     }
@@ -757,7 +759,7 @@ internal fun VerifiedAddScreen(
                 RemoteDefaultPlaceResetControl(
                     show = destination.isNotBlank() && (configuredDefault != null || savedDefaultPlace != null),
                     enabled = !submitting && !alreadyAttempted,
-                    label = if (savedDefaultPlace != null) tr("verified_add_screen.use_saved_default", "Use saved default") else tr("common.use_default", "Use default"),
+                    saved = savedDefaultPlace != null,
                     modifier = cell,
                     onReset = {
                         onDestination("")
@@ -1663,18 +1665,19 @@ private fun ClearRecentRemotePlaces(enabled: Boolean, onClear: suspend () -> Boo
 internal fun RemoteDefaultPlaceResetControl(
     show: Boolean,
     enabled: Boolean,
-    label: String = tr("common.use_default", "Use default"),
+    /** The client has a default folder saved on this device. */
+    saved: Boolean = false,
     modifier: Modifier = Modifier,
     onReset: () -> Unit
 ) {
     if (show) OutlinedButton(
         onClick = onReset, enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp)
-            .semantics { contentDescription = if (label != tr("verified_add_screen.use_saved_default", "Use saved default"))
+            .semantics { contentDescription = if (!saved)
                 tr("verified_add_screen.use_rtorrent_default_save_folder_for_this", "Use rTorrent default save folder for this Add")
                 else tr("verified_add_screen.use_this_remote_clients_saved_default_folder",
                     "Use this remote client's saved default folder for this Add") }
-    ) { Text(label) }
+    ) { Text(if (saved) tr("verified_add_screen.use_saved_default", "Use saved default") else tr("common.use_default", "Use default")) }
 }
 
 /**

@@ -81,7 +81,7 @@ internal object LocalDownloadPlaces {
                     context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
                 })
         val failure = when {
-            access != null -> access
+            access != null -> access.text
             Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED ->
                 tr("local_download_places.shared_storage_is_not_mounted", "Shared storage is not mounted")
             // Probe the parent when the public folder has not yet been created.
@@ -89,7 +89,7 @@ internal object LocalDownloadPlaces {
             else -> LocalPlaceWriteProbe.verify(parent)
         }
         return LocalPlaceChoice(place, failure,
-            needsStoragePermission = failure == LocalPublicDownloadsAccess.NEEDS_PERMISSION)
+            needsStoragePermission = access == LocalPublicDownloadsAccess.Refusal.NEEDS_PERMISSION)
     }
 
     private fun removableChoice(context: Context): LocalPlaceChoice? {

@@ -60,13 +60,14 @@ internal data class SavedClientName(val id: String, val client: RemoteBackendKin
     override fun toString() = "SavedClientName(private)"
 }
 
-internal class PortableClients(val clients: List<SavedClientName>, val targets: List<SmartRoutingTargetChoice>)
+internal class PortableClients(val clients: List<SavedClientName>, val targets: List<SmartRoutingTargetChoice>, val signIns: PortableSignIns? = null)
 
 internal val LocalPortableClients = compositionLocalOf { PortableClients(emptyList(), emptyList()) }
 
 /**
  * O087/O098: everything Chunks can move to another device, in one document. Each part keeps its own existing format and
- * its own review; nothing in the file is applied by reading it. No sign-in, token, folder, transfer or client ID is in it.
+ * its own review; nothing in the file is applied by reading it. No folder, transfer or client ID is in it. A client's username goes in
+ * unless it is left out, and its password or RPC secret only when the person asks for it in that export.
  */
 internal object PortableSettingsFile {
     const val FORMAT = "chunks-settings-file"
@@ -96,13 +97,35 @@ internal object PortableSettingsFile {
              templates: List<LocalCompletionWatches.Rule> = emptyList()) =
         Contents(null, setup, seeding, emptyList(), 0, templates = templates)
 
-    data class Export(val text: String, val notes: List<String>)
+    /**
+     * [text] is the whole file with a mask for every secret, and is what a person reviews. [secretIds] has the saved client
+     * behind each mask, in the order of the clients.
+     */
+    data class Export(val text: String, val notes: List<String>, val secretIds: List<String?> = emptyList()) {
+        val secrets get() = secretIds.count { it != null }
+
+        /** Null when a chosen secret is not saved any more. */
+        fun written(signIns: PortableSignIns?): String? {
+            if (secrets == 0) return text
+            val root = JSONObject(text)
+            signIns?.fill(root.getJSONObject("parts").getJSONObject("clients"), secretIds) ?: return null
+            return root.toString(2)
+        }
+
+        override fun toString() = "PortableSettingsFile.Export(private)"
+    }
+
+    /** Whether this version would open it again. */
+    fun fits(text: String) = text.length <= MAX_CHARS &&
+        (JSONObject(text).getJSONObject("parts").optJSONObject("clients")?.toString()?.length ?: 0) <= PortableSetup.MAX_TEXT
 
     fun export(preferences: Map<String, String>?, clients: List<SavedClientName>?, seeding: List<SeedingRule>?,
                routing: List<SmartRoutingPreview.Rule>?, names: List<SavedClientName>, proxies: PortableProxies.Saved? = null,
                discovery: PortableDiscovery.Saved? = null,
-               templates: List<LocalCompletionTemplates.Template>? = null): Export? {
+               templates: List<LocalCompletionTemplates.Template>? = null,
+               signIns: Map<String, PortableSignIn> = emptyMap()): Export? {
         val parts = JSONObject()
+        var secretIds = emptyList<String?>()
         val notes = mutableListOf<String>()
         fun left(count: Int, what: String) { if (count > 0) notes += tr("portable_settings_file.left_out",
             "{count} {what} left out.",
@@ -121,7 +144,9 @@ internal object PortableSettingsFile {
                 ids.add(row.id)
             }
             val plan = PortableSetup.savedExportPlan(entries, ids)
-            if (plan.entries.isNotEmpty()) parts.put("clients", plan.document())
+            val chosen = plan.entries.mapNotNull { entry -> signIns[plan.ids[entry]]?.let { entry to it } }.toMap()
+            if (plan.entries.isNotEmpty()) parts.put("clients", plan.document(signIns = chosen))
+            secretIds = plan.entries.map { entry -> plan.ids[entry].takeIf { chosen[entry]?.secret != null } }
             left(rows.size - plan.entries.size, tr("portable_settings_file.clients_without_a_portable_https_address_were",
                 "clients without a portable HTTPS address were"))
         }
@@ -173,7 +198,7 @@ internal object PortableSettingsFile {
         }
         if (parts.length() == 0) return null
         val text = JSONObject().put("format", FORMAT).put("version", VERSION).put("parts", parts).toString(2)
-        return if (text.length > MAX_CHARS) null else Export(text, notes)
+        return if (!fits(text)) null else Export(text, notes, secretIds)
     }
 
     /** Null refuses the whole document: one damaged part is never skipped silently. */
@@ -256,7 +281,7 @@ private enum class FilePart(private val labelMessage: Message, private val detai
     PREFERENCES(message("common.device_preferences", "Device preferences"), message("portable_settings_file.settings_of_this_device_without_proxies_or",
         "Settings of this device, without proxies or folders")),
     CLIENTS(message("common.remote_clients", "Remote clients"), message("portable_settings_file.type_name_and_https_address_no_sign",
-        "Type, name and HTTPS address. No sign-ins")),
+        "Type, name and HTTPS address, with usernames. Passwords only if you choose them below")),
     SEEDING(message("common.seeding_rules_2", "Seeding rules"), message("portable_settings_file.names_tracker_hosts_and_limits_no_clients",
         "Names, tracker hosts and limits. No clients or assignments")),
     ROUTING(message("portable_settings_file.smart_routing_rules", "Smart Routing rules"), message("portable_settings_file.conditions_and_the_type_and_name_of",
@@ -287,6 +312,9 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
     var busy by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<Set<FilePart>?>(null) }
     var exported by remember { mutableStateOf<PortableSettingsFile.Export?>(null) }
+    // A new export starts with user names and without secrets, whatever the last one had.
+    var signInExport by remember { mutableStateOf(SignInExport()) }
+    val allowPlaintext = rememberPlaintextGate()
     var importing by remember { mutableStateOf(false) }
     var pasted by remember { mutableStateOf("") }
     var contents by remember { mutableStateOf<PortableSettingsFile.Contents?>(null) }
@@ -324,11 +352,11 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
     Column(modifier.fillMaxWidth().testTag(SETTINGS_FILE_TAG), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(tr("portable_settings_file.one_settings_file", "One settings file"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         Text(tr("portable_settings_file.move_your_preferences_client_list_and_rules",
-            "Move your preferences, client list and rules to another device in one file. It has no usernames, passwords or transfers. " +
+            "Move your preferences, client list and rules to another device in one file. It has no transfers, and passwords only if you choose them. " +
             "The other device reviews each part before anything changes."), style = MaterialTheme.typography.bodySmall)
         OutlinedButton({
             chosen = if (chosen == null) FilePart.entries.toSet() - FilePart.PROXIES - FilePart.DISCOVERY else null
-            exported = null; importing = false; contents = null; notice = ""
+            exported = null; importing = false; contents = null; notice = ""; signInExport = SignInExport()
         }, target, enabled = !busy) { GlyphLabel(R.drawable.chunks_glyph_save, if (chosen == null) tr("portable_settings_file.export_a_settings_file",
             "Export a settings file") else tr("portable_settings_file.cancel_export",
             "Cancel export")) }
@@ -343,7 +371,11 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                     Column { Text(part.label); Text(part.detail, style = MaterialTheme.typography.bodySmall) }
                 }
             }
+            val rows = remember(known) { known.clients.mapNotNull { client -> if (client.address == null) null else known.signIns?.account(client.id)
+                ?.let { SignInExportRow(client.id, client.client, client.label, it) } } }
+            if (FilePart.CLIENTS in parts) SignInExportChoices(rows, signInExport, !busy) { exported = null }
             OutlinedButton({ work {
+                val signIns = if (FilePart.CLIENTS in parts) rows.mapNotNull { row -> signInExport.reviewed(row)?.let { row.id to it } }.toMap() else emptyMap()
                 val preferences = if (FilePart.PREFERENCES in parts) DevicePreferences.read(context) else null
                 val next = withContext(Dispatchers.IO) {
                     val rules = if (FilePart.SEEDING in parts) SeedingRuleStore(context).load().also { check(!it.unreadable) }.rules else null
@@ -352,7 +384,7 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                     val templates = if (FilePart.TEMPLATES in parts) LocalCompletionTemplates.read(context) else null
                     PortableSettingsFile.export(preferences, known.clients.takeIf { FilePart.CLIENTS in parts }, rules, routing, known.clients,
                         if (FilePart.PROXIES in parts) PortableProxies.read(context) else null,
-                        if (FilePart.DISCOVERY in parts) PortableDiscovery.read(context) else null, templates)
+                        if (FilePart.DISCOVERY in parts) PortableDiscovery.read(context) else null, templates, signIns)
                         ?.let { if (FilePart.TEMPLATES in parts && templates == null)
                             it.copy(notes = it.notes + tr("portable_settings_file.download_templates_could_not_be_read_and",
                                 "Download templates could not be read and were left out.")) else it }
@@ -366,23 +398,33 @@ private fun SettingsFile(modifier: Modifier, current: () -> Boolean) {
                 export.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Text(tr("portable_settings_file.names_addresses_and_tracker_hosts_can_be",
                     "Names, addresses and tracker hosts can be private. Share this only with a device or app you trust."))
+                val fileName = signInFileName("chunks-settings.json", export.secrets)
+                // Only now is a secret read: after the review, the warning and Android's confirmation.
+                fun written(use: (String) -> Unit) = allowPlaintext(export.secrets) {
+                    val full = if (exported === export) export.written(known.signIns) else null
+                    when {
+                        full == null -> notice = tr("portable_setup.sign_ins_changed", "The saved sign-ins changed. Review the export again.")
+                        !PortableSettingsFile.fits(full) -> notice = tr("portable_setup.export_too_large", "This is too large for one file. Leave something out.")
+                        else -> use(full)
+                    }
+                }
                 val clipboard = rememberInformationClipboard(export.text, sensitive = true) { exported === export && current() }
                 SelectableInformation(clipboard) {
                     Text(export.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("$SETTINGS_FILE_TAG.text"))
                 }
                 ResponsiveActionGroup(maxColumns = 2) { place ->
-                    OutlinedButton({ clipboard.copy(export.text) }, place) { Text(tr("portable_settings_file.copy_settings",
+                    OutlinedButton({ written { clipboard.copy(it) } }, place) { Text(tr("portable_settings_file.copy_settings",
                         "Copy settings")) }
-                    OutlinedButton({ if (current()) SaveFile.start(context, "chunks-settings.json", "application/json", export.text.toByteArray(Charsets.UTF_8)) },
+                    OutlinedButton({ written { if (current()) SaveFile.start(context, fileName, "application/json", it.toByteArray(Charsets.UTF_8)) } },
                         place, enabled = !busy) { Text(tr("common.save_file", "Save file")) }
                 }
-                SaveFileNotice("chunks-settings.json")
-                OutlinedButton({ work {
-                    OwnedDiagnosticShare.shareReviewed(context, "chunks-settings.json", export.text.toByteArray(Charsets.UTF_8),
+                SaveFileNotice(fileName)
+                OutlinedButton({ written { full -> work {
+                    OwnedDiagnosticShare.shareReviewed(context, fileName, full.toByteArray(Charsets.UTF_8),
                         "application/json", tr("portable_settings_file.settings_file", "settings file")) { exported === export && current() }
                     notice = tr("common.opened_sharing_saving_depends_on_the_receiving",
                         "Opened sharing. Saving depends on the receiving app.")
-                } }, target, enabled = !busy) { Text(tr("portable_settings_file.share_settings_file", "Share settings file")) }
+                } } }, target, enabled = !busy) { Text(tr("portable_settings_file.share_settings_file", "Share settings file")) }
             }
         }
         OutlinedButton({
@@ -467,11 +509,15 @@ private fun PreferencePart(parsed: PortableDevicePreferences.Parsed.Ok) {
 @Composable
 private fun ClientPart(setup: PortableSetup.Parsed.Ok, guidance: List<SetupGuidance>, onComplete: (() -> Unit)?) {
     PartHeading(tr("portable_settings_file.remote_clients_in_the_file", "Remote clients in the file"))
-    setup.entries.forEach { Text("${it.label} · ${RemoteProtocolLabels.kind(it.client)} · ${it.address}") }
+    setup.entries.forEach {
+        Text("${it.label} · ${RemoteProtocolLabels.kind(it.client)} · ${it.address}")
+        SuppliedSignInText(it.client, setup.signIn(it))
+    }
+    SuppliedSignInsNote(setup)
     if (setup.skipped > 0) Text(tr("portable_settings_file.unusable_or_repeated_entries_were_skipped",
         "{skipped} unusable or repeated entries were skipped.",
         setup.skipped))
-    CompleteSetupAction(setup.entries, guidance, onComplete)
+    CompleteSetupAction(setup.entries, guidance, setup.signIns, onComplete)
 }
 
 @Composable

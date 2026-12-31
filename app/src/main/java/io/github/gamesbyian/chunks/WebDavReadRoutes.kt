@@ -122,10 +122,13 @@ internal fun serverFolderRoute(address: String, user: String): String? =
 internal fun serverRouteLabel(value: String) = SftpReadRoutes.place(value)?.label ?: WebDavReadRoutes.label(value) ?: WebFolder.of(value)?.label
 
 /** How a server's files are reached, in a word or two. */
-internal fun serverRouteKind(value: String) = when {
+internal fun serverRouteKind(value: String) = serverProtocol(value) ?: tr("file_access_editor.web_address", "Web address")
+
+/** Null for an ordinary web address. */
+internal fun serverProtocol(value: String) = when {
     SftpReadRoutes.isSftp(value) -> "SFTP"
     WebDavReadRoutes.isWebDav(value) -> "WebDAV"
-    else -> tr("file_access_editor.web_address", "Web address")
+    else -> null
 }
 
 internal fun signOutServerRoute(value: String) = when {

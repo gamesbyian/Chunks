@@ -45,7 +45,7 @@ import org.json.JSONObject
 
 /**
  * The clients of a reviewed settings file that still need a sign-in. Kept on this device until each one is finished or
- * removed: type, name, HTTPS address and the file's advice, never anything that was typed.
+ * removed: type, name, HTTPS address and the file's advice, never anything that was typed and never a sign-in from the file.
  */
 internal object SetupCompletion {
     data class Item(val entry: PortableSetup.Entry, val guidance: List<SetupGuidance> = emptyList(), val done: Boolean = false) {
@@ -54,6 +54,14 @@ internal object SetupCompletion {
 
     var items by mutableStateOf<List<Item>>(emptyList())
         private set
+
+    /** Sign-ins that came with the file, in memory only, and why a check of one failed. */
+    private val supplied = mutableStateMapOf<PortableSetup.Entry, PortableSignIn>()
+    private val refused = mutableStateMapOf<PortableSetup.Entry, SetupSignIn.Result.Failed>()
+    fun signIn(entry: PortableSetup.Entry): PortableSignIn? = supplied[entry]
+    fun problem(entry: PortableSetup.Entry): SetupSignIn.Result.Failed? = refused[entry]
+    fun dropSignIns() { supplied.clear(); refused.clear() }
+
     val waiting: Int get() = items.count { !it.done }
     private var loadedFor: Context? = null
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("setup-completion", Context.MODE_PRIVATE)
@@ -66,16 +74,33 @@ internal object SetupCompletion {
     }
 
     /** Adds the chosen clients to the ones that already wait. A client that is listed again gets the newer advice. */
-    fun add(context: Context, entries: List<PortableSetup.Entry>, guidance: List<SetupGuidance>): Boolean {
+    fun add(context: Context, entries: List<PortableSetup.Entry>, guidance: List<SetupGuidance>,
+            signIns: Map<PortableSetup.Entry, PortableSignIn> = emptyMap()): Boolean {
         load(context)
         val next = items.filter { old -> !old.done && old.entry !in entries } + entries.distinct().map { entry -> Item(entry, guidance.filter { it.about(entry) }) }
-        return next.size <= MAX_ITEMS && store(context, next)
+        if (next.size > MAX_ITEMS || !store(context, next)) return false
+        entries.forEach { entry -> refused.remove(entry); signIns[entry]?.let { supplied[entry] = it } ?: supplied.remove(entry) }
+        return true
+    }
+
+    /** Checks one sign-in with exactly the client that [entry] names, and keeps the reason when that fails. */
+    suspend fun check(context: Context, signIn: SetupSignIn, entry: PortableSetup.Entry, given: PortableSignIn, daemon: String = "", reuse: String? = null): SetupSignIn.Result {
+        refused.remove(entry)
+        val result = if (reuse != null) signIn.reuse(entry, reuse) else signIn.verify(entry, given.username.orEmpty(), given.secret.orEmpty(), daemon)
+        when (result) {
+            is SetupSignIn.Result.Saved -> { supplied.remove(entry); withContext(Dispatchers.IO) { finish(context, entry) } }
+            is SetupSignIn.Result.Failed -> refused[entry] = result
+        }
+        return result
     }
 
     fun finish(context: Context, entry: PortableSetup.Entry) = store(context, items.map { if (it.entry == entry) it.copy(done = true) else it })
     /** Only the reminder goes. Saved connections and their logins stay. */
-    fun remove(context: Context, entry: PortableSetup.Entry) = store(context, items.filter { it.entry != entry })
-    fun clear(context: Context) = store(context, emptyList())
+    fun remove(context: Context, entry: PortableSetup.Entry): Boolean {
+        supplied.remove(entry); refused.remove(entry)
+        return store(context, items.filter { it.entry != entry })
+    }
+    fun clear(context: Context): Boolean { dropSignIns(); return store(context, emptyList()) }
 
     private fun store(context: Context, next: List<Item>): Boolean {
         val edit = prefs(context).edit()
@@ -99,7 +124,7 @@ internal object SetupCompletion {
         }
     }
 
-    internal fun forget() { loadedFor = null; items = emptyList() }
+    internal fun forget() { loadedFor = null; items = emptyList(); dropSignIns() }
     private const val KEY = "items"
     private const val MAX_ITEMS = 2 * PortableSetup.MAX_PROFILES
 }
@@ -109,6 +134,23 @@ internal class SetupSignInDraft {
     var username by mutableStateOf("")
     var daemon by mutableStateOf("")
     val secret = SecretDraft()
+    /** The user name that came with the file. Its secret is for that account only. */
+    var named by mutableStateOf<String?>(null)
+        private set
+
+    fun supply(signIn: PortableSignIn) {
+        named = signIn.username
+        username = signIn.username.orEmpty()
+        signIn.secret?.let(secret::useSupplied)
+    }
+
+    fun name(value: String) {
+        if (named != null && value != named) { secret.moved(); named = null }
+        username = value
+    }
+
+    /** What the full form can start with, only while it is still what the file has. */
+    fun supplied() = if (secret.supplied || named != null) PortableSignIn(username.trim().ifEmpty { null }, secret.use().takeIf { secret.supplied && it.isNotEmpty() }) else null
     override fun toString() = "SetupSignInDraft(private)"
 }
 
@@ -193,15 +235,46 @@ internal class SavedSetupSignIn(private val saved: SavedRemoteProfiles, private 
 
 /** Puts the clients of a reviewed file on the "Complete your setup" list, which stays in Connections. */
 @Composable
-internal fun CompleteSetupAction(entries: List<PortableSetup.Entry>, guidance: List<SetupGuidance> = emptyList(), open: (() -> Unit)? = null) {
+internal fun CompleteSetupAction(entries: List<PortableSetup.Entry>, guidance: List<SetupGuidance> = emptyList(),
+                                 signIns: Map<PortableSetup.Entry, PortableSignIn> = emptyMap(), open: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val signIn = LocalSetupSignIn.current
+    val scope = rememberCoroutineScope()
+    var checking by remember(entries, signIns) { mutableStateOf<PortableSetup.Entry?>(null) }
+    var job by remember(entries, signIns) { mutableStateOf<Job?>(null) }
     var said by remember(entries, guidance) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { SetupCompletion.load(context) } }
     val done = said
-    if (done != null) Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-    else OutlinedButton({
-        if (!SetupCompletion.add(context, entries, guidance)) said = tr("setup_completion.could_not_keep",
-            "This list could not be kept. Finish or remove some clients in Connections first.")
+    fun keep(): Boolean = SetupCompletion.add(context, entries, guidance, signIns).also { if (!it) said = tr("setup_completion.could_not_keep",
+        "This list could not be kept. Finish or remove some clients in Connections first.") }
+    val now = checking
+    if (done != null) { Text(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }); return }
+    if (now != null) {
+        Text(tr("setup_completion.checking", "Checking {name}…", now.label), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        OutlinedButton({ job?.cancel() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("setup_completion.stop", "Stop checking")) }
+        return
+    }
+    // With nothing left to type there is no reason to go to another screen first.
+    if (signIn != null && entries.isNotEmpty() && entries.all { signIns[it]?.completes(it.client) == true }) Button({
+        if (job?.isActive != true && keep()) job = scope.launch {
+            var failed = 0
+            try {
+                for (entry in entries) {
+                    checking = entry
+                    if (SetupCompletion.check(context, signIn, entry, signIns.getValue(entry)) is SetupSignIn.Result.Failed) failed++
+                    else withContext(Dispatchers.IO) { SetupCompletion.remove(context, entry) }
+                }
+            } finally { checking = null }
+            when {
+                failed == 0 -> said = tr("setup_completion.all_ready", "{count, plural, one {The client is ready} other {# clients are ready}}. The sign-ins work and are saved, encrypted, on this device.", entries.size)
+                open != null -> open()
+                else -> said = tr("setup_completion.some_failed", "{failed} of {count} did not work. Correct them in Connections > Complete your setup.", failed, entries.size)
+            }
+        }
+    }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.check_now")) {
+        Text(tr("setup_completion.check_now", "{count, plural, one {Check and save this client} other {Check and save # clients}}", entries.size)) }
+    OutlinedButton({
+        if (!keep()) Unit
         else if (open != null) open()
         else said = tr("setup_completion.ready_in_connections", "Ready in Connections > Complete your setup. Nothing connects until you sign in there.")
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.start"), enabled = entries.isNotEmpty()) {
@@ -215,19 +288,18 @@ internal fun CompleteSetupAction(entries: List<PortableSetup.Entry>, guidance: L
 @Composable
 internal fun SetupCompletionScreen(
     signIn: SetupSignIn, enabled: Boolean, saved: List<SavedClientName>,
-    openForm: (PortableSetup.Entry) -> Unit, close: () -> Unit
+    openForm: (PortableSetup.Entry, PortableSignIn?) -> Unit, close: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lock = TransferPrivacyRuntime.visibilityRevision
     // What was typed goes when the app locks or this screen closes.
     val drafts = remember(lock) { mutableMapOf<PortableSetup.Entry, SetupSignInDraft>() }
-    val problems = remember(lock) { mutableStateMapOf<PortableSetup.Entry, SetupSignIn.Result.Failed>() }
     val known = remember { mutableStateMapOf<PortableSetup.Entry, String>() }
     var checking by remember { mutableStateOf<PortableSetup.Entry?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     val items = SetupCompletion.items
-    fun draft(entry: PortableSetup.Entry) = drafts.getOrPut(entry) { SetupSignInDraft() }
+    fun draft(entry: PortableSetup.Entry) = drafts.getOrPut(entry) { SetupSignInDraft().apply { SetupCompletion.signIn(entry)?.let(::supply) } }
     fun ready(entry: PortableSetup.Entry) = draft(entry).let { typed ->
         SignInField.of(entry.client).all { field -> SignInField.optional(entry.client, field) || when (field) {
             SignInField.USERNAME -> typed.username.isNotBlank()
@@ -242,15 +314,10 @@ internal fun SetupCompletionScreen(
                 for (entry in entries) {
                     val typed = draft(entry)
                     checking = entry
-                    problems.remove(entry)
-                    when (val result = if (reuse != null) signIn.reuse(entry, reuse)
-                        else signIn.verify(entry, typed.username.trim(), typed.secret.use(), typed.daemon)) {
-                        is SetupSignIn.Result.Saved -> {
-                            typed.secret.clear()
-                            result.known?.let { known[entry] = it }
-                            withContext(Dispatchers.IO) { SetupCompletion.finish(context, entry) }
-                        }
-                        is SetupSignIn.Result.Failed -> problems[entry] = result
+                    val result = SetupCompletion.check(context, signIn, entry, PortableSignIn(typed.username.trim(), typed.secret.use()), typed.daemon, reuse)
+                    if (result is SetupSignIn.Result.Saved) {
+                        typed.secret.clear()
+                        result.known?.let { known[entry] = it }
                     }
                 }
             } finally { checking = null }
@@ -271,28 +338,34 @@ internal fun SetupCompletionScreen(
                         ?: tr("setup_completion.ready", "Ready"), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     return@SettingsCard
                 }
-                Text(SignInField.help(entry.client), style = MaterialTheme.typography.bodySmall)
-                item.guidance.forEach { advice ->
+                val typed = draft(entry)
+                val problem = SetupCompletion.problem(entry)
+                val fields = SignInField.of(entry.client)
+                // Nothing to look up while the file's own sign-in has not been refused.
+                val complete = problem == null && typed.secret.supplied && !typed.secret.replacing && (typed.named != null || SignInField.USERNAME !in fields)
+                if (!complete) Text(SignInField.help(entry.client), style = MaterialTheme.typography.bodySmall)
+                if (!complete) item.guidance.forEach { advice ->
                     Text(tr("setup_completion.advice", "The file suggests, for {field}: {text}", advice.field.label, advice.text) +
                         listOfNotNull(advice.appliesTo?.let { tr("setup_completion.applies", "For {what}.", it) },
                             advice.source?.let { tr("setup_completion.source", "It names {address} as its source. Chunks did not check it.", it.removePrefix("https://")) })
                             .joinToString("") { " $it" }, style = MaterialTheme.typography.bodySmall)
                 }
-                val typed = draft(entry)
                 val busy = checking != null || !enabled
                 val same = saved.filter { it.client == entry.client && it.address == entry.address }
                 if (same.isNotEmpty()) Text(tr("setup_completion.same_address",
                     "A saved connection uses this address. Check it with its saved login, or enter another account below."), style = MaterialTheme.typography.bodySmall)
                 same.forEach { row -> OutlinedButton({ check(listOf(entry), row.id) }, target.testTag("$TAG.${entry.label}.reuse"), enabled = !busy) {
                     Text(tr("setup_completion.reuse", "Check saved {name}", listOfNotNull(row.label, protocolAccountReference(row.id)).joinToString(" · "))) } }
-                val fields = SignInField.of(entry.client)
-                if (SignInField.USERNAME in fields) OutlinedTextField(typed.username, { typed.username = it.take(1_000) },
+                val named = typed.named
+                if (named != null && problem == null) {
+                    Text(tr("portable_sign_ins.has_name", "Username in the file: {name}", named))
+                    OutlinedButton({ typed.name("") }, target, enabled = !busy) { Text(tr("setup_completion.other_account", "Enter another account")) }
+                } else if (SignInField.USERNAME in fields) OutlinedTextField(typed.username, { typed.name(it.take(1_000)) },
                     Modifier.fillMaxWidth().testTag("$TAG.${entry.label}.username"), enabled = !busy, singleLine = true,
                     label = { Text(fieldLabel(entry.client, SignInField.USERNAME)) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
                 SecretInput(typed.secret, Modifier.fillMaxWidth().testTag("$TAG.${entry.label}.secret"), !busy,
                     fieldLabel(entry.client, if (SignInField.RPC_SECRET in fields) SignInField.RPC_SECRET else SignInField.PASSWORD))
-                val problem = problems[entry]
                 if (SignInField.DAEMON in fields && (problem?.daemons?.isNotEmpty() == true || typed.daemon.isNotEmpty())) {
                     problem?.daemons?.forEach { id -> OutlinedButton({ typed.daemon = id }, target, enabled = !busy) { Text(id) } }
                     OutlinedTextField(typed.daemon, { typed.daemon = it.take(200) }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
@@ -308,7 +381,7 @@ internal fun SetupCompletionScreen(
                         Text(tr("setup_completion.check", "Check and save")) }
                     ResponsiveActionGroup(maxColumns = 2) { place ->
                         // Certificates, proxies and an exact RPC path stay in the ordinary form.
-                        OutlinedButton({ openForm(entry) }, place, enabled = !busy) { Text(tr("setup_completion.form", "Use the full form")) }
+                        OutlinedButton({ openForm(entry, typed.supplied()) }, place, enabled = !busy) { Text(tr("setup_completion.form", "Use the full form")) }
                         AskAboutConnection(entry.client, place)
                         OutlinedButton({ SetupCompletion.remove(context, entry); drafts.remove(entry) }, place, enabled = !busy) {
                             Text(tr("setup_completion.remove", "Remove from this list")) }
@@ -319,10 +392,10 @@ internal fun SetupCompletionScreen(
         val filled = items.filter { !it.done && ready(it.entry) && !(draft(it.entry).username.isBlank() && draft(it.entry).secret.isEmpty) }.map { it.entry }
         if (filled.size > 1) Button({ check(filled) }, target.testTag("$TAG.all"), enabled = checking == null && enabled) {
             Text(tr("setup_completion.check_all", "Check and save {count} clients", filled.size)) }
-        OutlinedButton({ if (SetupCompletion.waiting == 0) SetupCompletion.clear(context); close() }, target.testTag("$TAG.later"), enabled = checking == null) {
+        OutlinedButton({ if (SetupCompletion.waiting == 0) SetupCompletion.clear(context) else SetupCompletion.dropSignIns(); close() }, target.testTag("$TAG.later"), enabled = checking == null) {
             Text(if (SetupCompletion.waiting == 0) tr("setup_completion.done", "Done") else tr("setup_completion.later", "Finish later")) }
         if (SetupCompletion.waiting > 0) Text(tr("setup_completion.later_help",
-            "This list stays in Connections. Anything typed but not checked is forgotten when you leave."), style = MaterialTheme.typography.bodySmall)
+            "This list stays in Connections. Anything typed or read from the file but not checked is forgotten when you leave."), style = MaterialTheme.typography.bodySmall)
     }
 }
 

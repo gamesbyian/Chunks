@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import net.schmizz.sshj.userauth.UserAuthException
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.savedNoteText
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -55,19 +57,21 @@ internal object RemoteStandingCopies {
     )
 
     const val MAX_RULES = 8
-    val PASSWORD_NEEDED: String get() = tr("remote_standing_copies.enter_the_servers_password_to_copy_more",
+    val PASSWORD_NEEDED = message("remote_standing_copies.enter_the_servers_password_to_copy_more",
         "Enter the server's password to copy more transfers.")
-    val REFUSED: String get() = tr("common.the_server_refused_the_sign_in_enter", "The server refused the sign-in. Enter the password again.")
-    val TARGET_PASSWORD_NEEDED: String get() = tr("remote_standing_copies.enter_the_password_of_the_server_that",
+    val REFUSED = message("common.the_server_refused_the_sign_in_enter", "The server refused the sign-in. Enter the password again.")
+    val TARGET_PASSWORD_NEEDED = message("remote_standing_copies.enter_the_password_of_the_server_that",
         "Enter the password of the server that gets the copies.")
-    val TARGET_REFUSED: String get() = tr("remote_standing_copies.the_server_that_gets_the_copies_refused",
+    val TARGET_REFUSED = message("remote_standing_copies.the_server_that_gets_the_copies_refused",
         "The server that gets the copies refused the sign-in. Enter its password again.")
-    val CLIENT_CHANGED: String get() = tr("remote_standing_copies.the_saved_client_now_points_at_a",
+    val CLIENT_CHANGED = message("remote_standing_copies.the_saved_client_now_points_at_a",
         "The saved client now points at a different address or account. Stop this rule and set it up again.")
-    val NOT_MAPPED: String get() = tr("remote_standing_copies.the_clients_folder_is_no_longer_set",
+    val NOT_MAPPED = message("remote_standing_copies.the_clients_folder_is_no_longer_set",
         "The client's folder is no longer set up under Files on this device.")
-    val UNREACHABLE: String get() = tr("remote_standing_copies.the_folder_that_holds_the_clients_files",
+    val UNREACHABLE = message("remote_standing_copies.the_folder_that_holds_the_clients_files",
         "The folder that holds the client's files could not be reached. It is tried again later.")
+    private val NOTES = arrayOf(PASSWORD_NEEDED, REFUSED, TARGET_PASSWORD_NEEDED, TARGET_REFUSED, CLIENT_CHANGED, NOT_MAPPED, UNREACHABLE)
+    fun shown(rule: Rule): String? = rule.note?.let { savedNoteText(it, *NOTES) }
     private const val FIRST_CHECKS = 2
     private const val MAX_SETTLED = 20_000
     private const val MAX_WAITING = 3
@@ -141,11 +145,11 @@ internal object RemoteStandingCopies {
     internal fun targetPassword(context: Context, id: String) = LocalFolderDeliveries.standingPassword(context, targetKey(id))
     private fun toServer(rule: Rule) = SafRoute.of(rule.target) == null
 
-    internal fun targetWasRefused(id: String) = rules.orEmpty().any { it.id == id && it.stopped && it.note == TARGET_REFUSED }
+    internal fun targetWasRefused(id: String) = rules.orEmpty().any { it.id == id && it.stopped && it.note == TARGET_REFUSED.english }
 
     internal fun targetRefused(context: Context, id: String) {
         LocalFolderDeliveries.forgetStanding(context, targetKey(id))
-        change(context, id) { it.copy(stopped = true, note = TARGET_REFUSED) }
+        change(context, id) { it.copy(stopped = true, note = TARGET_REFUSED.english) }
     }
 
     /**
@@ -237,7 +241,7 @@ internal object RemoteStandingCopies {
         val due = rules.orEmpty().filter { it.profileId == profileId && !it.stopped && now >= it.nextDue && (!background || it.background) }
         if (due.isEmpty() || !ownerCurrent()) return
         RemoteFolderCopies.load(app)
-        for (rule in due.filter { it.binding != binding }) stop(app, rule, CLIENT_CHANGED)
+        for (rule in due.filter { it.binding != binding }) stop(app, rule, CLIENT_CHANGED.english)
         val bound = due.filter { it.binding == binding }
         if (bound.isEmpty()) return
         val reader = client()
@@ -274,10 +278,10 @@ internal object RemoteStandingCopies {
     private suspend fun copy(app: Context, rule: Rule, waiting: Map<String, ClientTorrent>, client: TorrentClient,
                              metainfo: suspend (String) -> ByteArray?, now: Long, trees: (Context, String) -> MappedTree,
                              service: (Context) -> Unit, background: Boolean, batch: RemoteFolderCopies.Batch?, ownerCurrent: () -> Boolean) {
-        val mapping = mapping(app, rule) ?: run { stop(app, rule, NOT_MAPPED); return }
+        val mapping = mapping(app, rule) ?: run { stop(app, rule, NOT_MAPPED.english); return }
         if (!FolderRequirements(rule.unmetered, rule.charging).guard(app).permits()) return
         if (!signedIn(app, rule, mapping.treeUri, now)) return
-        val targetPassword = if (!toServer(rule)) null else targetPassword(app, rule.id) ?: run { stop(app, rule, TARGET_PASSWORD_NEEDED); return }
+        val targetPassword = if (!toServer(rule)) null else targetPassword(app, rule.id) ?: run { stop(app, rule, TARGET_PASSWORD_NEEDED.english); return }
         for ((owner, row) in waiting) {
             if (rules.orEmpty().any { it.id == rule.id && it.stopped }) return
             if (RemoteFolderCopies.active >= MAX_WAITING || !ownerCurrent()) return
@@ -286,7 +290,7 @@ internal object RemoteStandingCopies {
             if (background && rule.begun[owner]?.let { progress <= it } == true) continue
             // A copy that stopped for its phone conditions was not a failure, and progress starts the count again.
             val before = synchronized(this) { tries[rule.id]?.get(owner) }
-                ?.takeIf { it.progress == progress && copy?.note != RemoteFolderCopies.INTERRUPTED }
+                ?.takeIf { it.progress == progress && copy?.note != RemoteFolderCopies.INTERRUPTED.english }
             if (before != null && now < before.after) continue
             val count = (before?.count ?: 0) + 1
             if (count > MAX_TRIES) {
@@ -306,7 +310,7 @@ internal object RemoteStandingCopies {
                 is MappingCheck.Refused -> if (!reachable(tree)) {
                     // Not this transfer's fault, so it is not counted against it.
                     synchronized(this) { tries[rule.id]?.remove(owner) }
-                    failed(app, rule, now, UNREACHABLE)
+                    failed(app, rule, now, UNREACHABLE.english)
                     return
                 }
                 is MappingCheck.Verified -> {
@@ -338,9 +342,9 @@ internal object RemoteStandingCopies {
     private fun signedIn(app: Context, rule: Rule, route: String, now: Long): Boolean {
         val sftp = SftpReadRoutes.isSftp(route)
         if (!sftp && !WebDavReadRoutes.isWebDav(route) || if (sftp) SftpReadRoutes.signedIn(route) else WebDavReadRoutes.signedIn(route)) return true
-        val password = LocalFolderDeliveries.standingPassword(app, rule.id) ?: run { stop(app, rule, PASSWORD_NEEDED); return false }
+        val password = LocalFolderDeliveries.standingPassword(app, rule.id) ?: run { stop(app, rule, PASSWORD_NEEDED.english); return false }
         if (!(if (sftp) SftpReadRoutes.signIn(route, password) else WebDavReadRoutes.signIn(route, password))) {
-            stop(app, rule, PASSWORD_NEEDED)
+            stop(app, rule, PASSWORD_NEEDED.english)
             return false
         }
         try {
@@ -348,14 +352,14 @@ internal object RemoteStandingCopies {
                 "No such folder"))
             return true
         } catch (_: UserAuthException) { refused(app, rule) } catch (_: io.github.gamesbyian.chunks.storage.WebDavDelivery.SignInRefused) { refused(app, rule)
-        } catch (_: Exception) { failed(app, rule, now, UNREACHABLE) }
+        } catch (_: Exception) { failed(app, rule, now, UNREACHABLE.english) }
         signOutServerRoute(route)
         return false
     }
 
     private fun refused(app: Context, rule: Rule) {
         LocalFolderDeliveries.forgetStanding(app, rule.id)
-        stop(app, rule, REFUSED)
+        stop(app, rule, REFUSED.english)
     }
 
     internal fun encode(rules: List<Rule>): JSONObject = JSONObject().put("v", 1).put("rules", JSONArray(rules.map {

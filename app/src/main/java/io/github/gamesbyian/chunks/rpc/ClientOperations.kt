@@ -25,7 +25,10 @@ internal sealed interface ClientOperationOutcome {
     /** Delivery unknown. Refresh read-only; never automatically repeat. */
     data class Uncertain(override val hash: String, val reason: String) : ClientOperationOutcome
     /** Nothing was written (precondition, capability or definite refusal). */
-    data class Refused(override val hash: String, val reason: String) : ClientOperationOutcome
+    data class Refused(override val hash: String, val reason: String, val why: Why = Why.OTHER) : ClientOperationOutcome
+
+    /** What a caller may act on. [Refused.reason] is only shown, because it may be in any language. */
+    enum class Why { OTHER, ALREADY_PRESENT, /** Nothing was wrong with the request; a later try may work. */ UNAVAILABLE }
 
     /** The same outcome, answered under the key its receipt uses. */
     fun under(key: String): ClientOperationOutcome = when (this) {
@@ -154,7 +157,7 @@ internal class ClientOperations(
                 "File choices no longer match the reviewed metainfo; nothing was added"))
         val session = try { session() } catch (e: CancellationException) { throw e }
             catch (_: Exception) { return ClientOperationOutcome.Refused(hash, tr("common.client_session_unavailable",
-                "Client session unavailable")) }
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         val caps = session.capabilities
         if (!session.canSelectFilesAtAdd) {
             val missing = if (ClientCapability.ADD_STOPPED !in caps) ClientCapability.ADD_STOPPED
@@ -224,7 +227,7 @@ internal class ClientOperations(
         val hash = request.source.infoHash
         val caps = try { session().capabilities } catch (e: CancellationException) { throw e }
             catch (_: Exception) { return ClientOperationOutcome.Refused(hash, tr("common.client_session_unavailable",
-                "Client session unavailable")) }
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         val needed = buildList {
             add(if (request.source is ClientAddSource.Magnet) ClientCapability.ADD_MAGNET
                 else ClientCapability.ADD_TORRENT_FILE)
@@ -238,11 +241,12 @@ internal class ClientOperations(
         }
         when (val pre = exactRead(hash)) {
             is Read.Failed -> return ClientOperationOutcome.Refused(hash, tr("common.could_not_verify_the_client_first",
-                "Could not verify the client first"))
-            is Read.Present -> return ClientOperationOutcome.Refused(hash, tr("common.already_in_this_client", "Already in this client"))
+                "Could not verify the client first"), ClientOperationOutcome.Why.UNAVAILABLE)
+            is Read.Present -> return ClientOperationOutcome.Refused(hash, tr("common.already_in_this_client", "Already in this client"),
+                ClientOperationOutcome.Why.ALREADY_PRESENT)
             Read.Absent -> Unit
         }
-        beforeAdd()?.let { return ClientOperationOutcome.Refused(hash, it) }
+        beforeAdd()?.let { return ClientOperationOutcome.Refused(hash, it, ClientOperationOutcome.Why.UNAVAILABLE) }
         write(hash) { client.add(request) }?.let { return it }
         val outcome = readback(hash) { observed ->
             when {
@@ -490,7 +494,7 @@ internal class ClientOperations(
             "No file priorities requested"))
         val info = try { session() } catch (e: CancellationException) { throw e }
             catch (_: Exception) { return ClientOperationOutcome.Refused(exact, tr("common.client_session_unavailable",
-                "Client session unavailable")) }
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         if (ClientCapability.FILE_PRIORITIES !in info.capabilities)
             return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.client_does_not_support_file_priorities",
                 "Client does not support file priorities"))
@@ -615,7 +619,7 @@ internal class ClientOperations(
         val exact = ClientHashes.requireHash(hash)
         val caps = try { session().capabilities } catch (e: CancellationException) { throw e }
             catch (_: Exception) { return ClientOperationOutcome.Refused(exact, tr("common.client_session_unavailable",
-                "Client session unavailable")) }
+                "Client session unavailable"), ClientOperationOutcome.Why.UNAVAILABLE) }
         if (capability !in caps)
             return ClientOperationOutcome.Refused(exact, tr("rpc.client_operations.client_does_not_support_2",
                 "Client does not support {capabilityName}",
@@ -666,7 +670,8 @@ internal class ClientOperations(
         // read cannot prove asynchronous filesystem cleanup; never replay it.
         ClientOperationOutcome.Pending(hash, null, e.message ?: tr("rpc.client_operations.effect_still_pending", "Effect still pending"))
     } catch (e: ClientRefusedException) {
-        ClientOperationOutcome.Refused(hash, e.message ?: tr("common.refused_by_the_client", "Refused by the client"))
+        ClientOperationOutcome.Refused(hash, e.message ?: tr("common.refused_by_the_client", "Refused by the client"),
+            if (e is ClientAlreadyHasException) ClientOperationOutcome.Why.ALREADY_PRESENT else ClientOperationOutcome.Why.OTHER)
     } catch (e: Exception) {
         ClientOperationOutcome.Uncertain(hash, tr("common.the_clients_reply_was_lost_refresh_before",
             "The client's reply was lost; refresh before trying again"))

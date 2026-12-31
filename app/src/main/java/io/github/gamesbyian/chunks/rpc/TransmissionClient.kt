@@ -917,7 +917,7 @@ internal class TransmissionClient(
         if (!(row?.opt("hashString") as? String).equals(request.source.infoHash, true))
             throw ClientWriteUncertainException(tr("rpc.transmission_client.transmission_replied_with_a_different_or_missing",
                 "Transmission replied with a different or missing transfer identity"))
-        if (duplicate) throw ClientRefusedException(tr("common.already_in_this_client", "Already in this client"))
+        if (duplicate) throw ClientAlreadyHasException()
     }
 
     override suspend fun setStarted(hash: String, started: Boolean) {

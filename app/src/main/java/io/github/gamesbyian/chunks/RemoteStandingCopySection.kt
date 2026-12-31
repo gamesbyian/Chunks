@@ -122,9 +122,9 @@ private fun StandingCopyRow(rule: RemoteStandingCopies.Rule, source: StandingCop
     Text(tr("remote_standing_copy_section.copying_or_next_copied",
         "{ownCount} copying or next, {ownCount2} copied",
         own.count { it.phase == FolderDeliveryRecord.Phase.SENDING }, own.count { it.phase == FolderDeliveryRecord.Phase.DONE }), style = MaterialTheme.typography.bodySmall)
-    (retryLine(rule.failures, rule.note, rule.nextDue).takeUnless { rule.stopped } ?: rule.note)?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-    if (rule.stopped && rule.note != RemoteStandingCopies.CLIENT_CHANGED) {
-        val toServer = rule.note == RemoteStandingCopies.TARGET_REFUSED || rule.note == RemoteStandingCopies.TARGET_PASSWORD_NEEDED
+    RemoteStandingCopies.shown(rule).let { note -> retryLine(rule.failures, note, rule.nextDue).takeUnless { rule.stopped } ?: note }?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+    if (rule.stopped && rule.note != RemoteStandingCopies.CLIENT_CHANGED.english) {
+        val toServer = rule.note == RemoteStandingCopies.TARGET_REFUSED.english || rule.note == RemoteStandingCopies.TARGET_PASSWORD_NEEDED.english
         val asks = toServer || source?.signsIn == true
         if (asks) DeliveryPassword(password, if (toServer) LocalFolderDeliveries.DavRoute.of(rule.target) != null else WebDavReadRoutes.isWebDav(source!!.mapping.treeUri)) { password = it.take(512) }
         OutlinedButton({

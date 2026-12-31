@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.Message
 import java.io.File
 import io.github.gamesbyian.chunks.l10n.tr
 
@@ -47,17 +49,23 @@ internal data class LocalPlaceChoice(
  */
 internal object LocalPublicDownloadsAccess {
     const val ANDROID_10 = 29
-    val NEEDS_PERMISSION: String get() =
-        tr("local_download_place_policy.on_android_10_chunks_needs_your_permission",
-            "On Android 10, Chunks needs your permission to save into shared Downloads")
+    val NEEDS_PERMISSION: String get() = Refusal.NEEDS_PERMISSION.text
 
-    fun refusal(sdk: Int, legacyStorage: Boolean, storagePermissionGranted: Boolean): String? = when {
+    enum class Refusal(private val message: Message) {
+        UNSUPPORTED(message("local_download_place_policy.this_android_version_is_not_supported_for",
+            "This Android version is not supported for shared Downloads")),
+        SCOPED(message("local_download_place_policy.android_10_placed_chunks_in_scoped_storage",
+            "Android 10 placed Chunks in scoped storage, so shared Downloads is unavailable")),
+        NEEDS_PERMISSION(message("local_download_place_policy.on_android_10_chunks_needs_your_permission",
+            "On Android 10, Chunks needs your permission to save into shared Downloads"));
+        val text: String get() = message.text
+    }
+
+    fun refusal(sdk: Int, legacyStorage: Boolean, storagePermissionGranted: Boolean): Refusal? = when {
         sdk > ANDROID_10 -> null
-        sdk < ANDROID_10 -> tr("local_download_place_policy.this_android_version_is_not_supported_for",
-            "This Android version is not supported for shared Downloads")
-        !legacyStorage -> tr("local_download_place_policy.android_10_placed_chunks_in_scoped_storage",
-            "Android 10 placed Chunks in scoped storage, so shared Downloads is unavailable")
-        !storagePermissionGranted -> NEEDS_PERMISSION
+        sdk < ANDROID_10 -> Refusal.UNSUPPORTED
+        !legacyStorage -> Refusal.SCOPED
+        !storagePermissionGranted -> Refusal.NEEDS_PERMISSION
         else -> null
     }
 }

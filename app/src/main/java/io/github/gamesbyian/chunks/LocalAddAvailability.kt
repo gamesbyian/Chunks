@@ -34,7 +34,7 @@ internal object LocalAddAvailability {
         settingsSaving -> tr("local_add_availability.waiting_for_local_settings_to_settle", "Waiting for local settings to settle.")
         !hasVerifiedPlace -> tr("local_add_availability.choose_a_verified_local_download_location",
             "Choose a verified local download location.")
-        draft is MagnetDraftCheck.Problem && draft.message != MagnetDraftCheck.V2_ONLY -> draft.message
+        draft is MagnetDraftCheck.Problem && !draft.v2Only -> draft.message
         draft !is MagnetDraftCheck.Valid -> tr("local_add_availability.review_a_valid_magnet", "Review a valid magnet.")
         !aliasValid -> tr("common.review_the_display_name", "Review the display name.")
         previousAttemptUnresolved -> tr("common.finish_the_previous_add_before_adding_another",

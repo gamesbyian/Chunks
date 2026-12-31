@@ -32,6 +32,9 @@ class Message(private val read: () -> String) {
 
 fun message(id: String, english: String) = Message { tr(id, english) }
 
+/** Saved records keep the built-in text of these notes, so their meaning survives a change of language. */
+fun savedNoteText(saved: String, vararg known: Message): String = known.firstOrNull { it.english == saved }?.text ?: saved
+
 /** A one-time value that contains messages, made again after the language changes. */
 class Localized<T>(private val make: () -> T) {
     private class Held<T>(val language: InstalledLanguage?, val value: T)

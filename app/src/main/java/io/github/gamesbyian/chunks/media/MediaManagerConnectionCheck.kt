@@ -17,14 +17,12 @@ import kotlinx.coroutines.runInterruptible
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import io.github.gamesbyian.chunks.l10n.Message
-import io.github.gamesbyian.chunks.l10n.message
 import io.github.gamesbyian.chunks.l10n.tr
 
-internal enum class MediaManagerKind(private val titleMessage: Message, val major: Int, val scanCommand: String) {
-    SONARR(message("common.sonarr", "Sonarr"), 4, "DownloadedEpisodesScan"),
-    RADARR(message("common.radarr", "Radarr"), 7, "DownloadedMoviesScan");
-    val title: String get() = titleMessage.text
+/** [title] is the product name its own API reports, so it is the same in every language. */
+internal enum class MediaManagerKind(val title: String, val major: Int, val scanCommand: String) {
+    SONARR("Sonarr", 4, "DownloadedEpisodesScan"),
+    RADARR("Radarr", 7, "DownloadedMoviesScan");
 
     private val version = Regex("$major\\.[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,8}")
 

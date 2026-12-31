@@ -47,7 +47,7 @@ internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (L
     if (snapshot.changes.isEmpty()) return listOf(tr("transfer_change_record_section.no_change_seen_since",
         "No change seen since {time}.",
         time(since)))
-    return snapshot.changes.asReversed().map { "${time(it.atEpochMillis)}: ${it.text}." } +
+    return snapshot.changes.asReversed().map { "${time(it.atEpochMillis)}: ${it.shown}." } +
         (if (snapshot.dropped > 0) listOf(tr("transfer_change_record_section.older_changes_are_no_longer_kept",
             "{dropped} older changes are no longer kept.",
             snapshot.dropped)) else emptyList()) +
@@ -143,7 +143,7 @@ internal fun TransferChangeRecordSection(
         when {
             saved == null -> changeRecordLines(snapshot)
             saved.changes.isEmpty() -> listOf(tr("transfer_change_record_section.no_saved_observations_yet", "No saved observations yet."))
-            else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.text}." }
+            else -> saved.changes.asReversed().map { "${outcomeTime(it.atEpochMillis)}: ${it.shown}." }
         }
     }
     val recordCopy = copyOwner?.takeIf { detail.readState == TransferDetailReadState.CURRENT &&

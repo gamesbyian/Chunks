@@ -194,14 +194,14 @@ internal fun LocalCompletionNoticePanel(
                     OutlinedButton(enabled = !pending, modifier = place,
                         onClick = {
                             onError = false
-                            if (name == tr("local_completion_notice_panel.download_error", "Download error")) name = LocalCompletionWatches.Rule.SUGGESTED_NAME
+                            if (name == LocalCompletionWatches.Rule.SUGGESTED_ERROR_NAME) name = LocalCompletionWatches.Rule.SUGGESTED_NAME
                             checkSelection(null)
                         }) { Text(tr("local_completion_notice_panel.notify_when_selected_files_finish", "Notify when selected files finish")) }
                     OutlinedButton(enabled = !pending, modifier = place,
                         onClick = {
                             collection = ""
                             onError = true
-                            name = tr("local_completion_notice_panel.download_error", "Download error")
+                            name = LocalCompletionWatches.Rule.SUGGESTED_ERROR_NAME
                             offerHandoff = false
                             webhookMode = false
                             webhookAction = null
@@ -212,7 +212,7 @@ internal fun LocalCompletionNoticePanel(
                     SavedSelectionRecovery(key, false, !pending, readSelection) { preset, observation ->
                         collection = ""
                         onError = preset.onError
-                        name = if (onError) tr("local_completion_notice_panel.download_error", "Download error") else LocalCompletionWatches.Rule.SUGGESTED_NAME
+                        name = if (onError) LocalCompletionWatches.Rule.SUGGESTED_ERROR_NAME else LocalCompletionWatches.Rule.SUGGESTED_NAME
                         usePreset(preset)
                         notice = tr("local_completion_notice_panel.saved_settings_restored_for_review_no_rule",
                             "Saved settings restored for review. No rule is active yet.")
@@ -220,7 +220,7 @@ internal fun LocalCompletionNoticePanel(
                     }
                 }
             } else {
-                OutlinedTextField(value = name, onValueChange = {
+                OutlinedTextField(value = LocalCompletionWatches.Rule.shownName(name), onValueChange = {
                     if (it.length <= LocalCompletionWatches.Rule.MAX_NAME_LENGTH) name = it
                 }, enabled = !pending, singleLine = true, label = { Text(tr("common.rule_name", "Rule name")) })
                 Text(if (onError) tr("local_completion_notice_panel.when_this_download_reports_a_retryable_engine",

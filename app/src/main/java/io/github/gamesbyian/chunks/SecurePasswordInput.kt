@@ -34,7 +34,8 @@ internal fun SecurePasswordInput(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    label: String = tr("common.password", "Password"),
+    /** Null for an ordinary password. */
+    label: String? = null,
     /**
      * Optional keyboard Go action (for example Connect, a read-only check).
      * Null keeps the keyboard's ordinary Done key.
@@ -46,12 +47,12 @@ internal fun SecurePasswordInput(
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
         visible = false
     }
-    val description = if (label == tr("common.password", "Password")) tr("secure_password_input.password", "password") else label
+    val description = label ?: tr("secure_password_input.password", "password")
     val inputFocus = remember { FocusRequester() }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        label = { Text(label ?: tr("common.password", "Password")) },
         singleLine = true,
         isError = isError,
         enabled = enabled,

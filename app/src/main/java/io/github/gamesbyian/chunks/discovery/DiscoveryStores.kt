@@ -250,7 +250,7 @@ internal class FeedSubscriptionStore(
         val check = io.github.gamesbyian.chunks.TorrentLinkCheck.inspect(url)
         if (check !is io.github.gamesbyian.chunks.TorrentLinkCheck.Fetchable) return Saved.Refused(when (check) {
             is io.github.gamesbyian.chunks.TorrentLinkCheck.Problem ->
-                if (check.message == io.github.gamesbyian.chunks.TorrentLinkCheck.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS
+                if (check.kind == io.github.gamesbyian.chunks.TorrentLinkCheck.Problem.Kind.CREDENTIALS) DiscoveryFeedFetcher.CREDENTIALS
                 else DiscoveryFeedFetcher.NOT_HTTPS
             else -> DiscoveryFeedFetcher.NOT_HTTPS
         })

@@ -58,6 +58,7 @@ Chunks compares common words with those of the languages it knows. It only sugge
 
 ## For developers
 
+- Never decide anything by a message: compare a type or a code instead. A note that is saved keeps `Message.english` and is shown with `savedNoteText`. The catalog tool refuses comparisons with a message.
 - Write all app text as `tr("area.id", "English text with {name}", value)`, or `message(...)` for a value that is made once. A value that contains such text and is kept needs `by localized { }`.
 - An id keeps its meaning for good. Correct wording under the same id; give a new meaning a new id.
 - Never pass text for a protocol, file, log or comparison through `tr`.

@@ -37,7 +37,7 @@ sealed class MediaProviderOutcome {
     data class RateLimited(val retryAfterMs: Long) : MediaProviderOutcome()
     /** 401/403 or missing key: pause provider and ask the user to check configuration. */
     object Unauthorized : MediaProviderOutcome()
-    data class Failed(val reason: String, val retryable: Boolean) : MediaProviderOutcome()
+    data class Failed(val reason: String, val retryable: Boolean, val offline: Boolean = false) : MediaProviderOutcome()
     data class BadSchema(val reason: String) : MediaProviderOutcome()
 }
 
@@ -101,7 +101,8 @@ internal object ProviderHttp {
                 MediaHttpFailure.TIMEOUT -> tr("common.timed_out", "Timed out")
                 MediaHttpFailure.TOO_LARGE -> tr("common.response_too_large", "Response too large")
                 else -> tr("common.network_error", "Network error")
-            }, retryable = e.failure != MediaHttpFailure.TOO_LARGE && e.failure != MediaHttpFailure.BLOCKED_HOST))
+            }, retryable = e.failure != MediaHttpFailure.TOO_LARGE && e.failure != MediaHttpFailure.BLOCKED_HOST,
+                offline = e.failure == MediaHttpFailure.OFFLINE))
         }
         when (resp.status) {
             200 -> Unit

@@ -83,7 +83,7 @@ class SetupCompletionTest {
             }
         }
         rule.setContent { ChunksTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
-            SetupCompletionScreen(signIn, true, listOf(SavedClientName("saved-id", RemoteBackendKind.ARIA2, "Old aria", aria.address)), {}) {}
+            SetupCompletionScreen(signIn, true, listOf(SavedClientName("saved-id", RemoteBackendKind.ARIA2, "Old aria", aria.address)), { _, _ -> }) {}
         } } }
         fun tag(tag: String) = rule.onNodeWithTag("setup.completion.$tag").performScrollTo()
         rule.onNodeWithText("The file suggests, for Password: Your host's panel shows it.").assertExists()

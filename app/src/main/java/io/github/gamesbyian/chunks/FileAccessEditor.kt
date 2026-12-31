@@ -174,9 +174,7 @@ internal fun FileAccessEditor(
                 clientLabel, rule.remoteRoot, rule.proof.pieces)
                 else tr("file_access_editor.s_is_read_over_from_checked_with",
                     "{clientLabel}'s {remoteRoot} is read over {serverRouteKind} from {server}, checked with {pieces} pieces.",
-                    clientLabel, rule.remoteRoot, serverRouteKind(rule.treeUri).let { if (it == tr("file_access_editor.web_address",
-                    "Web address")) tr("file_access_editor.the_web",
-                    "the web") else it }, server, rule.proof.pieces), style = MaterialTheme.typography.bodySmall)
+                    clientLabel, rule.remoteRoot, serverProtocol(rule.treeUri) ?: tr("file_access_editor.the_web", "the web"), server, rule.proof.pieces), style = MaterialTheme.typography.bodySmall)
             if (server != null) ServerRouteSignIn(rule.treeUri, enabled, ready)
             ResponsiveActionGroup(maxColumns = 3) { cell ->
                 if (testable) OutlinedButton(onClick = {

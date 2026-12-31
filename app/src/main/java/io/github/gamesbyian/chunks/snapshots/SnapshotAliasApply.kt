@@ -37,7 +37,8 @@ internal fun applyLocalSnapshotAlias(
  * No rTorrent command, file rename or transfer-state mutation occurs. */
 internal fun applyRemoteSnapshotAlias(
     aliases: TransferAliasStore, accountScope: String,
-    entry: SnapshotRestorePreviewV1.Entry, observed: RemoteTransfer?
+    entry: SnapshotRestorePreviewV1.Entry, observed: RemoteTransfer?,
+    onVerified: () -> Unit = {}
 ): String {
     val alias = entry.displayAlias
     val hash = entry.infoHashV1
@@ -53,8 +54,10 @@ internal fun applyRemoteSnapshotAlias(
             "This account already uses the saved alias.")
         AliasRestore.EXISTING -> tr("snapshots.snapshot_alias_apply.this_accounts_existing_alias_was_kept_no",
             "This account's existing alias was kept. No alias was replaced.")
-        AliasRestore.VERIFIED -> tr("main_activity.saved_remote_display_alias_verified_on_this",
-            "Saved remote display alias verified on this device.")
+        AliasRestore.VERIFIED -> {
+            onVerified()
+            tr("main_activity.saved_remote_display_alias_verified_on_this", "Saved remote display alias verified on this device.")
+        }
         AliasRestore.UNCONFIRMED -> tr("snapshots.snapshot_alias_apply.alias_save_could_not_be_verified_inspect",
             "Alias save could not be verified. Inspect this transfer in Details.")
     }

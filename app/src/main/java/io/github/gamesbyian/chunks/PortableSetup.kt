@@ -48,10 +48,10 @@ import org.json.JSONObject
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
- * Portable nonsecret setup (REMOTE-INTEGRATIONS-AND-PREFERENCES F10.13): which remote clients a
- * person uses, as client kind, local label and HTTPS address, never a username, password, token,
- * query string or Deluge daemon ID. Import only prefills the ordinary connection form; it never
- * saves a profile, signs in, connects or changes a client. Versioned and strictly validated.
+ * Portable setup (REMOTE-INTEGRATIONS-AND-PREFERENCES F10.13): which remote clients a
+ * person uses, as client kind, local label and HTTPS address, never a query string or Deluge daemon ID.
+ * A reviewed export can add the username, and a password or RPC secret when the person asks for it. Reading
+ * a file never saves a profile, signs in, connects or changes a client. Versioned and strictly validated.
  */
 internal object PortableSetup {
     const val FORMAT = "chunks-setup"
@@ -63,13 +63,18 @@ internal object PortableSetup {
         override fun toString() = "PortableSetup.Entry(private)"
     }
 
-    data class ExportPlan(val entries: List<Entry>, val omitted: Int, val references: Map<Entry, String> = emptyMap()) {
-        fun document(selected: Set<Entry>? = null): JSONObject {
+    data class ExportPlan(val entries: List<Entry>, val omitted: Int, val references: Map<Entry, String> = emptyMap(),
+                          /** The saved profile behind each entry. Never written. */
+                          val ids: Map<Entry, String> = emptyMap()) {
+        fun document(selected: Set<Entry>? = null, signIns: Map<Entry, PortableSignIn> = emptyMap()): JSONObject {
             val profiles = JSONArray()
             for (entry in entries) {
                 if (selected != null && entry !in selected) continue
                 profiles.put(JSONObject().put("client", clientKey(entry.client))
-                    .put("label", entry.label).put("address", entry.address))
+                    .put("label", entry.label).put("address", entry.address).also { row -> signIns[entry]?.let { signIn ->
+                        signIn.username?.let { row.put(SignInField.USERNAME.key, it) }
+                        signIn.secret?.let { row.put(PortableSignIn.secretField(entry.client).key, it) }
+                    } })
             }
             return JSONObject().put("format", FORMAT).put("version", VERSION).put("profiles", profiles)
         }
@@ -89,7 +94,11 @@ internal object PortableSetup {
     }
 
     sealed interface Parsed {
-        data class Ok(val entries: List<Entry>, val skipped: Int) : Parsed
+        data class Ok(val entries: List<Entry>, val skipped: Int, val signIns: Map<Entry, PortableSignIn> = emptyMap()) : Parsed {
+            fun signIn(entry: Entry) = signIns[entry]
+            fun renamed(entry: Entry, chosen: Entry) = copy(entries = entries.map { if (it == entry) chosen else it },
+                signIns = signIns.mapKeys { if (it.key == entry) chosen else it.key })
+        }
         data class Refused(val reason: String) : Parsed
     }
 
@@ -127,24 +136,29 @@ internal object PortableSetup {
             val entry = normalizedEntry(raw) ?: return@mapIndexedNotNull null
             val id = ids[index]
             if (!seen.add(entry.client to id)) return@mapIndexedNotNull null
-            entry to protocolAccountReference(id)
+            Triple(entry, protocolAccountReference(id), id)
         }
         val counts = rows.groupingBy { it.first }.eachCount()
         val names = rows.map { it.first.label }.toMutableList()
         val references = mutableMapOf<Entry, String>()
-        val included = rows.take(MAX_PROFILES).map { (entry, reference) ->
-            if (counts[entry] == 1) return@map entry
-            var number = 0
-            var name: String
-            do {
-                val suffix = " (${++number})"
-                name = entry.label.take(100 - suffix.length).dropLastWhile { it.isHighSurrogate() }
-                    .trimEnd() + suffix
-            } while (names.any { it.equals(name, true) })
+        val saved = mutableMapOf<Entry, String>()
+        val included = rows.take(MAX_PROFILES).map { (entry, reference, id) ->
+            if (counts[entry] == 1) return@map entry.also { saved[it] = id }
+            val name = numbered(entry.label, names)
             names.add(name)
-            entry.copy(label = name).also { references[it] = reference ?: tr("common.unavailable", "Unavailable") }
+            entry.copy(label = name).also { references[it] = reference ?: tr("common.unavailable", "Unavailable"); saved[it] = id }
         }
-        return ExportPlan(included, entries.size - included.size, references)
+        return ExportPlan(included, entries.size - included.size, references, saved)
+    }
+
+    /** The first free "Name (1)", "Name (2)" and so on. */
+    private fun numbered(label: String, taken: List<String>): String {
+        var number = 0
+        while (true) {
+            val suffix = " (${++number})"
+            val name = label.take(100 - suffix.length).dropLastWhile { it.isHighSurrogate() }.trimEnd() + suffix
+            if (taken.none { it.equals(name, true) }) return name
+        }
     }
 
     private val clientsByKey = RemoteBackendKind.entries.associateBy(::clientKey)
@@ -164,20 +178,33 @@ internal object PortableSetup {
         if (profiles.length() > MAX_PROFILES) return Parsed.Refused(tr("portable_setup.this_setup_lists_too_many_clients",
             "This setup lists too many clients"))
         val entries = ArrayList<Entry>()
+        val signIns = LinkedHashMap<Entry, PortableSignIn>()
+        val accounts = HashSet<Pair<Entry, String?>>()
         var skipped = 0
         for (i in 0 until profiles.length()) {
             val row = profiles.optJSONObject(i)
             val client = row?.optString("client")?.let(clientsByKey::get)
             val label = (row?.opt("label") as? String).orEmpty().trim()
             val raw = row?.optString("address").orEmpty()
+            // A field that this client does not have is refused, not dropped: it can hold anything.
+            val signIn = try {
+                if (row == null || client == null) null
+                else { require(PortableSignIn.members(client).containsAll(row.keys().asSequence().toSet())); PortableSignIn.read(client, row) }
+            } catch (_: RuntimeException) {
+                return Parsed.Refused(tr("portable_setup.unsupported_field", "This setup has a field that Chunks does not accept"))
+            }
             // The address must already be in exported form: nothing hidden in user info or a query.
             val address = address(raw)?.takeIf { it == raw }
             if (row == null || client == null || address == null ||
                 !RememberedRemoteProfileRoster.validFriendlyName(label)) { skipped++; continue }
-            val entry = Entry(client, label, address)
-            if (entry !in entries) entries += entry else skipped++
+            val listed = Entry(client, label, address)
+            if (!accounts.add(listed to signIn?.username)) { skipped++; continue }
+            // Two accounts at one address stay two clients, also when the file gives them one name.
+            val entry = if (listed !in entries) listed else listed.copy(label = numbered(label, entries.map { it.label }))
+            entries += entry
+            signIn?.let { signIns[entry] = it }
         }
-        return Parsed.Ok(entries, skipped)
+        return Parsed.Ok(entries, skipped, signIns)
     }
 
     /** Explicit temporary document grant only. No filename/MIME trust, no
@@ -214,7 +241,7 @@ internal object PortableSetup {
     }
 }
 
-/** Never retain raw paste, document grants or credentials. A lock or policy change drops the review; merely switching apps does not. */
+/** In memory only, and never raw paste or document grants. A sign-in from the file stays with its client. A lock or policy change drops the review; merely switching apps does not. */
 internal class SetupImportReview {
     var templates by mutableStateOf<PortableSetup.Parsed.Ok?>(null)
 }
@@ -231,12 +258,13 @@ internal fun PortableSetupPanel(
     canUse: Boolean = true,
     savedIds: List<String> = emptyList(),
     onComplete: (() -> Unit)? = null,
-    onUse: (PortableSetup.Entry) -> Unit
+    signIns: PortableSignIns? = null,
+    onUse: (PortableSetup.Entry, PortableSignIn?) -> Unit
 ) {
     val context = LocalContext.current
     var exporting by remember(saved, savedIds) { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
-    // Untrusted paste may contain secrets even though exported setup does not.
+    // A file can hold passwords.
     // Do not persist its raw text through the Activity saved-state mechanism.
     var pasted by remember(review) { mutableStateOf("") }
     var parsed by remember(review) { mutableStateOf<PortableSetup.Parsed?>(null) }
@@ -308,13 +336,31 @@ internal fun PortableSetupPanel(
             var selected by remember(exportPlan) { mutableStateOf(exportPlan.entries.toSet()) }
             val reviewed = exportPlan.entries.filter { it in selected }
             val selection = remember(reviewed) { reviewed.toSet() }
-            val text = remember(exportPlan, selection) { exportPlan.document(selection).toString(2) }
-            val clipboard = rememberInformationClipboard(reviewed, sensitive = true) {
+            // A new export starts with user names and without secrets, whatever the last one had.
+            val signInExport = remember(exportPlan) { SignInExport() }
+            val accounts = remember(exportPlan, signIns) { exportPlan.entries.mapNotNull { entry ->
+                exportPlan.ids[entry]?.let { id -> signIns?.account(id)?.let { entry to SignInExportRow(id, entry.client, entry.label, it) } } }.toMap() }
+            val reviewedSignIns = reviewed.mapNotNull { entry -> accounts[entry]?.let(signInExport::reviewed)?.let { entry to it } }.toMap()
+            val secretIds = reviewed.map { entry -> exportPlan.ids[entry].takeIf { reviewedSignIns[entry]?.secret != null } }
+            val secrets = secretIds.count { it != null }
+            val text = remember(exportPlan, selection, reviewedSignIns) { exportPlan.document(selection, reviewedSignIns).toString(2) }
+            val fileName = signInFileName("chunks-setup.json", secrets)
+            val allowPlaintext = rememberPlaintextGate()
+            // Only now is a secret read: after the review, the warning and Android's confirmation.
+            fun written(use: (String) -> Unit) = allowPlaintext(secrets) {
+                val full = if (secrets == 0) text else signIns?.fill(JSONObject(text), secretIds)?.toString(2)
+                when {
+                    full == null -> notice = tr("portable_setup.sign_ins_changed", "The saved sign-ins changed. Review the export again.")
+                    full.length > PortableSetup.MAX_TEXT -> notice = tr("portable_setup.export_too_large", "This is too large for one file. Leave something out.")
+                    else -> use(full)
+                }
+            }
+            val clipboard = rememberInformationClipboard(text, sensitive = true) {
                 exporting && selected == selection
             }
             Text(tr("portable_setup.included_each_clients_type_name_and_https",
-                "Included: each client's type, name and HTTPS address. Not included: usernames, passwords, tokens or anything after " +
-                "\"?\" in an address. Each client needs a fresh sign-in after import."),
+                "Included: each client's type, name and HTTPS address, and its username unless you leave it out. Passwords and RPC " +
+                "secrets are left out unless you choose them below. Anything after \"?\" in an address is never included."),
                 style = MaterialTheme.typography.bodySmall)
             Text(tr("portable_setup.of_clients_selected",
                 "{reviewedCount} of {entriesCount} clients selected",
@@ -344,6 +390,7 @@ internal fun PortableSetupPanel(
                     SelectableInformation(clipboard) { Text("• $label", style = MaterialTheme.typography.bodySmall) }
                 }
             }
+            SignInExportChoices(reviewed.mapNotNull { accounts[it] }, signInExport, !sharingFile) { notice = null }
             if (exportPlan.omitted > 0) Text(
                 tr("portable_setup.entries_are_not_included_invalid_repeated_or",
                     "{omitted} entries are not included (invalid, repeated or beyond the export limit).",
@@ -352,28 +399,29 @@ internal fun PortableSetupPanel(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     if (sharingFile || !exporting || selected.isEmpty() || selected != selection) return@OutlinedButton
-                    try {
+                    written { full -> try {
                         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, text), tr("portable_setup.share_chunks_setup", "Share Chunks setup")))
+                            .putExtra(Intent.EXTRA_TEXT, full), tr("portable_setup.share_chunks_setup", "Share Chunks setup")))
                     } catch (_: RuntimeException) { notice = tr("portable_setup.no_app_is_available_to_share_the",
-                        "No app is available to share the setup.") }
+                        "No app is available to share the setup.") } }
                 }, enabled = !sharingFile && reviewed.isNotEmpty(), modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.share")) { Text(tr("common.share_2",
                     "Share…")) }
-                OutlinedButton(onClick = { clipboard.copy(text) }, enabled = !sharingFile && reviewed.isNotEmpty(),
+                OutlinedButton(onClick = { written { clipboard.copy(it) } }, enabled = !sharingFile && reviewed.isNotEmpty(),
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("$TAG.copy")) { Text(tr("common.copy", "Copy")) }
             }
             OutlinedButton(onClick = {
                 if (exporting && selected.isNotEmpty() && selected == selection)
-                    SaveFile.start(context, "chunks-setup.json", "application/json", text.toByteArray(Charsets.UTF_8))
+                    written { SaveFile.start(context, fileName, "application/json", it.toByteArray(Charsets.UTF_8)) }
             }, enabled = !sharingFile && reviewed.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.save_file")) { Text(tr("portable_setup.save_file",
                     "Save file…")) }
-            SaveFileNotice("chunks-setup.json")
+            SaveFileNotice(fileName)
             OutlinedButton(onClick = {
                 if (sharingFile || !exporting || selected.isEmpty() || selected != selection) return@OutlinedButton
                 // Same exact sanitized, reviewed document as Copy and Share text. The existing
                 // private export owner creates and verifies the bytes before handing a read-only
                 // grant to the chosen app.
+                written { full ->
                 val sourceRoster = saved.toList()
                 val policy = TransferPrivacyPolicyStore.revision
                 val lifecycle = TransferPrivacyRuntime.lifecycleRevision
@@ -385,7 +433,7 @@ internal fun PortableSetupPanel(
                 notice = null
                 scope.launch {
                     try {
-                        OwnedDiagnosticShare.shareReviewed(context, "chunks-setup.json", text.toByteArray(Charsets.UTF_8),
+                        OwnedDiagnosticShare.shareReviewed(context, fileName, full.toByteArray(Charsets.UTF_8),
                             "application/json", tr("portable_setup.chunks_setup", "Chunks setup"), ::current)
                         notice = tr("portable_setup.opened_sharing_for_the_selected_setup_file",
                             "Opened sharing for the selected setup file. Saving depends on the receiving app.")
@@ -397,6 +445,7 @@ internal fun PortableSetupPanel(
                     } finally {
                         sharingFile = false
                     }
+                }
                 }
             }, enabled = !sharingFile && reviewed.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$TAG.share_file")) {
@@ -441,7 +490,7 @@ internal fun PortableSetupPanel(
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 is PortableSetup.Parsed.Ok -> {
                     Text(tr("portable_setup.choose_a_client_to_set_up_chunks",
-                        "Choose a client to set up. Chunks fills in its type, name and address; you sign in yourself. Nothing is " +
+                        "Choose a client to set up. Chunks fills in what the file has; you check it and sign in yourself. Nothing is " +
                         "saved or connected until you do.{detail}",
                         if (result.skipped > 0) tr("portable_setup.unreadable_or_repeated_entries_were_skipped",
                             " {skipped} unreadable or repeated entries were skipped.",
@@ -460,14 +509,16 @@ internal fun PortableSetupPanel(
                                 "or leaving the app clears it."))
                         }
                     }
-                    if (onComplete != null && result.entries.size > 1) CompleteSetupAction(result.entries, open = onComplete)
+                    SuppliedSignInsNote(result)
+                    if (onComplete != null && (result.entries.size > 1 || result.signIns.isNotEmpty()))
+                        CompleteSetupAction(result.entries, signIns = result.signIns, open = onComplete)
                     result.entries.forEach { entry ->
                         SetupTemplateChoice(entry, result, saved, canUse,
                             additionalProtocols || entry.client == RemoteBackendKind.RTORRENT) { chosen ->
                             if (keep || retained == result) {
-                                review?.templates = result.copy(entries = result.entries.map { if (it == entry) chosen else it })
+                                review?.templates = result.renamed(entry, chosen)
                             }
-                            onUse(chosen)
+                            onUse(chosen, result.signIn(entry))
                         }
                     }
                 }
@@ -495,6 +546,7 @@ private fun SetupTemplateChoice(entry: PortableSetup.Entry, result: PortableSetu
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     Text("${entry.label} · ${RemoteProtocolLabels.kind(entry.client)} · ${entry.address}",
         style = MaterialTheme.typography.bodySmall)
+    SuppliedSignInText(entry.client, result.signIn(entry))
     val explanation = when {
         !available -> tr("portable_setup.this_client_is_unavailable_in_this_version", "This client is unavailable in this version.")
         conflict == PortableSetup.TemplateConflict.IDENTICAL_TEMPLATE ->

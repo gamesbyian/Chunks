@@ -1451,7 +1451,8 @@ internal fun ChunksApp(
             SavedClientName(it.id, RemoteBackendKind.RTORRENT, it.label, PortableSetup.address(it.credentials.endpoint))
         } + savedProtocolProfiles.map {
             SavedClientName(it.id, it.backend, it.label, PortableSetup.address(it.credentials.endpoint))
-        }, smartRoutingTargets)
+        }, smartRoutingTargets, PortableSignIns { id ->
+            savedProfiles.firstOrNull { it.id == id }?.credentials ?: savedProtocolProfiles.firstOrNull { it.id == id }?.credentials })
     }
     fun viewAddedTransfer(client: io.github.gamesbyian.chunks.model.EnvironmentId, hash: String) {
         addTransferSearch.viewTransfer(hash)
@@ -1523,7 +1524,7 @@ internal fun ChunksApp(
             onBack = if (pane == LocalPane.ADD) ::returnFromAdd else ({ leaveLocal() }),
             controlsInContent = true
         ) {
-            androidx.compose.runtime.CompositionLocalProvider(LocalPortableClients provides portableClients) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalPortableClients provides portableClients, LocalSetupSignIn provides setupSignIn) {
             LocalEngineScreen(
                 pane = pane,
                 showNavigationFooter = false,
@@ -2759,13 +2760,12 @@ internal fun ChunksApp(
                                             send(tr("main_activity.the_rtorrent_session_changed_no_alias_was",
                                                 "The rTorrent session changed. No alias was applied."))
                                         } else {
+                                            var saved = false
                                             val feedback = withContext(Dispatchers.IO) {
                                                 applyRemoteSnapshotAlias(aliasStore, exactScope,
-                                                    entry, current)
+                                                    entry, current) { saved = true }
                                             }
-                                            if (feedback == tr("main_activity.saved_remote_display_alias_verified_on_this",
-                                                "Saved remote display alias verified on this device."))
-                                                aliasRevision++
+                                            if (saved) aliasRevision++
                                             send(feedback)
                                         }
                                     } catch (cancel: kotlinx.coroutines.CancellationException) {

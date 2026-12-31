@@ -33,7 +33,7 @@ import io.github.gamesbyian.chunks.l10n.tr
 internal sealed class MagnetDraftCheck {
     object Empty : MagnetDraftCheck()
 
-    data class Problem(val message: String) : MagnetDraftCheck()
+    data class Problem(val message: String, /** Valid, but without the hash that most clients need. */ val v2Only: Boolean = false) : MagnetDraftCheck()
 
     data class Valid(
         val infoHash: String,
@@ -104,7 +104,7 @@ internal sealed class MagnetDraftCheck {
                 }
             }
             if (btih > 1) return Problem(SEVERAL_HASHES)
-            if (btih == 0) return Problem(if (v2Index >= 0) V2_ONLY else NO_HASH)
+            if (btih == 0) return if (v2Index >= 0) Problem(V2_ONLY, v2Only = true) else Problem(NO_HASH)
             val converted = !HEX.matches(hashValue)
             val hex = if (converted) {
                 TorrentMagnetTopics.decodeBase32Btih(hashValue) ?: return Problem(BAD_HASH)

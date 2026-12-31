@@ -689,6 +689,9 @@ internal data class ReviewedFilePriority(
 /** Definite refusal: nothing was (or could have been) changed. */
 internal open class ClientRefusedException(message: String) : IOException(message)
 
+/** The client refused an Add because it holds that transfer already. */
+internal class ClientAlreadyHasException : ClientRefusedException(tr("common.already_in_this_client", "Already in this client"))
+
 /** The client answered that the path or item asked about is not there. */
 internal class ClientNotFoundException(message: String) : ClientRefusedException(message)
 

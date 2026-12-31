@@ -96,10 +96,10 @@ class LocalDownloadPlacePolicyTest {
         assertNull(access.refusal(30, legacyStorage = false, storagePermissionGranted = false))
         assertNull(access.refusal(37, legacyStorage = false, storagePermissionGranted = false))
         assertNull(access.refusal(29, legacyStorage = true, storagePermissionGranted = true))
-        assertEquals(access.NEEDS_PERMISSION,
+        assertEquals(LocalPublicDownloadsAccess.Refusal.NEEDS_PERMISSION,
             access.refusal(29, legacyStorage = true, storagePermissionGranted = false))
         val scoped = access.refusal(29, legacyStorage = false, storagePermissionGranted = true)
-        assertTrue(scoped != null && scoped != access.NEEDS_PERMISSION)
+        assertTrue(scoped != null && scoped != LocalPublicDownloadsAccess.Refusal.NEEDS_PERMISSION)
         assertTrue(access.refusal(28, legacyStorage = true, storagePermissionGranted = true) != null)
     }
 

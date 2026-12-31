@@ -83,7 +83,7 @@ All are owner-approved obligations within the existing unified release acceptanc
 
 ## Implementation and evidence (2026-12-31)
 
-AYA is compiled from source at the revision named in `third_party/aya/`, checked by `tools/check_aya_pin.py`. That revision is AYA pull request 178, which was open and not merged when it was pinned; its 17 checks had passed. The host text is in `app/src/aya/`. The build fills in the version, the wording of the real buttons and the examples, so the kits cannot name another version.
+AYA is compiled from source at the revision named in `third_party/aya/`, checked by `tools/check_aya_pin.py`. That revision is AYA pull request 178, which was open and not merged when it was pinned; its 17 checks had passed. AYA's main branch has changed only documents since then. The host text is in `app/src/aya/`. The build fills in the version, the wording of the real buttons and the examples, so the kits cannot name another version.
 
 | ID | In source, with automated evidence | Outstanding |
 |---|---|---|
@@ -92,6 +92,7 @@ AYA is compiled from source at the revision named in `third_party/aya/`, checked
 | AY3 | The minimal and the household example (several clients, preferences, seeding and routing rules) go through the real importer. Rules arrive off. | The same on a phone. |
 | AY3a | One **Complete your setup** screen for the clients still without a sign-in, checked one at a time and only on request, kept through restart without anything typed. `SetupCompletionTest`. | Real accounts. |
 | AY3b | `signInHelp` is optional, bounded, plain text, and tied to a client and field Chunks knows. | Agent output against the instruction. |
+| AY3c | Setup and settings files carry user names unless left out, and passwords, API keys and tokens only when selected, one by one or together, after a warning and an Android confirmation. An imported file shows the name and that a secret is present. A complete file is checked in place on request; otherwise only missing or refused fields are asked for. `PortableSignInsTest` checks the exact bytes, fresh defaults, cancel, two accounts on one server, wrong passwords, refused fields and what a lock forgets. The kits never contain a sign-in. | Real accounts and a phone. A device without a screen lock cannot export a secret. |
 | AY4 | **Ask your agent** in Offline help, after a failed connection and in setup. It names the kind of client, never an address or account. | An independent reading of the guide against the installed app. |
 | AY5 | A custom cover from the artwork picker, returned through the ordinary image import. Only the 2:3 cover is offered, because that is the only role device import supports. | A real generated image. |
 | AY6 | Seeding rules and Smart Routing rules, through the settings file. Folder delivery and naming rules have no import, so the kit says to set them by hand. | |

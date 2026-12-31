@@ -90,7 +90,7 @@ internal object LocalZipTransferExtraction {
                             val hashes: List<String> = listOf(zipSha256)) : Inspection
         /** Nothing was decoded: the ZIP has protected files and no password, or the wrong one, was given. */
         data class NeedsPassword(val refused: Boolean) : Inspection
-        data class Refused(val reason: String) : Inspection
+        data class Refused(val reason: String, /** [Refusal.notOne] */ val notOne: Boolean = false) : Inspection
     }
 
     sealed interface Outcome {
@@ -98,7 +98,7 @@ internal object LocalZipTransferExtraction {
                          val wholeArchive: Boolean = false) : Outcome
         data class NeedsAttention(val saved: Int, val previously: Int, val unverified: Int, val requested: Int,
                                   val operationId: String) : Outcome
-        data class Refused(val reason: String) : Outcome
+        data class Refused(val reason: String, /** [Refusal.notOne] */ val notOne: Boolean = false) : Outcome
         /** An unexpected failure with no counts: never described as nothing saved. */
         data object Uncertain : Outcome
     }
@@ -194,7 +194,7 @@ internal object LocalZipTransferExtraction {
                 try { decodeAll(path, password, inner(file.sizeBytes), ::cancelled) to encrypted(path) } catch (refusal: Refusal) { refusal }
             }
             val members = when (decoded) {
-                is Refusal -> return@use decoded.password?.let(Inspection::NeedsPassword) ?: Inspection.Refused(decoded.reason)
+                is Refusal -> return@use decoded.password?.let(Inspection::NeedsPassword) ?: Inspection.Refused(decoded.reason, decoded.notOne)
                 is Pair<*, *> -> (decoded.first as List<*>).filterIsInstance<Member>()
                 else -> return@use Inspection.Refused(tr("local_zip_transfer_extraction.the_archive_could_not_be_read",
                     "The archive could not be read."))
@@ -210,7 +210,8 @@ internal object LocalZipTransferExtraction {
     }
 
     /** [password] is set when only a password, or a different one (true), is missing. [temporary] when trying later may work. */
-    internal class Refusal(val reason: String, val password: Boolean? = null, val temporary: Boolean = false) : Exception()
+    internal class Refusal(val reason: String, val password: Boolean? = null, val temporary: Boolean = false,
+                           /** The files are not one archive together, however often they are opened. */ val notOne: Boolean = false) : Exception()
 
     private fun encrypted(path: File) = ZipCentralDirectoryTypes.scan(path, MAX_FILES).encrypted
 
@@ -694,7 +695,7 @@ internal object LocalZipTransferExtraction {
             fun save(source: Source) = saveMembers(context, engine, reviewed, verified, wanted, input, source, password, ids, ::cancelled)
             val root = reviewed.root
             val outcome = (if (root == null) withZip(input) { save(Source.Zip(it)) } else withVolumes(input, root, password, innerStage(context, ::cancelled), ::cancelled,
-                { Outcome.Refused(it.reason) }) { set, volumes -> save(Source.Set(set, volumes)) })
+                { Outcome.Refused(it.reason, it.notOne) }) { set, volumes -> save(Source.Set(set, volumes)) })
                 ?: return@use Outcome.Refused(tr("local_zip_transfer_extraction.the_archive_could_not_be_read",
                     "The archive could not be read."))
             if (outcome !is Outcome.Saved) return@use outcome
@@ -727,7 +728,7 @@ internal object LocalZipTransferExtraction {
                              nested: Boolean = false, sets: Boolean = false, strict: Boolean = true, authorized: () -> Boolean): Outcome? {
         val verified = when (val inspected = inspect(context, engine, reviewed, file, null, nested, sets, strict, authorized = authorized)) {
             is Inspection.Verified -> inspected
-            is Inspection.Refused -> return Outcome.Refused(inspected.reason)
+            is Inspection.Refused -> return Outcome.Refused(inspected.reason, inspected.notOne)
             is Inspection.NeedsPassword -> return Outcome.Refused(tr("local_zip_transfer_extraction.this_archive_needs_a_password_review_it",
                 "This archive needs a password. Review it in Details to save its files."))
         }
