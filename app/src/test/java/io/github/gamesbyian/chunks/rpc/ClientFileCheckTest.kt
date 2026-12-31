@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.IOException
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,6 +43,34 @@ class ClientFileCheckTest {
         assertTrue("a download that goes on is not waited for", resumed is ClientFileCheck.Result.Finished)
         val failed = follow(row(ClientRunState.CHECKING, 0), row(ClientRunState.ERROR, 0))
         assertTrue(ClientFileCheck.text(failed, "Box").contains("finished the check with an error"))
+    }
+
+    @Test fun timeSpentInAReadCountsAgainstTheFollowDeadline() = runBlocking {
+        var cancelled = false
+        val client = object : TorrentClient by unused() {
+            override suspend fun torrent(hash: String): ClientTorrent? {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
+        }
+        assertEquals(ClientFileCheck.Result.Unfinished, ClientFileCheck.follow(client, hash, limitMillis = 250))
+        assertTrue(cancelled)
+    }
+
+    @Test fun aReadLosingItsOwnerHasNoProgressOrCompletionAuthority() = runBlocking {
+        var current = true
+        val client = object : TorrentClient by unused() {
+            override suspend fun torrent(hash: String): ClientTorrent {
+                current = false
+                return row(ClientRunState.CHECKING)
+            }
+        }
+        assertEquals(ClientFileCheck.Result.Unfinished, ClientFileCheck.follow(client, hash, current = { current }) {
+            throw AssertionError("Expired check published progress")
+        })
     }
 
     @Test fun anUnseenEndlessLostOrRemovedCheckProvesNothing() {

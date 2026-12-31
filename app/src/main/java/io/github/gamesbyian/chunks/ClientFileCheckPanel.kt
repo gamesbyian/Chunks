@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -43,18 +44,22 @@ internal class ClientFileCheckState {
 @Composable
 internal fun ClientFileCheckPanel(state: ClientFileCheckState, client: TorrentClient, hash: String, clientLabel: String,
                                   canCheck: Boolean, enabled: Boolean, ownerCurrent: () -> Boolean, check: () -> Unit, finished: () -> Unit) {
-    LaunchedEffect(state, state.request) {
-        if (state.request == state.followed) return@LaunchedEffect
+    val request = state.request
+    val current by rememberUpdatedState(ownerCurrent)
+    val onFinished by rememberUpdatedState(finished)
+    LaunchedEffect(state, request, client, hash) {
+        if (request == state.followed) return@LaunchedEffect
+        fun ownsCheck() = state.request == request && current()
         state.text = "Waiting for $clientLabel to check the files…"
-        val result = ClientFileCheck.follow(client, hash, ownerCurrent) { row ->
+        val result = ClientFileCheck.follow(client, hash, ::ownsCheck) { row ->
             val total = row.totalBytes?.takeIf { it > 0 }
             val done = row.completedBytes?.takeIf { total != null }
             state.text = "$clientLabel is checking the files" + if (total == null || done == null) "…" else ". Found so far: ${done * 100 / total}%"
         }
-        if (!ownerCurrent()) return@LaunchedEffect
+        if (!ownsCheck()) return@LaunchedEffect
         state.text = ClientFileCheck.text(result, clientLabel)
-        state.followed = state.request
-        finished()
+        state.followed = request
+        onFinished()
     }
     state.text?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     if (state.moved && canCheck) {

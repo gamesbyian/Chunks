@@ -1,7 +1,10 @@
 package io.github.gamesbyian.chunks.rpc
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * O102: follows a client's own piece check to its end with exact reads. The client hashes the files in the folder it
@@ -20,21 +23,28 @@ internal object ClientFileCheck {
     }
 
     suspend fun follow(client: TorrentClient, hash: String, current: () -> Boolean = { true }, pollMillis: Long = 2_000,
-                       limitMillis: Long = 6L * 60 * 60_000, checking: (ClientTorrent) -> Unit = {}): Result {
+                       limitMillis: Long = 6L * 60 * 60_000, checking: (ClientTorrent) -> Unit = {}): Result =
+        withTimeoutOrNull<Result>(limitMillis) {
+            followCurrent(client, hash, current, pollMillis, checking)
+        } ?: Result.Unfinished
+
+    private suspend fun followCurrent(client: TorrentClient, hash: String, current: () -> Boolean, pollMillis: Long,
+                                      checking: (ClientTorrent) -> Unit): Result {
         var seen = false
         var settled = 0
         var lost = 0
         var least: Long? = null
         var last: Long? = null
-        var waited = 0L
-        while (current() && waited <= limitMillis) {
+        while (current()) {
             val row = try { client.torrent(hash).also { lost = 0 } }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) {
                     if (++lost >= LOST) return Result.Unfinished
-                    delay(pollMillis); waited += pollMillis
+                    delay(pollMillis)
                     continue
                 }
+            currentCoroutineContext().ensureActive()
+            if (!current()) return Result.Unfinished
             // qBittorrent can list a stopped transfer at 0% and then whole without ever saying that it checks. Only a
             // check brings bytes back to a transfer that is not downloading.
             row?.completedBytes?.takeIf { row.runState != ClientRunState.DOWNLOADING }?.let { done ->
@@ -51,7 +61,7 @@ internal object ClientFileCheck {
                 // One more read, because a client can report another state between two pieces of work.
                 ++settled >= if (seen) 2 else UNSTARTED -> return if (seen) Result.Finished(row) else Result.NotSeen(row)
             }
-            delay(pollMillis); waited += pollMillis
+            delay(pollMillis)
         }
         return Result.Unfinished
     }
