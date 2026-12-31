@@ -189,12 +189,16 @@ private suspend fun videoFrameImage(file: MediaFileHint,
     val job = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
     val allowed = { job?.isActive != false && stillShown() }
     if (!allowed()) return null
-    val duration = try { open(file)?.let { io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(it)?.durationMs } }
-        catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
     val source = try { open(file) } catch (_: java.io.IOException) { null } catch (_: SecurityException) { null } ?: return null
+    val duration = try { io.github.gamesbyian.chunks.media.inspection.MediaTrackInspector.inspect(source)?.durationMs }
+        catch (_: java.io.IOException) { null } catch (_: SecurityException) { null }
     val preview = io.github.gamesbyian.chunks.media.inspection.VideoPreviewFrame.generate(source, duration, allowed) ?: return null
-    return java.io.ByteArrayOutputStream().use { out ->
-        if (preview.frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)) out.toByteArray() else null
+    return try {
+        java.io.ByteArrayOutputStream().use { out ->
+            if (preview.frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)) out.toByteArray() else null
+        }
+    } finally {
+        preview.frame.recycle()
     }
 }
 

@@ -19,7 +19,11 @@ object VideoPreviewFrame {
     private const val ATTEMPTS = 3
 
     /** Decodes the frame nearest [atUs] from [data]; the platform retriever by default. */
-    fun interface FrameGrabber { fun grab(data: MediaDataSource, atUs: Long): Bitmap? }
+    fun interface FrameGrabber {
+        fun grab(data: MediaDataSource, atUs: Long): Bitmap?
+        /** Platform frames belong to this preview. An injected grabber retains its own frames by default. */
+        fun discard(frame: Bitmap) {}
+    }
 
     /** One platform reader and data source for the whole preview, including later frame attempts. */
     private class PlatformFrameGrabber : FrameGrabber, AutoCloseable {
@@ -35,6 +39,7 @@ object VideoPreviewFrame {
             decoder.getScaledFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_EDGE, MAX_EDGE)
         } catch (_: RuntimeException) { null }
 
+        override fun discard(frame: Bitmap) = frame.recycle()
         override fun close() { runCatching { retriever?.release() } }
     }
 
@@ -71,25 +76,45 @@ object VideoPreviewFrame {
             override fun close() = Unit
         }
         var fallback: VideoPreview? = null
-        for (atMs in candidates) {
-            if (atMs > Long.MAX_VALUE / 1000) continue
-            if (!allowed()) return null
-            val frame = try { grab.grab(data, atMs * 1000) } catch (_: IOException) { null } ?: continue
-            if (!allowed()) return null
-            val preview = VideoPreview(frame, atMs, read)
-            if (informative(frame)) return preview
-            if (fallback == null) fallback = preview
+        try {
+            for (atMs in candidates) {
+                if (atMs > Long.MAX_VALUE / 1000) continue
+                if (!allowed()) return null
+                val frame = try { grab.grab(data, atMs * 1000) } catch (_: IOException) { null } ?: continue
+                var keep = false
+                try {
+                    if (!allowed()) return null
+                    val preview = VideoPreview(frame, atMs, read)
+                    if (informative(frame)) {
+                        if (fallback?.frame === frame) fallback = null
+                        keep = true
+                        return preview
+                    }
+                    if (fallback == null) {
+                        fallback = preview
+                        keep = true
+                    }
+                } finally {
+                    if (!keep && fallback?.frame !== frame) grab.discard(frame)
+                }
+            }
+            val retained = fallback?.takeIf { allowed() }?.copy(bytesRead = read)
+            if (retained != null) fallback = null
+            return retained
+        } finally {
+            fallback?.let { grab.discard(it.frame) }
         }
-        return fallback?.takeIf { allowed() }?.copy(bytesRead = read)
     }
 
     /** A frame is informative when it is not near-black and not a single flat colour (16×16 luminance sample). */
     internal fun informative(frame: Bitmap): Boolean {
         if (frame.width <= 0 || frame.height <= 0) return false
-        val samples = (0 until 16).flatMap { y -> (0 until 16).map { x ->
+        val samples = DoubleArray(16 * 16) { index ->
+            val x = index % 16
+            val y = index / 16
             val p = frame.getPixel(x * (frame.width - 1) / 15, y * (frame.height - 1) / 15)
-            (0.299 * ((p shr 16) and 0xFF) + 0.587 * ((p shr 8) and 0xFF) + 0.114 * (p and 0xFF))
-        } }
+            0.299 * ((p shr 16) and 0xFF) + 0.587 * ((p shr 8) and 0xFF) + 0.114 * (p and 0xFF)
+        }
         val mean = samples.average()
         val spread = kotlin.math.sqrt(samples.sumOf { (it - mean) * (it - mean) } / samples.size)
         return mean >= 24 && spread >= 6
