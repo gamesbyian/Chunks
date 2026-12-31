@@ -7,12 +7,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -22,8 +18,6 @@ import io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** What the Super-seeding panel read from the engine for one exact transfer. */
 internal data class LocalSuperSeedingView(val on: Boolean?, val verifiedSeed: Boolean,
@@ -51,16 +45,8 @@ internal fun LocalDetailsSuperSeeding(
     val disclosures = LocalSeedDisclosureState.current
     val standaloneExpanded = if (disclosures == null) rememberSaveable(infoHash) { mutableStateOf(false) } else null
     val expanded = disclosures?.superSeeding ?: requireNotNull(standaloneExpanded).value
-    var view by remember(infoHash) { mutableStateOf<LocalSuperSeedingView?>(null) }
-    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision) {
-        if (!expanded) return@LaunchedEffect
-        view = withContext(Dispatchers.IO) {
-            try {
-                engine()?.reviewSuperSeed(infoHash, expected)
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
-        }
+    val view = rememberLocalDetailsRead(infoHash, expected, expanded) {
+        engine()?.reviewSuperSeed(infoHash, expected)
     }
     OutlinedButton(onClick = {
         if (disclosures == null) requireNotNull(standaloneExpanded).value = !expanded

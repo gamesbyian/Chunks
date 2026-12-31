@@ -11,7 +11,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,8 +27,6 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalSslOutcome
 import io.github.gamesbyian.chunks.engine.LocalSslStatus
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * O223: certificate for one SSL torrent. Shown only when the torrent's info dictionary carries its
@@ -45,19 +42,12 @@ internal fun LocalDetailsSslCertificate(
 ) {
     val app = LocalContext.current.applicationContext
     val infoHash = expected.key.identity.legacyLocator()
-    var view by remember(infoHash) { mutableStateOf<Pair<LocalSslStatus, Boolean>?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
-    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, revision, refresh, locked) {
-        view = withContext(Dispatchers.IO) {
-            try {
-                engine()?.let { port ->
-                    port.readVerifiedSources(expected) { hash ->
-                        port.sslStatus(hash)?.let { it to LocalSslCredentialStore.open(app).has(hash) }
-                    }
-                }
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
+    val view = rememberLocalDetailsRead(infoHash, expected, shown = true, refresh = refresh to locked) {
+        engine()?.let { port ->
+            port.readVerifiedSources(expected) { hash ->
+                port.sslStatus(hash)?.let { it to LocalSslCredentialStore.open(app).has(hash) }
+            }
         }
     }
     val shown = view ?: return

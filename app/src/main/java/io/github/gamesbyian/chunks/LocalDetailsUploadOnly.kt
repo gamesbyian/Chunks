@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -20,8 +18,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome
 import io.github.gamesbyian.chunks.model.Units
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 
 /**
@@ -57,16 +53,8 @@ internal fun LocalDetailsUploadOnly(
     val disclosures = LocalSeedDisclosureState.current
     val standaloneExpanded = if (disclosures == null) rememberSaveable(infoHash) { mutableStateOf(false) } else null
     val expanded = disclosures?.uploadOnly ?: requireNotNull(standaloneExpanded).value
-    var view by remember(infoHash) { mutableStateOf<LocalUploadOnlyView?>(null) }
-    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision) {
-        if (!expanded) return@LaunchedEffect
-        view = withContext(Dispatchers.IO) {
-            try {
-                engine()?.reviewUploadOnly(infoHash, expected)
-            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
-        }
+    val view = rememberLocalDetailsRead(infoHash, expected, expanded) {
+        engine()?.reviewUploadOnly(infoHash, expected)
     }
     OutlinedButton(onClick = {
         if (disclosures == null) requireNotNull(standaloneExpanded).value = !expanded
