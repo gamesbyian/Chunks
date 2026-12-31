@@ -23,6 +23,10 @@ import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import java.io.File
 import java.time.Instant
 
+internal data class WebSeedLimitReview(val saved: Int, val engine: LocalTorrentEngine?, val running: Int?) {
+    val editable get() = if (engine == null) running == null else saved == running
+}
+
 /** Owns the process's native engine and its persisted startup settings. */
 internal object LocalEngineHolder {
     @Volatile private var engine: LocalTorrentEngine? = null
@@ -59,7 +63,7 @@ internal object LocalEngineHolder {
         val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val policy = savedAnnouncePolicy(context)
-        val tuning = LocalPeerTuningPreferences.read(prefs(context))
+        val tuning = savedPeerTuning(context)
         val queuePolicy = savedQueuePolicy(context)
         val webLimit = savedWebSeedLimit(context)
         val sslStore = LocalSslCredentialStore.open(context.applicationContext)
@@ -119,8 +123,11 @@ internal object LocalEngineHolder {
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
 
     @Synchronized
+    fun savedPeerTuning(context: Context) = LocalPeerTuningPreferences.read(prefs(context))
+
+    @Synchronized
     fun peerTuningReview(context: Context) =
-        PeerTuningReview(LocalPeerTuningPreferences.read(prefs(context)), engine, engine?.peerTuning())
+        PeerTuningReview(savedPeerTuning(context), engine, engine?.peerTuning())
 
     @Synchronized
     fun savePeerTuning(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean =
@@ -136,7 +143,8 @@ internal object LocalEngineHolder {
         return false
     }
 
-    private fun savedQueuePolicy(context: Context) = with(prefs(context)) {
+    @Synchronized
+    fun savedQueuePolicy(context: Context) = with(prefs(context)) {
         val defaults = LocalQueuePolicy()
         LocalQueuePolicy(getBoolean("queue-prefer-seeds", defaults.preferSeeds),
             getInt("queue-inactive-down", defaults.downloadBytes),
@@ -192,7 +200,8 @@ internal object LocalEngineHolder {
     }
 
     private const val COUNT_SLOW = "queue-count-slow"
-    private fun countsSlow(context: Context) = prefs(context).getBoolean(COUNT_SLOW, false)
+    @Synchronized
+    fun countsSlow(context: Context) = prefs(context).getBoolean(COUNT_SLOW, false)
 
     @Synchronized
     fun slowQueueReview(context: Context) = SlowQueueReview(countsSlow(context), engine)
@@ -210,7 +219,8 @@ internal object LocalEngineHolder {
     }
 
     private const val BLOCK_EXCHANGE = "block-peer-exchange"
-    private fun blockExchange(context: Context) = prefs(context).getBoolean(BLOCK_EXCHANGE, false)
+    @Synchronized
+    fun blockExchange(context: Context) = prefs(context).getBoolean(BLOCK_EXCHANGE, false)
 
     @Synchronized
     fun exchangeReview(context: Context) = PeerExchangeReview(blockExchange(context), engine, engine?.blocksPeerExchange)
@@ -231,7 +241,8 @@ internal object LocalEngineHolder {
 
     private const val PEER_HANDSHAKE = "peer-handshake-mode"
 
-    private fun savedTransports(context: Context) = with(prefs(context)) {
+    @Synchronized
+    fun savedTransports(context: Context) = with(prefs(context)) {
         val mode = LocalHandshake.valueOf(requireNotNull(getString(PEER_HANDSHAKE, LocalHandshake.ALLOW.name)))
         LocalPeerTransports.saved(getInt(PEER_TRANSPORTS, LocalPeerTransports().bits)).copy(handshake = mode)
     }
@@ -256,7 +267,8 @@ internal object LocalEngineHolder {
 
     private const val WEB_SEED_LIMIT = "web-seed-connections-per-transfer"
 
-    private fun savedWebSeedLimit(context: Context) =
+    @Synchronized
+    fun savedWebSeedLimit(context: Context) =
         prefs(context).getInt(WEB_SEED_LIMIT, LocalWebSeedLimit.DEFAULT).also { require(it in LocalWebSeedLimit.range) }
 
     @Synchronized
@@ -292,7 +304,8 @@ internal object LocalEngineHolder {
 
     private const val DHT_BOOTSTRAP = "tracker-dht-bootstrap-v1"
 
-    private fun savedAnnouncePolicy(context: Context) = with(prefs(context)) {
+    @Synchronized
+    fun savedAnnouncePolicy(context: Context) = with(prefs(context)) {
         LocalAnnouncePolicy.decode(getInt(ANNOUNCE_POLICY, LocalAnnouncePolicy().bits))
             .copy(bootstrap = getString(DHT_BOOTSTRAP, "").orEmpty())
     }
