@@ -417,14 +417,3 @@ private fun DeliveryActions(source: LocalWebDavDelivery.Source, place: String, o
         }
     }
 }
-
-/** Delivery stops when this screen leaves the foreground, so a long one must not let it sleep. */
-@Composable
-internal fun KeepScreenOnWhile(busy: Boolean) {
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(view, busy) {
-        val before = view.keepScreenOn
-        if (busy) view.keepScreenOn = true
-        onDispose { view.keepScreenOn = before }
-    }
-}
