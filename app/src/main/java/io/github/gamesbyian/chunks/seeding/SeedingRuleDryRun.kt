@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.seeding.SeedingRuleEngine.TrackerChoice
+
 /**
  * MF31 "Check conflicts" against current transfers: what a draft rule would do to the transfers one
  * exact environment holds right now, if they were added after saving. Pure over an engine snapshot
@@ -28,7 +30,7 @@ object SeedingRuleDryRun {
     )
 
     fun evaluate(
-        draft: SeedingRule, saved: List<SeedingRule>, environment: String, default: SeedingPolicy,
+        draft: SeedingRule, saved: List<SeedingRule>, environment: String,
         transfers: List<SeedingController.Facts>, assignment: (String) -> SeedingController.Assignment?
     ): Result {
         var pending = 0; var matching = 0; var apply = 0; var different = 0; var same = 0
@@ -39,15 +41,19 @@ object SeedingRuleDryRun {
         val draftOnly = listOf(draft)
         for (t in transfers) {
             val hosts = TrackerHosts.observed(t.trackerUrls)
-            val alone = SeedingRuleEngine.resolveTrackerRules(hosts, t.isPrivate, draftOnly, default)
-            if (alone.source == SeedingResolution.Source.PENDING) { pending++; continue }
-            if (alone.source != SeedingResolution.Source.RULE) continue
-            val r = SeedingRuleEngine.resolveTrackerRules(hosts, t.isPrivate, after, default)
-            if (r.source == SeedingResolution.Source.PENDING) { pending++; continue }
+            when (SeedingRuleEngine.selectTrackerRule(hosts, t.isPrivate, draftOnly)) {
+                TrackerChoice.PendingTrackers, TrackerChoice.PendingPrivacy -> { pending++; continue }
+                TrackerChoice.Default -> continue
+                is TrackerChoice.Match -> Unit
+            }
+            val winning = when (val choice = SeedingRuleEngine.selectTrackerRule(hosts, t.isPrivate, after)) {
+                TrackerChoice.PendingTrackers, TrackerChoice.PendingPrivacy -> { pending++; continue }
+                TrackerChoice.Default -> continue
+                is TrackerChoice.Match -> after[choice.index]
+            }
             matching++
-            if (r.ruleId != draft.id) {
-                val name = after.firstOrNull { it.id == r.ruleId }?.name ?: continue
-                takenBy[name] = (takenBy[name] ?: 0) + 1
+            if (winning.id != draft.id) {
+                takenBy[winning.name] = (takenBy[winning.name] ?: 0) + 1
                 continue
             }
             apply++

@@ -70,7 +70,7 @@ class SeedingDryRunSourcesTest {
                 host?.let { listOf("https://$it.example.org/announce?passkey=secret") }, null)
         }
         val snapshot = SeedingDryRunSnapshot(facts) { null }
-        val lines = currentTransferLines(draft, listOf(earlier, guarded), SeedingPolicy(), env, snapshot)
+        val lines = currentTransferLines(draft, listOf(earlier, guarded), env, snapshot)
         assertTrue(lines.contains("Matches won by earlier rule “Earlier” · 1"))
         assertTrue(lines.contains("If placed first, this rule would win 2 instead of 0. Unknown results would change from 2 to 1."))
         assertTrue(lines.last().startsWith("Nothing was changed."))
@@ -82,7 +82,7 @@ class SeedingDryRunSourcesTest {
         val draft = SeedingRule("r", "R", true, setOf("example.org"), policy = SeedingPolicy(ratioGoal = BigDecimal("1")),
             environments = setOf(env.id), knownEnvironments = setOf(env.id))
         val facts = listOf(SeedingController.Facts("a", 0, listOf("https://example.org/a"), false))
-        val lines = currentTransferLines(draft, emptyList(), SeedingPolicy(), env,
+        val lines = currentTransferLines(draft, emptyList(), env,
             SeedingDryRunSnapshot(facts, listed = 400, unreadable = 2) {
                 SeedingController.Assignment(SeedingPolicy(uploadLimit = RateLimit.parse("1 MiB/s").getOrThrow()),
                     SeedingResolution.Source.DEFAULT, null)

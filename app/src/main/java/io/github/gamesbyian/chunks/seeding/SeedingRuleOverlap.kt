@@ -29,20 +29,20 @@ internal object SeedingRuleOverlap {
             if (other.policy == draft.policy) return@mapNotNull null
             if (draft.privateOnly != null && other.privateOnly != null && draft.privateOnly != other.privateOnly)
                 return@mapNotNull null
-            val domains = draft.trackerDomains.flatMap { a ->
-                other.trackerDomains.mapNotNull { b ->
+            val domains = sortedSetOf<String>()
+            for (chosen in draft.trackerDomains) {
+                for (candidate in other.trackerDomains) {
                     when {
-                        TrackerHosts.matches(a, b) -> a // a is b or one of its subdomains
-                        TrackerHosts.matches(b, a) -> b
-                        else -> null
+                        TrackerHosts.matches(chosen, candidate) -> domains += chosen
+                        TrackerHosts.matches(candidate, chosen) -> domains += candidate
                     }
                 }
-            }.distinct().sorted()
+            }
             if (domains.isEmpty()) return@mapNotNull null
             val shared = environments.filter { draft.appliesTo(it) && other.appliesTo(it) }
             val future = draft.includeFutureEnvironments && other.includeFutureEnvironments
             if (shared.isEmpty() && !future) return@mapNotNull null
-            Overlap(other.name, otherWins = ownIndex < 0 || index < ownIndex, domains, shared, future)
+            Overlap(other.name, otherWins = ownIndex < 0 || index < ownIndex, domains.toList(), shared, future)
         }
     }
 }

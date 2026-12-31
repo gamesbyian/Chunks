@@ -39,10 +39,10 @@ class SeedingRuleApplyTest {
             facts("other", "other.net"))
         val assignments = mapOf("diff" to frozen(ratio2), "same" to frozen(ratio1), "old" to frozen(null),
             "taken" to frozen(forever), "other" to frozen(forever))
-        val plan = SeedingRuleApply.plan(draft, listOf(earlier), "local", forever, transfers) { assignments[it] }
+        val plan = SeedingRuleApply.plan(draft, listOf(earlier), "local", transfers) { assignments[it] }
         assertEquals(listOf("diff"), plan.changes.map { it.infoHash })
         assertEquals(mapOf(ratio2 to 1), plan.fromPolicies)
-        assertTrue(SeedingRuleApply.plan(draft.copy(environments = setOf("box")), emptyList(), "local", forever,
+        assertTrue(SeedingRuleApply.plan(draft.copy(environments = setOf("box")), emptyList(), "local",
             transfers) { assignments[it] }.changes.isEmpty())
     }
 
@@ -53,7 +53,7 @@ class SeedingRuleApplyTest {
             "b" to frozen(ratio2, attempt = "Ratio 2 reached"),
             "c" to frozen(ratio2, stopped = "Ratio 2 reached"),
             "d" to frozen(ratio2), "e" to frozen(ratio2))
-        val plan = SeedingRuleApply.plan(draft, emptyList(), "local", forever,
+        val plan = SeedingRuleApply.plan(draft, emptyList(), "local",
             before.keys.map { facts(it, "example.org") }) { before[it] }
         assertEquals(5, plan.changes.size)
         val map = before.toMutableMap()
@@ -78,7 +78,7 @@ class SeedingRuleApplyTest {
     @Test fun aRuleChangedSinceThePreviewAppliesToNothing() {
         val draft = rule("new", "example.org", ratio1)
         val map = mutableMapOf("a" to frozen(ratio2))
-        val plan = SeedingRuleApply.plan(draft, emptyList(), "local", forever, listOf(facts("a", "example.org"))) { map[it] }
+        val plan = SeedingRuleApply.plan(draft, emptyList(), "local", listOf(facts("a", "example.org"))) { map[it] }
         assertEquals(SeedingRuleApply.Receipt(0, 1, 0), SeedingRuleApply.apply(plan, draft.copy(policy = ratio2), MapStore(map)))
         assertEquals(SeedingRuleApply.Receipt(0, 1, 0), SeedingRuleApply.apply(plan, null, MapStore(map)))
         assertEquals(ratio2, map.getValue("a").policy)
@@ -97,7 +97,7 @@ class SeedingRuleApplyTest {
         val map = mutableMapOf("attempted" to frozen(forever, attempt = "earlier"),
             "stopped" to frozen(forever, stopped = "earlier"), "fresh" to frozen(forever))
         val draft = rule("new", "example.org", ratio1)
-        val plan = SeedingRuleApply.plan(draft, emptyList(), "local", forever, engine.transfers()) { map[it] }
+        val plan = SeedingRuleApply.plan(draft, emptyList(), "local", engine.transfers()) { map[it] }
         val store = MapStore(map)
         assertEquals(3, SeedingRuleApply.apply(plan, draft, store).applied)
         SeedingController(engine, store).tick("local", listOf(draft), forever, nowMs = 3_000)
@@ -115,7 +115,7 @@ class SeedingRuleApplyTest {
         assertFalse(SeedingRuleApply.stopsSooner(ratio1.copy(maxSeedSeconds = 7_200, combine = SeedingPolicy.Combine.ANY),
             ratio1.copy(maxSeedSeconds = 7_200, combine = SeedingPolicy.Combine.ALL)))
         val draft = rule("new", "example.org", ratio1)
-        val plan = SeedingRuleApply.plan(draft, emptyList(), "local", forever,
+        val plan = SeedingRuleApply.plan(draft, emptyList(), "local",
             listOf(facts("a", "example.org"), facts("b", "example.org"))) { frozen(ratio2) }
         assertEquals(listOf(
             "2 now: Stops seeding at ratio 2.00; no upload limit.",
