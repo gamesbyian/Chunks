@@ -49,7 +49,7 @@ class SourceTorrentArchiveInstrumentedTest {
         val privateFiles = File(sandbox, "app-private").apply { assertTrue(mkdir()) }
         val archive = observedArchive(privateFiles)
         val first = archive.apply(OriginalTorrentHandling.ARCHIVE,
-            OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof())
+            OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof()).outcome
         assertTrue("Android filesystem must produce durable verified archive, not merely an RPC ACK: $first",
             first is SourceArchiveOutcome.ArchivedCopy)
         val created = first as SourceArchiveOutcome.ArchivedCopy
@@ -65,7 +65,7 @@ class SourceTorrentArchiveInstrumentedTest {
         val reopened = observedArchive(privateFiles)
         assertEquals(SourceArchiveOutcome.ArchivedCopy(created.relativeName, true),
             reopened.apply(OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof()).outcome)
         assertEquals(1, requireNotNull(copy.parentFile?.listFiles()).size)
         assertArrayEquals(bytes, original.readBytes())
     }
@@ -76,10 +76,10 @@ class SourceTorrentArchiveInstrumentedTest {
         val archive = observedArchive(privateFiles)
         assertEquals(SourceArchiveOutcome.UnverifiedAdd, archive.apply(
             OriginalTorrentHandling.ARCHIVE, OriginalTorrentOrigin.ANDROID_DOCUMENT,
-            bytes, proof(newRegistration = false)))
+            bytes, proof(newRegistration = false)).outcome)
         assertEquals(SourceArchiveOutcome.OriginalDeletionRequiresApproval, archive.apply(
             OriginalTorrentHandling.DELETE, OriginalTorrentOrigin.ANDROID_DOCUMENT,
-            bytes, proof()))
+            bytes, proof()).outcome)
         assertArrayEquals(bytes, source.readBytes())
         assertFalse(File(privateFiles, SourceTorrentArchive.DIRECTORY).exists())
     }
@@ -89,7 +89,7 @@ class SourceTorrentArchiveInstrumentedTest {
         val privateFiles = File(sandbox, "app-private").apply { assertTrue(mkdir()) }
         val first = observedArchive(privateFiles).apply(
             OriginalTorrentHandling.ARCHIVE,
-            OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof())
+            OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof()).outcome
         assertTrue("Initial archive must be independently durable: $first",
             first is SourceArchiveOutcome.ArchivedCopy)
         val dir = File(privateFiles, SourceTorrentArchive.DIRECTORY)
@@ -97,7 +97,7 @@ class SourceTorrentArchiveInstrumentedTest {
         assertEquals(SourceArchiveOutcome.CorruptOrUnsafeArchive,
             observedArchive(privateFiles).apply(
                 OriginalTorrentHandling.ARCHIVE,
-                OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof()))
+                OriginalTorrentOrigin.ANDROID_DOCUMENT, bytes, proof()).outcome)
         assertEquals("leave intact", stray.readText())
         assertArrayEquals(bytes, original.readBytes())
     }

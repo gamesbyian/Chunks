@@ -3,8 +3,9 @@ package io.github.gamesbyian.chunks
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.sha256
+import io.github.gamesbyian.chunks.storage.syncDirectory
+import io.github.gamesbyian.chunks.storage.writeAndSync
 import java.io.File
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -48,6 +49,9 @@ internal sealed interface SourceArchiveOutcome {
     data object IoFailure : SourceArchiveOutcome
 }
 
+internal class ReviewedOriginalSource(val name: String, val size: Long, val sha256: String)
+internal class SourceArchiveResult(val outcome: SourceArchiveOutcome, val reviewed: ReviewedOriginalSource? = null)
+
 /**
  * Private, bounded archive *copy* only. Never calls ContentResolver.delete,
  * DocumentsContract.deleteDocument, any torrent engine or network client.
@@ -81,28 +85,25 @@ internal class SourceTorrentArchive(
         origin: OriginalTorrentOrigin,
         bytes: ByteArray?,
         proof: SourceAddVerification?
-    ): SourceArchiveOutcome {
-        if (handling == OriginalTorrentHandling.KEEP) return SourceArchiveOutcome.OriginalKept
-        // The source's original ownership is never inferred from a fetched URL or magnet.
-        if (origin != OriginalTorrentOrigin.ANDROID_DOCUMENT) return SourceArchiveOutcome.NotEligible
+    ): SourceArchiveResult {
+        if (handling == OriginalTorrentHandling.KEEP) return SourceArchiveResult(SourceArchiveOutcome.OriginalKept)
+        if (origin != OriginalTorrentOrigin.ANDROID_DOCUMENT) return SourceArchiveResult(SourceArchiveOutcome.NotEligible)
         if (proof == null || !proof.verifiedNew || proof.exactEnvironmentId.isBlank())
-            return SourceArchiveOutcome.UnverifiedAdd
-        if (bytes == null || bytes.isEmpty() || bytes.size > TorrentMetainfoReader.MAX_BYTES)
-            return SourceArchiveOutcome.IdentityMismatch
-        val preview = try { TorrentMetainfoReader.reviewLocalFile(bytes) }
-            catch (_: Exception) { return SourceArchiveOutcome.IdentityMismatch }
+            return SourceArchiveResult(SourceArchiveOutcome.UnverifiedAdd)
+        if (bytes == null || bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
+            return SourceArchiveResult(SourceArchiveOutcome.IdentityMismatch)
+        val source = bytes.copyOf()
+        val preview = try { TorrentMetainfoReader.reviewLocalFile(source) }
+            catch (_: Exception) { return SourceArchiveResult(SourceArchiveOutcome.IdentityMismatch) }
         if (preview.infoHashV1 != proof.expectedInfoHashV1 || preview.v2InfoHash != proof.verifiedV2)
-            return SourceArchiveOutcome.IdentityMismatch
-        // Preserve v1 filenames and bind a hybrid to both hashes, never just the engine locator.
-        val hash = listOfNotNull(preview.infoHashV1, preview.v2InfoHash).joinToString("-")
-
-        // DELETE is intentionally an *approval request*, not an implementation.
-        // The original URI must be independently revalidated and SAF/provider
-        // consent obtained after this result. No source or payload changes here.
+            return SourceArchiveResult(SourceArchiveOutcome.IdentityMismatch)
+        val reviewed = ReviewedOriginalSource(preview.name, source.size.toLong(), sha256(source))
+        // The provider deletion review is separate, but it must bind these same exact bytes.
         if (handling == OriginalTorrentHandling.DELETE)
-            return SourceArchiveOutcome.OriginalDeletionRequiresApproval
-        val name = "$hash-${sha256(bytes)}.torrent"
-        return synchronized(PROCESS_ARCHIVE_LOCK) { publish(name, bytes) }
+            return SourceArchiveResult(SourceArchiveOutcome.OriginalDeletionRequiresApproval, reviewed)
+        val hash = listOfNotNull(preview.infoHashV1, preview.v2InfoHash).joinToString("-")
+        val name = "$hash-${reviewed.sha256}.torrent"
+        return SourceArchiveResult(synchronized(PROCESS_ARCHIVE_LOCK) { publish(name, source) }, reviewed)
     }
 
     private fun publish(name: String, bytes: ByteArray): SourceArchiveOutcome {
@@ -110,10 +111,10 @@ internal class SourceTorrentArchive(
         val archive = root.resolve(DIRECTORY)
         val nofollow = LinkOption.NOFOLLOW_LINKS
         try {
-            if (!Files.isDirectory(root, nofollow) || Files.isSymbolicLink(root))
+            if (!Files.isDirectory(root, nofollow))
                 return SourceArchiveOutcome.CorruptOrUnsafeArchive
             if (!Files.exists(archive, nofollow)) Files.createDirectory(archive)
-            if (!Files.isDirectory(archive, nofollow) || Files.isSymbolicLink(archive))
+            if (!Files.isDirectory(archive, nofollow))
                 return SourceArchiveOutcome.CorruptOrUnsafeArchive
         } catch (failure: Exception) {
             diagnostic?.invoke("prepare-directory", failure.javaClass.simpleName)
@@ -128,16 +129,7 @@ internal class SourceTorrentArchive(
         // identity, so enforce quota only AFTER this validation and readback.
         val inventory = try { inventory(archive) }
             catch (_: Exception) { return SourceArchiveOutcome.CorruptOrUnsafeArchive }
-        val existing = verifyExisting(target, bytes)
-        if (existing != null) {
-            // The previous process could have published the link but lost
-            // directory durability before returning a success receipt.
-            // Re-fsync even an exact, deduplicated copy before claiming it
-            // is safe to retain as the archive of record.
-            if (existing is SourceArchiveOutcome.ArchivedCopy && !syncDirectory(archive))
-                return SourceArchiveOutcome.NeedsReconciliation
-            return existing
-        }
+        settle(target, bytes)?.let { return it }
         if (inventory.files >= MAX_ARCHIVED_FILES || inventory.bytes > MAX_ARCHIVED_BYTES - bytes.size)
             return SourceArchiveOutcome.ArchiveFull
 
@@ -148,9 +140,7 @@ internal class SourceTorrentArchive(
             temporary = staged
             stage = "write-fsync"
             FileChannel.open(staged, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use {
-                val buf = ByteBuffer.wrap(bytes)
-                while (buf.hasRemaining()) it.write(buf)
-                it.force(true)
+                it.writeAndSync(bytes)
             }
             // Android app-private filesDir refuses hard-link publication on
             // API29 and API35 (observed AccessDeniedException). Keep an exact
@@ -160,25 +150,14 @@ internal class SourceTorrentArchive(
             // cross-process writers are explicitly unsupported/unqualified.
             // Never fall back to a non-atomic copy or REPLACE_EXISTING.
             stage = "atomic-publish"
-            val unexpected = verifyExisting(target, bytes)
-            if (unexpected != null) {
-                if (unexpected is SourceArchiveOutcome.ArchivedCopy &&
-                    !syncDirectory(archive)) return SourceArchiveOutcome.NeedsReconciliation
-                return unexpected
-            }
+            settle(target, bytes)?.let { return it }
             try {
                 Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: FileAlreadyExistsException) {
-                val concurrent = verifyExisting(target, bytes)
-                    ?: return SourceArchiveOutcome.CorruptOrUnsafeArchive
-                if (concurrent is SourceArchiveOutcome.ArchivedCopy &&
-                    !syncDirectory(archive)) return SourceArchiveOutcome.NeedsReconciliation
-                return concurrent
+                return settle(target, bytes) ?: SourceArchiveOutcome.CorruptOrUnsafeArchive
             }
             temporary = null // rename consumed the staging filename
-            if (!syncDirectory(archive)) return SourceArchiveOutcome.NeedsReconciliation
-            return verifyExisting(target, bytes, wasAlreadyPresent = false)
-                ?: SourceArchiveOutcome.CorruptOrUnsafeArchive
+            return settle(target, bytes, wasAlreadyPresent = false) ?: SourceArchiveOutcome.CorruptOrUnsafeArchive
         } catch (failure: Exception) {
             diagnostic?.invoke(stage, failure.javaClass.simpleName)
             return SourceArchiveOutcome.IoFailure
@@ -227,11 +206,10 @@ internal class SourceTorrentArchive(
                 require(archived || temporary) { "Unexpected private archive entry" }
                 val attrs = Files.readAttributes(item, BasicFileAttributes::class.java,
                     LinkOption.NOFOLLOW_LINKS)
-                require(attrs.isRegularFile && !attrs.isSymbolicLink &&
+                require(attrs.isRegularFile &&
                     attrs.size() in 0L..TorrentMetainfoReader.MAX_BYTES.toLong()) {
                     "Unsafe private archive entry"
                 }
-                require(size <= Long.MAX_VALUE - attrs.size()) { "Archive size overflow" }
                 size += attrs.size()
                 if (archived) count++
             }
@@ -239,8 +217,14 @@ internal class SourceTorrentArchive(
         return Inventory(count, size)
     }
 
-    private fun syncDirectory(directory: Path): Boolean = try {
-        FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
-        true
-    } catch (_: Exception) { false }
+    private fun settle(target: Path, bytes: ByteArray, wasAlreadyPresent: Boolean = true): SourceArchiveOutcome? {
+        val observed = verifyExisting(target, bytes, wasAlreadyPresent)
+        if (observed !is SourceArchiveOutcome.ArchivedCopy) return observed
+        return try {
+            // A previously interrupted publish may have lost either directory entry.
+            syncDirectory(target.parent)
+            syncDirectory(target.parent.parent)
+            observed
+        } catch (_: Exception) { SourceArchiveOutcome.NeedsReconciliation }
+    }
 }

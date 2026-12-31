@@ -4,6 +4,10 @@ import android.util.AtomicFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 
@@ -59,4 +63,15 @@ internal fun AtomicFile.readBoundedRecord(maxBytes: Int): ByteArray = openRead()
     DataInputStream(input).readFully(bytes)
     if (input.read() != -1) throw IOException("Record grew during read")
     bytes
+}
+
+/** Write and sync through an exclusively created descriptor owned by the caller. */
+internal fun FileChannel.writeAndSync(bytes: ByteArray) {
+    val buffer = ByteBuffer.wrap(bytes)
+    while (buffer.hasRemaining()) if (write(buffer) <= 0) throw IOException("File write made no progress")
+    force(true)
+}
+
+internal fun syncDirectory(path: Path) {
+    FileChannel.open(path, StandardOpenOption.READ).use { it.force(true) }
 }

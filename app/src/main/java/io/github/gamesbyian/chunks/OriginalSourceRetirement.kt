@@ -15,7 +15,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-import io.github.gamesbyian.chunks.storage.sha256
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,35 +50,31 @@ internal object OriginalSourceRetirement {
         }
         if (reported != null && verifiedNew != reported)
             return Result("The original .torrent file was kept because the reported identity changed.", null, true)
-        // The archive and the separate deletion review must bind the same immutable snapshot.
         if (frozen.bytes.size !in 1..TorrentMetainfoReader.MAX_BYTES)
             return Result("The original .torrent file was kept because its size could not be verified.", null, true)
-        val definition = frozen.bytes.copyOf()
-        val archived = try {
+        return try {
             withContext(Dispatchers.IO) {
-                SourceTorrentArchive(context.filesDir).apply(frozen.handling,
-                    OriginalTorrentOrigin.ANDROID_DOCUMENT, definition,
+                val result = SourceTorrentArchive(context.filesDir).apply(frozen.handling,
+                    OriginalTorrentOrigin.ANDROID_DOCUMENT, frozen.bytes,
                     SourceAddVerification(exactEnvironmentId,
                         if (verifiedIdentity == null) verifiedNew else verifiedIdentity.v1,
                         verifiedNew = true, verifiedV2 = verifiedIdentity?.v2))
+                val archived = result.outcome is SourceArchiveOutcome.ArchivedCopy
+                val mayReviewDeletion = result.outcome == SourceArchiveOutcome.OriginalDeletionRequiresApproval ||
+                    archived && frozen.deletable
+                val deletion = result.reviewed?.takeIf { mayReviewDeletion }?.let { reviewed ->
+                    OriginalDeletionRequest(frozen.document,
+                        OriginalTorrentDocuments.displayName(context.contentResolver, frozen.document),
+                        reviewed.size, reviewed.sha256, reviewed.name, archived = archived)
+                }
+                Result(archiveOutcomeMessage(result.outcome, frozen.handling), deletion,
+                    !archived && result.outcome != SourceArchiveOutcome.OriginalKept && deletion == null)
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
-        } catch (_: Exception) { SourceArchiveOutcome.IoFailure }
-        suspend fun request(archivedCopy: Boolean) = withContext(Dispatchers.IO) {
-            OriginalDeletionRequest(frozen.document,
-                OriginalTorrentDocuments.displayName(context.contentResolver, frozen.document),
-                definition.size.toLong(), sha256(definition),
-                TorrentMetainfoReader.reviewLocalFile(definition).name,
-                archived = archivedCopy)
+        } catch (_: Exception) {
+            Result(archiveOutcomeMessage(SourceArchiveOutcome.IoFailure, frozen.handling), null, true)
         }
-        if (archived == SourceArchiveOutcome.OriginalDeletionRequiresApproval)
-            return Result(null, request(archivedCopy = false))
-        // Archive prefers a move: removing an original its app lets us delete is a separate question.
-        val deletion = if (archived is SourceArchiveOutcome.ArchivedCopy && frozen.deletable)
-            request(archivedCopy = true) else null
-        return Result(archiveOutcomeMessage(archived, frozen.handling), deletion,
-            archived !is SourceArchiveOutcome.ArchivedCopy && archived != SourceArchiveOutcome.OriginalKept)
     }
 }
 

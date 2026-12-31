@@ -9,6 +9,8 @@ import android.os.ParcelFileDescriptor
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.PinnedReadOnlyShare
 import io.github.gamesbyian.chunks.storage.PrivateShareFiles
+import io.github.gamesbyian.chunks.storage.syncDirectory
+import io.github.gamesbyian.chunks.storage.writeAndSync
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -75,14 +77,14 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                         val uri = PrivateShareFiles.uri(authority(context), unique)
                         val key = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
                         prepared = OwnedPreparedExport(uri, file, key)
-                        PrivateShareFiles.writeAndSync(out, bytes)
+                        out.writeAndSync(bytes)
                         out.position(0)
                         // The channel belongs to this block. Read the exact
                         // written bytes and EOF from the same pinned object.
                         if (!IndependentReadbackWitness.matchesBytes(Channels.newInputStream(out), bytes))
                             throw IOException("Export bytes failed independent descriptor readback")
                     }
-                    PrivateShareFiles.syncDirectory(root)
+                    syncDirectory(root)
                     return requireNotNull(prepared)
                 } catch (failure: IOException) {
                     try { prepared?.close() } catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
