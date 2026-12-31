@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.media.inspection
 
+import io.github.gamesbyian.chunks.media.ImageFormat
+
 /**
  * Bounded, read-only reader for a Matroska/WebM file's attached cover image (the Matroska
  * attachment convention: `cover.jpg`/`cover.png`, then `cover_land.*`) and its segment title.
@@ -57,28 +59,24 @@ object MatroskaAttachmentReader {
         val cover = attachments?.let(reader::cover)
         val picture = cover?.takeIf { it.size in 4..MAX_COVER_BYTES.toLong() }
             ?.let { src.read(it.start, it.size.toInt()) }?.takeIf { it.size.toLong() == cover.size }
-        val mime = picture?.let(::imageMime)
+        val mime = picture?.let { ImageFormat.sniff(it) }?.takeUnless { it == ImageFormat.WEBP }?.mime
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() }?.take(200)
         if (mime == null && cleanTitle == null) return@mediaObservation null
         EmbeddedMediaTags(EmbeddedTagFormat.MATROSKA, title = cleanTitle, video = true,
             picture = picture.takeIf { mime != null }, pictureMime = mime)
     }
 
-    private fun imageMime(b: ByteArray): String? = when {
-        b.size >= 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[2] == 0xFF.toByte() -> "image/jpeg"
-        b.size >= 8 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() && b[2] == 'N'.code.toByte() && b[3] == 'G'.code.toByte() -> "image/png"
-        else -> null
-    }
-
     private class Reader(private val src: MediaByteSource) {
         private var elements = 0
+        private val header = ByteArray(12)
 
         /** The element at [o], bounded by [parentEnd]; null when malformed or past the limits. */
         fun element(o: Long, parentEnd: Long): EbmlElement? {
             if (o < 0 || o >= parentEnd || ++elements > MAX_ELEMENTS) return null
-            val header = src.read(o, minOf(12L, parentEnd - o).toInt())
+            val count = src.readInto(o, header, 0, minOf(header.size.toLong(), parentEnd - o).toInt())
             return readEbmlElement(o, parentEnd) { position ->
-                header.getOrNull((position - o).toInt())?.toInt()?.and(0xFF) ?: -1
+                val index = (position - o).toInt()
+                if (index < count) header[index].toInt() and 0xFF else -1
             }
         }
 

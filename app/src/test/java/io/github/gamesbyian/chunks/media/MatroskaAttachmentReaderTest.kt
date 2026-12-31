@@ -117,6 +117,11 @@ class MatroskaAttachmentReaderTest {
         val fake = mkv("T", listOf(file("cover.jpg", "image/jpeg", ByteArray(100) { 0x41 })), true)
         val t = MatroskaAttachmentReader.read(ByteArrayMediaByteSource(fake))!!
         assertNull(t.picture); assertNull(t.pictureMime)
+        val pngPrefix = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47) + ByteArray(100)
+        val invalidPng = mkv("Readable title", listOf(file("cover.png", "image/png", pngPrefix)), true)
+        val titleOnly = requireNotNull(MatroskaAttachmentReader.read(ByteArrayMediaByteSource(invalidPng)))
+        assertEquals("Readable title", titleOnly.title)
+        assertNull(titleOnly.picture)
         val good = mkv(null, listOf(file("cover.jpg", "image/jpeg", jpeg)), true)
         for (cut in listOf(10, 60, good.size - 100)) assertNull(MatroskaAttachmentReader.read(ByteArrayMediaByteSource(good.copyOf(cut))))
         assertNull(MatroskaAttachmentReader.read(ByteArrayMediaByteSource("not a video".toByteArray())))

@@ -4,7 +4,6 @@ import io.github.gamesbyian.chunks.media.artwork.ArtworkBytesCheck
 import io.github.gamesbyian.chunks.media.artwork.ArtworkBytesPolicy
 import io.github.gamesbyian.chunks.media.artwork.ArtworkDiskCache
 import io.github.gamesbyian.chunks.media.artwork.ArtworkSelector
-import io.github.gamesbyian.chunks.media.artwork.ImageFormat
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
