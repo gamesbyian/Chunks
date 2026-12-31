@@ -52,6 +52,19 @@ class PublicPublisherProfilesTest {
         assertEquals(listOf(second), store.read(context))
     }
 
+    @Test fun restoringTheSameProfilesDoesNotReviveAQueuedComparison() {
+        val profiles = requireNotNull(store.change(context, emptyList(), row, true) { true })
+        val initial = requireNotNull(store.review(context, profiles))
+        assertTrue(initial.current())
+        assertNull(store.review(context, emptyList()))
+
+        val cleared = requireNotNull(store.change(context, profiles, row, false) { true })
+        assertFalse(initial.current())
+        assertEquals(profiles, store.change(context, cleared, row, true) { true })
+        assertFalse(initial.current())
+        assertTrue(requireNotNull(store.review(context, profiles)).current())
+    }
+
     @Test fun rejectsSecretBearingRepositoryAndAccountFields() {
         for (bad in listOf("https://user:key@example.org/a/b", "https://example.org/a/b?token=secret",
             "https://example.org/a/b#secret", "http://example.org/a/b")) {

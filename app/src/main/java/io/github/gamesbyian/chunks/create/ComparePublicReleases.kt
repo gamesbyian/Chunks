@@ -35,6 +35,10 @@ internal fun PublicReleaseListing.compareProfiles(entry: PublicShareManifest,
     return results.takeIf { current() }
 }
 
+private data class ProfileComparison(
+    val review: PublicPublisherProfiles.Review, val outcomes: Map<PublicPublisherProfile, Result>
+)
+
 @Composable
 internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<PublicPublisherProfile>,
                                   enabled: Boolean, current: () -> Boolean, onPublishing: (Boolean) -> Unit) {
@@ -54,7 +58,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     val readable = remember(entry) { PublicReleaseListing.topic(entry.title, PublicReleaseListing.body(entry)) == entry.magnet }
     var tags by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(emptyMap<PublicPublisherProfile, String>()) }
     var lookups by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(emptySet<PublicPublisherProfile>()) }
-    var results by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<Map<PublicPublisherProfile, Result>?>(null) }
+    var comparison by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf<ProfileComparison?>(null) }
     var failed by remember(entry, saved, TransferPrivacyRuntime.visibilityRevision) { mutableStateOf(false) }
     Text("Enter tags for two to four different repositories. Leave others blank. Each selected site sees your IP, " +
         "repository and requests for one selected page of ten public releases and any matching detail. GitHub uses api.github.com. " +
@@ -66,7 +70,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
         OutlinedTextField(tag, {
             lookups = lookups - profile
             tags = if (it.isEmpty()) tags - profile else tags + (profile to it.take(101))
-            results = null
+            comparison = null
             failed = false
         }, label = { Text("Tag for ${profile.repository}") }, singleLine = true, enabled = enabled && !busy,
             isError = tag.isNotEmpty() && !PublicReleaseListing.segment.matches(tag))
@@ -75,7 +79,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
             OutlinedTextField(page, { value ->
                 lookups = lookups - profile
                 pageText = pageText + (profile to value)
-                results = null
+                comparison = null
                 failed = false
             }, label = { Text("Release page for ${profile.label.ifEmpty { profile.repository }} (1–100)") },
                 enabled = enabled && !busy, singleLine = true, isError = page.toIntOrNull() !in 1..100)
@@ -84,7 +88,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
                     selected = profile in lookups,
                     onClick = {
                         lookups = if (profile in lookups) lookups - profile else lookups + profile
-                        results = null
+                        comparison = null
                         failed = false
                     },
                     label = { Text("If missing, send this tag to ${profile.repository} to check public visibility") },
@@ -92,16 +96,20 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
                 )
             }
         }
-        results?.get(profile)?.let { outcome ->
+        comparison?.takeIf { it.review.current() }?.let { shown ->
+            val outcome = shown.outcomes[profile] ?: return@let
             Text(outcome.description)
             if (readable && profile in lookups && (pageText[profile] ?: "1") == "1") {
                 key(profile, tag, foreground, entry) {
                     ReleasePublishControls(profile.repository, profile.login, tag, 1, entry, outcome, enabled && !busy, {
                         latest() && open && foreground == TransferPrivacyRuntime.lifecycleRevision &&
                             tags[profile] == tag && profile in lookups && (pageText[profile] ?: "1") == "1" &&
-                            results?.get(profile) == Result.TAG_NOT_FOUND
+                            shown.review.current() && comparison?.review === shown.review &&
+                            comparison?.outcomes?.get(profile) == Result.TAG_NOT_FOUND
                     }, onWorking = onPublishing, publishOnly = true) { verified ->
-                        results = results?.plus(profile to verified)
+                        if (shown.review.current() && comparison?.review === shown.review) {
+                            comparison = comparison?.let { it.copy(outcomes = it.outcomes + (profile to verified)) }
+                        }
                     }
                 }
             }
@@ -111,7 +119,9 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
                     PublicReleaseListing.revision(url, profile.login, entry.title, PublicReleaseListing.body(entry))
                 }
                 val clipboard = rememberInformationClipboard(url, sensitive = true) {
-                    available && latest() && open && !busy && tags[profile] == tag && results?.get(profile) == Result.MATCH &&
+                    available && latest() && open && !busy && tags[profile] == tag &&
+                        shown.review.current() && comparison?.review === shown.review &&
+                        comparison?.outcomes?.get(profile) == Result.MATCH &&
                         foreground == TransferPrivacyRuntime.lifecycleRevision
                 }
                 Text(url)
@@ -133,7 +143,7 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
     OutlinedButton({
         if (busy || !latest() || !open || chosen != tags || selectedPages != pageText || direct != lookups) return@OutlinedButton
         busy = true
-        results = null
+        comparison = null
         failed = false
         scope.launch {
             try {
@@ -141,13 +151,16 @@ internal fun ComparePublicReleases(entry: PublicShareManifest, saved: List<Publi
                     val job = currentCoroutineContext()
                     fun active() = job.isActive && open && latest() && available && chosen == tags && selectedPages == pageText && direct == lookups &&
                         foreground == TransferPrivacyRuntime.lifecycleRevision
-                    PublicReleaseListing().compareProfiles(entry, chosen, pages, direct) {
-                        active() && PublicPublisherProfiles.read(context) == saved && active()
-                    }
+                    val review = PublicPublisherProfiles.review(context, saved)?.takeIf { active() } ?: return@withContext null
+                    val found = PublicReleaseListing().compareProfiles(entry, chosen, pages, direct) {
+                        active() && review.current()
+                    } ?: return@withContext null
+                    if (active() && PublicPublisherProfiles.read(context) == saved && review.current() && active())
+                        ProfileComparison(review, found) else null
                 }
                 if (open && latest() && chosen == tags && selectedPages == pageText && direct == lookups) {
-                    results = checked
-                    failed = checked == null
+                    comparison = checked?.takeIf { it.review.current() }
+                    failed = comparison == null
                 }
             } finally { busy = false }
         }
