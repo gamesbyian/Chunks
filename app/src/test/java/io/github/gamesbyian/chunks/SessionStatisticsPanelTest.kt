@@ -127,7 +127,7 @@ class SessionStatisticsPanelTest {
         assertEquals(uri, intent.clipData?.getItemAt(0)?.uri)
         assertEquals(OwnedDiagnosticExportProvider.authority(app), uri.authority)
         val output = File(OwnedDiagnosticExportProvider.folder(app), requireNotNull(uri.lastPathSegment))
-        assertEquals(values.joinToString("\n", postfix = "\n"), output.readText())
+        assertEquals(values.lines().joinToString("\n", postfix = "\n"), output.readText())
         assertFalse(output.readText().contains("999"))
     }
 }
