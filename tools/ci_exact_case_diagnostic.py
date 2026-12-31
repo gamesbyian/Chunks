@@ -57,6 +57,7 @@ CASES = {
         "completion-webhook-review": PKG + "LocalCompletionHandoffInstrumentedTest#foregroundWebhookReviewReservesAndConsumesOneExactEvent",
         "local-add-recent-owner": PKG + "LocalAddDestinationContinuityInstrumentedTest#oneTimeDestinationSubfolderAndStoppedChoiceSurviveNavigationAndRecreation",
         "local-place-resolver-owner": PKG + "LocalAddPlaceResolutionOwnershipInstrumentedTest#cancelledResolverCannotPublishAResolvedPlace",
+        "local-v1-snapshot": PKG + "engine.LocalFullSnapshotPrioritiesInstrumentedTest#v1SnapshotReadsOnlyTheCurrentSavedDatabaseRegistration",
         "local-file-inspection": PKG + "LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes",
         "local-video-preview": PKG + "InstalledLocalMediaChoiceTest#platformVideoPreviewRetainsTheFirstFrameOfAFlatVideo",
         "local-share-mode": PKG + "engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts",

@@ -51,7 +51,7 @@ class LocalBep52RestoreInstrumentedTest {
                 LocalTransferStatus(id.legacyLocator(), name, LocalTransferState.DOWNLOADING, true, 0, 65_539L,
                     0, 0, 0, 0, "/history", null, nativeReviewToken = name, verifiedV2Identity = id)
             }
-            val capture = LocalResumeMetainfoSourceV1.capture(root, statuses, Instant.EPOCH) { definitions[it.name] }
+            val capture = LocalResumeMetainfoSourceV1.capture(statuses, Instant.EPOCH) { definitions[it.name] }
             val archive = SnapshotManifestV1.decode(capture.toArchive())
             val group = LocalBep52Restore.Group(archive, emptyList(), 1)
             assertTrue(group.eligible)
@@ -130,7 +130,7 @@ class LocalBep52RestoreInstrumentedTest {
             val status = LocalTransferStatus(id.legacyLocator(), payload.name, LocalTransferState.DOWNLOADING,
                 true, 0, payload.length(), 0, 0, 0, 0, savePath = "/historical", error = null,
                 nativeReviewToken = "old-device", verifiedV2Identity = id)
-            val capture = LocalResumeMetainfoSourceV1.capture(root, listOf(status), Instant.EPOCH) { metadata }
+            val capture = LocalResumeMetainfoSourceV1.capture(listOf(status), Instant.EPOCH) { metadata }
             val archive = SnapshotManifestV1.decode(capture.toArchive())
             val row = archive.manifest.bep52.single()
             val empty = LocalBep52Restore.Review(archive, row, emptyList(), 1L)

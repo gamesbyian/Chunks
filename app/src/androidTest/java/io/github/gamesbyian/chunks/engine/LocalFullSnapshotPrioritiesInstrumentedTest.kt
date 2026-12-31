@@ -15,6 +15,33 @@ import org.libtorrent4j.TorrentBuilder
 class LocalFullSnapshotPrioritiesInstrumentedTest {
     @get:Rule val temp = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
 
+    @Test fun v1SnapshotReadsOnlyTheCurrentSavedDatabaseRegistration() {
+        val source = temp.newFile("sample-v1.bin").apply { writeBytes(ByteArray(32_769) { it.toByte() }) }
+        val place = temp.newFolder("snapshot-target").canonicalFile
+        val state = temp.newFolder("snapshot-state")
+        val bytes = TorrentBuilder().path(source).pieceSize(16_384).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
+        val definition = TorrentMetainfoReader.preview(bytes)
+        val hash = definition.infoHashV1
+        val config = LocalEngineConfig(listenInterfaces = "127.0.0.1:0", stateDirectory = state)
+        LocalTorrentEngine(config).use { engine ->
+            engine.start()
+            val added = engine.addStoppedChecked(bytes, place) as LocalAddResult.AddedStopped
+            assertTrue(engine.saveReviewedStop(added.status, timeoutMs = 15_000))
+            val reviewed = requireNotNull(engine.status(hash))
+            assertTrue(reviewed.stopped)
+            assertFalse(File(state, "$hash.resume").exists())
+            assertNull(engine.savedV1ResumeForSnapshot(reviewed.copy(nativeReviewToken = "stale")))
+            assertNull(engine.savedV1ResumeForSnapshot(reviewed.copy(savePath = state.path)))
+            val snapshot = LocalResumeMetainfoSourceV1.capture(listOf(reviewed), Instant.EPOCH,
+                readSavedResume = engine::savedV1ResumeForSnapshot)
+            assertEquals(1, snapshot.verifiedRestorableCount)
+            val restored = SnapshotManifestV1.decode(snapshot.toArchive())
+            assertEquals(hash, restored.manifest.items.single().infoHashV1)
+            assertEquals(definition.name, restored.manifest.items.single().originalName)
+            assertTrue(place.listFiles().orEmpty().isEmpty())
+        }
+    }
+
     @Test fun bothOwnerKeysAndPartFilesVetoStaleChangesAndExactVectorSurvivesColdRestore() {
         for (hybrid in listOf(false, true)) {
             val source = temp.newFolder("set-$hybrid")
@@ -58,7 +85,7 @@ class LocalFullSnapshotPrioritiesInstrumentedTest {
                     assertTrue(sidecar.delete())
                 }
                 val current = requireNotNull(engine.exactStatus(identity))
-                val captured = LocalResumeMetainfoSourceV1.capture(state, listOf(current), Instant.EPOCH) { bytes }
+                val captured = LocalResumeMetainfoSourceV1.capture(listOf(current), Instant.EPOCH) { bytes }
                 val settings = SnapshotSettingsCapture({ null }) { owner ->
                     assertEquals(if (hybrid) identity.encode() else full, owner)
                     row.files.zip(levels) { file, priority ->

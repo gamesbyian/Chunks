@@ -40,7 +40,7 @@ class LocalBep52RestoreEngineTest {
             val status = LocalTransferStatus(id.legacyLocator(), payload.name, LocalTransferState.DOWNLOADING,
                 true, 0, payload.length(), 0, 0, 0, 0, savePath = "/historical", error = null,
                 nativeReviewToken = "old-device", verifiedV2Identity = id)
-            val capture = LocalResumeMetainfoSourceV1.capture(root, listOf(status), Instant.EPOCH) { metadata }
+            val capture = LocalResumeMetainfoSourceV1.capture(listOf(status), Instant.EPOCH) { metadata }
             val archive = SnapshotManifestV1.decode(capture.toArchive())
             val row = archive.manifest.bep52.single()
             val empty = LocalBep52Restore.Review(archive, row, emptyList(), 1L)
