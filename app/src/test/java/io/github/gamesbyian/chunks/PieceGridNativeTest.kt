@@ -64,6 +64,26 @@ class PieceGridNativeTest {
         assertTrue(pixels(mixed, violet) > 0)
     }
 
+    @Test fun mixedRemoteCellDrawsItsBandsInReportOrder() {
+        val verified = Color(0xff8552dc)
+        val requested = Color(0xff179753)
+        val available = Color(0xff175897)
+        val missing = Color(0xff525252)
+        val colors = listOf(verified, requested, available)
+        rule.setContent {
+            ChunksTheme {
+                Surface {
+                    PieceGrid("mixed-fixture", listOf(PieceCell(0, 4, colors.map { it to 1 })), missing)
+                }
+            }
+        }
+
+        val image = rule.onNodeWithTag("whole-transfer-piece-grid").captureToImage().toPixelMap()
+        val ordered = (0 until image.width).map { x -> image[x, image.height / 2] }
+            .filter { it in colors || it == missing }.distinct()
+        assertEquals(colors + missing, ordered)
+    }
+
     private fun pixels(map: androidx.compose.ui.graphics.PixelMap, color: Color): Int {
         var count = 0
         for (y in 0 until map.height) for (x in 0 until map.width) if (map[x, y] == color) count++

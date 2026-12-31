@@ -6,7 +6,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -122,7 +121,7 @@ internal object MouldedShapes {
      * Piece-map tiles of one size: straight sides, softly rounded corners and a fixed number of variants. [transfer] is the
      * transfer's info hash, which gives each transfer its own lasting arrangement of them.
      */
-    class Tiles(private val size: Size, transfer: String) {
+    class Tiles(val size: Size, transfer: String) {
         private val own = seed(transfer.lowercase(java.util.Locale.ROOT))
         private val shapes = arrayOfNulls<Path>(VARIANTS)
 
@@ -131,19 +130,6 @@ internal object MouldedShapes {
             val mixed = (piece xor own) * -0x61c88647
             val variant = Math.floorMod((mixed xor (mixed ushr 15)) * 0x2c1b3c6d ushr 16, VARIANTS)
             return shapes[variant] ?: tile(variant, size).also { shapes[variant] = it }
-        }
-
-        fun DrawScope.drawTile(piece: Int, at: Offset, ground: Color, vararg shares: Pair<Color, Float>) = translate(at.x, at.y) {
-            val shape = shape(piece)
-            val solid = shares.firstOrNull { it.second >= 1f }
-            drawPath(shape, solid?.first ?: ground)
-            if (solid == null && shares.any { it.second > 0f }) clipPath(shape) {
-                var from = 0f
-                for ((colour, share) in shares) {
-                    if (share > 0f) drawRect(colour, Offset(from, 0f), Size(this@Tiles.size.width * share, this@Tiles.size.height))
-                    from += this@Tiles.size.width * share
-                }
-            }
         }
     }
 
