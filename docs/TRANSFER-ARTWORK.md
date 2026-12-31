@@ -167,12 +167,17 @@ Test fixtures: manually assign distinct square/poster/banner images to one trans
 - Offline/airplane mode, expired provider token, revoked permissions, broken image URL, provider outage and malformed API data must fall back immediately without transfer-list errors. Cached art may remain visible offline per provider terms.
 - Artwork must not enter actual torrent payload, download destinations, archive extraction results, automated storage cleanup tallies, or .chunksnap exports by default. A future explicit appearance-settings backup is separately spec'd and consented.
 
+## Batch 11 direct artwork editing in Details
+
+The owner-approved [direct artwork edit shortcut](design/TRANSFER-DETAILS-UNIFIED-IDENTITY.md#batch-11-direct-artwork-editing) adds an initially hidden filled chunk-shaped edit button inside the displayed banner or poster near the upper-right corner. Tapping the artwork reveals it; if not pressed, it fades after three seconds. Renew on another artwork tap, dismiss outside or on leaving the owner, and reuse the existing Artwork picker and exact transfer scope. The permanent Artwork action remains available. All artwork geometry, image roles, choice/provenance, privacy and manual override guarantees remain binding. Pending implementation.
+
 ## Acceptance and test matrix
 
 - Parser fixtures: distinct movies with/without year, remakes, numerically titled films, accents and non-Latin titles, S01E02/E03 multi-episode, season packs, episodic filenames, ambiguous title, unrelated ZIP/software, spoofed URL/secret text. Verify original data untouched and abstention/no wrong art.
 - Provider contract tests use deterministic mock responses and simulate auth denial, 429/rate limiting, no square art, conflicting results, image decode failure, excessive image dimensions, redirects and offline availability. No live credentials in CI.
 - Lookup policy tests: positive authorized/default-on sanitized title lookup; zero requests when explicitly disabled, clearing, locked remote profile, user manual override, server isolation, crash-report redaction and no raw file names/URLs/identifiers transmitted.
 - UI: screenshot comparison against owner mockup; populated local/remote lists, detailed transfer with >100 files, long names, 320px width, RTL, 200% font, dark/high-contrast, TalkBack, paused/seeding/error, placeholder/failed/late image states. Verify 48dp buttons and that one-tap transfer actions still work.
+- Batch 11 item 9: satisfy the [Details direct-artwork acceptance](design/TRANSFER-DETAILS-UNIFIED-IDENTITY.md#acceptance), including timed fade, lifecycle dismissal, shared picker identity, unchanged geometry, no lookup/mutation on reveal and accessibility of both routes.
 - Performance: 1,000+ rows with viewport-only fetch, bounded workers/memory and cache-size enforcement. No list/network lock contention or degradation of actual P0 torrent engine transfer.
 - Evidence is graded separately: JVM unit, mocked HTTP, Android emulator visual/accessibility, live-provider manual/API compliance, and actual physical Android device; do not label release accepted on screenshots alone.
 
