@@ -1,7 +1,7 @@
 {
   "primitive": "openConnection\\(|OkHttpClient|\\b(SSL)?Socket\\(|DatagramSocket\\(|MulticastSocket\\(|ServerSocket\\(|SocketChannel\\.open|DatagramChannel\\.open|\\.openStream\\(|InetAddress\\.getByName|getAllByName\\(|WebView|DownloadManager|NsdManager|java\\.net\\.http\\.HttpClient",
   "native_engine": "engine/LocalTorrentEngine.kt",
-  "literal_only": ["engine/LocalPeerAddress.kt", "engine/LocalPeerBlocklist.kt", "media/CompletionHandoff.kt"],
+  "literal_only": ["model/NumericAddress.kt"],
   "classified": {
     "LocalPeerProxySettings.kt": "PROXY_PROBE",
     "PeerPortCheck.kt": "REMOTE_CLIENTS",
@@ -15,7 +15,6 @@
     "engine/LocalTorrentEngine.kt": "PEERS",
     "media/MediaHttp.kt": "MEDIA",
     "media/artwork/UserImageUrlPolicy.kt": "MEDIA",
-    "model/LocalReachability.kt": "REMOTE_CLIENTS",
     "rpc/DirectSocket.kt": "REMOTE_CLIENTS",
     "rpc/ClientConnectionSteps.kt": "REMOTE_CLIENTS",
     "rpc/ClientTrust.kt": "REMOTE_CLIENTS",
