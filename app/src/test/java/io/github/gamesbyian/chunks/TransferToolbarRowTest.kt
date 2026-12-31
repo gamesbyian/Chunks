@@ -79,6 +79,14 @@ class TransferToolbarRowTest {
         rule.onNodeWithText("Discover", useUnmergedTree = true).assertExists()
     }
 
+    @Test fun fileSearchIndexesWithholdAnAmbiguousOwnerThroughoutTheRoster() {
+        val rows = listOf("v1-first", "v2-only", "v1-second", "v1-third", "unused")
+        val index = rows.uniqueSearchRows { it.substringBefore('-').takeIf { key -> key.startsWith("v") } }
+        org.junit.Assert.assertEquals(setOf("v1", "v2"), index.keys)
+        org.junit.Assert.assertNull(index["v1"])
+        org.junit.Assert.assertEquals("v2-only", index["v2"])
+    }
+
     @Test fun fileResultsKeepExactOwnershipAndReuseMetadataAcrossQueries() {
         val owner = io.github.gamesbyian.chunks.model.UnifiedTransferKey.of(
             io.github.gamesbyian.chunks.model.EnvironmentId("fixture"), "a".repeat(40))
