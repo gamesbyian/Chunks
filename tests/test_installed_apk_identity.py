@@ -32,6 +32,10 @@ class InstalledApkIdentityTests(unittest.TestCase):
             'case "$CHUNKS_FAKE_ADB" in\n'
             '  matched) cp "$CHUNKS_EXPECTED" "$3" ;;\n'
             '  altered) printf "different-installed-bytes" > "$3" ;;\n'
+            '  altered_late) cp "$CHUNKS_EXPECTED" "$3"; '
+            'printf X | dd of="$3" bs=1 seek=1048576 conv=notrunc status=none ;;\n'
+            '  short) head -c -1 "$CHUNKS_EXPECTED" > "$3" ;;\n'
+            '  no_output) exit 0 ;;\n'
             '  unavailable) exit 39 ;;\n'
             '  flaky) n=$(cat "$CHUNKS_COUNTER" 2>/dev/null || echo 0); echo $((n+1)) > "$CHUNKS_COUNTER"; '
             '[[ "$n" -ge 2 ]] && cp "$CHUNKS_EXPECTED" "$3" || exit 41 ;;\n'
@@ -132,21 +136,19 @@ class InstalledApkIdentityTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertEqual("CHUNKS_INSTALLED_APK: byte-mismatch\n", result.stderr)
 
-    def test_broken_cmp_success_cannot_hide_different_installed_bytes(self):
-        # Even a malfunctioning comparison must not conceal the independent
-        # pulled-file SHA mismatch or create a success receipt.
-        cmp = self.bin / "cmp"
-        cmp.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        cmp.chmod(0o755)
-        result = self.invoke("altered")
+    def test_byte_difference_after_the_first_block_is_rejected(self):
+        self.expected.write_bytes(b"0" * (1024 * 1024 + 3))
+        result = self.invoke("altered_late")
         self.assertEqual(1, result.returncode)
         self.assertEqual("CHUNKS_INSTALLED_APK: byte-mismatch\n", result.stderr)
 
-    def test_comparison_error_is_not_reported_as_verified_identity(self):
-        cmp = self.bin / "cmp"
-        cmp.write_text("#!/usr/bin/env bash\nexit 2\n", encoding="utf-8")
-        cmp.chmod(0o755)
-        result = self.invoke()
+    def test_truncated_matching_prefix_is_not_a_receipt(self):
+        result = self.invoke("short")
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("CHUNKS_INSTALLED_APK: byte-mismatch\n", result.stderr)
+
+    def test_missing_file_after_successful_pull_is_a_comparison_failure(self):
+        result = self.invoke("no_output")
         self.assertEqual(1, result.returncode)
         self.assertEqual("CHUNKS_INSTALLED_APK: comparison-unavailable\n", result.stderr)
 
