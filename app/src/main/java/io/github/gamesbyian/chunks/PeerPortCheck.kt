@@ -12,6 +12,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -30,6 +31,7 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
@@ -89,21 +91,30 @@ internal object PeerPortCheck {
                 if (!current()) return "This client changed. Open it in Transfers instead."
                 val port = listener.listenPort.toInt()
                 val near = LocalReachability.addressKind(at.literal) != LocalReachability.AddressKind.PUBLIC
-                describe(fromHere(at.address, port), "This device", label, endpoint(at.literal, port), time()) +
+                val outcome = fromHere(at.address, port)
+                if (!current()) return "This client changed. Open it in Transfers instead."
+                describe(outcome, "This device", label, endpoint(at.literal, port), time()) +
                     if (near) " This address is on a private network, so it says nothing about peers on the internet." else ""
             }
         }
     }
 
     /** This device's own port, tried from a server the person already signed in to. */
-    fun local(facts: LocalReachability, server: String, time: () -> String = ::clock, connect: () -> SSHClient): List<String> {
+    fun local(facts: LocalReachability, server: String, time: () -> String = ::clock,
+              current: () -> Boolean = { true }, connect: () -> SSHClient): List<String> {
+        if (!current()) return emptyList()
         val port = facts.listenPort ?: return listOf("This device is not listening for peers, so there is nothing to test.")
         if (facts.externalAddresses.isEmpty()) return listOf("No peer has told this device its public address yet. " +
             "Leave a transfer running for a few minutes, then check again.")
         val (public, shared) = facts.externalAddresses.partition {
             LocalReachability.addressKind(it) == LocalReachability.AddressKind.PUBLIC }
         val lines = if (public.isEmpty()) emptyList() else connect().use { ssh ->
-            public.map { describe(fromServer(ssh, it, port), server, "this device", endpoint(it, port), time()) } }
+            public.map {
+                if (!current()) return emptyList()
+                describe(fromServer(ssh, it, port), server, "this device", endpoint(it, port), time())
+            }
+        }
+        if (!current()) return emptyList()
         return lines + shared.map { "Peers see $it, which is not a public address. Peers on the internet cannot connect to it." }
     }
 
@@ -112,20 +123,21 @@ internal object PeerPortCheck {
 
 /** Runs once per press. A result for a different owner or time is dropped. */
 @Composable
-private fun PortCheckButton(action: String, tag: String, current: () -> Boolean, run: suspend () -> List<String>) {
+private fun PortCheckButton(action: String, tag: String, current: () -> Boolean, run: suspend (() -> Boolean) -> List<String>) {
     val scope = rememberCoroutineScope()
+    val allowed by rememberUpdatedState(current)
     var busy by remember { mutableStateOf(false) }
     var said by remember { mutableStateOf(emptyList<String>()) }
     OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag), onClick = {
-        if (!busy && current()) {
+        if (!busy && allowed()) {
             busy = true
             said = emptyList()
             scope.launch {
                 try {
-                    val lines = try { withContext(Dispatchers.IO) { run() } }
+                    val lines = try { withContext(Dispatchers.IO) { run { isActive && allowed() } } }
                         catch (cancel: CancellationException) { throw cancel }
                         catch (_: Exception) { listOf("The test could not be run. Refresh or sign in again.") }
-                    if (current()) said = lines
+                    if (allowed()) said = lines
                 } finally { busy = false }
             }
         }
@@ -139,8 +151,8 @@ internal fun ClientPortFromHere(label: String, owner: Any, current: () -> Boolea
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("This device can connect to $label's incoming port once and close the connection. No other service is used. " +
             "Some clients listen only while a torrent is running.", style = MaterialTheme.typography.bodySmall)
-        PortCheckButton("Test $label's port from this device", CLIENT_PORT_TAG, current) {
-            listOf(PeerPortCheck.client(label, source, current = current))
+        PortCheckButton("Test $label's port from this device", CLIENT_PORT_TAG, current) { active ->
+            listOf(PeerPortCheck.client(label, source, current = active))
         }
     }
 }
@@ -148,24 +160,22 @@ internal fun ClientPortFromHere(label: String, owner: Any, current: () -> Boolea
 /** O078: this device's port, tested from the person's own servers. Only accounts signed in now are offered. */
 @Composable
 internal fun LocalPortFromServers(facts: LocalReachability, current: () -> Boolean) {
-    val routes = SftpReadRoutes.signedIn().distinctBy { SftpReadRoutes.place(it)?.label }
+    val sessions = SftpReadRoutes.reviewedSessions().distinctBy { it.label }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (routes.isEmpty()) {
+        if (sessions.isEmpty()) {
             Text("To test this port from outside, sign in to an SFTP folder in a connected client's transfer Details, " +
                 "then check again. That server makes the connection.", style = MaterialTheme.typography.bodySmall)
         } else {
             Text("Your own server can try to connect to this device. It sees this device's public address, and no other " +
                 "service is used. The server must allow port forwarding for this account.", style = MaterialTheme.typography.bodySmall)
-            routes.forEach { route -> key(route, facts) { LocalPortFromServer(facts, route, current) } }
+            sessions.forEach { session ->
+                key(session, facts) {
+                    PortCheckButton("Test this port from ${session.label}", LOCAL_PORT_TAG, { current() && session.live() }) { active ->
+                        PeerPortCheck.local(facts, session.label, current = active) { session.connect(active) }
+                    }
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun LocalPortFromServer(facts: LocalReachability, route: String, current: () -> Boolean) {
-    val label = SftpReadRoutes.place(route)?.label ?: return
-    PortCheckButton("Test this port from $label", LOCAL_PORT_TAG, { current() && SftpReadRoutes.signedIn(route) }) {
-        PeerPortCheck.local(facts, label) { SftpReadRoutes.connect(route) { true } }
     }
 }
 

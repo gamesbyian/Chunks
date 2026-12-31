@@ -29,6 +29,7 @@ internal class SftpSession(
     authenticate: (String, () -> Boolean) -> SftpDelivery.Login =
         { secret, live -> SftpDelivery.passwordLogin(secret) { live() } }
 ) : java.io.Closeable {
+    val label: String get() = place.label
     private val secret = password.toCharArray()
     private val lease = WebTraffic.SFTP.lease()
     @Volatile var open = true
@@ -77,8 +78,9 @@ internal object SftpReadRoutes {
 
     fun signedIn(value: String): Boolean = signIns.contains(value)
 
-    /** Every route with a sign-in held now. */
-    fun signedIn(): List<String> = signIns.routes()
+    /** These sessions retire if the exact sign-in is replaced, even when its route text is unchanged. */
+    fun reviewedSessions(): List<SftpSession> =
+        signIns.routes().mapNotNull { route -> signIns[route]?.session?.takeIf(SftpSession::live) }
 
     /** A separate connection as this sign-in. It ends with the sign-in. */
     fun connect(value: String, current: () -> Boolean): SSHClient {
