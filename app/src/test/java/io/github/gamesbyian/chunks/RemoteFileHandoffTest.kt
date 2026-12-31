@@ -92,6 +92,12 @@ class RemoteFileHandoffTest {
             assertArrayEquals(second.copyOfRange(0, 131_072), source.read(0, 131_072))
             assertTrue("small pieces share one open: ${folder.opens}", folder.opens <= 4)
             assertEquals(0, source.read(second.size.toLong(), 10).size)
+            val target = ByteArray(132) { 27 }
+            val boundary = 2 * 1024 * 1024 - first.size
+            assertEquals(128, source.readInto(boundary.toLong() - 64, target, 2, 128))
+            assertArrayEquals(second.copyOfRange(boundary - 64, boundary + 64), target.copyOfRange(2, 130))
+            assertEquals(27.toByte(), target[1])
+            assertEquals(27.toByte(), target[130])
             assertEquals(sha(second), RemoteFileSave.digest(source) {})
         }
     }
@@ -114,10 +120,15 @@ class RemoteFileHandoffTest {
         assertArrayEquals(byteArrayOf(8, 9), tail.copyOf(2))
         assertEquals(-1, stream.read())
         assertThrows(IOException::class.java) { MediaByteStream(source, 11) }
-        val oversized = object : MediaByteSource by source {
+        val oversized = object : MediaByteSource {
+            override val size = source.size
             override fun read(offset: Long, length: Int) = ByteArray(length + 1)
         }
         assertThrows(IOException::class.java) { MediaByteStream(oversized, 10).read() }
+        val inconsistentFill = object : MediaByteSource by source {
+            override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int) = length + 1
+        }
+        assertThrows(IOException::class.java) { MediaByteStream(inconsistentFill, 10).read() }
     }
 
     @Test fun changedBytesAndEndedAccessNeverReachTheReader() {

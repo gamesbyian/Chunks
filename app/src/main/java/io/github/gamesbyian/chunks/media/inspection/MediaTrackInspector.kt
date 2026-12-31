@@ -101,13 +101,14 @@ object MediaTrackInspector {
         var elements = 0
         var partial = false
         private var bufStart = -1L
-        private var buf = ByteArray(0)
+        private val buf = ByteArray(minOf(src.size, 64 * 1024L).toInt())
+        private var bufLength = 0
 
         fun byteAt(o: Long): Int {
-            if (o < bufStart || o >= bufStart + buf.size) {
-                buf = src.read(o, 64 * 1024)
+            if (o < bufStart || o >= bufStart + bufLength) {
+                bufLength = src.readInto(o, buf, 0, buf.size)
                 bufStart = o
-                if (buf.isEmpty()) { partial = true; throw IllegalStateException("eof") }
+                if (bufLength == 0) { partial = true; throw IllegalStateException("eof") }
             }
             return buf[(o - bufStart).toInt()].toInt() and 0xFF
         }
