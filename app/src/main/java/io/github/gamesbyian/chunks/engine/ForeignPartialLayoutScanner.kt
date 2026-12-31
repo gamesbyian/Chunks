@@ -3,9 +3,7 @@ package io.github.gamesbyian.chunks.engine
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Read-only, bounded detection of other BitTorrent clients' incomplete-file
@@ -118,7 +116,7 @@ internal object ForeignPartialLayoutScanner {
                 var parentsOk = true
                 for (segment in segments.dropLast(1)) {
                     dir = dir.resolve(segment)
-                    val parent = attributes(dir)
+                    val parent = dir.readPayloadAttributes()
                     if (parent == null) { parentsOk = false; break }
                     if (parent.isSymbolicLink) return Result.Unknown("Torrent payload path crosses a symbolic link")
                     if (!parent.isDirectory)
@@ -133,14 +131,14 @@ internal object ForeignPartialLayoutScanner {
                         else found += Candidate(relative, relative + Kind.ARIA2_CONTROL.suffix, Kind.ARIA2_CONTROL, size)
                     }
                 }
-                if (attributes(exact) != null) continue
+                if (exact.readPayloadAttributes() != null) continue
                 for (kind in Kind.entries) {
                     if (kind == Kind.ARIA2_CONTROL) continue
                     val ending = if (kind == Kind.CUSTOM) suffix ?: continue else kind.suffix
                     val leaf = segments.last() + ending
                     if (kind.importable && leaf.endsWith(Kind.BITCOMET_PIECE_PART.suffix, ignoreCase = true)) continue
                     val sibling = dir.resolve(leaf)
-                    val entry = attributes(sibling)?.takeIf { it.isRegularFile } ?: continue
+                    val entry = sibling.readPayloadAttributes()?.takeIf { it.isRegularFile } ?: continue
                     // The presentation cap must not turn a partially listed pair
                     // into an apparently unique reusable file. Keep counting
                     // importable siblings even when their rows are omitted.
@@ -162,12 +160,10 @@ internal object ForeignPartialLayoutScanner {
     /** Size of a regular, non-link `<name>.aria2` in [dir], or null. Never opened. */
     private fun aria2Control(dir: Path, name: String): Long? {
         val control = dir.resolve(name + Kind.ARIA2_CONTROL.suffix)
-        return attributes(control)?.takeIf { it.isRegularFile }?.size()
+        return control.readPayloadAttributes()?.takeIf { it.isRegularFile }?.size()
     }
 
-    private fun attributes(path: Path): BasicFileAttributes? = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-    } catch (_: NoSuchFileException) {
+ catch (_: NoSuchFileException) {
         null
     }
 }
