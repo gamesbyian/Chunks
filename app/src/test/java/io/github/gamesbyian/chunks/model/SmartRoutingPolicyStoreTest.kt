@@ -104,7 +104,9 @@ class SmartRoutingPolicyStoreTest {
         assertEquals(SmartRoutingPolicyStore.Save.SAVED, first.save(0L, alicePolicy))
         assertEquals(SmartRoutingPolicyStore.Save.STALE_REVISION,
             second.save(0L, localPolicy))
-        assertEquals(SmartRoutingPolicyStore.Read.Ready(1L, alicePolicy), first.read())
+        val review = first.read()
+        assertEquals(SmartRoutingPolicyStore.Read.Ready(1L, alicePolicy), review)
+        org.junit.Assert.assertSame(review, first.read())
         assertEquals(SmartRoutingPolicyStore.Save.SAVED,
             second.save(1L, localPolicy))
         assertEquals(SmartRoutingPolicyStore.Read.Ready(2L, localPolicy), first.read())
