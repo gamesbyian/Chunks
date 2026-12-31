@@ -442,7 +442,7 @@ internal class ClientOperations(
         val before = try { client.files(exact) } catch (e: CancellationException) { throw e }
             catch (_: Exception) { return ClientOperationOutcome.Refused(exact, "Could not read the file list first") }
         val known = before.map { it.index }.toSet()
-        if (!ClientFileLayout.sameRoster(before, before) || !known.containsAll(requested.keys) ||
+        if (!ClientFileLayout.validRoster(before) || !known.containsAll(requested.keys) ||
             !layoutValid(before) || !precondition(before))
             return ClientOperationOutcome.Refused(exact, "File list changed; refresh first")
         write(exact) {
@@ -642,18 +642,25 @@ internal class ClientOperations(
  * missing payload indices; all observed byte lengths must match.
  */
 internal object ClientFileLayout {
+    fun validRoster(rows: List<ClientFile>): Boolean {
+        val indices = HashSet<Int>()
+        return rows.all { it.validLayoutRow() && indices.add(it.index) }
+    }
+
     fun sameRoster(expected: List<ClientFile>, observed: List<ClientFile>): Boolean {
         if (expected.size != observed.size) return false
-        val byIndex = expected.associateBy { it.index }
-        if (byIndex.size != expected.size || observed.map { it.index }.toSet().size != observed.size)
-            return false
+        val byIndex = HashMap<Int, ClientFile>()
+        for (row in expected) {
+            if (!row.validLayoutRow() || byIndex.putIfAbsent(row.index, row) != null) return false
+        }
         return observed.all { row ->
-            val reviewed = byIndex[row.index]
-            reviewed != null && row.index >= 0 && row.path.isNotBlank() && row.sizeBytes >= 0 &&
-                reviewed.path == row.path && reviewed.sizeBytes == row.sizeBytes &&
+            val reviewed = byIndex.remove(row.index)
+            reviewed != null && reviewed.path == row.path && reviewed.sizeBytes == row.sizeBytes &&
                 reviewed.localRegistration == row.localRegistration
         }
     }
+
+    private fun ClientFile.validLayoutRow() = index >= 0 && path.isNotBlank() && sizeBytes >= 0
 
     private fun declared(preview: TorrentMetainfoPreview): List<TorrentMetainfoFile> =
         preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }

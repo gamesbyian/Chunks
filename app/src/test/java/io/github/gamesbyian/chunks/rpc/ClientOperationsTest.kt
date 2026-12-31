@@ -305,6 +305,18 @@ class ClientOperationsTest {
         assertTrue("unknown" in io.github.gamesbyian.chunks.remoteDeleteSpaceLines(null, "studio").single())
     }
 
+    @Test fun ambiguousOrOverflowingDeleteEstimatesStayUnknown() = runBlocking {
+        val fake = sharedFake().apply {
+            files = listOf(file("A.bin", 0), file("a.bin", 1))
+        }
+        assertNull(ClientPayloadOverlap.space(fake, hash))
+
+        fake.files = listOf(file("a.bin", 0).copy(sizeBytes = Long.MAX_VALUE, completedBytes = Long.MAX_VALUE),
+            file("b.bin", 1).copy(completedBytes = 1))
+        assertNull(ClientPayloadOverlap.space(fake, hash))
+        assertEquals(0, fake.writes)
+    }
+
     @Test fun reviewedPayloadDeletionRefusesWhenAnySiblingCannotBeInterpreted() = runBlocking {
         val cases = listOf<Pair<String, (Fake) -> Unit>>(
             "unreported folder" to { it.siblings = mapOf(sibling(null, "x")) },

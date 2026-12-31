@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.rpc
 
+import io.github.gamesbyian.chunks.model.checkedByteTotal
 import java.security.MessageDigest
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -85,39 +86,56 @@ internal object ClientPayloadOverlap {
         val free: Long?)
 
     /** One bounded read, or null when the client did not report enough. */
-    suspend fun space(client: TorrentClient, hash: String): Space? = try {
-        val exact = ClientHashes.requireHash(hash)
-        val rows = client.torrents()
-        val registration = (client as? QBittorrentRegisteredView)?.registration
-        val target = rows.singleOrNull { it.hash.equals(exact, true) && it.reportedBep52 == registration }
-        val directory = safeDirectory(target?.downloadDirectory)
-        if (target == null || directory == null) null else {
-            val held = client.files(exact).associate { full(directory, it.path) to (it.completedBytes ?: it.sizeBytes) }
+    suspend fun space(client: TorrentClient, hash: String): Space? {
+        return try {
+            val exact = ClientHashes.requireHash(hash)
+            val rows = client.torrents()
+            val registration = (client as? QBittorrentRegisteredView)?.registration
+            val target = rows.singleOrNull { it.hash.equals(exact, true) && it.reportedBep52 == registration }
+            val directory = safeDirectory(target?.downloadDirectory)
+            if (target == null || directory == null) return null
+            val held = LinkedHashMap<String, Long>()
+            val targetFiles = client.files(exact)
+            if (!validPaths(targetFiles)) return null
+            for (file in targetFiles) {
+                if (held.putIfAbsent(full(directory, file.path), file.completedBytes ?: file.sizeBytes) != null)
+                    return null
+            }
+            val received = held.values.checkedByteTotal { it } ?: return null
             var complete = true
             val shared = HashSet<String>()
             val users = ArrayList<String>()
-            val near = rows.filter { row ->
+            val near = rows.mapNotNull { row ->
                 val other = safeDirectory(row.downloadDirectory)
                 if (other == null) complete = false
-                row !== target && other != null && (nested(directory, other) || nested(other, directory))
+                if (row !== target && other != null && (nested(directory, other) || nested(other, directory)))
+                    row to other
+                else null
             }
             if (near.size > MAX_SIBLINGS) complete = false
-            else for (row in near) {
+            else for ((row, other) in near) {
                 val files = try { client.files(ClientHashes.requireHash(row.hash)) }
                     catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-                if (files.isEmpty()) { complete = false; continue }
-                val same = files.map { full(requireNotNull(safeDirectory(row.downloadDirectory)), it.path) }.filter { it in held }
-                if (same.isNotEmpty()) { shared += same; users += row.name }
+                if (!validPaths(files)) { complete = false; continue }
+                var overlaps = false
+                for (file in files) {
+                    val path = full(other, file.path)
+                    if (path in held) {
+                        shared += path
+                        overlaps = true
+                    }
+                }
+                if (overlaps) users += row.name
             }
             val free = try { client.freeSpaceFor(exact) }
                 catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            if (held.isEmpty()) null
-            else Space(held.size, held.values.sum(), shared.sumOf { held.getValue(it) }, users, complete, free)
+            val sharedBytes = shared.checkedByteTotal { held.getValue(it) } ?: return null
+            Space(held.size, received, sharedBytes, users, complete, free)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
     }
 
     private suspend fun inventory(client: TorrentClient): Map<String, Job>? {
@@ -139,7 +157,7 @@ internal object ClientPayloadOverlap {
     ): Scan {
         val targetFiles = client.files(targetHash)
         if (layoutSignature(targetFiles) == null) return Scan(refusal = UNREADABLE)
-        val selected = targetFiles.map { full(targetDirectory, it.path) }.toSet()
+        val selected = if (touches == null) targetFiles.mapTo(HashSet()) { full(targetDirectory, it.path) } else emptySet()
         val siblings = jobs.filter { (hash, job) ->
             hash != targetKey &&
                 (nested(targetDirectory, job.directory) || nested(job.directory, targetDirectory))
@@ -160,8 +178,7 @@ internal object ClientPayloadOverlap {
      * Progress/priority changes do not change a sibling's physical mapping. A missing metadata
      * roster, duplicate index, negative length or unsafe pathname cannot prove non-overlap. */
     private fun layoutSignature(files: List<ClientFile>): String? {
-        if (files.isEmpty() || !ClientFileLayout.sameRoster(files, files) ||
-            files.any { !safeRelativePath(it.path) }) return null
+        if (!validPaths(files)) return null
         val digest = MessageDigest.getInstance("SHA-256")
         for (file in files.sortedBy { it.index }) {
             // Control characters (including newline) cannot occur in a validated path.
@@ -169,6 +186,9 @@ internal object ClientPayloadOverlap {
         }
         return digest.digest().toHexString()
     }
+
+    private fun validPaths(files: List<ClientFile>) =
+        files.isNotEmpty() && ClientFileLayout.validRoster(files) && files.all { safeRelativePath(it.path) }
 
     fun full(directory: String, path: String) =
         (directory.trimEnd('/') + "/" + path).lowercase(Locale.ROOT)
