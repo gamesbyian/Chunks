@@ -26,10 +26,10 @@ class LocalResumeFileReaderInstrumentedTest {
         val receipt = File(folder, "owned.resume")
         val bytes = ByteArray(82_001) { (it * 17 + 13).toByte() }
         Files.write(receipt.toPath(), bytes)
-        assertArrayEquals(bytes, LocalResumeFileReader.read(receipt, 90_000))
+        assertArrayEquals(bytes, LocalStateFileReader.read(receipt, 90_000))
         assertArrayEquals(bytes, Files.readAllBytes(receipt.toPath()))
         assertNull("A byte limit never authorizes a partial resume",
-            LocalResumeFileReader.read(receipt, 80_000))
+            LocalStateFileReader.read(receipt, 80_000))
         assertTrue("No attempted cleanup on oversized refusal", receipt.isFile)
     }
 
@@ -39,20 +39,20 @@ class LocalResumeFileReaderInstrumentedTest {
         Os.mkfifo(fifo.absolutePath, 384) // 0600
         // A blocking open after an isRegularFile preflight would hang here.
         assertNull("FIFO must be refused without waiting for a writer",
-            LocalResumeFileReader.read(fifo, 16_384))
+            LocalStateFileReader.read(fifo, 16_384))
         assertTrue(Files.exists(fifo.toPath(), LinkOption.NOFOLLOW_LINKS))
         val foreign = File(folder, "foreign-target.bin")
         val bytes = ByteArray(1024) { (it * 41 + 7).toByte() }
         foreign.writeBytes(bytes)
         val alias = File(folder, "attacker-link.resume")
         Files.createSymbolicLink(alias.toPath(), foreign.toPath())
-        assertNull(LocalResumeFileReader.read(alias, 16_384))
+        assertNull(LocalStateFileReader.read(alias, 16_384))
         assertTrue(Files.isSymbolicLink(alias.toPath()))
         val hardlink = File(folder, "attacker-hardlink.resume")
         try {
             Files.createLink(hardlink.toPath(), foreign.toPath())
             assertNull("Multiply-linked foreign inode must not be trusted",
-                LocalResumeFileReader.read(hardlink, 16_384))
+                LocalStateFileReader.read(hardlink, 16_384))
             assertTrue(Files.isSameFile(hardlink.toPath(), foreign.toPath()))
         } catch (_: FileSystemException) {
             // Android app-private volumes may prohibit same-UID hardlinks;

@@ -10,15 +10,15 @@ import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * Read only a bounded, existing app-private resume file. File attributes can
+ * Read only a bounded, existing app-private state file. File attributes can
  * change between the size probe and open/read, so the stream is independently
  * bounded too. A missing, unreadable, truncated or growing file is not a valid
- * resume witness; never delete or rewrite it during recovery.
+ * state witness; never delete or rewrite it during recovery.
  *
- * A symlink is not a trusted app-private resume snapshot. The production
+ * A symlink is not a trusted app-private state record. The production
  * opener also refuses a link substituted between attribute check and open.
  */
-internal object LocalResumeFileReader {
+internal object LocalStateFileReader {
     // One stable default-opener identity lets host/fixture tests continue to
     // inject a short/failing InputStream. Android's production call uses the
     // pinned descriptor path instead of NIO's survey-then-open sequence.

@@ -33,24 +33,12 @@ internal class LocalUploadOnlyIntents(
     private fun read(key: String): String? {
         require(KEY.matches(key))
         val dir = directory ?: return memory[key]
-        val slot = file(dir, key).toPath()
+        val slot = file(dir, key)
         return try {
             if (Files.notExists(dir.toPath(), NOFOLLOW_LINKS)) return null
             if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) return ""
-            if (Files.notExists(slot, NOFOLLOW_LINKS)) null
-            else if (!Files.isRegularFile(slot, NOFOLLOW_LINKS) ||
-                Files.size(slot) !in 1L..160L) ""
-            else Files.newInputStream(slot, NOFOLLOW_LINKS).use {
-                val bytes = ByteArray(161)
-                var count = 0
-                while (count < bytes.size) {
-                    val n = it.read(bytes, count, bytes.size - count)
-                    if (n < 0) break
-                    if (n == 0) return ""
-                    count += n
-                }
-                String(bytes, 0, count, Charsets.UTF_8)
-            }
+            if (Files.notExists(slot.toPath(), NOFOLLOW_LINKS)) null
+            else LocalStateFileReader.read(slot, MAX_BYTES)?.toString(Charsets.UTF_8).orEmpty()
         } catch (_: Exception) { "" }
     }
 
@@ -117,6 +105,7 @@ internal class LocalUploadOnlyIntents(
     private fun file(dir: File, key: String) = File(dir, "$key.upload-only")
 
     private companion object {
+        const val MAX_BYTES = 160L
         const val VERSION = "chunks-upload-only-v1\n"
         val KEY = Regex("[0-9a-f]{40}")
     }

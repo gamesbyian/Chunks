@@ -162,7 +162,7 @@ internal object ImmutableNativeResumeV2 {
             }
         }
         val events = candidates.map { file ->
-            val bytes = LocalResumeFileReader.read(file.toFile(), MAX_RECORD_BYTES)
+            val bytes = LocalStateFileReader.read(file.toFile(), MAX_RECORD_BYTES)
                 ?: throw IOException("Unreadable or substituted immutable resume record")
             decode(hash, file, bytes)
         }.sortedBy { it.sequence }

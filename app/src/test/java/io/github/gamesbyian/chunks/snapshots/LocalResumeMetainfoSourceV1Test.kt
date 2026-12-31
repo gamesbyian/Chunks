@@ -3,7 +3,7 @@ package io.github.gamesbyian.chunks.snapshots
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.File
-import io.github.gamesbyian.chunks.engine.LocalResumeFileReader
+import io.github.gamesbyian.chunks.engine.LocalStateFileReader
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.Instant
@@ -40,7 +40,7 @@ class LocalResumeMetainfoSourceV1Test {
 
     private fun capture(root: File, statuses: List<LocalTransferStatus>, now: Instant) =
         LocalResumeMetainfoSourceV1.capture(statuses, now, readSavedResume = { row ->
-            LocalResumeFileReader.read(File(root, "${row.infoHash}.resume"), 16L * 1024 * 1024)
+            LocalStateFileReader.read(File(root, "${row.infoHash}.resume"), 16L * 1024 * 1024)
         })
 
     @Test fun exactMetadataIsRecoveredAndSurvivesStrictArchiveVerifierWithoutAnyPayload() {

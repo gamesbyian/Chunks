@@ -178,7 +178,7 @@ internal class LocalPendingMagnets(
     private fun digest(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
     private fun readBytes(file: File): ByteArray? = try {
-        if (!ownedDirectory(requireNotNull(file.parentFile))) null else LocalResumeFileReader.read(file, MAX_BYTES)
+        if (!ownedDirectory(requireNotNull(file.parentFile))) null else LocalStateFileReader.read(file, MAX_BYTES)
     } catch (_: Exception) { null }
 
     private inner class ReadRecord(
