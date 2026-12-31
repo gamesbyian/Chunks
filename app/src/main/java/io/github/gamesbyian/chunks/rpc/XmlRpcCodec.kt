@@ -2,9 +2,6 @@ package io.github.gamesbyian.chunks.rpc
 
 import java.io.StringReader
 import javax.xml.parsers.SAXParserFactory
-import javax.xml.parsers.DocumentBuilderFactory
-import org.w3c.dom.Element
-import org.w3c.dom.Node
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
 import org.xml.sax.Attributes
@@ -17,8 +14,8 @@ import org.xml.sax.helpers.DefaultHandler
 object XmlRpcCodec {
     private val validMethod = Regex("[A-Za-z0-9_.]+")
     // The total response cap is insufficient for deeply nested or very wide
-    // syntactically valid XML. These budgets are enforced before creating a DOM
-    // and again while interpreting nested XML-RPC values.
+    // syntactically valid XML. Bound each element before retaining it and
+    // bound the typed values again while interpreting the complete response.
     private const val MAX_XML_ELEMENT_DEPTH = 48
     private const val MAX_XML_ELEMENTS = 250_000
     private const val MAX_ARRAY_ENTRIES = 12_000
@@ -33,27 +30,47 @@ object XmlRpcCodec {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
             append("<methodCall><methodName>").append(method).append("</methodName><params>")
             for (parameter in parameters) {
-                append("<param>").append(encodeValue(parameter)).append("</param>")
+                append("<param>")
+                appendValue(parameter)
+                append("</param>")
             }
             append("</params></methodCall>")
         }
     }
 
-    private fun encodeValue(value: Any): String = when (value) {
-        is ByteArray -> {
-            require(value.size <= TorrentMetainfoReader.MAX_BYTES) { "Binary RPC payload exceeds 10 MiB" }
-            "<value><base64>" + java.util.Base64.getEncoder().encodeToString(value) + "</base64></value>"
+    private fun StringBuilder.appendValue(value: Any) {
+        append("<value>")
+        when (value) {
+            is ByteArray -> {
+                require(value.size <= TorrentMetainfoReader.MAX_BYTES) { "Binary RPC payload exceeds 10 MiB" }
+                append("<base64>").append(java.util.Base64.getEncoder().encodeToString(value)).append("</base64>")
+            }
+            is String -> {
+                append("<string>")
+                appendEscaped(value)
+                append("</string>")
+            }
+            is Int, is Long -> append("<i8>").append(value).append("</i8>")
+            is Boolean -> append("<boolean>").append(if (value) '1' else '0').append("</boolean>")
+            is Map<*, *> -> {
+                append("<struct>")
+                for ((name, member) in value) {
+                    append("<member><name>")
+                    appendEscaped(name as String)
+                    append("</name>")
+                    appendValue(requireNotNull(member))
+                    append("</member>")
+                }
+                append("</struct>")
+            }
+            is List<*> -> {
+                append("<array><data>")
+                for (member in value) appendValue(requireNotNull(member))
+                append("</data></array>")
+            }
+            else -> throw IllegalArgumentException("Unsupported XML-RPC value type")
         }
-        is String -> "<value><string>${escape(value)}</string></value>"
-        is Int, is Long -> "<value><i8>$value</i8></value>"
-        is Boolean -> "<value><boolean>${if (value) "1" else "0"}</boolean></value>"
-        is Map<*, *> -> "<value><struct>" + value.entries.joinToString("") { (name, member) ->
-            "<member><name>" + escape(name as String) + "</name>" + encodeValue(requireNotNull(member)) + "</member>"
-        } + "</struct></value>"
-        is List<*> -> "<value><array><data>" +
-            value.joinToString("") { encodeValue(requireNotNull(it)) } +
-            "</data></array></value>"
-        else -> throw IllegalArgumentException("Unsupported XML-RPC value type")
+        append("</value>")
     }
 
     /**
@@ -62,7 +79,7 @@ object XmlRpcCodec {
      * reference. Characters that XML 1.0 cannot represent (NUL/C0 controls, lone surrogates,
      * U+FFFE/U+FFFF) are refused locally rather than producing a request the server rejects.
      */
-    private fun escape(text: String): String = buildString(text.length) {
+    private fun StringBuilder.appendEscaped(text: String) {
         var i = 0
         while (i < text.length) {
             val c = text[i]
@@ -91,38 +108,15 @@ object XmlRpcCodec {
 
     fun response(xml: String): Any? {
         require(xml.length <= 4_194_304) { "RPC response too large" }
-        // Android's DOM implementation does not universally support Xerces feature
-        // flags. Reject DTD syntax *before* parsing; entities requiring DTDs
-        // can never be supplied to a parser on either Android or the JVM.
+        // Vendor SAX controls vary. XML document declarations and custom entities
+        // are refused before the parser receives them on any platform.
         require(!xml.contains("<!DOCTYPE") && !xml.contains("<!ENTITY")) {
             "XML document declarations and entities are not permitted"
         }
-        checkStructure(xml)
-        val factory = DocumentBuilderFactory.newInstance()
-        // Best-effort defense in depth. A missing vendor-specific feature does
-        // not justify disabling the mandatory lexical DTD rejection above.
-        for ((name, enabled) in listOf(
-            "http://apache.org/xml/features/disallow-doctype-decl" to true,
-            "http://xml.org/sax/features/external-general-entities" to false,
-            "http://xml.org/sax/features/external-parameter-entities" to false
-        )) {
-            try { factory.setFeature(name, enabled) }
-            catch (_: javax.xml.parsers.ParserConfigurationException) { /* Android parser may omit flag */ }
-        }
-        // Android's platform DocumentBuilderFactory can throw
-        // UnsupportedOperationException even when setting XInclude to false.
-        // This must never prevent an ordinary authenticated XML-RPC reply from
-        // being parsed. Lexical DOCTYPE/ENTITY rejection above is mandatory
-        // regardless of which optional parser controls this implementation has.
-        try { factory.isXIncludeAware = false }
-        catch (_: UnsupportedOperationException) { /* unsupported on some Android parsers */ }
-        try { factory.isExpandEntityReferences = false }
-        catch (_: UnsupportedOperationException) { /* DTD/entity input is already rejected */ }
-        val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
-        val root = doc.documentElement
+        val root = parseElements(xml)
         require(root.tagName == "methodResponse") { "Invalid XML-RPC response" }
         val budget = intArrayOf(0)
-        val result = children(root).singleOrNull()
+        val result = root.children().singleOrNull()
         require(result != null) { "Expected one XML-RPC result" }
         if (result.tagName == "fault") {
             val map = readValue(singleChild(result, "value"), 0, budget) as? Map<*, *>
@@ -135,14 +129,54 @@ object XmlRpcCodec {
         return readValue(singleChild(singleChild(result, "param"), "value"), 0, budget)
     }
 
-    /**
-     * SAX preflight keeps hostile depth and element fan-out out of DOM creation.
-     * All SAX reader controls are best effort atop the mandatory DTD lexical
-     * rejection; parsing failures never yield a partially decoded response.
-     */
-    private fun checkStructure(xml: String) {
+    /** Only immediate text and element children are needed to interpret an XML-RPC response. */
+    private class Element(val tagName: String) {
+        private var nodes: MutableList<Element>? = null
+        private var text: StringBuilder? = null
+        private var mixedText = false
+        private val keepText = tagName in scalarTags
+        val elements: List<Element> get() = nodes.orEmpty()
+
+        fun addChild(child: Element) {
+            val children = nodes ?: ArrayList<Element>(1).also { nodes = it }
+            children.add(child)
+        }
+
+        fun appendText(chars: CharArray, start: Int, length: Int) {
+            if (keepText) {
+                val value = text ?: StringBuilder(length).also { text = it }
+                value.append(chars, start, length)
+            } else if (!mixedText) {
+                for (index in start until start + length) {
+                    if (!chars[index].isWhitespace()) {
+                        mixedText = true
+                        break
+                    }
+                }
+            }
+        }
+
+        fun children(): List<Element> {
+            require(!mixedText && text?.isBlank() != false) { "Mixed text in XML-RPC container" }
+            return elements
+        }
+
+        fun textOnly(): String {
+            require(elements.isEmpty()) { "Nested markup in XML-RPC scalar" }
+            return text?.toString().orEmpty()
+        }
+    }
+
+    private val scalarTags = setOf(
+        "value", "name", "string", "dateTime.iso8601", "base64", "int", "i4", "i8", "boolean", "double", "nil"
+    )
+
+    /** Retain bounded elements in one parse and interpret values only once the XML is complete. */
+    private fun parseElements(xml: String): Element {
         val factory = SAXParserFactory.newInstance()
         factory.isNamespaceAware = false
+        try { factory.isXIncludeAware = false }
+        catch (_: UnsupportedOperationException) { /* XInclude is disabled by default. */ }
         for ((name, enabled) in listOf(
             "http://apache.org/xml/features/disallow-doctype-decl" to true,
             "http://xml.org/sax/features/external-general-entities" to false,
@@ -152,21 +186,28 @@ object XmlRpcCodec {
             catch (_: javax.xml.parsers.ParserConfigurationException) { }
             catch (_: org.xml.sax.SAXException) { }
         }
+        var root: Element? = null
+        val stack = ArrayList<Element>(MAX_XML_ELEMENT_DEPTH)
         val handler = object : DefaultHandler() {
-            var depth = 0
             var count = 0
             override fun startElement(
                 uri: String?, localName: String?, qName: String?, attributes: Attributes?
             ) {
-                depth++
-                count++
-                if (depth > MAX_XML_ELEMENT_DEPTH) {
+                if (stack.size == MAX_XML_ELEMENT_DEPTH)
                     throw SAXException("XML-RPC response structure limit exceeded")
-                }
-                if (count > MAX_XML_ELEMENTS) throw ElementBudgetExceeded()
+                if (++count > MAX_XML_ELEMENTS) throw ElementBudgetExceeded()
+                val element = Element(qName.orEmpty())
+                val parent = stack.lastOrNull()
+                if (parent == null) root = element else parent.addChild(element)
+                stack.add(element)
             }
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                stack.lastOrNull()?.appendText(ch, start, length)
+            }
+            override fun ignorableWhitespace(ch: CharArray, start: Int, length: Int) = characters(ch, start, length)
+
             override fun endElement(uri: String?, localName: String?, qName: String?) {
-                depth--
+                stack.removeAt(stack.lastIndex)
             }
         }
         try {
@@ -177,54 +218,55 @@ object XmlRpcCodec {
                 throw XmlRpcSizeLimitExceeded("XML-RPC response has too many elements", failure)
             throw IllegalArgumentException("Malformed or oversized XML-RPC structure", failure)
         }
+        return requireNotNull(root) { "Missing XML-RPC response" }
     }
 
     private fun readValue(element: Element, depth: Int, budget: IntArray): Any? {
         require(depth <= MAX_XML_ELEMENT_DEPTH) { "XML-RPC value nesting too deep" }
         budget[0]++
         if (budget[0] > MAX_RPC_VALUE_NODES) throw XmlRpcSizeLimitExceeded("Too many XML-RPC values")
-        val valueElements = elements(element)
-        if (valueElements.isEmpty()) return boundedText(textOnly(element))
+        if (element.elements.isEmpty()) return boundedText(element.textOnly())
         // A second type, mixed text, or nested scalar markup cannot be ignored:
         // doing so can turn a malformed inventory into a successful partial read.
-        val typed = children(element).singleOrNull()
+        val typed = element.children().singleOrNull()
         require(typed != null) { "Expected one XML-RPC value type" }
         return when (typed.tagName) {
-            "string", "dateTime.iso8601" -> boundedText(textOnly(typed))
+            "string", "dateTime.iso8601" -> boundedText(typed.textOnly())
             "base64" -> {
-                val encoded = textOnly(typed).filterNot { it.isWhitespace() }
+                val text = typed.textOnly()
+                val encoded = if (text.any { it.isWhitespace() }) text.filterNot { it.isWhitespace() } else text
                 require(encoded.length <= 2_796_204) { "Binary RPC response exceeds 2 MiB" }
                 val bytes = java.util.Base64.getDecoder().decode(encoded)
                 require(bytes.size <= 2_097_152) { "Binary RPC response exceeds 2 MiB" }
                 bytes
             }
-            "int", "i4", "i8" -> textOnly(typed).trim().toLong()
-            "boolean" -> when (textOnly(typed).trim()) {
+            "int", "i4", "i8" -> typed.textOnly().trim().toLong()
+            "boolean" -> when (typed.textOnly().trim()) {
                 "1" -> true
                 "0" -> false
                 else -> error("Invalid XML-RPC boolean")
             }
-            "double" -> textOnly(typed).trim().toDouble()
+            "double" -> typed.textOnly().trim().toDouble()
             "nil" -> {
-                require(textOnly(typed).isBlank()) { "Invalid XML-RPC nil" }
+                require(typed.textOnly().isBlank()) { "Invalid XML-RPC nil" }
                 null
             }
             "array" -> {
-                val entries = children(singleChild(typed, "data"))
+                val entries = singleChild(typed, "data").children()
                 require(entries.all { it.tagName == "value" }) { "Invalid XML-RPC array entry" }
                 if (entries.size > MAX_ARRAY_ENTRIES) throw XmlRpcSizeLimitExceeded("XML-RPC array too large")
                 entries.map { readValue(it, depth + 1, budget) }
             }
             "struct" -> {
-                val members = children(typed)
+                val members = typed.children()
                 require(members.all { it.tagName == "member" }) { "Invalid XML-RPC struct member" }
                 require(members.size <= MAX_STRUCT_MEMBERS) { "XML-RPC struct too large" }
                 val decoded = linkedMapOf<String, Any?>()
                 for (member in members) {
-                    val fields = children(member)
+                    val fields = member.children()
                     require(fields.size == 2 && fields.count { it.tagName == "name" } == 1 &&
                         fields.count { it.tagName == "value" } == 1) { "Invalid struct member" }
-                    val name = textOnly(fields.single { it.tagName == "name" })
+                    val name = fields.single { it.tagName == "name" }.textOnly()
                     require(name.length <= 256) { "XML-RPC struct key too long" }
                     require(!decoded.containsKey(name)) { "Duplicate XML-RPC struct key" }
                     decoded[name] = readValue(
@@ -244,35 +286,9 @@ object XmlRpcCodec {
     }
 
     private fun singleChild(parent: Element, tag: String): Element {
-        val child = children(parent).singleOrNull()
+        val child = parent.children().singleOrNull()
         require(child?.tagName == tag) { "Expected one XML-RPC $tag" }
         return child!!
-    }
-
-    private fun textOnly(element: Element): String {
-        require(elements(element).isEmpty()) { "Nested markup in XML-RPC scalar" }
-        return element.textContent.orEmpty()
-    }
-
-    private fun children(parent: Element): List<Element> {
-        val nodes = parent.childNodes
-        for (index in 0 until nodes.length) {
-            val node = nodes.item(index)
-            if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) {
-                require(node.nodeValue.orEmpty().isBlank()) { "Mixed text in XML-RPC container" }
-            }
-        }
-        return elements(parent)
-    }
-
-    private fun elements(parent: Element): List<Element> {
-        val out = ArrayList<Element>()
-        val nodes = parent.childNodes
-        for (index in 0 until nodes.length) {
-            val node = nodes.item(index)
-            if (node.nodeType == Node.ELEMENT_NODE) out.add(node as Element)
-        }
-        return out
     }
 }
 

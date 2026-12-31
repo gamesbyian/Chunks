@@ -89,7 +89,7 @@ class XmlRpcCodecTest {
     private fun response(value: String): String =
         "<methodResponse><params><param>$value</param></params></methodResponse>"
 
-    @Test fun refusesPathologicallyDeepButSmallXmlBeforeConstructingDom() {
+    @Test fun refusesPathologicallyDeepButSmallXmlBeforeInterpretingValues() {
         val nested = buildString {
             repeat(60) { append("<value><array><data>") }
             append("<value><string>safe</string></value>")
