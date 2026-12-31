@@ -38,7 +38,12 @@ class TemporarySpeedModeTest {
         var loseReply = false
         var applyOnLoss = true
         var down = false
-        override suspend fun nativeBandwidth(): NativeBandwidth? { if (down) throw IOException("down"); return value }
+        var reads = 0
+        override suspend fun nativeBandwidth(): NativeBandwidth? {
+            reads++
+            if (down) throw IOException("down")
+            return value
+        }
         override suspend fun setAlternativeLimitsActive(reviewed: NativeBandwidth, active: Boolean) {
             writes++
             if (!loseReply || applyOnLoss) value = value?.copy(alternate = value?.alternate?.copy(enabled = active))
@@ -83,6 +88,7 @@ class TemporarySpeedModeTest {
         now += TemporarySpeedMode.RETRY_MS
         assertTrue(revert(client))
         assertEquals(1, client.writes)
+        assertEquals("One exact pre-write read and an independent readback", 2, client.reads)
         assertEquals(false, client.value!!.alternate!!.enabled)
         assertTrue(store.overridesOrNull()!!.isEmpty())
         assertEquals("Switched back to normal limits.", store.results().single().text)
