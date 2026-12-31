@@ -12,7 +12,7 @@ The [2026-12-07 Android functionality and entry-point audit](audits/ANDROID-V1-F
 
 ## Owner-approved AYA-assisted workflows (2026-12-31)
 
-[AYA-assisted workflows and AY1–AY7](AYA-ASSISTED-WORKFLOWS.md) require optional existing module reuse for configuration questionnaires, source-backed help, supported artwork and rule authoring, and manual output return/import. Use real source-derived native formats and existing safe owners; no credentials in packets or generated files, no auto-application, no second configuration system. Pending; the existing work queue and unified acceptance contract govern implementation and evidence, without changing the historical scoring denominator.
+[AYA-assisted workflows and AY1–AY7](AYA-ASSISTED-WORKFLOWS.md) require optional existing module reuse for configuration questionnaires, source-backed help, supported artwork and rule authoring, and manual output return/import. Use real source-derived native formats and existing safe owners; no credentials in packets or generated files, no auto-application, no second configuration system. AY3a–AY3b require unified native missing-credential completion for imported configurations, host-owned exact fields/scope/authentication, optional strictly validated inert acquisition hints, safe stored-credential reuse and partial verification/resume, and the agent's explanation of local entry and nonsecret follow-up. Pending; the existing work queue and unified acceptance contract govern implementation and evidence, without changing the historical scoring denominator.
 
 ## Owner-approved community language packs (2026-12-31)
 
