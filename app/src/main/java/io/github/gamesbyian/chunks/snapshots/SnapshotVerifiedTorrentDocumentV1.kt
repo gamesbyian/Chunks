@@ -19,6 +19,8 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
         val bytes: ByteArray,
         private val originalDigest: String = SnapshotArchiveV1.digest(bytes)
     ) {
+        val byteCount: Int get() = bytes.size
+
         fun matchesOriginalBytes(observed: ByteArray?): Boolean =
             observed != null && SnapshotArchiveV1.digest(observed) == originalDigest
 
