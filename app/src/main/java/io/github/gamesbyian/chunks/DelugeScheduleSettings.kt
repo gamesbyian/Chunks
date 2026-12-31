@@ -42,12 +42,13 @@ internal fun delugeScheduleLines(hours: List<List<Mode>>): List<String> {
         }
         return if (runs.isEmpty()) "Normal all day" else runs.joinToString(" · ")
     }
+    val descriptions = dayNames.indices.map(::day)
     val lines = mutableListOf<String>()
     var from = 0
     while (from < dayNames.size) {
-        val text = day(from)
+        val text = descriptions[from]
         var to = from
-        while (to + 1 < dayNames.size && day(to + 1) == text) to++
+        while (to + 1 < dayNames.size && descriptions[to + 1] == text) to++
         lines += (if (from == 0 && to == dayNames.lastIndex) "Every day" else dayNames[from] + when (to - from) {
             0 -> ""
             1 -> ", ${dayNames[to]}"
@@ -66,18 +67,26 @@ internal fun delugeSlowLines(slow: DelugeWeekSchedule.Slow): List<String> {
         "Slow hours · Active transfers ${count(slow.active)} · Downloading ${count(slow.downloading)} · Seeding ${count(slow.seeding)}")
 }
 
+private data class DelugeScheduleReading(val schedule: DelugeWeekSchedule, val currentMode: Mode?)
+
 /** Deluge's bundled Scheduler plugin, read and changed one reviewed setting at a time. */
 @Composable
 internal fun DelugeScheduleSettings(label: String, editor: DelugeScheduleEditor, ownerCurrent: () -> Boolean) {
-    var now by remember(editor) { mutableStateOf<Mode?>(null) }
     val setting = remember(editor, label) {
-        ReviewedClientSetting<DelugeWeekSchedule, DelugeScheduleField, DelugeScheduleTarget>(
+        ReviewedClientSetting<DelugeScheduleReading, DelugeScheduleField, DelugeScheduleTarget>(
             title = "Deluge · Weekly schedule", noun = "weekly schedule",
-            read = { editor.read().also { now = if (it?.on == true) editor.now() else null } }, apply = editor::apply,
-            status = { if (it.on) "Schedule confirmed by this client." else "The schedule is off. Deluge has it as the Scheduler plugin." },
-            values = { schedule, current -> DelugeScheduleValues(editor, schedule, now, current) },
-            actions = { schedule, edit -> DelugeScheduleActions(schedule.on, edit) },
-            editor = { schedule, field, cancel, apply -> DelugeScheduleEdit(label, schedule, field, cancel, apply) })
+            read = { editor.read()?.let { schedule ->
+                DelugeScheduleReading(schedule, if (schedule.on) editor.now() else null)
+            } },
+            apply = { observation, field, target -> editor.apply(observation.schedule, field, target) },
+            status = { if (it.schedule.on) "Schedule confirmed by this client." else "The schedule is off. Deluge has it as the Scheduler plugin." },
+            values = { observation, current ->
+                DelugeScheduleValues(editor, observation.schedule, observation.currentMode, current)
+            },
+            actions = { observation, edit -> DelugeScheduleActions(observation.schedule.on, edit) },
+            editor = { observation, field, cancel, apply ->
+                DelugeScheduleEdit(label, observation.schedule, field, cancel, apply)
+            })
     }
     ReviewedClientSection(editor, setting, ownerCurrent)
 }
