@@ -13,22 +13,35 @@ import android.content.Context
 internal object TransferPrivacyVisibility {
     data class Decision(val mayShow: Boolean, val needsSecureWindow: Boolean)
 
+    val LOCKED = Decision(mayShow = false, needsSecureWindow = true)
+    private val OPEN = Decision(mayShow = true, needsSecureWindow = false)
+    private val PROTECTED = Decision(mayShow = true, needsSecureWindow = true)
+
     /** Pure rule. A failed configure falls back to a locking mode, never to NEVER. */
     fun decide(savedMode: TransferLockMode, synchronized: Boolean, deviceSecure: Boolean,
                sessionMayView: Boolean): Decision {
         // A live session refusing a stored policy is a conflicting identity/
         // authorization boundary. Its old grant is not evidence for the new
         // policy, even when the device is secure and mayView() returns true.
-        if (!synchronized) return Decision(mayShow = false, needsSecureWindow = true)
-        val show = savedMode == TransferLockMode.NEVER || (deviceSecure && sessionMayView)
-        return Decision(show, needsSecureWindow = savedMode != TransferLockMode.NEVER)
+        return when {
+            !synchronized -> LOCKED
+            savedMode == TransferLockMode.NEVER -> OPEN
+            deviceSecure && sessionMayView -> PROTECTED
+            else -> LOCKED
+        }
     }
 
-    fun current(context: Context, activity: Activity?, scope: String): Decision {
-        val saved = TransferPrivacyPolicyStore(context).mode(scope)
-        val session = TransferPrivacyRuntime.session
-        val synchronized = session.configure(scope, saved, authenticatedForChange = false)
-        val secure = activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
-        return decide(saved, synchronized, secure, session.mayView(scope))
+    fun observe(
+        mode: TransferLockMode, scope: String, session: TransferPrivacySession, secure: () -> Boolean
+    ): Decision {
+        if (!session.configure(scope, mode, authenticatedForChange = false)) return LOCKED
+        if (mode == TransferLockMode.NEVER) return OPEN
+        val granted = session.mayView(scope)
+        return if (granted && secure()) PROTECTED else LOCKED
     }
+
+    fun current(context: Context, activity: Activity?, scope: String): Decision =
+        observe(TransferPrivacyPolicyStore(context).mode(scope), scope, TransferPrivacyRuntime.session) {
+            activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
+        }
 }
