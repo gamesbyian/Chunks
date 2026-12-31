@@ -63,6 +63,19 @@ class ComicArchiveReaderTest {
         assertNull(ComicArchiveReader.read(ByteArrayMediaByteSource(good.copyOf(good.size - 30))))
     }
 
+    @Test fun aDamagedStoredCoverDoesNotHideIndependentComicInfo() {
+        val cover = "unique cover fixture".toByteArray()
+        val archive = cbz("page1.png" to cover, "ComicInfo.xml" to info.toByteArray(),
+            storedNames = setOf("page1.png"))
+        val offset = (0..archive.size - cover.size).single { start ->
+            cover.indices.all { archive[start + it] == cover[it] }
+        }
+        archive[offset] = 0
+        val tags = requireNotNull(ComicArchiveReader.read(ByteArrayMediaByteSource(archive)))
+        assertEquals("Ghost of a Chance", tags.title)
+        assertNull(tags.picture)
+    }
+
     @Test fun comicInfoRefinesRecognitionOnlyForComics() {
         val tags = ComicArchiveReader.read(ByteArrayMediaByteSource(cbz("ComicInfo.xml" to info.toByteArray())))!!
         val r = MediaRecognizer.withEmbeddedTags(MediaRecognizer.recognize("hulk_340_scan.cbz"), tags)

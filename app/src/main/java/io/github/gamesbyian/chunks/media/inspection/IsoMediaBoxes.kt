@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.media.inspection
 /** One bounded box walk for ISO BMFF metadata and track headers. Body reads stay with each parser. */
 internal class IsoMediaBoxes(private val source: MediaByteSource, private val limit: Int) {
     private var visited = 0
+    private val header = ByteArray(16)
     var incomplete = false
         private set
 
@@ -16,15 +17,15 @@ internal class IsoMediaBoxes(private val source: MediaByteSource, private val li
                 return
             }
             visited++
-            val header = read(offset, minOf(16L, end - offset).toInt())
-            if (header.size < 8) {
+            val count = source.readInto(offset, header, 0, minOf(header.size.toLong(), end - offset).toInt())
+            if (count < 8) {
                 incomplete = true
                 return
             }
 
             val declared = mediaBigEndian(header, 0, 4)
             val headerLength = if (declared == 1L) 16 else 8
-            if (header.size < headerLength) {
+            if (count < headerLength) {
                 incomplete = true
                 return
             }
@@ -39,6 +40,7 @@ internal class IsoMediaBoxes(private val source: MediaByteSource, private val li
             }
 
             val next = offset + size
+            // A nested visit may reuse the header after these fields have been read.
             visit(String(header, 4, 4, Charsets.ISO_8859_1), offset + headerLength, next)
             offset = next
         }

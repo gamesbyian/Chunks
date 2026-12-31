@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 
 /** RFC 3533 pages and RFC 7845 / Vorbis I headers. Never scan through sample data. */
 internal object OggAudioHeaders {
-    private data class Page(val serial: Int, val end: Long, val firstPacket: ByteArray)
+    private data class Page(val serial: Int, val end: Long, val body: ByteArray, val firstPacketSize: Int)
     private data class Audio(val page: Page, val codec: String, val channels: Int, val rate: Int)
 
     // Ogg uses the non-reflected CRC-32 polynomial with zero initial and final values.
@@ -40,12 +40,12 @@ internal object OggAudioHeaders {
         }
         if (checksum != crc) return null
         val size = 255 * stop + (sizes[stop].toInt() and 255)
-        return Page(fields.getInt(14), start + length, body.copyOf(size))
+        return Page(fields.getInt(14), start + length, body, size)
     }
 
     private fun audio(src: MediaByteSource): Audio? {
         val first = page(src, 0, true) ?: return null
-        val p = first.firstPacket
+        val p = first.body
         if (p.size == 19 && p.decodeToString(0, 8) == "OpusHead" && p[8].toInt() == 1 &&
             p[9].toInt() in 1..2 && p[18].toInt() == 0) {
             // The input sample rate field is informational. Opus uses a 48 kHz timebase.
@@ -73,8 +73,7 @@ internal object OggAudioHeaders {
         val second = page(src, audio.page.end, false) ?: return null
         if (second.serial != audio.page.serial) return null
         val prefix = if (audio.codec == "Opus") "OpusTags" else "\u0003vorbis"
-        val packet = second.firstPacket
-        if (packet.size < prefix.length + 8 || packet.decodeToString(0, prefix.length) != prefix) return null
-        return packet.copyOfRange(prefix.length, packet.size)
+        if (second.firstPacketSize < prefix.length + 8 || second.body.decodeToString(0, prefix.length) != prefix) return null
+        return second.body.copyOfRange(prefix.length, second.firstPacketSize)
     }
 }
