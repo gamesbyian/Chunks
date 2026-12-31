@@ -41,6 +41,8 @@ class SnapshotManualAddReviewV1Test {
         val bytes = reviewed.copyVerifiedBytes()
         assertArrayEquals(torrent, bytes)
         bytes[0] = 0
+        assertFalse(reviewed.matchesOriginalBytes(bytes))
+        assertTrue(reviewed.matchesOriginalBytes(original.metainfoByHash[hash]))
         assertArrayEquals(torrent, reviewed.copyVerifiedBytes())
         assertArrayEquals(torrent, original.metainfoByHash.getValue(hash))
     }

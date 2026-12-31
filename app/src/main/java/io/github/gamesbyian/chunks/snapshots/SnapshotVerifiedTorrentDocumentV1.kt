@@ -19,8 +19,11 @@ internal object SnapshotVerifiedTorrentDocumentV1 {
         val bytes: ByteArray,
         private val originalDigest: String = SnapshotArchiveV1.digest(bytes)
     ) {
+        fun matchesOriginalBytes(observed: ByteArray?): Boolean =
+            observed != null && SnapshotArchiveV1.digest(observed) == originalDigest
+
         fun copyVerifiedBytes(): ByteArray = bytes.copyOf().also {
-            require(SnapshotArchiveV1.digest(it) == originalDigest) {
+            require(matchesOriginalBytes(it)) {
                 "Original torrent bytes changed after preparation"
             }
         }

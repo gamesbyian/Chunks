@@ -3555,6 +3555,9 @@ SettingsCard {
                     try {
                         androidx.compose.runtime.snapshotFlow { busy }.first { !it }
                         val draft = withContext(Dispatchers.IO) {
+                            require(original.matchesOriginalBytes(verified.metainfoByHash[original.infoHashV1])) {
+                                "Original torrent bytes changed after the stopped restore comparison"
+                            }
                             LocalSnapshotStoppedRestoreDraft(
                                 original,
                                 SnapshotManifestV1.definitionArchiveFingerprint(verified),
