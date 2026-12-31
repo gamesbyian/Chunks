@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import io.github.gamesbyian.chunks.GlyphLabel
 import io.github.gamesbyian.chunks.R
@@ -923,7 +924,7 @@ private fun FeedNotificationAccess() {
     OutlinedButton(onClick = {
         val destination = if (appBlocked) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
         else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_CHANNEL_ID, DiscoveryWatch.CHANNEL_ID)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, AppNoticeChannel.DISCOVERY.id)
         settingsUnavailable = try {
             context.startActivity(destination.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             false
@@ -936,7 +937,7 @@ private fun FeedNotificationAccess() {
 
 private fun feedNotificationState(manager: NotificationManager): Pair<Boolean, Boolean> =
     !manager.areNotificationsEnabled() to
-        (manager.getNotificationChannel(DiscoveryWatch.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE)
+        (manager.getNotificationChannel(AppNoticeChannel.DISCOVERY.id)?.importance == NotificationManager.IMPORTANCE_NONE)
 
 /**
  * Saved filters as chips: each says how many current results it matches that the person has

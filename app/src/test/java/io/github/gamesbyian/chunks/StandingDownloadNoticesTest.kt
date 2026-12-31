@@ -51,7 +51,7 @@ class StandingDownloadNoticesTest {
         }, post)
 
     @Before fun allowNotifications() {
-        manager.createNotificationChannel(NotificationChannel(LocalEngineService.CHANNEL_ID, "Device transfers",
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.STATUS.id, "Device transfers",
             NotificationManager.IMPORTANCE_LOW))
     }
 

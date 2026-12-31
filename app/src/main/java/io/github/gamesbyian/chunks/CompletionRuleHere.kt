@@ -16,7 +16,7 @@ internal object CompletionRuleHere {
 
     fun available(context: Context, error: Boolean): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.areNotificationsEnabled() && LocalNoticeChannel.canPost(manager, LocalNoticeChannel.of(error))
+        manager.areNotificationsEnabled() && AppNoticeChannel.canPostLocalEvent(manager, AppNoticeChannel.localEvent(error))
     } catch (_: RuntimeException) { false }
 
     /** One notification per rule, with the rule's own name and a count. It never names a transfer or a client. */
@@ -27,7 +27,7 @@ internal object CompletionRuleHere {
             val count = 1 + (manager.activeNotifications.firstOrNull { it.tag == rule.id && it.id == ID }?.notification?.extras?.getInt(COUNT) ?: 0)
             val open = PendingIntent.getActivity(context, ID,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-            val notice = Notification.Builder(context, LocalNoticeChannel.of(rule.onError).id)
+            val notice = Notification.Builder(context, AppNoticeChannel.localEvent(rule.onError).id)
                 .setSmallIcon(if (rule.onError) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_download_done)
                 .setContentTitle(rule.label).setContentText(words(rule, count)).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .addExtras(android.os.Bundle().apply { putInt(COUNT, count) })

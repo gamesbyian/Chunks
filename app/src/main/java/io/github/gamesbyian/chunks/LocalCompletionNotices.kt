@@ -120,7 +120,7 @@ internal object LocalCompletionNotices {
     fun allowed(context: Context, error: Boolean? = null): Boolean = try {
         val manager = context.getSystemService(NotificationManager::class.java)
         activityVisible(context) && manager.areNotificationsEnabled() &&
-            LocalNoticeChannel.canPost(manager, error?.let(LocalNoticeChannel::of))
+            AppNoticeChannel.canPostLocalEvent(manager, error?.let(AppNoticeChannel::localEvent))
     } catch (_: RuntimeException) {
         false
     }
@@ -140,7 +140,7 @@ internal object LocalCompletionNotices {
             val unread = manager.activeNotifications.firstOrNull { it.id == notices.noticeId }
                 ?.notification?.extras?.getInt(EVERY_COUNT, 0) ?: 0
             val count = unread + added
-            val notification = Notification.Builder(context, LocalNoticeChannel.of(error).id)
+            val notification = Notification.Builder(context, AppNoticeChannel.localEvent(error).id)
                 .setContentTitle(if (error) "Chunks transfer errors" else "Chunks downloads finished")
                 .setContentText(if (error) {
                     if (count == 1) "1 transfer on this device reported an error." else "$count transfer errors on this device."
@@ -182,7 +182,7 @@ internal object LocalCompletionNotices {
                 val open = PendingIntent.getActivity(context, 0,
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                val notification = Notification.Builder(context, LocalNoticeChannel.of(failure).id)
+                val notification = Notification.Builder(context, AppNoticeChannel.localEvent(failure).id)
                         .setContentTitle(if (files) "Chunks file milestone" else if (failure) "Chunks download error" else "Chunks download finished")
                         .setContentText(if (files) "The selected file count reached its verification target." else if (failure) {
                             if (count == 1) "A watched download reported an engine error."

@@ -47,7 +47,7 @@ class AppNotificationOptionsTest {
             }
         }
         compose.waitForIdle()
-        val channel = LocalNoticeChannel.FINISHED.id
+        val channel = AppNoticeChannel.FINISHED.id
         assertNull(manager.getNotificationChannel(channel))
 
         compose.runOnIdle { visible.value = true }

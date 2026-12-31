@@ -35,7 +35,7 @@ class AppNotificationOptionsInstrumentedTest {
         val store = DiscoveryWatchStore(context)
         val previous = store.settings()
         val manager = context.getSystemService(NotificationManager::class.java)
-        val channel = DiscoveryWatch.CHANNEL_ID
+        val channel = AppNoticeChannel.DISCOVERY.id
         if (manager.getNotificationChannel(channel) == null) {
             manager.createNotificationChannel(NotificationChannel(channel, "Discovery", NotificationManager.IMPORTANCE_DEFAULT))
         }

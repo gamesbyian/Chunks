@@ -37,6 +37,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys
 import io.github.gamesbyian.chunks.ADD_CHOSEN_SOURCE
 import io.github.gamesbyian.chunks.ChunksSemantics
@@ -681,7 +682,7 @@ class InstalledDiscoveryWatchInstrumentedTest {
                 rule.waitUntil(15_000) { notification() != null }
                 val posted = requireNotNull(notification())
                 stage("new-item")
-                assertEquals(DiscoveryWatch.CHANNEL_ID, posted.channelId)
+                assertEquals(AppNoticeChannel.DISCOVERY.id, posted.channelId)
                 assertEquals(Notification.VISIBILITY_PRIVATE, posted.visibility)
                 assertEquals("New items in your feeds", posted.extras.getString(Notification.EXTRA_TITLE))
                 assertEquals("1 new feed item to review in Discover. Nothing was added.",

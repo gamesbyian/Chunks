@@ -1,23 +1,21 @@
 package io.github.gamesbyian.chunks.discovery
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import io.github.gamesbyian.chunks.AppNoticeChannel
 import io.github.gamesbyian.chunks.MainActivity
-import io.github.gamesbyian.chunks.canPostNotice
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 
 /** O027/O165: tells the person that a feed rule they asked about added something. Counts only, never names or sources. */
 internal object FeedIntakeNotice {
-    const val CHANNEL = "feed_intake_adds"
     const val ID = 4132
     private const val ADDED = "chunks.added"
     private const val UNCONFIRMED = "chunks.unconfirmed"
 
-    fun available(context: Context): Boolean = context.canPostNotice(CHANNEL)
+    fun available(context: Context): Boolean = AppNoticeChannel.FEEDS.mayPost(context)
 
     fun clear(context: Context) {
         try { context.getSystemService(NotificationManager::class.java).cancel(ID) }
@@ -29,15 +27,14 @@ internal object FeedIntakeNotice {
         if (!available(context)) return
         try {
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Automatic feed adds", NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { description = "Transfers that your feed rules added" })
+            AppNoticeChannel.FEEDS.register(manager)
             val unread = manager.activeNotifications.firstOrNull { it.id == ID }?.notification?.extras
             val added = (unread?.getInt(ADDED) ?: 0) + if (confirmed) 1 else 0
             val unconfirmed = (unread?.getInt(UNCONFIRMED) ?: 0) + if (confirmed) 0 else 1
             val (title, text) = words(added, unconfirmed)
             val open = PendingIntent.getActivity(context, ID,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-            val notice = Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_more)
+            val notice = Notification.Builder(context, AppNoticeChannel.FEEDS.id).setSmallIcon(android.R.drawable.stat_notify_more)
                 .setContentTitle(title).setContentText(text).setVisibility(Notification.VISIBILITY_SECRET)
                 .addExtras(android.os.Bundle().apply { putInt(ADDED, added); putInt(UNCONFIRMED, unconfirmed) })
                 .setOnlyAlertOnce(true).setContentIntent(open).setAutoCancel(true).build()

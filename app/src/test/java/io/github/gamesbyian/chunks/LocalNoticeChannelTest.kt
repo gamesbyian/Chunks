@@ -33,26 +33,26 @@ class LocalNoticeChannelTest {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     private fun status(importance: Int) = manager.createNotificationChannel(
-        NotificationChannel(LocalEngineService.CHANNEL_ID, "Downloads on this device", importance))
-    private fun importance(channel: LocalNoticeChannel) = manager.getNotificationChannel(channel.id)!!.importance
+        NotificationChannel(AppNoticeChannel.STATUS.id, "Downloads on this device", importance))
+    private fun importance(channel: AppNoticeChannel) = manager.getNotificationChannel(channel.id)!!.importance
 
     @Test fun finishedAndProblemNoticesCanBeHeardWhileTheStatusStaysQuiet() {
         status(NotificationManager.IMPORTANCE_LOW)
         assertTrue(LocalCompletionNotices.allowed(context))
-        LocalNoticeChannel.entries.forEach { assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance(it)) }
-        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(LocalEngineService.CHANNEL_ID).importance)
+        listOf(AppNoticeChannel.FINISHED, AppNoticeChannel.PROBLEMS).forEach { assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance(it)) }
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(AppNoticeChannel.STATUS.id).importance)
     }
 
     @Test fun aBlockedStatusCategoryKeepsItsNoticesBlockedAfterAnUpdate() {
         status(NotificationManager.IMPORTANCE_NONE)
         assertFalse(LocalCompletionNotices.allowed(context))
-        LocalNoticeChannel.entries.forEach { assertEquals(NotificationManager.IMPORTANCE_NONE, importance(it)) }
+        listOf(AppNoticeChannel.FINISHED, AppNoticeChannel.PROBLEMS).forEach { assertEquals(NotificationManager.IMPORTANCE_NONE, importance(it)) }
     }
 
     @Test fun existingEventChannelIsIndependentAndMissingChannelInheritsLegacyBlock() {
         status(NotificationManager.IMPORTANCE_NONE)
-        val finished = LocalNoticeChannel.FINISHED
-        val problems = LocalNoticeChannel.PROBLEMS
+        val finished = AppNoticeChannel.FINISHED
+        val problems = AppNoticeChannel.PROBLEMS
         manager.createNotificationChannel(NotificationChannel(finished.id, finished.label,
             NotificationManager.IMPORTANCE_LOW))
         assertTrue(LocalCompletionNotices.allowed(context, error = false))
@@ -64,14 +64,14 @@ class LocalNoticeChannelTest {
 
     @Test fun blockingOneKindLeavesTheOther() {
         status(NotificationManager.IMPORTANCE_LOW)
-        manager.createNotificationChannel(NotificationChannel(LocalNoticeChannel.PROBLEMS.id, "Download problems",
+        manager.createNotificationChannel(NotificationChannel(AppNoticeChannel.PROBLEMS.id, "Download problems",
             NotificationManager.IMPORTANCE_NONE))
         assertTrue(LocalCompletionNotices.allowed(context, error = false))
         assertFalse(LocalCompletionNotices.allowed(context, error = true))
         assertTrue("either kind", LocalCompletionNotices.allowed(context))
         assertFalse(StandingErrorNotices.enable(context, LocalCompletionWatches.Rule.DEFAULT.copy(onError = true)))
         assertTrue(StandingDownloadNotices.enable(context, LocalCompletionWatches.Rule.DEFAULT))
-        assertEquals("the person's choice stays", NotificationManager.IMPORTANCE_NONE, importance(LocalNoticeChannel.PROBLEMS))
+        assertEquals("the person's choice stays", NotificationManager.IMPORTANCE_NONE, importance(AppNoticeChannel.PROBLEMS))
     }
 
     @Test fun optionsShowsEachCategoryAndOpensExactlyThatOneInAndroid() {
@@ -88,7 +88,7 @@ class LocalNoticeChannelTest {
         compose.waitForIdle()
         val opened = shadowOf(context as android.app.Application).nextStartedActivity
         assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, opened.action)
-        assertEquals(LocalNoticeChannel.PROBLEMS.id, opened.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        assertEquals(AppNoticeChannel.PROBLEMS.id, opened.getStringExtra(Settings.EXTRA_CHANNEL_ID))
         assertNull(shadowOf(context as android.app.Application).nextStartedActivity)
     }
 }
