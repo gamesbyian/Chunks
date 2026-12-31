@@ -612,12 +612,16 @@ class FeedAutoIntakeTest {
 
         class Port : FullIntakePort {
             var ready: Boolean? = true
+            var capabilityReads = 0
             var outcome: (String) -> io.github.gamesbyian.chunks.rpc.ClientOperationOutcome = {
                 io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Verified(it, null) }
             val added = mutableListOf<Pair<FullFeedItem, Boolean>>()
             val jobs = mutableMapOf<io.github.gamesbyian.chunks.model.TorrentIdentity, Boolean>()
             val labels = mutableMapOf<String, String>()
-            override suspend fun ready() = ready ?: throw IOException("down")
+            override suspend fun ready(): Boolean {
+                capabilityReads++
+                return ready ?: throw IOException("down")
+            }
             override suspend fun add(item: FullFeedItem, folder: String?, start: Boolean, beforeAdd: () -> String?) =
                 beforeAdd()?.let { io.github.gamesbyian.chunks.rpc.ClientOperationOutcome.Refused(item.key, it) } ?: run {
                     added += item to start
@@ -646,9 +650,12 @@ class FeedAutoIntakeTest {
         // An unreadable client leaves the items for the next check.
         port.ready = null
         assertEquals(0, check(client, port))
+        assertEquals(1, port.capabilityReads)
+        assertTrue(store.journal().isEmpty())
         later()
         port.ready = true
         assertEquals(3, check(client, port))
+        assertEquals(2, port.capabilityReads)
         assertEquals(listOf("1:${hash(1)}:${v2[1]}", v2[2], fileIdentity.storedIdentity()), port.added.map { it.first.key })
         // Files and magnets start as the rule asks.
         assertEquals(listOf(true, true, true), port.added.map { it.second })
