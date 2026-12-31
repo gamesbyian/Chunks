@@ -538,10 +538,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
   "kind": "broad-catch",
-  "fingerprint": "3d389a52011019e028f5974a",
+  "fingerprint": "212cc624e7d2e888ed1d456c",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The switch back rethrows every CancellationException after restoring the unsent override for a later try; only a write recorded at the boundary stays marked sent."
+  "reason": "The shared editor compares the saved preset with one fresh observation. The switch back rethrows cancellation after deferring an unsent operation. A recorded send remains read-only for later settlement."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/TemporarySpeedMode.kt",
