@@ -261,8 +261,9 @@ private fun TransferDetailRecords(
     }
     // These keep what Details observes while it is open, whichever view is shown.
     InSection(DetailsSection.HISTORY, always = true) {
-        TransferChangeRecordSection(detail, privateOwnerScope, copyOwner)
-        TransferActionSection(transfer.key, copyOwner)
+        val commands = rememberTransferCommandHistory(transfer.key)
+        TransferChangeRecordSection(detail, commands, privateOwnerScope, copyOwner)
+        TransferActionSection(commands?.actions.orEmpty(), copyOwner)
         TransferSeenSection(transfer.key, copyOwner)
     }
     InSection(DetailsSection.PEERS) { TransferSwarmHealthSection(detail, copyOwner) }

@@ -55,6 +55,7 @@ internal fun changeRecordLines(snapshot: TransferChangeRecord.Snapshot, time: (L
 @Composable
 internal fun TransferChangeRecordSection(
     detail: UnifiedTransferDetail,
+    commands: TransferActionStore.Detail?,
     ownerScope: String? = null,
     copyOwner: DetailCopyOwner? = null
 ) {
@@ -161,7 +162,8 @@ internal fun TransferChangeRecordSection(
                     lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
-            TransferChangeCausesList(detail.key, saved?.changes ?: snapshot.changes, recordCopy)
+            if (commands?.recording == true)
+                TransferChangeCausesList(saved?.changes ?: snapshot.changes, commands.actions, recordCopy)
             if (recordCopy != null && (ownerScope == null || loaded)) {
                 val changes = saved?.changes ?: snapshot.changes
                 val report = reviewedChangeReport(changes, saved != null, if (saved == null) snapshot.dropped else 0)

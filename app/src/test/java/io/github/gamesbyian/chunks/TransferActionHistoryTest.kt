@@ -133,7 +133,8 @@ class TransferActionHistoryTest {
         shared.requested(local, hash, TransferActionKind.RECHECK, person)
         rule.setContent {
             Column(androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())) {
-                TransferActionSection(UnifiedTransferKey.of(EnvironmentId(remote), hash), null)
+                val commands = rememberTransferCommandHistory(UnifiedTransferKey.of(EnvironmentId(remote), hash))
+                TransferActionSection(commands?.actions.orEmpty(), null)
                 TransferActionHistoryOptions()
             }
         }

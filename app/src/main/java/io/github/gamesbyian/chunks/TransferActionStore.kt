@@ -59,6 +59,13 @@ internal class TransferActionStore(
     /** Oldest first. */
     fun read(): List<TransferAction> = synchronized(this) { load().recent(clock()) }
 
+    data class Detail(val recording: Boolean, val actions: List<TransferAction>)
+
+    /** The current recording policy and the exact transfer's history from one observation. */
+    fun detail(key: UnifiedTransferKey): Detail = synchronized(this) {
+        Detail(enabled, of(key.environment.value, key.actionIdentities()))
+    }
+
     /** [identities]: every exact spelling a command for this one transfer may have used. */
     fun of(environment: String, identities: Set<String>): List<TransferAction> {
         if (identities.isEmpty()) return emptyList()
