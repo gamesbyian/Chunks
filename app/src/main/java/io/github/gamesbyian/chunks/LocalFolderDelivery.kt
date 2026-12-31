@@ -429,14 +429,14 @@ internal object LocalFolderDeliveryRunner {
      * Deliveries that can proceed now or after a bounded retry, so the service stays for them even before the lane
      * has begun. Waiting for a phone condition or a password does not keep it running.
      */
-    fun pending(context: Context, inventory: List<LocalTransferStatus>): Int {
-        val copies = RemoteFolderCopies.active + LocalDownloadsCopyRuns.active +
-            io.github.gamesbyian.chunks.create.RemoteCreateSeedRuns.active
+    fun hasPending(context: Context, inventory: List<LocalTransferStatus>): Boolean {
+        if (RemoteFolderCopies.active > 0 || LocalDownloadsCopyRuns.active > 0 ||
+            io.github.gamesbyian.chunks.create.RemoteCreateSeedRuns.active > 0) return true
         val rules = LocalFolderDeliveries.rules.values.filter {
             it.unfinished && it.phase != LocalFolderDeliveries.Phase.SIGN_IN && !LocalFolderDeliveries.isHeld(it.owner)
         }
-        if (rules.isEmpty() || !permitted(context.applicationContext)) return copies
-        return copies + reviewedRows(inventory, rules).values.count(::ready)
+        return rules.isNotEmpty() && permitted(context.applicationContext) &&
+            reviewedRows(inventory, rules).values.any(::ready)
     }
 
     fun observe(context: Context, engine: LocalTorrentEngine, inventory: List<LocalTransferStatus>, observationCurrent: () -> Boolean) {
