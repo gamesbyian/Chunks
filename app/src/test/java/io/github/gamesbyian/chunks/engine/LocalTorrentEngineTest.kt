@@ -2219,6 +2219,22 @@ class LocalTorrentEngineTest {
         assertEquals(0L, state.payloadDownloadedBytes)
     }
 
+    @Test fun selectedPriorityReviewLeavesUnreviewedNativeSlotsAlone() {
+        val native = engine()
+        val definition = fixture(v1Only = true).torrent
+        val transfer = added(native.addStopped(definition, temp.newFolder("selected-priority")))
+        val before = requireNotNull(native.files(transfer.infoHash))
+        val selected = before.last()
+        assertTrue(before.size > 1)
+        assertEquals(LocalFileBatchOutcome.STALE_REVIEW,
+            native.setFilesWantedBatch(transfer.infoHash, listOf(selected, selected.copy(index = Int.MAX_VALUE)), false))
+        assertEquals(before.map { it.priority }, requireNotNull(native.files(transfer.infoHash)).map { it.priority })
+        assertEquals(LocalFileBatchOutcome.VERIFIED,
+            native.setFilesWantedBatch(transfer.infoHash, listOf(selected), false, checkpoint = true))
+        assertEquals(before.map { if (it.index == selected.index) 0 else it.priority },
+            requireNotNull(native.files(transfer.infoHash)).map { it.priority })
+    }
+
     @Test fun nativeLowNormalHighFilePrioritiesRequireExactFreshFileReview() {
         val fixture = fixture(v1Only = true)
         val native = engine()

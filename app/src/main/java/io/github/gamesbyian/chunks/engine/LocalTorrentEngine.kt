@@ -6216,7 +6216,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     }
 
     private fun readNativeFiles(
-        key: String, handle: TorrentHandle, maxFiles: Int, read: NativeFileRead = NativeFileRead.PRIORITIES
+        key: String, handle: TorrentHandle, maxFiles: Int, read: NativeFileRead = NativeFileRead.PRIORITIES,
+        selectedIndices: Set<Int>? = null
     ): NativeFileReadback? {
         val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
         if (identity(info) != key) return null
@@ -6229,9 +6230,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         if (count > maxFiles * 2) return oversized()
         if (count < 1) return null
-        val content = (0 until count).filterNot(storage::padFileAt)
+        val nativeIndices = 0 until count
+        val content = if (selectedIndices == null) nativeIndices.filterNot(storage::padFileAt)
+        else {
+            // The raw native count already proves the content bound for ordinary rosters.
+            // Only a larger, padded roster needs a whole-layout count.
+            if (count > maxFiles && nativeIndices.count { !storage.padFileAt(it) } > maxFiles) return oversized()
+            selectedIndices.filter { it in nativeIndices && !storage.padFileAt(it) }
+        }
         if (content.size > maxFiles) return oversized()
-        if (content.isEmpty()) return null
+        if (content.isEmpty() && (selectedIndices == null || nativeIndices.all(storage::padFileAt))) return null
         val priorities = handle.filePriorities()
         if (priorities.size != count || !handle.isValid) return null
         val registration = fileRegistration(key, handle)
@@ -6787,8 +6795,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val handle = handles[key]?.takeIf { it.isValid }
                 ?: return LocalFileBatchOutcome.NOT_FOUND
             if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
-            val actual = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)
-                ?.files?.singleOrNull { it.index == reviewed.index }
+            val actual = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES,
+                selectedIndices = setOf(reviewed.index))?.files?.singleOrNull()
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             if (owner != actual.registration ||
                 !reviewed.wanted || !actual.wanted ||
@@ -7545,8 +7553,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         synchronized(this) {
             val handle = handles[key] ?: return LocalFileBatchOutcome.NOT_FOUND
             if (registration != null && (registration.infoHash != key || !registrationStillStopped(registration))) return LocalFileBatchOutcome.STALE_REVIEW
-            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
-                ?: return LocalFileBatchOutcome.NOT_FOUND
+            if (reviewed.size !in 1..LocalFileBatchPlanner.MAX_BATCH) return LocalFileBatchOutcome.STALE_REVIEW
+            val indices = reviewed.mapTo(HashSet(reviewed.size)) { it.index }
+            val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES,
+                selectedIndices = indices)?.files ?: return LocalFileBatchOutcome.NOT_FOUND
             owner = current.firstOrNull()?.registration ?: return LocalFileBatchOutcome.STALE_REVIEW
             val plan = LocalFileBatchPlanner.prepare(current, reviewed, wanted)
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
