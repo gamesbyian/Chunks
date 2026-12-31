@@ -39,29 +39,27 @@ import kotlinx.coroutines.withContext
  * accounts. A record that cannot be read stops that server's connections; it never falls back to a direct one.
  */
 internal class ClientProxyStore internal constructor(context: Context) : ClientRouteSource {
-    private val prefs = context.applicationContext.getSharedPreferences("chunks_client_proxies_v1", Context.MODE_PRIVATE)
+    private val records = ClientConnectionRecords(
+        context.applicationContext.getSharedPreferences("chunks_client_proxies_v1", Context.MODE_PRIVATE)
+    )
 
-    @Synchronized
-    override fun lookup(origin: String): ClientRouteLookup {
-        if (!prefs.contains(origin)) return ClientRouteLookup.None
-        val text = try { prefs.getString(origin, null) } catch (_: ClassCastException) { null }
-        return text?.let(ClientRoute::parse)?.let(ClientRouteLookup::Saved) ?: ClientRouteLookup.Unreadable
-    }
+    override fun lookup(origin: String): ClientRouteLookup = try {
+        val text = records.read(origin)
+        if (text == null) ClientRouteLookup.None
+        else ClientRoute.parse(text)?.let(ClientRouteLookup::Saved) ?: ClientRouteLookup.Unreadable
+    } catch (_: Exception) { ClientRouteLookup.Unreadable }
 
-    /** True only after the route reads back exactly. */
-    @Synchronized
-    fun save(origin: String, route: ClientRoute): Boolean =
-        prefs.edit().putString(origin, route.text).commit() && lookup(origin) == ClientRouteLookup.Saved(route)
+    /** True only once the exact route record has committed and read back. */
+    fun save(origin: String, route: ClientRoute): Boolean = records.write(origin, route.text)
+    fun remove(origin: String): Boolean = records.write(origin, null)
 
-    @Synchronized
-    fun remove(origin: String): Boolean = prefs.edit().remove(origin).commit() && lookup(origin) == ClientRouteLookup.None
-
-    @Synchronized
-    fun origins(): List<String> = prefs.all.keys.sorted()
+    fun origins(): List<String> = records.keys().sorted()
 
     override fun covers(host: String): Boolean {
-        val wanted = ClientAccount.of(if (':' in host && !host.startsWith("[")) "[$host]" else host, "")?.origin?.substringBeforeLast(':') ?: return false
-        return origins().any { it.substringBeforeLast(':') == wanted }
+        val wanted = ClientAccount.of(if (':' in host && !host.startsWith("[")) "[$host]" else host, "")
+            ?.origin?.substringBeforeLast(':') ?: return false
+        return try { records.anyKey { it.substringBeforeLast(':') == wanted } }
+        catch (_: RuntimeException) { true }
     }
 
     companion object {

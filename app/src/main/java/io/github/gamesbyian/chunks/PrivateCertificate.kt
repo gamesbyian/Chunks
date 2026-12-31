@@ -48,7 +48,9 @@ import org.json.JSONObject
  * they are stored readable in app-private storage; a damaged record stops its connection instead of being ignored.
  */
 internal class PrivateCertificateStore internal constructor(context: Context) : ClientTrustSource {
-    private val prefs = context.applicationContext.getSharedPreferences("chunks_client_certificates_v1", Context.MODE_PRIVATE)
+    private val records = ClientConnectionRecords(
+        context.applicationContext.getSharedPreferences("chunks_client_certificates_v1", Context.MODE_PRIVATE)
+    )
     private class Opened(val record: String, val choice: ClientTrustLookup.Saved)
     private val opened = HashMap<String, Opened>()
     /** The last change of each choice in this process, so a temporary one is told apart from a later choice that reads the same. */
@@ -66,17 +68,14 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
 
     private fun current(key: String): Opened? {
         val record = try {
-            prefs.getString(key, null)
-        } catch (invalid: ClassCastException) {
+            records.read(key)
+        } catch (invalid: Exception) {
             opened.remove(key)
             throw invalid
         }
         opened[key]?.takeIf { it.record == record }?.let { return it }
         opened.remove(key)
-        if (record == null) {
-            if (prefs.contains(key)) throw IOException("Unreadable saved certificate")
-            return null
-        }
+        if (record == null) return null
         return Opened(record, ClientTrustLookup.Saved(read(record))).also { opened[key] = it }
     }
 
@@ -103,7 +102,7 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
         val key = key(account)
         opened.remove(key)
         changes[key] = Any()
-        return prefs.edit().putString(key, json.toString()).commit() && lookup(account) == ClientTrustLookup.Saved(trust)
+        return records.write(key, json.toString()) && lookup(account) == ClientTrustLookup.Saved(trust)
     }
 
     /** Saves [trust] only where nothing is saved. The returned mark names exactly this change for [removeOwn]; null when it was not saved. */
@@ -125,11 +124,11 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
         val key = key(account)
         opened.remove(key)
         changes.remove(key)
-        return prefs.edit().remove(key).commit() && lookup(account) == ClientTrustLookup.None
+        return records.write(key, null) && lookup(account) == ClientTrustLookup.None
     }
 
     @Synchronized
-    fun accounts(): List<ClientAccount> = prefs.all.keys.filter { '\n' in it }.sorted()
+    fun accounts(): List<ClientAccount> = records.keys().filter { '\n' in it }.sorted()
         .map { ClientAccount(it.substringBefore('\n'), it.substringAfter('\n')) }
 
     companion object {

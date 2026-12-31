@@ -335,6 +335,51 @@ class ClientProxyTest {
             assertNull(ProxySignIn.of(user, password))
     }
 
+    @Test fun anUnconfirmedRemovalKeepsProxyAndCertificateChecksClosed() {
+        val values = context.getSharedPreferences("proxy-uncertain-test", 0)
+        var refuseReceipt = false
+        fun preferences(backing: android.content.SharedPreferences): android.content.SharedPreferences =
+            object : android.content.SharedPreferences by backing {
+                override fun edit(): android.content.SharedPreferences.Editor {
+                    val edit = backing.edit()
+                    return object : android.content.SharedPreferences.Editor by edit {
+                        override fun commit(): Boolean = edit.commit() && !refuseReceipt
+                    }
+                }
+            }
+        val routes = preferences(values)
+        val choices = preferences(context.getSharedPreferences("certificate-uncertain-test", 0))
+        val owner = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getSharedPreferences(name: String, mode: Int) =
+                if (name == "chunks_client_proxies_v1") routes else choices
+        }
+        val store = ClientProxyStore(owner)
+        val samePreferences = ClientProxyStore(owner)
+        val account = requireNotNull(ClientAccount.of("https://box.test:9091/x", "user"))
+        val route = requireNotNull(ClientRoute.parse("socks5://127.0.0.1:1080"))
+        assertTrue(store.save(account.origin, route))
+        val certificates = PrivateCertificateStore(owner)
+        assertTrue(certificates.save(account, trust))
+        refuseReceipt = true
+        assertEquals(false, store.remove(account.origin))
+        assertEquals(false, values.contains(account.origin))
+        assertEquals(ClientRouteLookup.Unreadable, samePreferences.lookup(account.origin))
+        assertTrue(samePreferences.covers("box.test"))
+        assertTrue(samePreferences.origins().contains(account.origin))
+        assertEquals(ClientRouteLookup.None, samePreferences.lookup("https://other.test:9091"))
+        assertEquals(false, certificates.remove(account))
+        assertEquals(ClientTrustLookup.Unreadable, PrivateCertificateStore(owner).lookup(account))
+        assertEquals(listOf(account), certificates.accounts())
+
+        refuseReceipt = false
+        assertTrue(samePreferences.remove(account.origin))
+        assertEquals(ClientRouteLookup.None, store.lookup(account.origin))
+        assertEquals(false, store.covers("box.test"))
+        assertTrue(certificates.remove(account))
+        assertEquals(ClientTrustLookup.None, certificates.lookup(account))
+    }
+
     @Test fun theFormSavesACheckedProxyForThisServerOnlyAndADamagedRecordIsNotIgnored() {
         val store = ClientProxyStore.shared(context)
         val account = requireNotNull(ClientAccount.of("https://box.test:9091/x", "user"))
