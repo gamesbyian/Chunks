@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.system.Os
+import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -265,12 +266,7 @@ internal object LocalRenamedFileCheck {
             val (proof, declared) = review.bep52
             try {
                 proof.verify(declared, window.length, sha256, cancelled) { offset, block, count ->
-                    var read = 0
-                    while (read < count) {
-                        val n = Os.pread(fd, block, read, count - read, offset + read)
-                        if (n <= 0) throw java.io.IOException("Short read")
-                        read += n
-                    }
+                    PinnedRegularFile.readExactly(fd, offset, block, 0, count)
                 }
                 LocalCrossSeedComparison.Verification.MATCH
             } catch (_: LocalLibraryPieceProof.PieceMismatch) {
