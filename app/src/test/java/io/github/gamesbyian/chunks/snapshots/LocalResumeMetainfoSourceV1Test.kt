@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks.snapshots
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import java.io.File
+import io.github.gamesbyian.chunks.engine.LocalResumeFileReader
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.Instant
@@ -37,11 +38,16 @@ class LocalResumeMetainfoSourceV1Test {
         setSavePath("/nonexistent")
     }.let(AddTorrentParams::writeResumeDataBuf)
 
+    private fun capture(root: File, statuses: List<LocalTransferStatus>, now: Instant) =
+        LocalResumeMetainfoSourceV1.capture(statuses, now, readSavedResume = { row ->
+            LocalResumeFileReader.read(File(root, "${row.infoHash}.resume"), 16L * 1024 * 1024)
+        })
+
     @Test fun exactMetadataIsRecoveredAndSurvivesStrictArchiveVerifierWithoutAnyPayload() {
         val root = fresh()
         try {
             File(root, "$hash.resume").writeBytes(resume())
-            val extracted = LocalResumeMetainfoSourceV1.capture(root,
+            val extracted = capture(root,
                 listOf(status()), date)
             assertEquals(1, extracted.verifiedRestorableCount)
             assertEquals(0, extracted.inventoryOnlyCount)
@@ -64,17 +70,17 @@ class LocalResumeMetainfoSourceV1Test {
     @Test fun missingCorruptAndRenamedResumeRowsStayInventoryOnly() {
         val root = fresh()
         try {
-            val missing = LocalResumeMetainfoSourceV1.capture(root, listOf(status()), date)
+            val missing = capture(root, listOf(status()), date)
             assertEquals(0, missing.verifiedRestorableCount)
             assertEquals(LocalResumeMetainfoSourceV1.Unavailable.MISSING_OR_UNSAFE_RECORD,
                 missing.unavailableByHash[hash])
             File(root, "$hash.resume").writeText("not bencoded")
-            val bad = LocalResumeMetainfoSourceV1.capture(root, listOf(status()), date)
+            val bad = capture(root, listOf(status()), date)
             assertEquals(0, bad.verifiedRestorableCount)
             assertEquals(LocalResumeMetainfoSourceV1.Unavailable.INVALID_RESUME,
                 bad.unavailableByHash[hash])
             File(root, "$hash.resume").writeBytes(resume())
-            val renamed = LocalResumeMetainfoSourceV1.capture(root,
+            val renamed = capture(root,
                 listOf(status(title = "Someone renamed the label")), date)
             assertEquals(0, renamed.verifiedRestorableCount)
             assertEquals(1, renamed.inventoryOnlyCount)
@@ -89,13 +95,13 @@ class LocalResumeMetainfoSourceV1Test {
         val outside = fresh()
         try {
             File(root, "ffffffffffffffffffffffffffffffffffffffff.resume").writeBytes(resume())
-            val forged = LocalResumeMetainfoSourceV1.capture(root,
+            val forged = capture(root,
                 listOf(status(identity = "f".repeat(40))), date)
             assertEquals(0, forged.verifiedRestorableCount)
             File(outside, "$hash.resume").writeBytes(resume())
             Files.createSymbolicLink(File(root, "$hash.resume").toPath(),
                 File(outside, "$hash.resume").toPath())
-            val linked = LocalResumeMetainfoSourceV1.capture(root, listOf(status()), date)
+            val linked = capture(root, listOf(status()), date)
             assertEquals(LocalResumeMetainfoSourceV1.Unavailable.MISSING_OR_UNSAFE_RECORD,
                 linked.unavailableByHash[hash])
             assertEquals(0, linked.verifiedRestorableCount)
@@ -105,7 +111,7 @@ class LocalResumeMetainfoSourceV1Test {
     @Test fun unsupportedIdentityNeverGetsForgedAsV1Torrent() {
         val root = fresh()
         try {
-            val captured = LocalResumeMetainfoSourceV1.capture(root,
+            val captured = capture(root,
                 listOf(status(identity = "b".repeat(64))), date)
             assertEquals(0, captured.manifest.items.size)
             assertEquals(1, captured.omittedCount)

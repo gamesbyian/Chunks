@@ -5981,6 +5981,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
     }
 
+    /** Use this live registration's saved row, including on the Android database store. */
+    @Synchronized
+    internal fun savedV1ResumeForSnapshot(reviewed: LocalTransferStatus): ByteArray? {
+        if (!reviewed.metadataKnown || reviewed.identityUnresolved || reviewed.verifiedV2Identity != null ||
+            !registrationCurrent(reviewed)) return null
+        val owner = readVerifiedInfohashes(reviewed.infoHash) ?: return null
+        if (owner.identity.v1 != reviewed.infoHash || owner.identity.v2 != null ||
+            owner.nativeRegistration != reviewed.nativeReviewToken) return null
+        return try {
+            resumeEvents?.current(reviewed.infoHash)?.takeIf { registrationCurrent(reviewed) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Read-only inspection. Cold admission can bind records, so never invoke it here. */
     @Synchronized
     internal fun recoveryRecord(reviewed: LocalVerifiedInfohashes): LocalRecoveryRecord? =

@@ -35,7 +35,6 @@ import io.github.gamesbyian.chunks.exports.OwnedDiagnosticShare
 import io.github.gamesbyian.chunks.exports.SaveFile
 import io.github.gamesbyian.chunks.exports.SaveFileNotice
 import java.time.Instant
-import java.io.File
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
@@ -253,11 +252,15 @@ internal fun LocalInventorySnapshotPanel(
                                     try {
                                         val candidate = withContext(Dispatchers.IO) {
                                             val worker = currentCoroutineContext()
+                                            val live = LocalEngineHolder.current()
                                             val recovery = LocalResumeMetainfoSourceV1.capture(
-                                                File(context.filesDir, "local-engine"),
                                                 frozen, Instant.now(), usePaths,
-                                                checkActive = { worker.ensureActive() }) { row ->
-                                                val live = LocalEngineHolder.current()
+                                                checkActive = { worker.ensureActive() },
+                                                readSavedResume = { row ->
+                                                    live?.savedV1ResumeForSnapshot(row)?.takeIf {
+                                                        LocalEngineHolder.current() === live
+                                                    }
+                                                }) { row ->
                                                 if (live == null || !live.registrationCurrent(row)) null
                                                 else live.comparisonMetainfo(row.infoHash)?.takeIf {
                                                     live.registrationCurrent(row) && LocalEngineHolder.current() === live

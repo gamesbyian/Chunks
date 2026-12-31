@@ -69,6 +69,7 @@ on:
           - local-add-recent-owner
           - local-place-resolver-owner
           - local-file-inspection
+          - local-v1-snapshot
           - local-capacity
           - local-capacity-pure-v2
           - clipboard-uri-fixture

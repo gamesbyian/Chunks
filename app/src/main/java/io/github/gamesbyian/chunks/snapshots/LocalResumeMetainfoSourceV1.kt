@@ -1,13 +1,9 @@
 package io.github.gamesbyian.chunks.snapshots
 
-import io.github.gamesbyian.chunks.engine.LocalResumeFileReader
 import io.github.gamesbyian.chunks.engine.LocalResumeIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.readNativeResume
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.time.Instant
 import org.libtorrent4j.AddTorrentParams
 
@@ -18,8 +14,8 @@ import org.libtorrent4j.AddTorrentParams
  * or changes a source torrent. Must run on an IO worker (JNI, disk).
  *
  * SnapshotInventoryCaptureV1 provides the authoritative fresh transfer list.
- * Recovered bytes are never trusted on the basis of their filename: the exact
- * original v1 SHA-1 infohash AND torrent name must match that fresh observation,
+ * The engine supplies its own persisted resume bytes for the reviewed row.
+ * The exact original v1 infohash and torrent name must match the live observation,
  * with SnapshotManifestV1 independently re-verifying the assembled archive.
  */
 internal object LocalResumeMetainfoSourceV1 {
@@ -27,15 +23,14 @@ internal object LocalResumeMetainfoSourceV1 {
     private const val MAX_META = SnapshotArchiveV1.MAX_TORRENT_BYTES
     // Never accumulate 512 * 10 MiB native results before ZIP's global guard.
     private const val MAX_TOTAL_META = 32 * 1024 * 1024
-    private val identity = Regex("[a-f0-9]{40}")
 
-    private fun legacyDefinition(file: File, item: SnapshotManifestV1.Item, unavailable: (Unavailable) -> Unit): ByteArray? {
+    private fun v1Definition(packed: ByteArray?, item: SnapshotManifestV1.Item, unavailable: (Unavailable) -> Unit): ByteArray? {
         fun refuse(reason: Unavailable): ByteArray? {
             unavailable(reason)
             return null
         }
-        val packed = LocalResumeFileReader.read(file, MAX_RESUME)
-            ?: return refuse(Unavailable.MISSING_OR_UNSAFE_RECORD)
+        if (packed == null || packed.size.toLong() !in 1L..MAX_RESUME)
+            return refuse(Unavailable.MISSING_OR_UNSAFE_RECORD)
         return try {
             readNativeResume(packed) { raw ->
                 val params = AddTorrentParams(raw)
@@ -72,30 +67,24 @@ internal object LocalResumeMetainfoSourceV1 {
     }
 
     fun capture(
-        root: File,
         transfers: List<LocalTransferStatus>,
         createdAt: Instant,
         includeHistoricalDirectories: Boolean = false,
         checkActive: () -> Unit = {},
+        readSavedResume: (LocalTransferStatus) -> ByteArray? = { null },
         retainedDefinition: (LocalTransferStatus) -> ByteArray? = { null }
     ): Recovery {
         val inventory = SnapshotInventoryCaptureV1.local(
             transfers, createdAt, includeHistoricalDirectories)
-        val safeRoot = try {
-            Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)
-        } catch (_: Exception) { false }
+        val byLocator = transfers.groupBy { it.infoHash.lowercase() }
         val metadata = LinkedHashMap<String, ByteArray>()
         var metainfoBytes = 0L
         val failures = LinkedHashMap<String, Unavailable>()
         val upgraded = inventory.manifest.items.map { item ->
             checkActive()
             val hash = item.infoHashV1
-            val bytes = if (!safeRoot || !identity.matches(hash)) {
-                failures[hash] = Unavailable.MISSING_OR_UNSAFE_RECORD
-                null
-            } else {
-                legacyDefinition(File(root, "$hash.resume"), item) { failures[hash] = it }
-            }
+            val row = byLocator[hash]?.singleOrNull()
+            val bytes = v1Definition(row?.let(readSavedResume), item) { failures[hash] = it }
             if (bytes == null) item else if (bytes.size.toLong() >
                 MAX_TOTAL_META - metainfoBytes) {
                 failures[hash] = Unavailable.OVERSIZED_OR_MISMATCHED_TORRENT
@@ -108,13 +97,11 @@ internal object LocalResumeMetainfoSourceV1 {
         }
         // Keep the original verified definition, including binary piece layers. Do not
         // rebuild from a truncated resume key, transport magnet or incomplete export.
-        val byOwner = if (inventory.manifest.bep52.isEmpty()) emptyMap()
-            else transfers.filter { it.verifiedV2Identity != null }.groupBy { it.verifiedV2Identity }
         val bep52 = inventory.manifest.bep52.map { row ->
             checkActive()
-            val status = byOwner[row.identity]?.singleOrNull() ?: return@map row
-            if (!safeRoot || status.identityUnresolved || status.nativeReviewToken.isBlank() ||
-                !status.metadataKnown || status.infoHash != row.identity.legacyLocator()) return@map row
+            val status = byLocator[row.identity.legacyLocator()]?.singleOrNull() ?: return@map row
+            if (status.verifiedV2Identity != row.identity || status.identityUnresolved ||
+                status.nativeReviewToken.isBlank() || !status.metadataKnown) return@map row
             val bytes = retainedDefinition(status)?.takeIf {
                 it.size in 1..MAX_META && it.size <= MAX_TOTAL_META - metainfoBytes
             }?.copyOf() ?: return@map row
