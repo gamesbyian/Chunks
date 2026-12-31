@@ -612,33 +612,30 @@ internal fun CombinedTransfersScreen(
     // Read the mutable query state inside each callback. A remembered updated
     // value only refreshes on recomposition, so two rapid clicks (sort key,
     // then reverse) can otherwise invert the *previous* key's direction.
-    var loadedPreferences by remember { mutableStateOf<CombinedViewPreferences?>(null) }
-    LaunchedEffect(context) {
+    val viewPreferences = remember(context) { CombinedViewPreferences(context) }
+    var viewLoaded by remember(viewPreferences) { mutableStateOf(false) }
+    LaunchedEffect(viewPreferences) {
         try {
-            val (store, saved) = withContext(Dispatchers.IO) {
-                val store = CombinedViewPreferences(context)
-                store to store.load()
-            }
-            // Saved preferences hold no search; keep the session's own text.
+            val saved = withContext(Dispatchers.IO) { viewPreferences.load() }
             query = CombinedViewPreferences.reconcileLoadedView(query, saved, queryTouched)
                 .copy(search = query.search)
-            loadedPreferences = store
+            viewLoaded = true
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
             // Unknown or unreadable persisted view cannot replace user input.
         }
     }
-    fun update(next: UnifiedTransferQuery) {
+    fun update(next: UnifiedTransferQuery, saveView: Boolean = true) {
         queryTouched = true
+        val viewChanged = saveView && (!viewLoaded || next.copy(search = query.search) != query)
         if (next.search != query.search) {
             searchState?.value = next.search
             onManualSearchEdited()
         }
         query = next
-        // Save at the explicit event, not during composition; no queued write
-        // can reorder a newer choice behind a late preference read.
-        (loadedPreferences ?: CombinedViewPreferences(context)).save(next.copy(search = ""))
+        // SharedPreferences publishes each navigation choice to memory in event order.
+        if (viewChanged) viewPreferences.save(next)
     }
     fun showAllTransfers() {
         sessionView.showAll()
@@ -2211,12 +2208,7 @@ internal fun CombinedTransfersScreen(
                         search = if (fileMode) fileQuery else query.search,
                         onSearchChange = {
                             if (fileMode) fileQuery = it.take(SelectedFileSearch.MAX_QUERY_LENGTH)
-                            else {
-                                queryTouched = true
-                                query = query.copy(search = it)
-                                searchState?.value = it
-                                onManualSearchEdited()
-                            }
+                            else update(query.copy(search = it), saveView = false)
                         },
                         refreshing = listRefresh.active,
                         onRefresh = listRefresh::start,
