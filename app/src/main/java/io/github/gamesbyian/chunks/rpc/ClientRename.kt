@@ -37,7 +37,7 @@ internal data class ClientRename(val index: Int?, val from: String, val to: Stri
         fun problem(reviewed: List<ClientFile>, changes: List<ClientRename>): String? {
             if (changes.isEmpty()) return "No new name was chosen"
             if (changes.size > MAX_CHANGES) return "Rename at most $MAX_CHANGES files at a time"
-            if (!ClientFileLayout.sameRoster(reviewed, reviewed)) return "The file list is incomplete"
+            if (!ClientFileLayout.validRoster(reviewed)) return "The file list is incomplete"
             var files = reviewed
             for (change in changes) {
                 val current = change.from.substringAfterLast('/')

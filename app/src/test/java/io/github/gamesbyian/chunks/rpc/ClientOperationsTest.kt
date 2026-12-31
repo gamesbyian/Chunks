@@ -6,6 +6,7 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -303,6 +304,18 @@ class ClientOperationsTest {
         assertEquals(0, fake.writes)
         assertEquals(null, ClientPayloadOverlap.space(sharedFake().apply { present = null }, hash))
         assertTrue("unknown" in io.github.gamesbyian.chunks.remoteDeleteSpaceLines(null, "studio").single())
+    }
+
+    @Test fun ambiguousOrOverflowingDeleteEstimatesStayUnknown() = runBlocking {
+        val fake = sharedFake().apply {
+            files = listOf(file("A.bin", 0), file("a.bin", 1))
+        }
+        assertNull(ClientPayloadOverlap.space(fake, hash))
+
+        fake.files = listOf(file("a.bin", 0).copy(sizeBytes = Long.MAX_VALUE, completedBytes = Long.MAX_VALUE),
+            file("b.bin", 1).copy(completedBytes = 1))
+        assertNull(ClientPayloadOverlap.space(fake, hash))
+        assertEquals(0, fake.writes)
     }
 
     @Test fun reviewedPayloadDeletionRefusesWhenAnySiblingCannotBeInterpreted() = runBlocking {
