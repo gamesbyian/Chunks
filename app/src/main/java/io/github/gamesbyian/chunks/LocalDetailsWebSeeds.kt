@@ -8,7 +8,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +24,6 @@ import io.github.gamesbyian.chunks.engine.LocalWebSeedEditOutcome
 import io.github.gamesbyian.chunks.engine.LocalWebSeedView
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal fun LocalDetailsPort.verifiedWebSeeds(expected: UnifiedTransferObservation): LocalWebSeedView? =
     readVerifiedSources(expected) { webSeedView(it) }
@@ -47,16 +44,10 @@ internal fun LocalDetailsWebSeeds(
     val infoHash = expected.key.identity.legacyLocator()
     val startOpen = startsOpen()
     var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
-    var view by remember(infoHash) { mutableStateOf<LocalWebSeedView?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision, refresh) {
-        if (!expanded) return@LaunchedEffect
-        view = withContext(Dispatchers.IO) {
-            try { engine()?.verifiedWebSeeds(expected) }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
-        }
+    val view = rememberLocalDetailsRead(infoHash, expected, expanded, refresh) {
+        engine()?.verifiedWebSeeds(expected)
     }
     PartDisclosure("Web seeds", expanded, "Web seeds…", "Hide web seeds", ChunksSemantics.DETAILS_LOCAL_WEB_SEEDS) { expanded = !expanded }
     if (!expanded) return

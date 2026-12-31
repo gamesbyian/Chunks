@@ -9,7 +9,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,8 +26,6 @@ import io.github.gamesbyian.chunks.engine.LocalShareModeOutcome
 import io.github.gamesbyian.chunks.engine.LocalShareModeStatus
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal fun LocalDetailsPort.reviewShareMode(hash: String, expected: UnifiedTransferObservation?) =
     readSeedSetting(hash, expected, ::shareMode)?.takeIf { (row, _) ->
@@ -50,19 +47,9 @@ internal fun LocalDetailsShareMode(
     val disclosures = LocalSeedDisclosureState.current
     val standaloneExpanded = if (disclosures == null) rememberSaveable(infoHash) { mutableStateOf(false) } else null
     val expanded = disclosures?.shareMode ?: requireNotNull(standaloneExpanded).value
-    var view by remember(infoHash, expected?.key, expected?.localRegistration, expected?.reportedSaveFolder, expected?.started) {
-        mutableStateOf<Pair<LocalTransferStatus, LocalShareModeStatus>?>(null)
-    }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
-    val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision, refresh, expected?.key, expected?.localRegistration, expected?.reportedSaveFolder, expected?.started) {
-        view = null
-        if (!expanded) return@LaunchedEffect
-        view = withContext(Dispatchers.IO) {
-            try { engine()?.reviewShareMode(infoHash, expected) }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
-        }
+    val view = rememberLocalDetailsRead(infoHash, expected, expanded, refresh to expected?.started, clearOnRefresh = true) {
+        engine()?.reviewShareMode(infoHash, expected)
     }
     OutlinedButton(onClick = {
         if (disclosures == null) requireNotNull(standaloneExpanded).value = !expanded

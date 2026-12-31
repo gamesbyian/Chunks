@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,8 +27,6 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.engine.LocalTrackerRequestOutcome
 import io.github.gamesbyian.chunks.engine.LocalTrackerState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * O219 trackers in canonical Local Details: each tracker by scheme and host only (never its path,
@@ -48,18 +45,10 @@ internal fun LocalDetailsTrackers(
     val infoHash = expected.key.identity.legacyLocator()
     val startOpen = startsOpen()
     var expanded by rememberSaveable(infoHash) { mutableStateOf(startOpen) }
-    var view by remember(infoHash) { mutableStateOf<List<LocalTrackerEntry>?>(null) }
     var refresh by remember(infoHash) { mutableIntStateOf(0) }
     val revision = LocalDetailsRuns.revisions[infoHash] ?: 0
-    LaunchedEffect(infoHash, expanded, revision, refresh) {
-        if (!expanded) return@LaunchedEffect
-        view = withContext(Dispatchers.IO) {
-            try {
-                engine()?.verifiedTrackerList(expected)
-            }
-            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-            catch (_: Exception) { null }
-        }
+    val view = rememberLocalDetailsRead(infoHash, expected, expanded, refresh) {
+        engine()?.verifiedTrackerList(expected)
     }
     PartDisclosure("Trackers", expanded, "Tracker list…", "Hide tracker list", ChunksSemantics.DETAILS_LOCAL_TRACKER_LIST) { expanded = !expanded }
     if (!expanded) return
