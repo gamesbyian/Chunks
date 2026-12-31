@@ -286,28 +286,24 @@ internal object PortableNativeSettings {
 
     fun parse(client: Client, input: String): Map<String, Long>? {
         if (input.length > MAX_CHARS) return null
-        val text = input.trim().replace("\r\n", "\n")
-        val lines = text.split("\n")
-        if (lines.firstOrNull() != "$HEADER ${client.wire}") return null
+        val lines = SettingsReportInput.lines(input)
+        if (lines.next() != "$HEADER ${client.wire}") return null
         val allowed = fields(client)
-        if (lines.size !in 2..allowed.size + 1) return null
-        var canonical = text
         val values = linkedMapOf<String, Long>()
-        for (line in lines.drop(1)) {
+        var previous = ""
+        for (line in lines) {
             val key = line.substringBefore("=")
             val raw = line.substringAfter("=", "")
             val value = raw.toLongOrNull() ?: return null
             if (raw != value.toString()) return null
-            // Earlier rTorrent reports used whole KiB. Normalize once, before comparison and review.
-            if (client == Client.RTORRENT_DISK && key == "memory_limit") {
-                if (value !in 1024L..64L * 1024 * 1024 || "piece_memory_bytes" in values) return null
-                values["piece_memory_bytes"] = value * 1024
-                canonical = text.replace("\n$line", "\npiece_memory_bytes=${value * 1024}")
-            } else {
-                val field = allowed[key] ?: return null
-                if (key in values || !field.valid(value)) return null
-                values[key] = value
-            }
+            // Earlier rTorrent reports used whole KiB. Canonical order uses the normalized key.
+            val legacyMemory = client == Client.RTORRENT_DISK && key == "memory_limit"
+            if (legacyMemory && value !in 1024L..64L * 1024 * 1024) return null
+            val canonicalKey = if (legacyMemory) "piece_memory_bytes" else key
+            val canonicalValue = if (legacyMemory) value * 1024 else value
+            if (canonicalKey <= previous || allowed[canonicalKey]?.valid?.invoke(canonicalValue) != true) return null
+            previous = canonicalKey
+            values[canonicalKey] = canonicalValue
         }
         if (client == Client.TRANSMISSION_QUEUE && listOf("downloads", "seeds").any {
                 "saved_$it" in values && values[it] != -1L }) return null
@@ -315,7 +311,7 @@ internal object PortableNativeSettings {
             if (PortableSeedingLimits.STORED_RATIO in values && values[PortableSeedingLimits.RATIO] != PortableSeedingLimits.OFF ||
                 PortableSeedingLimits.STORED_IDLE in values && values[PortableSeedingLimits.IDLE] != PortableSeedingLimits.OFF) return null
         }
-        return values.takeIf { export(client, it) == canonical }
+        return values.takeIf { it.isNotEmpty() }
     }
 
     /** Only settings this client reports now and has a known default for. */

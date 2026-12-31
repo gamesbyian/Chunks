@@ -546,14 +546,15 @@ internal object PortableDevicePreferences {
 
     fun parse(input: String): Parsed {
         if (input.length > MAX_CHARS) return Parsed.Refused("This file is too large to be device preferences.")
-        val lines = input.trim().replace("\r\n", "\n").split("\n")
-        if (!lines.first().startsWith(FAMILY)) return Parsed.Refused("This is not a Chunks device preferences file.")
-        if (lines.first() != HEADER) return Parsed.Refused("These preferences are from a different version of Chunks.")
+        val lines = SettingsReportInput.lines(input)
+        val header = lines.next()
+        if (!header.startsWith(FAMILY)) return Parsed.Refused("This is not a Chunks device preferences file.")
+        if (header != HEADER) return Parsed.Refused("These preferences are from a different version of Chunks.")
         val values = linkedMapOf<String, String>()
         val seen = mutableSetOf<String>()
         val unusable = mutableListOf<String>()
         var unknown = 0
-        for (line in lines.drop(1)) {
+        for (line in lines) {
             val id = line.substringBefore('=')
             if ('=' !in line || id.isEmpty() || !seen.add(id)) return Parsed.Refused("This file is damaged, so none of it was used.")
             val field = DevicePreferences.of(id)

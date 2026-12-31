@@ -13,6 +13,8 @@ internal object SettingsReportInput {
             text(input, read.checkActive)?.let(decode)
         }
 
+    fun lines(input: String): Iterator<String> = input.trim().replace("\r\n", "\n").splitToSequence('\n').iterator()
+
     /** The caller owns the stream. The final byte distinguishes a full report from overflow. */
     fun text(input: InputStream, checkActive: () -> Unit = {}): String? {
         val bytes = ByteArray(MAX_CHARS + 1)
