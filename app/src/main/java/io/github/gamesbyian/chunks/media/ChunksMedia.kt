@@ -12,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.gamesbyian.chunks.defaultNetworkCapabilities
 import io.github.gamesbyian.chunks.media.artwork.ArtworkDiskCache
 import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
@@ -22,6 +25,7 @@ import io.github.gamesbyian.chunks.media.providers.TmdbProvider
 import io.github.gamesbyian.chunks.media.providers.TvMazeProvider
 import io.github.gamesbyian.chunks.media.providers.WikidataProvider
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -259,6 +263,7 @@ fun ProvideMediaInventoryHost(
     val controller = LocalTransferMediaController.current
     val graph = androidx.compose.runtime.remember(context) { ChunksMedia.get(context) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var host by androidx.compose.runtime.remember(graph, controller) {
         androidx.compose.runtime.mutableStateOf<MediaInventoryHost?>(null)
     }
@@ -278,16 +283,18 @@ fun ProvideMediaInventoryHost(
     // One sparse foreground heartbeat for the whole activity, not per screen. Connectivity,
     // metering and power changes retry immediately; a 30-minute heartbeat notices expired
     // provider negative-cache and image-failure TTLs when nothing else changed.
-    androidx.compose.runtime.LaunchedEffect(host) {
+    androidx.compose.runtime.LaunchedEffect(host, lifecycle) {
         val active = host ?: return@LaunchedEffect
         val changes = MediaNetworkChangeTracker()
         val heartbeat = MediaInventoryRetryHeartbeat()
-        while (true) {
-            val net = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { graph.currentNetworkState() }
-            val networkChanged = changes.changedAfterFirstObservation(net)
-            val retryDue = heartbeat.shouldRefresh(android.os.SystemClock.elapsedRealtime())
-            if (networkChanged || retryDue) active.refresh()
-            kotlinx.coroutines.delay(10_000)
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val net = withContext(Dispatchers.IO) { graph.currentNetworkState() }
+                val networkChanged = changes.changedAfterFirstObservation(net)
+                val retryDue = heartbeat.shouldRefresh(android.os.SystemClock.elapsedRealtime())
+                if (networkChanged || retryDue) active.refresh()
+                delay(10_000)
+            }
         }
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalMediaInventoryHost provides host, content = content)
