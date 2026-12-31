@@ -511,7 +511,7 @@ internal suspend fun runCombinedLifecycle(
             EnvironmentSnapshots.serverInventoryIsOutOfDate(source.observedAtEpochMillis, currentTime))
             source.copy(availability = EnvironmentAvailability.STALE) else source
     }
-    val byKey = currentSources.flatMap { it.transfers }.associateBy { it.key }
+    val byKey = UnifiedBatchLifecycle.selectedRows(currentSources, chosen)
     val targets = chosen.sortedWith(compareBy({ it.environment.value }, { it.infoHash }))
         .map { UnifiedBatchLifecycle.Target(it, byKey[it]?.started) }
     // rTorrent supports v1 40-hex hashes. This is a local pre-dispatch
@@ -549,11 +549,12 @@ internal suspend fun runCombinedLifecycle(
                         refusals[environment] = "waiting for a fresh local list"
                     else -> {
                         localLeased = true
-                        adapters[environment] = UnifiedBatchLifecycle.Adapter { hash, on ->
+                        val reviewedLocators = targets.asSequence().map { it.key }
+                            .filter { it.environment == environment }.asIterable().uniqueRowsBy { it.infoHash }
+                        adapters[environment] = UnifiedBatchLifecycle.Adapter { target, on ->
                             withContext(Dispatchers.IO) {
-                                val target = targets.singleOrNull {
-                                    it.key.environment == environment && it.key.infoHash == hash
-                                }?.key ?: return@withContext LifecycleReply.REFUSED
+                                val hash = target.infoHash
+                                if (reviewedLocators[hash] != target) return@withContext LifecycleReply.REFUSED
                                 val observation = byKey[target] ?: return@withContext LifecycleReply.REFUSED
                                 val row = engine.status(target.identity.legacyLocator())
                                     ?: return@withContext LifecycleReply.REFUSED
@@ -613,7 +614,8 @@ internal suspend fun runCombinedLifecycle(
                 else if (!serverLifecycle.begin()) refusals[environment] = "remote client is busy or refreshing"
                 else {
                     serverLeased = true
-                    adapters[environment] = UnifiedBatchLifecycle.Adapter { hash, on ->
+                    adapters[environment] = UnifiedBatchLifecycle.Adapter { target, on ->
+                        val hash = target.infoHash
                         // rTorrent identities are v1 only: refuse before any RPC rather than
                         // letting a local validation failure read as an uncertain mutation.
                         if (!hash.matches(Regex("[0-9a-f]{40}")) ||

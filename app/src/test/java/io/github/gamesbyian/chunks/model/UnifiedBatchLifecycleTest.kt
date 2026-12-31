@@ -20,13 +20,23 @@ class UnifiedBatchLifecycleTest {
 
     private class Recording(private val reply: (String) -> LifecycleReply) : UnifiedBatchLifecycle.Adapter {
         val calls = ArrayList<Pair<String, Boolean>>()
-        override suspend fun setStarted(infoHash: String, start: Boolean): LifecycleReply {
-            calls += infoHash to start
-            return reply(infoHash)
+        override suspend fun setStarted(key: UnifiedTransferKey, start: Boolean): LifecycleReply {
+            calls += key.infoHash to start
+            return reply(key.infoHash)
         }
     }
 
     private fun target(o: UnifiedTransferObservation) = UnifiedBatchLifecycle.Target(o.key, o.started)
+
+    @Test fun batchPassesBothDigestsToItsBoundAdapter() = runBlocking {
+        val identity = TorrentIdentity(hash, "d".repeat(64))
+        val hybrid = observation(local, hash, false).copy(key = UnifiedTransferKey.verified(local, identity))
+        val called = mutableListOf<UnifiedTransferKey>()
+        val report = UnifiedBatchLifecycle.run(listOf(target(hybrid)), true, listOf(source(local, hybrid)),
+            mapOf(local to UnifiedBatchLifecycle.Adapter { key, _ -> called += key; LifecycleReply.VERIFIED }))
+        assertEquals(listOf(hybrid.key), called)
+        assertTrue(report.fullyVerified)
+    }
 
     @Test fun sameHashInTwoEnvironmentsRunsOnlyOnEachOwnAdapter() = runBlocking {
         val onLocal = observation(local, hash, false)

@@ -40,10 +40,11 @@ internal fun typedLifecycleAdapter(
 private fun typedLifecycleAdapter(
     clientId: String, rowsByHash: Map<String, UnifiedTransferObservation?>, receipts: ProtocolOperationReceiptOwner,
     createOperations: suspend (hash: String) -> ClientOperations?, ownerCurrent: () -> Boolean
-) = UnifiedBatchLifecycle.Adapter { hash, start ->
+) = UnifiedBatchLifecycle.Adapter { target, start ->
     withContext(Dispatchers.IO) {
+        val hash = target.infoHash
         val row = rowsByHash[hash]
-        if (row == null || !ownerCurrent()) return@withContext LifecycleReply.REFUSED
+        if (row == null || row.key != target || !ownerCurrent()) return@withContext LifecycleReply.REFUSED
         val read = readClient { createOperations(hash) }
         val operations = read.value
             ?: return@withContext if (read.failed) LifecycleReply.REFUSED else LifecycleReply.HELD
