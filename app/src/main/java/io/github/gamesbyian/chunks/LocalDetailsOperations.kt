@@ -50,6 +50,8 @@ import kotlinx.coroutines.withContext
 /** The exact-identity engine calls canonical local Details may make; production uses [LocalTorrentEngine]. */
 internal interface LocalDetailsPort {
     fun status(infoHash: String): LocalTransferStatus?
+    fun registrationStatus(infoHash: String, identity: TorrentIdentity? = null): LocalTransferStatus? =
+        if (identity?.v2 != null) exactV2Status(identity) else status(infoHash)
     fun observeCompletion(infoHash: String, token: String): LocalCompletionObservation? = null
     fun files(infoHash: String): List<LocalTransferFile>?
     fun fileCopyGeneration(infoHash: String): String? = null
@@ -239,6 +241,9 @@ internal interface LocalDetailsPort {
 
 internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : LocalDetailsPort {
     override fun status(infoHash: String) = engine.status(infoHash, readAvailability = false)
+    override fun registrationStatus(infoHash: String, identity: TorrentIdentity?) =
+        if (identity?.v2 != null) engine.exactStatus(identity, readAvailability = false, readTrackers = false)
+        else engine.status(infoHash, readAvailability = false, readTrackers = false)
     override fun observeCompletion(infoHash: String, token: String) = engine.observeCompletion(infoHash, token)
     override fun files(infoHash: String) = engine.files(infoHash)
     override fun fileCopyGeneration(infoHash: String) = engine.fileCopyGeneration(infoHash)

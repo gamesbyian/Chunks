@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalSuperSeedingOutcome
 import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
-import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,30 +28,6 @@ import kotlinx.coroutines.withContext
 /** What the Super-seeding panel read from the engine for one exact transfer. */
 internal data class LocalSuperSeedingView(val on: Boolean?, val verifiedSeed: Boolean,
     val reviewed: LocalTransferStatus? = null)
-
-/** Sample a native setting between two reads of the reviewed Details owner. */
-internal fun <T : Any> LocalDetailsPort.readSeedSetting(
-    hash: String, expected: UnifiedTransferObservation?, sample: (String) -> T?
-): Pair<LocalTransferStatus, T>? {
-    val id = expected?.key?.identity
-    if (expected != null && (expected.key.environment != EnvironmentSnapshots.LOCAL ||
-        expected.key.infoHash != hash || expected.localRegistration.isNullOrBlank())) return null
-    fun read(): LocalTransferStatus? {
-        val row = if (id?.v2 != null) exactV2Status(id) else status(hash)
-        return row?.takeIf {
-            !it.identityUnresolved && it.nativeReviewToken.isNotBlank() &&
-                it.infoHash == (id?.legacyLocator() ?: hash) &&
-                (expected == null || it.nativeReviewToken == expected.localRegistration &&
-                    it.savePath == expected.reportedSaveFolder && it.verifiedV2Identity == id?.takeIf { key -> key.v2 != null })
-        }
-    }
-    val before = read() ?: return null
-    val value = sample(before.infoHash) ?: return null
-    val now = read() ?: return null
-    if (now.nativeReviewToken != before.nativeReviewToken || now.savePath != before.savePath ||
-        now.verifiedV2Identity != before.verifiedV2Identity) return null
-    return now to value
-}
 
 internal fun LocalDetailsPort.reviewSuperSeed(hash: String, expected: UnifiedTransferObservation?): LocalSuperSeedingView? {
     val (now, on) = readSeedSetting(hash, expected, ::superSeeding) ?: return null

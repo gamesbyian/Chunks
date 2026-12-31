@@ -8240,7 +8240,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Read a full BEP 52 identity after its native registration and resume binding agree. */
     @Synchronized
-    internal fun exactStatus(reviewed: TorrentIdentity, readAvailability: Boolean = true): LocalTransferStatus? {
+    internal fun exactStatus(
+        reviewed: TorrentIdentity, readAvailability: Boolean = true, readTrackers: Boolean = true
+    ): LocalTransferStatus? {
         val fullV2 = requireNotNull(reviewed.v2) { "A full v2 digest is required" }
         if (!started) throw java.io.IOException("The local engine is not running")
         val store = resumeEvents as? LocalResumeDatabase
@@ -8269,7 +8271,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
             throw java.io.IOException("The local transfer does not have the reviewed resume identity")
         requireReviewedNativeIdentity(handle, reviewed)
-        return snapshot(key, handle, readAvailability = readAvailability)
+        return snapshot(key, handle, readTrackers = readTrackers, readAvailability = readAvailability)
             ?: throw java.io.IOException("The local transfer is not observable")
     }
 
