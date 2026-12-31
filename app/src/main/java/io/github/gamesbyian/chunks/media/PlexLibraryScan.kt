@@ -11,6 +11,7 @@ import java.net.URI
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+import org.json.JSONException
 
 /**
  * O093: one Plex Media Server library scan of exactly one folder, as Plex sees it.
@@ -21,7 +22,9 @@ import kotlinx.coroutines.runInterruptible
  * no result for the scan, so an accepted request is never shown as a finished scan or as media in the library.
  */
 internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.github.gamesbyian.chunks.WebTraffic.PLEX)) {
-    data class Section(val key: Int, val title: String, val type: String, val folders: List<String>)
+    data class Section(val key: Int, val title: String, val type: String, val folders: List<String>) {
+        fun contains(path: String): Boolean = folders.any { it == path || inside(path, it) }
+    }
 
     sealed interface Sections {
         data class Listed(val sections: List<Section>) : Sections
@@ -49,14 +52,21 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
         if (status != 200) return Sections.Refused(NOT_PLEX)
         return try {
             val directories = ExactRpcJson.objectBody(String(bytes, Charsets.UTF_8))
-                .getJSONObject("MediaContainer").optJSONArray("Directory")
-            Sections.Listed((0 until (directories?.length() ?: 0)).map { i ->
-                val d = directories!!.getJSONObject(i)
+                .getJSONObject("MediaContainer").optJSONArray("Directory") ?: return Sections.Listed(emptyList())
+            val keys = HashSet<Int>()
+            Sections.Listed(List(directories.length()) { i ->
+                val d = directories.getJSONObject(i)
+                val key = d.getString("key").toInt()
+                require(keys.add(key))
                 val locations = d.getJSONArray("Location")
-                Section(d.getString("key").toInt(), d.getString("title"), d.getString("type"),
+                Section(key, d.getString("title"), d.getString("type"),
                     (0 until locations.length()).mapNotNull { MediaManagerImport.normalPath(locations.getJSONObject(it).getString("path")) })
             })
-        } catch (_: Exception) {
+        } catch (_: IOException) {
+            Sections.Refused(NOT_PLEX)
+        } catch (_: JSONException) {
+            Sections.Refused(NOT_PLEX)
+        } catch (_: IllegalArgumentException) {
             Sections.Refused(NOT_PLEX)
         }
     }
@@ -68,7 +78,12 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
                      current: () -> Boolean, matches: (String) -> Boolean): Page? {
         if (start !in 0..1_000_000 || !current()) return null
         val listed = (sections(base, token, current) as? Sections.Listed)?.sections ?: return null
-        val library = sectionFor(listed, root)?.takeIf { it.key == key } ?: return null
+        val reviewedRoot = MediaManagerImport.normalPath(root) ?: return null
+        val library = listed.singleOrNull { it.contains(reviewedRoot) }?.takeIf { it.key == key } ?: return null
+        // The selected library already uniquely owns the root. Only another library rooted
+        // below it can claim a file within the reviewed subtree.
+        val overlapping = listed.asSequence().filter { it.key != key }.flatMap { it.folders.asSequence() }
+            .filter { inside(it, reviewedRoot) }.distinct().toList()
         val type = when (library.type) {
             "movie" -> 1
             "show" -> 4
@@ -102,7 +117,7 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
                         incomplete = true
                         continue
                     }
-                    if (sectionFor(listed, file) != library) continue
+                    if (!inside(file, root) || overlapping.any { it == file || inside(file, it) }) continue
                     var candidate: String = file
                     var depth = 0
                     while (inside(candidate, root)) {
@@ -129,9 +144,9 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
             is Sections.Listed -> read.sections
         }
         val section = listed.firstOrNull { it.key == key } ?: return Outcome.Refused(SECTION_GONE)
-        if (section.folders.none { it == folder || inside(folder, it) }) return Outcome.Refused(OUTSIDE, item = true)
+        if (!section.contains(folder)) return Outcome.Refused(OUTSIDE, item = true)
         // Another library holding the same folder could take the scan: refuse rather than guess.
-        if (listed.any { s -> s.key != key && s.folders.any { it == folder || inside(folder, it) } })
+        if (listed.any { it.key != key && it.contains(folder) })
             return Outcome.Refused(OTHER_LIBRARY, item = true)
         val uri = URI("$base/library/sections/$key/refresh?path=" + URLEncoder.encode(folder, "UTF-8").replace("+", "%20"))
         onDispatch()
@@ -182,8 +197,7 @@ internal class PlexLibraryScan(private val http: ServiceHttp = managerHttp(io.gi
         /** The one library whose folders contain [folder], or null when none or several do. */
         fun sectionFor(sections: List<Section>, folder: String): Section? {
             val path = MediaManagerImport.normalPath(folder) ?: return null
-            val matching = sections.filter { s -> s.folders.any { it == path || inside(path, it) } }
-            return matching.singleOrNull()
+            return sections.singleOrNull { it.contains(path) }
         }
     }
 }
