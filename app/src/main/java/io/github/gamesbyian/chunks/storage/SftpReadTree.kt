@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
+import com.hierynomus.sshj.sftp.RemoteResourceSelector
 import io.github.gamesbyian.chunks.MappedTree
 import io.github.gamesbyian.chunks.RemotePaths
 import java.io.Closeable
@@ -159,13 +160,20 @@ internal class SftpReadTree(
         if (strict && (!RemotePaths.contains(place.root, folder.id) || sftp.canonicalize(folder.id) != folder.id))
             throw IOException("SFTP directory is outside the reviewed root")
         var seen = 0
-        val rows = if (strict) sftp.ls(folder.id, net.schmizz.sshj.sftp.RemoteResourceFilter {
+        var truncated = false
+        val rows = sftp.ls(folder.id, RemoteResourceSelector {
             checkActive()
-            if (++seen > rowLimit) throw IOException("SFTP directory exceeded the recovery limit")
-            true
-        }) else sftp.ls(folder.id)
-        val nodes = ArrayList<MappedTree.Node>()
-        for (row in rows.take(rowLimit)) {
+            if (seen == rowLimit) {
+                truncated = true
+                RemoteResourceSelector.Result.BREAK
+            } else {
+                seen++
+                RemoteResourceSelector.Result.ACCEPT
+            }
+        })
+        if (strict && truncated) throw IOException("SFTP directory exceeded the recovery limit")
+        val nodes = ArrayList<MappedTree.Node>(rows.size)
+        for (row in rows) {
             checkActive()
             if (!RemotePaths.safeSegment(row.name) || '/' in row.name) continue
             val path = folder.id + "/" + row.name
@@ -178,7 +186,7 @@ internal class SftpReadTree(
                 else row.attributes
             if (attributes != null && attributes.type in KINDS) nodes += node(path, row.name, attributes)
         }
-        MappedTree.Listing(nodes, minOf(rows.size, rowLimit), rows.size > rowLimit)
+        MappedTree.Listing(nodes, rows.size, truncated)
     }
 
     private fun node(path: String, name: String, attributes: FileAttributes) = MappedTree.Node(path, name,
