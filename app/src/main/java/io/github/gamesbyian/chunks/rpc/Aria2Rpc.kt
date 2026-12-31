@@ -2,17 +2,15 @@ package io.github.gamesbyian.chunks.rpc
 
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -1803,33 +1801,22 @@ internal class Aria2Rpc(
     }
 
     internal object HttpWire : Wire {
-        override suspend fun exchange(endpoint: URI, body: ByteArray): Reply = withContext(Dispatchers.IO) {
-            val connection = ClientTrusts.open(endpoint.toURL(), "")
-            try {
-                connection.connectTimeout = 5_000
-                connection.readTimeout = 5_000
-                connection.instanceFollowRedirects = false
-                connection.requestMethod = "POST"
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.setRequestProperty("Accept", "application/json")
-                connection.setFixedLengthStreamingMode(body.size)
-                RemoteWriteOwnerFence.check()
-                connection.outputStream.use { it.write(body) }
-                val status = connection.responseCode
-                val stream = if (status == 200) connection.inputStream else connection.errorStream
-                val bytes = stream?.use { it.readAtMost(MAX_BODY + 1) } ?: ByteArray(0)
+        private val json = "application/json".toMediaType()
+
+        override suspend fun exchange(endpoint: URI, body: ByteArray): Reply = try {
+            ClientRpcHttp.exchange(endpoint, "", "POST", body, json,
+                mapOf("Accept" to "application/json"), timeoutMs = 5_000) { response ->
+                val bytes = response.body.byteStream().readAtMost(MAX_BODY + 1)
                 if (bytes.size > MAX_BODY) throw OversizedReply()
-                Reply(status, bytes.decodeToString(throwOnInvalidSequence = true))
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (large: OversizedReply) {
-                throw large
-            } catch (failure: Exception) {
-                throw TransportFailure.wrap("aria2 connection or response could not be verified", failure)
-            } finally {
-                connection.disconnect()
+                // aria2 sends valid error envelopes on HTTP 400 and 401.
+                Reply(response.code, bytes.decodeToString(throwOnInvalidSequence = true))
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (large: OversizedReply) {
+            throw large
+        } catch (failure: Exception) {
+            throw TransportFailure.wrap("aria2 connection or response could not be verified", failure)
         }
     }
 
