@@ -34,36 +34,36 @@ class AniListProvider : MediaMetadataProvider {
 
     override fun search(query: MediaLookupQuery, http: MediaHttp): MediaProviderOutcome {
         val body = Json.obj("query" to Json.Str(QUERY), "variables" to Json.obj("s" to Json.Str(query.title))).encode()
-        val (json, failure) = ProviderHttp.fetchJson(http, info, "https://graphql.anilist.co", postBody = body)
-        if (failure != null) return failure
-        if (json?.get("errors")?.array?.isNotEmpty() == true) return MediaProviderOutcome.BadSchema("Provider reported an error")
-        val media = json?.get("data")?.get("Page")?.get("media") as? Json.Arr ?: return MediaProviderOutcome.BadSchema("Missing media")
-        val candidates = media.items.mapNotNull { m ->
-            if (m["isAdult"]?.bool != false) return@mapNotNull null
-            val id = m["id"]?.long ?: return@mapNotNull null
-            val t = m["title"]
-            val english = t?.get("english")?.string; val romaji = t?.get("romaji")?.string; val native = t?.get("native")?.string
-            val title = (english ?: romaji)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val cover = (m["coverImage"]?.get("extraLarge")?.string ?: m["coverImage"]?.get("large")?.string)
-                ?.takeIf { it.startsWith("https://s4.anilist.co/") }
-            val banner = m["bannerImage"]?.string?.takeIf { it.startsWith("https://s4.anilist.co/") }
-            MediaCandidate(
-                ref = MediaMetadataCacheKey(ID, "anime", id.toString()), kind = MediaKind.TV_SERIES, title = title,
-                originalTitle = native, year = m["startDate"]?.get("year")?.int?.takeIf { it in 1900..2100 },
-                genres = m["genres"]?.array?.mapNotNull { it.string?.takeIf { g -> g.isNotBlank() && g.length <= 40 } }?.take(5)
-                    ?.ifEmpty { null } ?: listOfNotNull(m["format"]?.string),
-                creators = m["studios"]?.get("nodes")?.array.orEmpty().mapNotNull { it["name"]?.string?.takeIf { n -> n.isNotBlank() } }.take(2),
-                overview = ProviderHttp.plain(m["description"]?.string),
-                artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, it, ArtworkRole.POSTER) },
-                    banner?.let { ArtworkCandidate(ID, it, ArtworkRole.BANNER) }),
-                creatorRefs = writers(m),
-                attribution = MediaAttribution("AniList", info.license, "https://anilist.co/anime/$id"),
-                crossReferences = listOfNotNull(m["idMal"]?.long?.let { MediaMetadataCacheKey("myanimelist", "anime", it.toString()) },
-                    sourceManga(m)?.let { MediaMetadataCacheKey(ID, "source-manga", it.toString()) }),
-                aliases = (listOfNotNull(romaji, native) + (m["synonyms"]?.array?.mapNotNull { it.string } ?: emptyList()))
-                    .filter { it != title }.distinct().take(12))
+        return ProviderHttp.searchJson(http, info, "https://graphql.anilist.co", postBody = body) { json ->
+            if (json.get("errors")?.array?.isNotEmpty() == true) return@searchJson MediaProviderOutcome.BadSchema("Provider reported an error")
+            val media = json.get("data")?.get("Page")?.get("media") as? Json.Arr ?: return@searchJson MediaProviderOutcome.BadSchema("Missing media")
+            val candidates = media.items.mapNotNull { m ->
+                if (m["isAdult"]?.bool != false) return@mapNotNull null
+                val id = m["id"]?.long ?: return@mapNotNull null
+                val t = m["title"]
+                val english = t?.get("english")?.string; val romaji = t?.get("romaji")?.string; val native = t?.get("native")?.string
+                val title = (english ?: romaji)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val cover = (m["coverImage"]?.get("extraLarge")?.string ?: m["coverImage"]?.get("large")?.string)
+                    ?.takeIf { it.startsWith("https://s4.anilist.co/") }
+                val banner = m["bannerImage"]?.string?.takeIf { it.startsWith("https://s4.anilist.co/") }
+                MediaCandidate(
+                    ref = MediaMetadataCacheKey(ID, "anime", id.toString()), kind = MediaKind.TV_SERIES, title = title,
+                    originalTitle = native, year = m["startDate"]?.get("year")?.int?.takeIf { it in 1900..2100 },
+                    genres = m["genres"]?.array?.mapNotNull { it.string?.takeIf { g -> g.isNotBlank() && g.length <= 40 } }?.take(5)
+                        ?.ifEmpty { null } ?: listOfNotNull(m["format"]?.string),
+                    creators = m["studios"]?.get("nodes")?.array.orEmpty().mapNotNull { it["name"]?.string?.takeIf { n -> n.isNotBlank() } }.take(2),
+                    overview = ProviderHttp.plain(m["description"]?.string),
+                    artwork = listOfNotNull(cover?.let { ArtworkCandidate(ID, it, ArtworkRole.POSTER) },
+                        banner?.let { ArtworkCandidate(ID, it, ArtworkRole.BANNER) }),
+                    creatorRefs = writers(m),
+                    attribution = MediaAttribution("AniList", info.license, "https://anilist.co/anime/$id"),
+                    crossReferences = listOfNotNull(m["idMal"]?.long?.let { MediaMetadataCacheKey("myanimelist", "anime", it.toString()) },
+                        sourceManga(m)?.let { MediaMetadataCacheKey(ID, "source-manga", it.toString()) }),
+                    aliases = (listOfNotNull(romaji, native) + (m["synonyms"]?.array?.mapNotNull { it.string } ?: emptyList()))
+                        .filter { it != title }.distinct().take(12))
+            }
+            if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
         }
-        return if (candidates.isEmpty()) MediaProviderOutcome.NotFound else MediaProviderOutcome.Found(candidates)
     }
 
     /** The manga AniList states this anime adapts (its SOURCE relation), when there is exactly one. */
