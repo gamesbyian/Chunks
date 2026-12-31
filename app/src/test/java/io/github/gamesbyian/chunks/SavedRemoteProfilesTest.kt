@@ -44,6 +44,22 @@ class SavedRemoteProfilesTest {
         assertFalse(protocols.contains("roster"))
     }
 
+    @Test fun settlingOneClientKeepsOtherUnreadableSavedProfilesAvailableForForget() = runBlocking {
+        assertTrue(protocols.edit().putString("roster", "damaged roster").commit())
+        val saved = SavedRemoteProfiles.load(context, edits)
+        val older = RemoteCredentialLock.beginConnection()
+        RemoteCredentialLock.invalidate()
+
+        val credentials = io.github.gamesbyian.chunks.rpc.RemoteCredentials("https://client.example/RPC2", "user", "secret")
+        val result = requireNotNull(saved.settleVerifiedRTorrent(credentials, older, null,
+            remember = true, editRevision = edits.snapshotRevision()) { true })
+        assertFalse(result.persisted)
+        assertTrue(saved.hasSaved.value)
+        assertEquals("damaged roster", protocols.getString("roster", null))
+        assertNull(saved.settleVerifiedRTorrent(credentials, older, null,
+            remember = true, editRevision = edits.snapshotRevision()) { false })
+    }
+
     @Test fun startupHonorsDurableOptOutAndDisconnectWithoutOpeningLeftoverCredentials() {
         assertTrue(legacy.edit().putBoolean("remember_enabled", false)
             .putString("ciphertext", "old legacy").putBoolean("signed_out", true).commit())
