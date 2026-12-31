@@ -631,6 +631,7 @@ internal fun ChunksApp(
             // write must never change server identity or block transfer controls.
         }
     }
+    val remoteListTag = remember(aliasScope) { RemoteListContinuity.tagOf(aliasScope) }
     val sortStore = remember(context) { TransferListSortStore(context) }
     val remoteFilterStore = remember(context) { RemoteTransferFilterStore(context) }
     var orderDirection by remember { mutableStateOf(order.naturalDirection) }
@@ -652,7 +653,7 @@ internal fun ChunksApp(
         filter = remoteFilterStore.load(sortEnvironment)
         // Restores only this exact account's own search; another account
         // (or no account) starts empty.
-        query = if (sortEnvironment == null) "" else remoteContinuity.query(aliasScope)
+        query = if (sortEnvironment == null) "" else remoteContinuity.query(remoteListTag)
     }
     // Process memory only: an exact verified hash, its account and the view
     // in force at Add. It never selects, expands or commands a transfer.
@@ -660,7 +661,7 @@ internal fun ChunksApp(
     // A server key is re-checked against the current account when it is used.
     fun setRemoteQuery(value: String) {
         query = value
-        remoteContinuity.rememberQuery(aliasScope, value)
+        remoteContinuity.rememberQuery(remoteListTag, value)
     }
     val remoteFence = remoteSession.remoteFence
     val inspectionFence = remoteSession.inspectionFence
@@ -2569,7 +2570,7 @@ internal fun ChunksApp(
             }
             // Per-account list position survives visiting Places, Server or
             // other routes; a different account starts at the top.
-            val remoteListState = remember(aliasScope) { remoteContinuity.listState(aliasScope) }
+            val remoteListState = remember(remoteListTag) { remoteContinuity.listState(remoteListTag) }
             when (section) {
                 Section.TRANSFERS -> RemoteEnvironmentCompositionBoundary(aliasScope, connectedRemote) {
                     TransfersScreen(
