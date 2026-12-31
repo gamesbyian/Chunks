@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import android.content.Context
 import io.github.gamesbyian.chunks.storage.ExclusiveFsyncJournal
+import io.github.gamesbyian.chunks.storage.OwnedMediaStorePublicationJournal
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -51,6 +52,18 @@ internal object ArchiveGroupPublicationReceipts {
 
     private fun read(directory: Path, groupId: String): List<String>? =
         slots(groupId).firstNotNullOfOrNull { readSlot(directory, groupId, it) }
+
+    /** Reuse readback from this save and verify the remaining rows before recording the complete roster. */
+    fun recordVerified(
+        context: Context, groupId: String, members: List<String>, verified: Set<String>, cancelled: () -> Boolean
+    ): Boolean {
+        for (id in members) {
+            if (cancelled()) return false
+            if (id !in verified && OwnedMediaStorePublicationJournal.assess(context, id, cancelled).publishedEvidence == null)
+                return false
+        }
+        return !cancelled() && record(context, groupId, members)
+    }
 
     /** True when the same exact record exists afterwards. Never rewrites or deletes a record. */
     fun record(context: Context, groupId: String, members: List<String>): Boolean {
