@@ -49,19 +49,35 @@ import org.json.JSONObject
  */
 internal class PrivateCertificateStore internal constructor(context: Context) : ClientTrustSource {
     private val prefs = context.applicationContext.getSharedPreferences("chunks_client_certificates_v1", Context.MODE_PRIVATE)
-    private val opened = HashMap<String, ClientTrust>()
+    private class Opened(val record: String, val choice: ClientTrustLookup.Saved)
+    private val opened = HashMap<String, Opened>()
     /** The last change of each choice in this process, so a temporary one is told apart from a later choice that reads the same. */
     private val changes = HashMap<String, Any>()
 
     private fun key(account: ClientAccount) = account.origin + "\n" + account.name
 
     @Synchronized
-    override fun lookup(account: ClientAccount): ClientTrustLookup {
-        val key = key(account)
-        if (!prefs.contains(key)) return ClientTrustLookup.None
-        val text = try { prefs.getString(key, null) } catch (_: ClassCastException) { null } ?: return ClientTrustLookup.Unreadable
-        // One object per saved choice, so its connections can be reused.
-        return try { ClientTrustLookup.Saved(opened.getOrPut(key + "\n" + text) { read(text) }) } catch (_: Exception) { ClientTrustLookup.Unreadable }
+    override fun lookup(account: ClientAccount): ClientTrustLookup =
+        try {
+            current(key(account))?.choice ?: ClientTrustLookup.None
+        } catch (_: Exception) {
+            ClientTrustLookup.Unreadable
+        }
+
+    private fun current(key: String): Opened? {
+        val record = try {
+            prefs.getString(key, null)
+        } catch (invalid: ClassCastException) {
+            opened.remove(key)
+            throw invalid
+        }
+        opened[key]?.takeIf { it.record == record }?.let { return it }
+        opened.remove(key)
+        if (record == null) {
+            if (prefs.contains(key)) throw IOException("Unreadable saved certificate")
+            return null
+        }
+        return Opened(record, ClientTrustLookup.Saved(read(record))).also { opened[key] = it }
     }
 
     private fun read(text: String): ClientTrust {
@@ -72,10 +88,9 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
         return ClientTrust.pinned((0 until pins.length()).map(pins::getString))
     }
 
-    /** The saved record of a readable choice, for a recovery file. */
+    /** Recovery export omits a sign-in when its associated certificate cannot be read. */
     @Synchronized
-    fun record(account: ClientAccount): String? =
-        if (lookup(account) is ClientTrustLookup.Saved) prefs.getString(key(account), null) else null
+    fun record(account: ClientAccount): String? = current(key(account))?.record
 
     /** The choice a [record] holds, or null when it is not one. */
     fun parse(record: String): ClientTrust? = runCatching { read(record) }.getOrNull()
@@ -85,9 +100,10 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
     fun save(account: ClientAccount, trust: ClientTrust): Boolean {
         val json = JSONObject()
         trust.authority?.let { json.put("authority", Base64.getEncoder().encodeToString(it.encoded)) } ?: json.put("pins", JSONArray(trust.pins))
-        opened.clear()
-        changes[key(account)] = Any()
-        return prefs.edit().putString(key(account), json.toString()).commit() && lookup(account) == ClientTrustLookup.Saved(trust)
+        val key = key(account)
+        opened.remove(key)
+        changes[key] = Any()
+        return prefs.edit().putString(key, json.toString()).commit() && lookup(account) == ClientTrustLookup.Saved(trust)
     }
 
     /** Saves [trust] only where nothing is saved. The returned mark names exactly this change for [removeOwn]; null when it was not saved. */
@@ -106,9 +122,10 @@ internal class PrivateCertificateStore internal constructor(context: Context) : 
 
     @Synchronized
     fun remove(account: ClientAccount): Boolean {
-        opened.clear()
-        changes[key(account)] = Any()
-        return prefs.edit().remove(key(account)).commit() && lookup(account) == ClientTrustLookup.None
+        val key = key(account)
+        opened.remove(key)
+        changes.remove(key)
+        return prefs.edit().remove(key).commit() && lookup(account) == ClientTrustLookup.None
     }
 
     @Synchronized

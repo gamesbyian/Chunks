@@ -38,7 +38,9 @@ import javax.net.ssl.SSLContext
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -118,6 +120,29 @@ class PrivateCertificateTest {
     private fun stage(port: Int, name: String = "user"): Stage? = runBlocking {
         runCatching { TransmissionClient(RemoteCredentials("https://127.0.0.1:$port/transmission/rpc", name, "pw")).torrents() }
             .exceptionOrNull()?.let(TransportFailure::stageOf)
+    }
+
+    @Test fun onlyTheEditedAccountsCertificateObservationIsRetired() {
+        val first = account(1)
+        val other = account(2)
+        val trust = ClientTrust.pinned(listOf("a".repeat(64)))
+        assertTrue(store.save(first, trust))
+        val current = store.lookup(first)
+        val record = store.record(first)
+        val mark = requireNotNull(store.saveNew(other, trust))
+
+        assertSame(current, store.lookup(first))
+        assertTrue(store.removeOwn(other, mark))
+        assertSame(current, store.lookup(first))
+        assertEquals(record, store.record(first))
+
+        assertTrue(store.save(first, trust))
+        assertNotSame(current, store.lookup(first))
+        assertEquals(record, store.record(first))
+        context.getSharedPreferences("chunks_client_certificates_v1", 0).edit()
+            .putInt("${first.origin}\n${first.name}", 1).commit()
+        assertEquals(ClientTrustLookup.Unreadable, store.lookup(first))
+        assertThrows(ClassCastException::class.java) { store.record(first) }
     }
 
     @Test fun everyClientUsesOnlyItsOwnAccountsChoiceAndStopsWhenItIsRemoved() = serving(made("box", here)) { port ->
