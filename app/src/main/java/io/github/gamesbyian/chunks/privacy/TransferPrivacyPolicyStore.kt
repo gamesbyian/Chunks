@@ -20,6 +20,7 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         private val policyRevision = mutableIntStateOf(0)
         // Coordinate migration and policy edits across independently-created stores.
         private val policyWriteLock = Any()
+        private val unconfirmedRestore = mutableMapOf<String, Any?>()
         private const val POLICY = "policy_"
         private const val METHOD = "method_"
         private const val CONFIRM = "confirm_"
@@ -45,10 +46,13 @@ internal class TransferPrivacyPolicyStore(context: Context) {
     }
 
     private fun storedMode(entry: String): TransferLockMode? {
-        if (!prefs.contains(entry)) return null
-        val wire = try { prefs.getString(entry, null) } catch (_: ClassCastException) { null }
-        return TransferLockMode.entries.firstOrNull { it.name == wire }
-            ?: TransferLockMode.ONCE_PER_PROCESS
+        val wire = if (entry in unconfirmedRestore) {
+            unconfirmedRestore[entry] ?: return null
+        } else {
+            if (!prefs.contains(entry)) return null
+            try { prefs.getString(entry, null) } catch (_: ClassCastException) { null }
+        }
+        return TransferLockMode.entries.firstOrNull { it.name == wire } ?: TransferLockMode.ONCE_PER_PROCESS
     }
 
     /**
@@ -67,7 +71,7 @@ internal class TransferPrivacyPolicyStore(context: Context) {
         val oldKey = key(legacy)
         val previous = storedMode(oldKey) ?: return@synchronized TransferLockMode.NEVER
         if (previous == TransferLockMode.NEVER) return@synchronized previous
-        if (prefs.edit().putString(exactKey, previous.name).commit()) changed()
+        save(mapOf(exactKey to previous.name))
         previous
     }
 
@@ -85,7 +89,7 @@ internal class TransferPrivacyPolicyStore(context: Context) {
     fun setMode(scope: String, mode: TransferLockMode,
                 authenticatedForChange: Boolean): Boolean = synchronized(policyWriteLock) {
         val current = mode(scope)
-        if (current == mode) return@synchronized true
+        if (current == mode) return@synchronized unconfirmedRestore.isEmpty() || restoreConfirmedPolicy()
         if (current != TransferLockMode.NEVER && !authenticatedForChange)
             return@synchronized false
         try {
@@ -94,49 +98,94 @@ internal class TransferPrivacyPolicyStore(context: Context) {
                 WatchedFolderNotice.clear(app)
                 LocalCompletionNotices.withdraw(app)
             }
-            val editor = prefs.edit()
-            // Each new lock starts with the defaults: any accepted method, and asking before sensitive actions.
-            if (mode == TransferLockMode.NEVER) editor.remove(METHOD + digest(scope)).remove(CONFIRM + digest(scope))
-            val legacy = RemoteTransferPrivacyScope.legacyForScope(scope)
-            // Disabling a migrated lock leaves a marker: otherwise the old
-            // legacy key would re-enable protection at the next process start.
-            if (mode == TransferLockMode.NEVER &&
-                legacy != null && prefs.contains(key(legacy)))
-                editor.putString(key(scope), TransferLockMode.NEVER.name)
-            else if (mode == TransferLockMode.NEVER) editor.remove(key(scope))
-            else editor.putString(key(scope), mode.name)
-            val committed = editor.commit()
-            if (committed) changed()
-            committed
+            val digest = digest(scope)
+            val exactKey = POLICY + digest
+            val updates = mutableMapOf<String, Any?>(exactKey to mode.name)
+            if (mode == TransferLockMode.NEVER) {
+                // A migrated lock needs a durable disabled marker to override the legacy policy.
+                val legacy = RemoteTransferPrivacyScope.legacyForScope(scope)
+                if (legacy == null || storedMode(key(legacy)) == null) updates[exactKey] = null
+                updates[METHOD + digest] = null
+                updates[CONFIRM + digest] = null
+            }
+            save(updates)
         } catch (_: RuntimeException) {
             false
         }
     }
 
     /** How this scope is unlocked. An unreadable value means Android's own default, never a missing check. */
-    fun method(scope: String): TransferUnlockMethod = methodAt(digest(scope))
+    fun method(scope: String): TransferUnlockMethod = synchronized(policyWriteLock) { methodAt(digest(scope)) }
 
     private fun methodAt(digest: String): TransferUnlockMethod {
-        val wire = try { prefs.getString(METHOD + digest, null) } catch (_: ClassCastException) { null }
+        val entry = METHOD + digest
+        val wire = if (entry in unconfirmedRestore) unconfirmedRestore[entry]
+            else try { prefs.getString(entry, null) } catch (_: ClassCastException) { null }
         return TransferUnlockMethod.entries.firstOrNull { it.name == wire } ?: TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK
     }
 
     /** Ask again before deleting files, removing several jobs or changing logins. On unless turned off. */
-    fun confirmsSensitive(scope: String): Boolean = confirmsAt(digest(scope))
+    fun confirmsSensitive(scope: String): Boolean = synchronized(policyWriteLock) { confirmsAt(digest(scope)) }
 
-    private fun confirmsAt(digest: String): Boolean =
-        try { prefs.getBoolean(CONFIRM + digest, true) } catch (_: ClassCastException) { true }
+    private fun confirmsAt(digest: String): Boolean {
+        val entry = CONFIRM + digest
+        if (entry in unconfirmedRestore) return unconfirmedRestore[entry] as? Boolean ?: true
+        return try { prefs.getBoolean(entry, true) } catch (_: ClassCastException) { true }
+    }
 
     fun setMethod(scope: String, method: TransferUnlockMethod, authenticatedForChange: Boolean): Boolean =
-        setOption(scope, authenticatedForChange) { putString(METHOD + digest(scope), method.name) }
+        setOption(scope, authenticatedForChange, METHOD, method.name)
 
     fun setConfirmsSensitive(scope: String, on: Boolean, authenticatedForChange: Boolean): Boolean =
-        setOption(scope, authenticatedForChange) { putBoolean(CONFIRM + digest(scope), on) }
+        setOption(scope, authenticatedForChange, CONFIRM, on)
 
-    private fun setOption(scope: String, authenticatedForChange: Boolean,
-                          write: android.content.SharedPreferences.Editor.() -> Unit): Boolean = synchronized(policyWriteLock) {
-        if (mode(scope) != TransferLockMode.NEVER && !authenticatedForChange) return@synchronized false
-        try { prefs.edit().apply(write).commit().also { if (it) changed() } } catch (_: RuntimeException) { false }
+    private fun setOption(scope: String, authenticatedForChange: Boolean, field: String, value: Any): Boolean =
+        synchronized(policyWriteLock) {
+            if (mode(scope) != TransferLockMode.NEVER && !authenticatedForChange) return@synchronized false
+            save(mapOf(field + digest(scope) to value))
+        }
+
+    /** Android can publish a failed commit in its process cache. Read only the last confirmed policy. */
+    private fun save(updates: Map<String, Any?>): Boolean {
+        if (unconfirmedRestore.isNotEmpty() && !restoreConfirmedPolicy()) return false
+        val raw = try { prefs.all } catch (_: RuntimeException) { return false }
+        val before = updates.keys.associateWith { raw[it] }
+        if (applyAndVerify(updates)) {
+            changed()
+            return true
+        }
+        unconfirmedRestore.putAll(before)
+        restoreConfirmedPolicy()
+        return false
+    }
+
+    private fun restoreConfirmedPolicy(): Boolean {
+        if (!applyAndVerify(unconfirmedRestore)) return false
+        unconfirmedRestore.clear()
+        return true
+    }
+
+    private fun applyAndVerify(values: Map<String, Any?>): Boolean = try {
+        val editor = prefs.edit()
+        for ((key, value) in values) {
+            when (value) {
+                null -> editor.remove(key)
+                is String -> editor.putString(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Set<*> -> {
+                    require(value.all { it is String })
+                    @Suppress("UNCHECKED_CAST")
+                    editor.putStringSet(key, value as Set<String>)
+                }
+                else -> error("Unsupported privacy preference value")
+            }
+        }
+        editor.commit() && prefs.all.let { observed -> values.all { (key, value) -> observed[key] == value } }
+    } catch (_: RuntimeException) {
+        false
     }
 
     /**
@@ -147,9 +196,13 @@ internal class TransferPrivacyPolicyStore(context: Context) {
     fun sensitiveMethods(scope: String?): Set<TransferUnlockMethod> = synchronized(policyWriteLock) {
         val digests = if (scope != null) {
             if (mode(scope) == TransferLockMode.NEVER) emptyList() else listOf(digest(scope))
-        } else prefs.all.filter { (key, value) ->
-            key.startsWith(POLICY) && value != TransferLockMode.NEVER.name
-        }.keys.map { it.removePrefix(POLICY) }
+        } else {
+            val raw = prefs.all
+            val confirmed = if (unconfirmedRestore.isEmpty()) raw else raw + unconfirmedRestore
+            confirmed.filter { (key, value) ->
+                key.startsWith(POLICY) && value != null && value != TransferLockMode.NEVER.name
+            }.keys.map { it.removePrefix(POLICY) }
+        }
         val asked = digests.filter(::confirmsAt).map(::methodAt).toSet()
         // A stricter single method also satisfies "either".
         if (asked.size > 1) asked - TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK else asked
