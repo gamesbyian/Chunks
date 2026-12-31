@@ -10,6 +10,8 @@
 
 **Owner-approved language packs (2026-12-31):** [Community language packs and application localization](LANGUAGE-PACKS.md) is the normative import/export, language selection, translator catalog and acceptance contract. Pending implementation.
 
+**Owner-approved AYA workflows (2026-12-31):** [Optional AYA-assisted workflows](AYA-ASSISTED-WORKFLOWS.md) is the binding configuration questionnaire, module reuse, help, artwork, rule authoring and manual return/import contract, with AY1–AY7 acceptance. Pending implementation.
+
 **Owner-approved follow-up (2026-12-31):** [Independent engineering review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-31.md) findings are explicitly dispatched through the [active work queue](WORK-QUEUE.md#owner-approved-independent-review-follow-up-2026-12-31) and [issue #687](https://github.com/gamesbyian/Chunks/issues/687#issuecomment-8246236240), not a new campaign.
 
 **Active phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) is dispatched; structural engineering, maintainability, appropriate implementation techniques, efficiency and organization of working production code are the primary outcomes. Defect fixes and CI repair continue concurrently as secondary work before final qualification.
