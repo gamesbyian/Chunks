@@ -42,12 +42,12 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
     }
 
     /** For client-wide settings that do not depend on what each job has transferred. */
-    fun withoutLiveCounters() = BiglyBtQueueRoster(rows.map(Row::withoutLiveCounters), seedCount)
-
-    val allStoppedAndKnown: Boolean get() = rows.isNotEmpty() && rows.all(Row::stoppedAndKnown)
+    fun withoutLiveCounters() =
+        if (allStoppedAndKnown) this else BiglyBtQueueRoster(rows.map(Row::withoutLiveCounters), seedCount)
 
     /** Every job is identified, so a move can be checked against all of them, running ones included. */
-    val movable: Boolean get() = rows.isNotEmpty() && rows.all(Row::known)
+    val movable = rows.isNotEmpty() && rows.all(Row::known)
+    val allStoppedAndKnown = movable && rows.all(Row::stoppedAndKnown)
 
     // List positions are for paging. Only the native rank is sent to comparison and review.
     private val downloads get() = rows.size - (seedCount ?: 0)
@@ -93,40 +93,36 @@ internal data class BiglyBtQueueRoster private constructor(val rows: List<Row>, 
             "downloadDir", "torrentFile", "addedDate", "downloadedEver", "uploadedEver", "error", "isForced")
         private val hashPattern = Regex("[A-Fa-f0-9]{40}")
 
-        fun read(torrents: JSONArray): BiglyBtQueueRoster {
-            if (torrents.length() > MAX_ROWS) throw IOException("BiglyBT queue exceeds the review limit")
-            val ordered = arrayOfNulls<Row>(torrents.length())
+        /** Native ranks can repeat across seed and download queues. Never infer a move order across groups. */
+        fun read(torrents: JSONArray, start: BiglyBtRpc.Snapshot? = null): BiglyBtQueueRoster {
+            val count = torrents.length()
+            if (count > MAX_ROWS) throw IOException("BiglyBT queue exceeds the review limit")
+            val ordered = arrayOfNulls<Row>(count)
             val ids = HashSet<Long>()
             val hashes = HashSet<String>()
-            for (index in 0 until torrents.length()) {
+            var split = start != null
+            val parsed = List(count) { index ->
                 val raw = torrents.optJSONObject(index) ?: throw IOException("Invalid BiglyBT queue row")
-                val (position, row) = readRow(raw, ordered.size)
-                if (ordered[position - 1] != null || !ids.add(row.id) || !hashes.add(row.hash.lowercase(Locale.ROOT)))
+                val entry = readRow(raw, count)
+                val (rank, row) = entry
+                if (!ids.add(row.id) || !hashes.add(row.hash.lowercase(Locale.ROOT)))
                     throw IOException("Ambiguous BiglyBT queue roster")
-                ordered[position - 1] = row
+                if (ordered[rank - 1] != null) split = true
+                ordered[rank - 1] = row
+                entry
             }
-            return BiglyBtQueueRoster(ordered.map { requireNotNull(it) })
-        }
+            if (!split) return BiglyBtQueueRoster(ordered.map { requireNotNull(it) })
 
-        /** Native ranks can repeat across seed and download queues. Never infer a move order across groups. */
-        fun forQueues(torrents: JSONArray, start: BiglyBtRpc.Snapshot?): BiglyBtQueueRoster {
-            val count = torrents.length()
-            require(count <= MAX_ROWS)
-            val positions = (0 until count).map { torrents.getJSONObject(it).exactFileInteger("queuePosition") }
-            if (positions.distinct().size == count && start == null) return read(torrents)
             val expected = start?.jobs?.associateBy { it.nativeId }
             if (expected != null) require(expected.size == count)
-            val ids = mutableSetOf<Long>()
-            val hashes = mutableSetOf<String>()
             val seeds = sortedMapOf<Int, Row>()
             val downloads = sortedMapOf<Int, Row>()
-            for (index in 0 until count) {
+            for ((index, entry) in parsed.withIndex()) {
+                val (rank, row) = entry
                 val raw = torrents.getJSONObject(index)
-                val (rank, row) = readRow(raw, count)
-                require(ids.add(row.id) && hashes.add(row.hash.lowercase(Locale.ROOT)))
                 val seed = isSeed(raw)
                 val group = if (seed) seeds else downloads
-                require(group.put(rank, row) == null)
+                if (group.put(rank, row) != null) throw IOException("Ambiguous BiglyBT queue roster")
                 if (expected != null) {
                     val job = expected.getValue(row.id)
                     require(rank == job.splitPosition && row.hash == job.reportedHash && job.totalBytes == raw.exactFileInteger("totalSize") &&
