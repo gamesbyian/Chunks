@@ -20,6 +20,24 @@ class LocalCompletionTemplatesTest {
     private val file get() = File(context.noBackupFilesDir, "completion-templates.bin")
     private val rule = Rule("Secret file name", true, true, false, Rule.Match.NONE, 100, true)
 
+    @Test fun portableImportAddsOnlyMissingUnrestrictedTemplatesInOneCommit() {
+        val bound = rule.copy(name = Rule.SUGGESTED_NAME)
+        val key = LocalCompletionWatches.Key("a".repeat(40), "session", null, "/private/example")
+        val selection = LocalCompletionTemplates.Selection(key, 42, listOf(1))
+        val saved = requireNotNull(store.saveSelection(context, emptyList(), bound, selection))
+        val other = Rule.DEFAULT.copy(requireWifi = true)
+        val revision = store.revision.value
+        assertEquals(LocalCompletionTemplates.ImportResult(2, 2),
+            store.addPortable(context, listOf(bound, other, bound)))
+        assertEquals(revision + 1, store.revision.value)
+        val after = requireNotNull(store.read(context))
+        assertEquals(saved.single(), after.first())
+        assertEquals(listOf(bound, other), after.drop(1).map { it.rule })
+        assertTrue(after.drop(1).all { it.selection == null })
+        assertEquals(LocalCompletionTemplates.ImportResult(0, 0), store.addPortable(context, listOf(bound, other)))
+        assertEquals(revision + 1, store.revision.value)
+    }
+
     @Test fun utcWindowSurvivesMixedTemplatesAndRejectsMalformedImport() {
         val before = requireNotNull(store.save(context, emptyList(), rule))
         val original = file.readBytes()
