@@ -2,8 +2,10 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
@@ -11,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 
@@ -53,6 +56,27 @@ internal fun ResponsiveActionGroup(
         ) {
             CompositionLocalProvider(LocalButtonPadding provides CompactButtonPadding) {
                 content(Modifier.width(buttonWidth).heightIn(min = 48.dp).fillMaxRowHeight())
+            }
+        }
+    }
+}
+
+/** Keep file actions full-width when stacked. Compact controls may keep their own width in the row. */
+@Composable
+internal fun RemoteFileActionGroup(
+    equalWidths: Boolean,
+    stackSpacing: Dp = 8.dp,
+    content: @Composable (Modifier) -> Unit
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 380.dp || fontScale >= 1.5f) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(stackSpacing)) {
+                content(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                content(if (equalWidths) Modifier.weight(1f) else Modifier)
             }
         }
     }
