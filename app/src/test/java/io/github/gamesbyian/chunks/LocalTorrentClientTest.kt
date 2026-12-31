@@ -416,7 +416,7 @@ class LocalTorrentClientTest {
         target.observe()
         assertTrue(source.client.stoppedRouteOwner(hash, owner))
         assertEquals(0L, source.engine.status(hash)?.payloadDownloadedBytes)
-        val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local", "other")
+        val move = ClientJobTransfer(source.ops, target.ops, "local", "other")
         var recorded = 0
         suspend fun copy(approval: LateRoute, start: Boolean = false) =
             move.copy(hash, target.place.path, start, late = approval, recordMatch = {
@@ -481,7 +481,7 @@ class LocalTorrentClientTest {
         assertTrue("libtorrent's magnet keeps the job's tracker",
             (exported as ClientAddSource.Magnet).uri.contains("127.0.0.1"))
 
-        val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local-a", "local-b")
+        val move = ClientJobTransfer(source.ops, target.ops, "local-a", "local-b")
         val copy = move.copy(hash, null, startOnTarget = false)
         assertTrue("$copy", copy is ClientJobTransfer.CopyResult.Copied)
         assertTrue("re-created from the magnet", !(copy as ClientJobTransfer.CopyResult.Copied).viaMetainfo)
@@ -502,7 +502,7 @@ class LocalTorrentClientTest {
             assertTrue(liveSource.addStopped(p.torrent, source.place) is LocalAddResult.AddedStopped)
             source.observe()
             target.observe()
-            val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local-a", "local-b")
+            val move = ClientJobTransfer(source.ops, target.ops, "local-a", "local-b")
             val copy = move.copy(p.hash, null, startOnTarget = false)
             assertTrue("$copy", copy is ClientJobTransfer.CopyResult.Copied)
             target.observe()
@@ -534,7 +534,7 @@ class LocalTorrentClientTest {
             source.client.torrent(p.hash)?.completedBytes)
         source.observe()
 
-        val move = ClientJobTransfer(source.ops, source.client, target.ops, target.client, "local-a", "local-b")
+        val move = ClientJobTransfer(source.ops, target.ops, "local-a", "local-b")
         val copy = move.copy(p.hash, null, startOnTarget = false)
         assertTrue("$copy", copy is ClientJobTransfer.CopyResult.Copied)
         assertTrue((copy as ClientJobTransfer.CopyResult.Copied).viaMetainfo)

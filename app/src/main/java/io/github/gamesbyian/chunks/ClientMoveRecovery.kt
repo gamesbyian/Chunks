@@ -103,7 +103,7 @@ internal suspend fun finishJobMove(
         if (opened == null) ClientOperationOutcome.Refused(hash, "Could not open both clients; source kept")
         else retireJournaledClientJob(store, record, sourceClientId, targetClientId) { journal ->
             val (source, target) = opened
-            ClientJobTransfer(source, source.client, target, target.client, sourceClientId, targetClientId)
+            ClientJobTransfer(source, target, sourceClientId, targetClientId)
                 .retireReviewed(hash, reviewed, journal) {
                     ownerCurrent() && !receipts.blocksWrite(ProtocolOperationReceiptOwner.Key(targetClientId, hash))
                 }

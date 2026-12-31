@@ -20,11 +20,12 @@ class ClientJobTransferTest {
         var adds = 0
         var removes = 0
         var removedData: Boolean? = null
+        var folder = "/d"
         var onTorrentRead: () -> Unit = {}
         var onAdd: () -> Unit = {}
         override suspend fun session() = ClientSessionInfo(kind, "1", "/d", caps)
         override suspend fun torrents() = jobs.map { t(it) }
-        private fun t(h: String) = ClientTorrent(h, "n", ClientRunState.STOPPED, 1, 0, 0, 0, "/d")
+        private fun t(h: String) = ClientTorrent(h, "n", ClientRunState.STOPPED, 1, 0, 0, 0, folder)
         override suspend fun torrent(hash: String): ClientTorrent? {
             onTorrentRead()
             return if (hash in jobs) t(hash) else null
@@ -45,7 +46,7 @@ class ClientJobTransferTest {
     }
 
     private fun transfer(a: Fake, b: Fake) =
-        ClientJobTransfer(ClientOperations(a, 3, 1), a, ClientOperations(b, 3, 1), b,
+        ClientJobTransfer(ClientOperations(a, 3, 1), ClientOperations(b, 3, 1),
             "source-" + a.name, "target-" + b.name)
 
     @Test fun manualLookupGateOnlyAfterAbsenceAndBeforeDispatch() = runBlocking {
@@ -83,6 +84,19 @@ class ClientJobTransferTest {
         b.jobs.clear()
         assertTrue(t.retireSource(hash, copied) is ClientOperationOutcome.Refused)
         assertEquals(0, a.removes)
+    }
+
+    @Test fun aCopiedJobCannotBeRemovedFromAnUnreviewedSourceFolder() = runBlocking {
+        val source = Fake("source", mutableSetOf(hash))
+        val target = Fake("target")
+        val move = transfer(source, target)
+        val copied = move.copy(hash, null, false) as ClientJobTransfer.CopyResult.Copied
+        source.folder = "/another-place"
+        val outcome = move.retireSource(hash, copied, journal = { error("The removed job must be reviewed") })
+        assertTrue(outcome is ClientOperationOutcome.Refused)
+        assertEquals(0, source.removes)
+        assertEquals(setOf(hash), source.jobs)
+        assertEquals(setOf(hash), target.jobs)
     }
 
     @Test fun changingConnectionDuringTheSourceReadKeepsTheJobAndConsumesConsent() = runBlocking {
@@ -181,17 +195,17 @@ class ClientJobTransferTest {
         assertEquals(0, a.removes)
     }
 
-    @Test fun sameClientOrWrongOperationOwnerCannotConstructMove() {
+    @Test fun sameClientOrSharedAdapterCannotConstructMove() {
         val a = Fake("a"); val b = Fake("b")
         try {
-            ClientJobTransfer(ClientOperations(a), a, ClientOperations(b), b,
+            ClientJobTransfer(ClientOperations(a), ClientOperations(b),
                 "same-client", "same-client")
             throw AssertionError("Same canonical client identity must be refused")
         } catch (_: IllegalArgumentException) { }
         try {
-            ClientJobTransfer(ClientOperations(b), a, ClientOperations(b), b,
+            ClientJobTransfer(ClientOperations(b), ClientOperations(b),
                 "a", "b")
-            throw AssertionError("Mismatched operation owner must be refused")
+            throw AssertionError("Two operation owners on one adapter must be refused")
         } catch (_: IllegalArgumentException) { }
     }
 

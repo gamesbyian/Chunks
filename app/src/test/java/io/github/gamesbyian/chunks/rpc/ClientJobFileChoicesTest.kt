@@ -75,7 +75,7 @@ class ClientJobFileChoicesTest {
     }
 
     private suspend fun moved(from: ClientOperations, to: ClientOperations, hash: String, start: Boolean): ClientJobTransfer.CopyResult.Copied {
-        val transfer = ClientJobTransfer(from, from.client, to, to.client, "from", "to")
+        val transfer = ClientJobTransfer(from, to, "from", "to")
         val copied = asOwner { transfer.copy(hash, null, start) }
         assertTrue("$copied", copied is ClientJobTransfer.CopyResult.Copied)
         val retired = asOwner { transfer.retireSource(hash, copied as ClientJobTransfer.CopyResult.Copied) }

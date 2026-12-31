@@ -140,7 +140,7 @@ class LocalClientInteropTest {
                 srcDir.absolutePath, startNow = true)))
             assertTrue("$direction: source never seeded",
                 waitSeeding(src, hash, fx.totalBytes) { runCatching { src.reannounce(hash) } })
-            val transfer = ClientJobTransfer(srcOps, src, dstOps, dst,
+            val transfer = ClientJobTransfer(srcOps, dstOps,
                 sourceClientId = "test-$direction-source", targetClientId = "test-$direction-target")
             val copied = transfer.copy(hash, dstDir.absolutePath, startOnTarget = true)
             assertTrue("$direction copy: $copied", copied is ClientJobTransfer.CopyResult.Copied)
@@ -220,7 +220,7 @@ class LocalClientInteropTest {
             assertTrue("$direction: source never seeded", waitSeeding(src, hash, fx.totalBytes) {
                 if (!toRemote) runCatching { srcOps.recheck(hash) }
             })
-            val transfer = ClientJobTransfer(srcOps, src, dstOps, dst,
+            val transfer = ClientJobTransfer(srcOps, dstOps,
                 sourceClientId = "test-$direction-source", targetClientId = "test-$direction-target")
             // A copied magnet needs metadata from a peer before Start can be observed:
             // keep Local dialling Transmission while the copy's own readback runs.

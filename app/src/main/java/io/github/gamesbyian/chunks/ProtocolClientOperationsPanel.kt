@@ -632,7 +632,7 @@ internal fun ProtocolClientOperationsPanel(
             operations, { currentOwner === operations && isOwnerCurrent() }) { record, target, job ->
             finishMove(target, record) { journal, authorized ->
                 val destination = target.createOperations()
-                ClientJobTransfer(operations, operations.client, destination, destination.client, sourceClientId, target.id)
+                ClientJobTransfer(operations, destination, sourceClientId, target.id)
                     .retireReviewed(record.infoHash, job, journal, authorized)
             }
         } }

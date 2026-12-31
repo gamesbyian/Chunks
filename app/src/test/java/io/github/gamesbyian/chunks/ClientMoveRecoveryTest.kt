@@ -66,7 +66,7 @@ class ClientMoveRecoveryTest {
 
     private fun copied(): TransferMove.Record = runBlocking {
         val from = ops(source); val to = ops(target)
-        val transfer = ClientJobTransfer(from, source, to, target, "source", "target")
+        val transfer = ClientJobTransfer(from, to, "source", "target")
         val receipt = transfer.copy(hash, null, false) as ClientJobTransfer.CopyResult.Copied
         requireNotNull(journalVerifiedCopy(store(), transfer, receipt, "source", "target"))
     }
@@ -78,7 +78,7 @@ class ClientMoveRecoveryTest {
                        to: String = "target", current: () -> Boolean = { true }) = runBlocking {
         val destination = ops(target); val origin = ops(source)
         retireJournaledClientJob(store(), record, from, to) { journal ->
-            ClientJobTransfer(origin, source, destination, target, from, to)
+            ClientJobTransfer(origin, destination, from, to)
                 .retireReviewed(record.infoHash, requireNotNull(reviewed), journal, current)
         }
     }
@@ -140,7 +140,7 @@ class ClientMoveRecoveryTest {
         val local = io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
         source.registration = LocalJobRegistration("engine:1", "/d")
         val from = ops(source); val to = ops(target)
-        val transfer = ClientJobTransfer(from, source, to, target, local.value, "target")
+        val transfer = ClientJobTransfer(from, to, local.value, "target")
         runBlocking {
             val receipt = transfer.copy(hash, null, false) as ClientJobTransfer.CopyResult.Copied
             requireNotNull(journalVerifiedCopy(store(), transfer, receipt, local.value, "target"))

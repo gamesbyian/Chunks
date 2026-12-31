@@ -887,7 +887,7 @@ class RealClientInteropTest {
             }
             assertTrue("$tag: source never verified its payload", seeding)
 
-            val transfer = ClientJobTransfer(srcOps, src, dstOps, dst,
+            val transfer = ClientJobTransfer(srcOps, dstOps,
                 sourceClientId = "interop-$tag-source", targetClientId = "interop-$tag-target")
             val copied = transfer.copy(hash, dstDir.absolutePath, startOnTarget = true)
             assertTrue("$tag copy: $copied", copied is ClientJobTransfer.CopyResult.Copied)
@@ -946,13 +946,13 @@ class RealClientInteropTest {
                 val dst = operations(to)
                 assertVerified("$tag source_add_stopped", src.add(ClientAddRequest(
                     ClientAddSource.TorrentFile(fx.result.torrent), null, startNow = false)))
-                val transfer = ClientJobTransfer(src, src.client, dst, dst.client, "$tag-source", "$tag-target")
+                val transfer = ClientJobTransfer(src, dst, "$tag-source", "$tag-target")
                 val copied = transfer.copy(hash, targetDirectory = null, startOnTarget = false)
                 assertTrue("$tag copy: $copied", copied is ClientJobTransfer.CopyResult.Copied)
             }
             val src = operations(from)
             val dst = operations(to)
-            val restored = ClientJobTransfer(src, src.client, dst, dst.client, "$tag-source", "$tag-target")
+            val restored = ClientJobTransfer(src, dst, "$tag-source", "$tag-target")
             var journaled = 0
             val reviewed = requireNotNull(src.client.torrent(hash))
             val moved = reviewed.copy(downloadDirectory = reviewed.downloadDirectory + "-other")
@@ -1036,7 +1036,7 @@ class RealClientInteropTest {
         val tag = "$from->$to"
         assertVerified("$tag source_add_stopped", srcOps.add(ClientAddRequest(
             ClientAddSource.TorrentFile(fx.result.torrent), null, startNow = false)))
-        val transfer = ClientJobTransfer(srcOps, src, dstOps, dst,
+        val transfer = ClientJobTransfer(srcOps, dstOps,
             sourceClientId = "live-$tag-source", targetClientId = "live-$tag-target")
         val copied = transfer.copy(hash, targetDirectory = null, startOnTarget = false)
         assertTrue("$tag copy: $copied", copied is ClientJobTransfer.CopyResult.Copied)
