@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
-import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.rpc.ClientPeerCopy
@@ -75,9 +75,9 @@ internal object LocalToClientFill {
         val peer = source()
         if (peer.isPrivate) return Refused("This is a private torrent. Its peers may come only from its own tracker.")
         if (!peer.isActive) return Refused("$label is not running this torrent, so it cannot receive. Start it there first.")
-        return when (val at = ServerToLocalCopy.peerAddress(peer, resolve, entered)) {
-            is ServerToLocalCopy.PeerAddress.Refused -> Refused(at.reason, at.addressProblem)
-            is ServerToLocalCopy.PeerAddress.At -> Ready(LocalFolderOwner(identity, local.nativeReviewToken, local.savePath),
+        return when (val at = RemotePeerAddress.resolve(peer, resolve, entered)) {
+            is RemotePeerAddress.Refused -> Refused(at.reason, at.addressProblem)
+            is RemotePeerAddress.At -> Ready(LocalFolderOwner(identity, local.nativeReviewToken, local.savePath),
                 at.literal, peer.listenPort.toInt(), at.source.label, local.doneBytes, local.wantedBytes, held, wanted)
         }
     }

@@ -21,7 +21,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.LocalReachability
-import io.github.gamesbyian.chunks.model.ServerToLocalCopy
+import io.github.gamesbyian.chunks.rpc.RemotePeerAddress
 import io.github.gamesbyian.chunks.rpc.RemotePeerSource
 import io.github.gamesbyian.chunks.rpc.withDirectSocket
 import java.io.IOException
@@ -84,10 +84,10 @@ internal object PeerPortCheck {
         if (!current()) return "This client changed. Open it in Transfers instead."
         val listener = source()?.takeIf { it.listenPort in 1L..65_535L }
             ?: return "$label did not report one exact incoming port, so there is nothing to test."
-        return when (val at = ServerToLocalCopy.peerAddress(listener, resolve, null)) {
-            is ServerToLocalCopy.PeerAddress.Refused ->
+        return when (val at = RemotePeerAddress.resolve(listener, resolve, null)) {
+            is RemotePeerAddress.Refused ->
                 if (at.addressProblem) "Chunks could not find an address for $label." else at.reason
-            is ServerToLocalCopy.PeerAddress.At -> {
+            is RemotePeerAddress.At -> {
                 if (!current()) return "This client changed. Open it in Transfers instead."
                 val port = listener.listenPort.toInt()
                 val near = LocalReachability.addressKind(at.literal) != LocalReachability.AddressKind.PUBLIC
