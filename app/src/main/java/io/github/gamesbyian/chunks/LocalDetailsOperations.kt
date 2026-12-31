@@ -46,7 +46,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** The exact-identity engine calls canonical local Details may make; production uses [LocalTorrentEngine]. */
 internal interface LocalDetailsPort {
@@ -911,7 +910,7 @@ internal fun LocalDetailsRemove(
                     if (fullReview != null) port.removeFullIdentityWithData(shown)
                     else port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
                 }.getOrElse { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
-                localDeleteDataFeedback(receipt, awaitDeleteReadback(receipt))
+                localDeleteDataFeedback(receipt, receipt.awaitReadback())
             }
         } },
         enabled = !locked && dataRemovable,
@@ -969,7 +968,7 @@ private fun VerifiedFileDeletionReview(
                 val port = engine() ?: return@run LocalDetailsRuns.ENGINE_UNAVAILABLE
                 val receipt = try { port.removeVerifiedPayload(shown, checked) }
                     catch (_: Exception) { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
-                val readback = awaitDeleteReadback(receipt)
+                val readback = receipt.awaitReadback()
                 if (readback == LocalDeleteDataReadback.ABSENT &&
                     runCatching { port.exactV2Status(identity) == null }.getOrDefault(false).not())
                     if (multiple) "The files are absent. Transfer removal is unconfirmed. Refresh before any further action."
@@ -988,26 +987,6 @@ internal fun localDeleteBackingText(observation: LocalDeleteDataPreview?): Strin
         null -> "Delete-data is unavailable for this transfer while its file mapping or inventory cannot be verified. " +
             "Keeping data remains available."
     }
-
-/** Bounded, suspending wait for the asynchronous native deletion's independent readback (never a retry). */
-internal suspend fun awaitDeleteReadback(
-    receipt: LocalDeleteDataReceipt, timeoutMs: Long = 15_000L
-): LocalDeleteDataReadback = withContext(Dispatchers.IO) {
-    val settled = receipt.nativeCompletion ?: return@withContext LocalDeleteDataReadback.UNAVAILABLE
-    if (receipt.dispatch != LocalDeleteDataDispatch.REQUESTED && receipt.dispatch != LocalDeleteDataDispatch.UNCERTAIN)
-        return@withContext LocalDeleteDataReadback.UNAVAILABLE
-    val value = withTimeoutOrNull(timeoutMs) {
-        if (settled.await() == null) return@withTimeoutOrNull LocalDeleteDataReadback.UNAVAILABLE
-        var observed = receipt.payloadReadback()
-        while (observed == LocalDeleteDataReadback.UNAVAILABLE) {
-            delay(150)
-            observed = receipt.payloadReadback()
-        }
-        observed
-    } ?: receipt.payloadReadback()
-    if (value == LocalDeleteDataReadback.ABSENT) receipt.volumeAfter = LocalDeleteSpace.volume(receipt.targets)
-    value
-}
 
 // One wording for the device screen and canonical Details.
 

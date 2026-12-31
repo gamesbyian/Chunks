@@ -2890,7 +2890,7 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN)
                         }
-                        val deletion = withContext(Dispatchers.IO) { awaitDeleteReadback(receipt) }
+                        val deletion = receipt.awaitReadback()
                         message = localDeleteDataFeedback(receipt, deletion)
                         inventory.markStale()
                     }

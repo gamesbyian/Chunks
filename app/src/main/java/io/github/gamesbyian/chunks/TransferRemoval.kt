@@ -321,7 +321,7 @@ private suspend fun removeOnDevice(row: UnifiedTransferObservation, port: LocalD
             else port.removeWithDataIfMatching(shown.infoHash, shown.name, shown.savePath, shown.nativeReviewToken)
         }
     }.getOrElse { LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN) }
-    return deviceDeletionResult(receipt, awaitDeleteReadback(receipt), stillListed())
+    return deviceDeletionResult(receipt, receipt.awaitReadback(), stillListed())
 }
 
 internal fun deviceDeletionResult(

@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.engine
 
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.LocalDeleteSpace
-import io.github.gamesbyian.chunks.awaitDeleteReadback
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.nio.file.Files
@@ -92,7 +91,7 @@ class LocalVerifiedDeletionInstrumentedTest {
             while (receipt.payloadReadback() == LocalDeleteDataReadback.UNAVAILABLE && System.nanoTime() < deadline)
                 Thread.sleep(50)
             assertEquals(LocalDeleteDataReadback.ABSENT, receipt.payloadReadback())
-            kotlinx.coroutines.runBlocking { awaitDeleteReadback(receipt) }
+            kotlinx.coroutines.runBlocking { receipt.awaitReadback() }
             assertNotNull(requireNotNull(receipt.volumeBefore).delta(requireNotNull(receipt.volumeAfter)))
             assertEquals(1 to 0, engine.nativeDeletionAlertCounts())
             assertFalse(payload.exists())
