@@ -160,11 +160,11 @@ jobs:
           import pathlib, sys, xml.etree.ElementTree as ET
           root = pathlib.Path("app/build/test-results/testDebugUnitTest")
           expected = {
-              "RemoteCreateSeedTest": ("CHUNKS_CREATE_SEED:", 6),
-              "RemoteCreateSeedFormatsTest": ("CHUNKS_CREATE_SEED_FULL:", 1),
+              "RemoteCreateSeedTest": ("CHUNKS_CREATE_SEED:", 6, 3),
+              "RemoteCreateSeedFormatsTest": ("CHUNKS_CREATE_SEED_FULL:", 1, 1),
           }
           ready = True
-          for name, (marker, minimum) in expected.items():
+          for name, (marker, tests, minimum) in expected.items():
               result = ET.parse(root / f"TEST-io.github.gamesbyian.chunks.create.{name}.xml").getroot()
               print(name, result.attrib.get("tests"), result.attrib.get("skipped"), result.attrib.get("failures"))
               for case in result.findall("testcase"):
@@ -172,7 +172,8 @@ jobs:
                       print(case.attrib["name"], (failure.text or "")[:5000])
               lines = [line for line in (result.findtext("system-out") or "").splitlines() if line.startswith(marker)]
               print("\n".join(lines))
-              ready = ready and len(lines) >= minimum and int(result.attrib["failures"]) == 0
+              ready = (ready and len(lines) >= minimum and int(result.attrib["tests"]) == tests
+                       and all(int(result.attrib.get(k, 0)) == 0 for k in ("failures", "errors", "skipped")))
           raise SystemExit(int(bool(int(sys.argv[1])) or not ready))
           PYTHON
       - name: Run the Prowlarr journey without torrent clients
