@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -126,7 +127,10 @@ class ChunksComponentRenderTest {
         assertTrue(center(check) != blankCheck)
         assertTrue(center(radio) != blankRadio)
         check.performClick().assertIsOff()
-        radio.performClick()
+        radio.performClick().assertIsNotSelected()
+        // Capture the silhouettes after any interaction feedback has faded.
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.waitForIdle()
         assertTrue(center(check) == blankCheck)
         assertTrue(center(radio) == blankRadio)
     }
