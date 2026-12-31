@@ -8136,7 +8136,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (!handle.isValid) return@synchronized null
             handle.withOwnedStatus(TorrentHandle.QUERY_NAME) { status ->
                 val flags = status.runFlags()
-                val identity = if (flags.automaticallyManaged) readVerifiedInfohashes(hash)?.identity else null
+                val identity = if (flags.automaticallyManaged) verifiedInfohashes(hash, handle, status)?.identity else null
                 LocalQueueActivity.Job(transferState(status.state()), flags.paused, flags.automaticallyManaged,
                     status.errorCode()?.isError == true,
                     nativeReviewTokens[hash]?.takeIf { it.isNotBlank() } ?: return@synchronized null,
@@ -8185,7 +8185,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val rows = handles.map { (hash, handle) ->
             val metadata = handle.torrentFile()?.takeIf { it.isValid }
                 ?: throw java.io.IOException("One Local transfer has no verified definition")
-            val observed = snapshot(hash, handle)
+            val observed = snapshot(hash, handle, readTrackers = false, readAvailability = false)
                 ?: throw java.io.IOException("One Local transfer was not observable")
             val identity = LocalResumeIdentity.read(metadata)
             val position = handle.queuePosition()
@@ -8266,11 +8266,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             } finally { locator.delete() }
             return null
         }
-        if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
-            throw java.io.IOException("The local transfer does not have the reviewed resume identity")
+        requireRetainedIdentity(store, key, reviewed)
         requireReviewedNativeIdentity(handle, reviewed)
         return snapshot(key, handle, readAvailability = readAvailability)
             ?: throw java.io.IOException("The local transfer is not observable")
+    }
+
+    private fun requireRetainedIdentity(store: LocalResumeDatabase, key: String, reviewed: TorrentIdentity) {
+        if (store.boundIdentity(key) != reviewed || store.retainedMetainfo(key) == null)
+            throw java.io.IOException("The local transfer does not have the reviewed resume identity")
     }
 
     private fun requireReviewedNativeIdentity(handle: TorrentHandle, reviewed: TorrentIdentity) {
@@ -8416,21 +8420,34 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Current native full digests. A v2 or hybrid also needs the independently bound durable identity. */
     @Synchronized
-    internal fun readVerifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? {
+    internal fun readVerifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = synchronized(handles) {
         val key = normal(infoHash)
+        val handle = handles[key] ?: return@synchronized null
+        verifiedInfohashes(key, handle)
+    }
+
+    /** Called with the engine and its handle roster held. Queue review already owns the native status read. */
+    private fun verifiedInfohashes(key: String, handle: TorrentHandle, status: TorrentStatus? = null): LocalVerifiedInfohashes? {
         if (!started || key in pendingVerifiedAdds || key in unresolvedVerifiedRestores) return null
         return try {
-            synchronized(handles) {
-                val handle = handles[key]?.takeIf { it.isValid } ?: return null
-                val token = nativeReviewTokens[key]?.takeIf(String::isNotBlank) ?: return null
-                val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
-                val observed = LocalResumeIdentity.read(info)
+            if (!handle.isValid) return null
+            val token = nativeReviewTokens[key]?.takeIf(String::isNotBlank) ?: return null
+            val info = handle.torrentFile()?.takeIf { it.isValid } ?: return null
+            val observed = LocalResumeIdentity.read(info)
+            if (observed.legacyLocator() != key) return null
+            if (observed.v2 == null) {
                 val bound = resumeEvents?.boundIdentity(key)
-                if (observed.legacyLocator() != key ||
-                    (observed.v2 != null || bound != null) && bound != observed) return null
-                if (observed.v2 != null && exactStatus(observed) == null) return null
-                LocalVerifiedInfohashes(observed, token)
+                if (bound != null && bound != observed) return null
+            } else {
+                val store = resumeEvents as? LocalResumeDatabase ?: return null
+                requireRetainedIdentity(store, key, observed)
+                // The native definition and retained resume own full topics. A lightweight status can
+                // omit one of them during restore, but must be readable for this same live handle.
+                requireReviewedNativeIdentity(handle, observed)
+                if (!handle.isValid) return null
+                if (status == null) handle.withBasicNativeStatus { Unit }
             }
+            LocalVerifiedInfohashes(observed, token)
         } catch (_: Exception) { null }
     }
 
