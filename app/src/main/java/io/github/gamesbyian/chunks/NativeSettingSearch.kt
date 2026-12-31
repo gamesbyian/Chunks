@@ -40,7 +40,9 @@ internal object NativeSettingSearch {
     /** [value] is null for a setting whose section shows it without a comparable number. */
     data class Match(val section: Client, val key: String, val label: String, val value: String?)
 
-    const val MAX_SHOWN = 12
+    data class Search(val total: Int, val shown: List<Match>)
+
+    private const val MAX_SHOWN = 12
 
     private val network = mapOf(
         Client.TRANSMISSION_NETWORK to mapOf("dht" to "dht-enabled", "pex" to "pex-enabled", "lsd" to "lpd-enabled",
@@ -107,7 +109,7 @@ internal object NativeSettingSearch {
             .associateWith { section -> PortableNativeSettings.labels(section).mapValues { it.key } }
 
     class Setting(
-        section: Client, val key: String, val label: String, val nativeNames: Set<String>, val comparable: Boolean
+        val section: Client, val key: String, val label: String, val nativeNames: Set<String>, val comparable: Boolean
     ) {
         private val name = plainSettingSearch(label)
         private val aliases = nativeNames.map(::plainSettingSearch)
@@ -141,21 +143,31 @@ internal object NativeSettingSearch {
     /** Indexed names without a setting behind them. */
     fun unknownKeys(section: Client): Set<String> = native[section].orEmpty().keys - settings(section).map { it.key }.toSet()
 
-    /** Only settings in the current [readings] have a value. Every word of [query] must match one setting. */
-    fun find(readings: Map<Client, Map<String, Long>>, query: String): List<Match> {
+    /** Count every match, but format only the rows the current section can show. */
+    fun find(readings: Map<Client, Map<String, Long>>, query: String): Search {
         val phrase = plainSettingSearch(query)
-        if (phrase.isEmpty()) return emptyList()
+        if (phrase.isEmpty()) return Search(0, emptyList())
         val words = phrase.split(' ')
-        return readings.flatMap { (section, values) ->
-            settings(section).mapNotNull { setting ->
-                if (!words.all { it in setting.searchText }) return@mapNotNull null
-                val observed = values[setting.key]
-                if (setting.comparable && observed == null) return@mapNotNull null
-                val shown = observed?.takeIf { setting.comparable }
-                    ?.let { PortableNativeSettings.display(section, setting.key, it) }
-                Match(section, setting.key, setting.label, shown) to setting.rank(phrase)
+        // Stable priority order: native alias, label, then remaining words.
+        val ranked = Array(3) { ArrayList<Setting>(MAX_SHOWN) }
+        var total = 0
+        for ((section, values) in readings) {
+            for (setting in settings(section)) {
+                if (setting.comparable && setting.key !in values) continue
+                if (!words.all { it in setting.searchText }) continue
+                total++
+                val matches = ranked[setting.rank(phrase)]
+                if (matches.size < MAX_SHOWN) matches.add(setting)
             }
-        }.sortedBy { it.second }.map { it.first }
+        }
+        val shown = ranked.asSequence().flatten().take(MAX_SHOWN).map { setting ->
+            val section = setting.section
+            val shownValue = if (setting.comparable) readings[section]?.get(setting.key)?.let { observed ->
+                PortableNativeSettings.display(section, setting.key, observed)
+            } else null
+            Match(section, setting.key, setting.label, shownValue)
+        }.toList()
+        return Search(total, shown)
     }
 
     /** True for a client's own complete setting name, such as `max_active_downloads` or `alt-speed-down`. */
@@ -180,11 +192,11 @@ internal fun NativeSettingSearchField(readings: Map<Client, Map<String, Long>>, 
         if (query.isBlank()) return@Column
         val found = remember(readings, query) { NativeSettingSearch.find(readings, query) }
         Text(when {
-            found.isEmpty() -> "No loaded setting matches. A section that is still loading or not reported is not searched."
-            found.size > NativeSettingSearch.MAX_SHOWN -> "Showing ${NativeSettingSearch.MAX_SHOWN} of ${found.size} matches"
-            else -> "${found.size} ${if (found.size == 1) "match" else "matches"}"
+            found.total == 0 -> "No loaded setting matches. A section that is still loading or not reported is not searched."
+            found.total > found.shown.size -> "Showing ${found.shown.size} of ${found.total} matches"
+            else -> "${found.total} ${if (found.total == 1) "match" else "matches"}"
         }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        found.take(NativeSettingSearch.MAX_SHOWN).forEach { match ->
+        found.shown.forEach { match ->
             TextButton(onClick = { if (current()) show(match) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("${match.label} · ${match.value ?: "see section"} · ${match.section.title}", Modifier.fillMaxWidth())
             }

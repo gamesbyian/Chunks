@@ -11,7 +11,7 @@ class NativeSettingSearchTest {
         Client.QBITTORRENT_NETWORK to mapOf("peers_global" to 500L),
         Client.QBITTORRENT_BANDWIDTH to mapOf("download-policy" to 0L, "upload-policy" to 1024L))
 
-    private fun find(query: String) = NativeSettingSearch.find(readings, query)
+    private fun find(query: String) = NativeSettingSearch.find(readings, query).shown
 
     @Test fun nativeAndPlainNamesFindTheSameTypedSetting() {
         val byName = find("max_active_downloads").first()
@@ -39,9 +39,28 @@ class NativeSettingSearchTest {
         val named = ClientSettings.find("max_active_downloads").first()
         fun current(values: Map<String, Long>) = mapOf(section to values)
         assertEquals(section to "downloads", named.section to named.key)
-        assertEquals("3 slots", NativeSettingSearch.find(current(mapOf("downloads" to 3L)), "max_active_downloads").first().value)
-        assertEquals("9 slots", NativeSettingSearch.find(current(mapOf("downloads" to 9L)), "max_active_downloads").first().value)
-        assertTrue(NativeSettingSearch.find(current(emptyMap()), "max_active_downloads").isEmpty())
+        assertEquals("3 slots", NativeSettingSearch.find(current(mapOf("downloads" to 3L)), "max_active_downloads").shown.first().value)
+        assertEquals("9 slots", NativeSettingSearch.find(current(mapOf("downloads" to 9L)), "max_active_downloads").shown.first().value)
+        assertTrue(NativeSettingSearch.find(current(emptyMap()), "max_active_downloads").shown.isEmpty())
+    }
+
+    @Test fun broadSearchCountsHiddenRowsAndKeepsStableRankAcrossSections() {
+        val observed = Client.entries.reversed().associateWith { section ->
+            buildMap {
+                for (setting in NativeSettingSearch.settings(section)) {
+                    val value = (-1L..128L).firstOrNull { PortableNativeSettings.accepts(section, setting.key, it) }
+                    if (value != null) put(setting.key, value)
+                }
+            }
+        }
+        val phrase = "e"
+        val expected = observed.keys.flatMap(NativeSettingSearch::settings)
+            .filter { phrase in it.searchText && (!it.comparable || it.key in observed.getValue(it.section)) }
+            .sortedBy { it.rank(phrase) }
+        val search = NativeSettingSearch.find(observed, phrase)
+        assertTrue(expected.size > 12)
+        assertEquals(expected.size, search.total)
+        assertEquals(expected.take(12).map { it.section to it.key }, search.shown.map { it.section to it.key })
     }
 
     @Test fun everyIndexedNameBelongsToARealSetting() {
