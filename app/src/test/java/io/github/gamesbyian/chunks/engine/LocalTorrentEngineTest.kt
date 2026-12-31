@@ -2221,9 +2221,8 @@ class LocalTorrentEngineTest {
 
     @Test fun selectedPriorityReviewLeavesUnreviewedNativeSlotsAlone() {
         val native = engine()
-        val definition = fixture().torrent
-        val identity = TorrentMetainfoReader.inspectV2(definition).identity
-        val transfer = added(native.addStoppedChecked(definition, temp.newFolder("selected-priority"), identity))
+        val definition = fixture(v1Only = true).torrent
+        val transfer = added(native.addStopped(definition, temp.newFolder("selected-priority")))
         val before = requireNotNull(native.files(transfer.infoHash))
         val selected = before.last()
         assertTrue(before.size > 1)
