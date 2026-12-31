@@ -4,6 +4,8 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.*
 import io.github.gamesbyian.chunks.engine.FinishInOrderPlanner
 import io.github.gamesbyian.chunks.engine.FinishInOrderRecord
+import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -110,6 +112,33 @@ class FinishInOrderDefaultTest {
         assertTrue(reopened.remove(hash))
         assertEquals(pending, reopened.get(owner))
         assertTrue(reopened.remove(owner))
+    }
+
+    @Test fun localSchedulingFindsExactLegacyAndHybridPoliciesWithoutBorrowingRemoteWork() {
+        val local = FinishInOrderStore(context)
+        val remote = FinishInOrderStore(context, "https://host.example/RPC2\u0000user")
+        val row = LocalTransferStatus(hash, "Fixture", LocalTransferState.DOWNLOADING,
+            false, 0, 24L, 0L, 0L, 0L, 0, "/downloads", null)
+        val record = FinishInOrderRecord(FinishInOrderPlanner.Policy(FinishInOrderPlanner.Mode.BALANCED,
+            listOf(FinishInOrderPlanner.OrderedFile(0, "a", 8), FinishInOrderPlanner.OrderedFile(1, "b", 16))))
+        assertTrue(remote.save(hash, record))
+        assertTrue(local.localScheduled(listOf(row)) { true }.isEmpty())
+
+        assertTrue(local.save(hash, record))
+        val prefs = context.getSharedPreferences("chunks_finish_in_order_v1", 0)
+        val ownerKey = "owner_" + privateTransferRecordKey(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash)
+        assertTrue(prefs.edit().remove(ownerKey).commit())
+        assertEquals(listOf(hash to row), local.localScheduled(listOf(row)) { true })
+        assertTrue(prefs.contains(ownerKey))
+
+        val pair = TorrentIdentity(hash, "b".repeat(64))
+        val hybrid = row.copy(verifiedV2Identity = pair)
+        assertTrue(local.localScheduled(listOf(hybrid)) { true }.isEmpty())
+        assertTrue(local.save(pair.encode(), record.copy(finished = true,
+            pending = listOf(FinishInOrderPlanner.Change(0, 4, 7)))))
+        assertEquals(listOf(pair.encode() to hybrid), local.localScheduled(listOf(hybrid)) { true })
+        assertTrue(local.localScheduled(listOf(hybrid.copy(selectionHeld = true))) { true }.isEmpty())
+        assertTrue(local.localScheduled(listOf(hybrid)) { false }.isEmpty())
     }
 
     @Test fun categoryOverridesAreScopedReversibleAndOnlyApplyToClearFileSets() {
