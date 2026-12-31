@@ -27,9 +27,11 @@ class ArchiveQaLinkageTest(unittest.TestCase):
             target.parent.mkdir(parents=True)
             target.touch()
             self.assertEqual((2, [(owner, "review", "()V")]),
-                             verify_archive_qa_linkage.missing_links(bytecode, dex, root))
+                             verify_archive_qa_linkage.missing_links(bytecode, io.StringIO(dex), root))
             fixed = dex.replace("0x0009 (PUBLIC STATIC)", "0x0001 (PUBLIC)")
-            self.assertEqual((2, []), verify_archive_qa_linkage.missing_links(bytecode, fixed, root))
+            fixed += ("  Class descriptor  : 'Lother/Unrelated;'\n"
+                      "      name : 'review'\n      type : '()V'\n      access : 0x0009 (PUBLIC STATIC)\n")
+            self.assertEqual((2, []), verify_archive_qa_linkage.missing_links(bytecode, io.StringIO(fixed), root))
 
 
 class AndroidShellFailureTest(unittest.TestCase):
