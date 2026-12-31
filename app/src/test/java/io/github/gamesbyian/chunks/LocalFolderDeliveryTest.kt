@@ -140,7 +140,7 @@ class LocalFolderDeliveryTest {
                 LocalFolderDeliveryRunner.observe(app, engine!!, engine!!.list()) { true }
                 Thread.sleep(50)
             }
-            assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+            assertFalse(LocalFolderDeliveryRunner.hasPending(app, engine!!.list()))
             assertFalse("nothing leaves before the files are complete", File(disk, name).exists())
             assertEquals(LocalCommandOutcome.VERIFIED, engine!!.recheckRegistration(row).outcome)
             // The process ended in between: the saved rule and password are enough to continue.
@@ -149,10 +149,10 @@ class LocalFolderDeliveryTest {
             // The service must stay for it even before the lane starts, and must not stay afterwards.
             val inventory = engine!!.list()
             val complete = inventory.single()
-            assertEquals(1, LocalFolderDeliveryRunner.pending(app, inventory))
-            assertEquals(0, LocalFolderDeliveryRunner.pending(app, listOf(complete, complete)))
+            assertTrue(LocalFolderDeliveryRunner.hasPending(app, inventory))
+            assertFalse(LocalFolderDeliveryRunner.hasPending(app, listOf(complete, complete)))
             observeUntil(rule.owner, LocalFolderDeliveries.Phase.DONE)
-            assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+            assertFalse(LocalFolderDeliveryRunner.hasPending(app, engine!!.list()))
             assertDelivered(File(disk, name))
             assertTrue(File(save, "Show/one.mkv").isFile)
             // The finished delivery is one confirmed action of this exact transfer.
@@ -416,7 +416,7 @@ class LocalFolderDeliveryTest {
         LocalFolderDeliveries.restart()
         LocalFolderDeliveries.load(app)
         observeUntil(refused.owner, LocalFolderDeliveries.Phase.SIGN_IN)
-        assertEquals(0, LocalFolderDeliveryRunner.pending(app, engine!!.list()))
+        assertFalse(LocalFolderDeliveryRunner.hasPending(app, engine!!.list()))
         assertTrue(LocalFolderDeliveries.signIn(app, refused.owner, "again"))
         observeUntil(refused.owner, LocalFolderDeliveries.Phase.REVIEW)
         assertEquals(0, taken.list()!!.size)
