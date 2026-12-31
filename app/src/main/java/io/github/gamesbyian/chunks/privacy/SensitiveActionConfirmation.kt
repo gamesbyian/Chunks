@@ -31,6 +31,7 @@ import io.github.gamesbyian.chunks.LocalEngineService
 import io.github.gamesbyian.chunks.OutlinedButton
 import io.github.gamesbyian.chunks.R
 import io.github.gamesbyian.chunks.TransferCollectionStore
+import java.lang.ref.WeakReference
 import java.util.UUID
 
 /**
@@ -46,21 +47,26 @@ internal object SensitiveActionConfirmation {
     /** One Android prompt. Replaced in tests, which have no biometric or keyguard screen. */
     internal var prompt: (Activity, String, TransferUnlockMethod, (Boolean) -> Unit) -> Unit = ::askAndroid
 
-    private class Confirmation(val activity: Activity)
+    private class Confirmation(activity: Activity) {
+        private val owner = WeakReference(activity)
+        fun live() = owner.get()?.isDestroyed == false
+    }
 
     private var waiting: Confirmation? = null
 
     /** [always] asks even with no transfer lock on: for the one action that lets saved passwords leave the app. */
     fun request(context: Context, title: String, scope: String?, always: Boolean = false, action: () -> Unit) {
-        val needed = TransferPrivacyPolicyStore(context).sensitiveMethods(scope)
+        val policy = TransferPrivacyPolicyStore(context)
+        fun requiredMethods() = policy.sensitiveMethods(scope)
             .ifEmpty { if (always) setOf(TransferUnlockMethod.BIOMETRIC_OR_SCREEN_LOCK) else emptySet() }
+        val needed = requiredMethods()
         if (needed.isEmpty()) return action()
         val activity = context.activityOrNull()
         if (activity == null || !TransferDeviceAuthenticator.hasSecureLock(activity)) {
             refused(context, "Set up a screen lock in Android Settings first. Nothing was changed.")
             return
         }
-        if (waiting?.activity?.isDestroyed == false) return
+        if (waiting?.live() == true) return
         val request = Confirmation(activity)
         waiting = request
         val methods = needed.iterator()
@@ -68,11 +74,12 @@ internal object SensitiveActionConfirmation {
         fun askNext() {
             prompt(activity, title, methods.next()) { confirmed ->
                 if (waiting !== request) return@prompt
-                if (confirmed && !activity.isDestroyed && methods.hasNext()) {
+                val stillApproved = confirmed && request.live() && requiredMethods() == needed
+                if (stillApproved && methods.hasNext()) {
                     askNext()
                 } else {
                     waiting = null
-                    if (confirmed && !activity.isDestroyed) action()
+                    if (stillApproved) action()
                     else refused(context, "Not confirmed. Nothing was changed.")
                 }
             }
@@ -99,6 +106,7 @@ internal object SensitiveActionConfirmation {
         if (intent == null || registry == null) return finished(false)
         val session = TransferPrivacyRuntime.session
         val open = session.unlockedScopes()
+        val policyRevision = TransferPrivacyPolicyStore.revision
         var launcher: ActivityResultLauncher<android.content.Intent>? = null
         // An Android-restored result from another request has a different key.
         val requestKey = "chunks-sensitive-action-${UUID.randomUUID()}"
@@ -108,7 +116,7 @@ internal object SensitiveActionConfirmation {
             // ActivityResultRegistry removes the in-flight code after this callback.
             activity.mainExecutor.execute(active::unregister)
             val passed = result.resultCode == Activity.RESULT_OK && !activity.isDestroyed &&
-                TransferDeviceAuthenticator.hasSecureLock(activity)
+                policyRevision == TransferPrivacyPolicyStore.revision && TransferDeviceAuthenticator.hasSecureLock(activity)
             if (passed) open.forEach { scope -> session.beginUnlock(scope)?.let { session.finishUnlock(it, true) } }
             finished(passed)
         }
