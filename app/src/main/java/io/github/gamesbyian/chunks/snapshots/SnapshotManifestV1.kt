@@ -118,6 +118,11 @@ internal object SnapshotManifestV1 {
     fun encode(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): ByteArray =
         SnapshotArchiveV1.encode(verifiedManifestJson(manifest, metainfoByHash), metainfoByHash)
 
+    /** Check schema, exact definitions and manifest size before an export preview. */
+    internal fun verifyExport(manifest: Manifest, metainfoByHash: Map<String, ByteArray>) {
+        verifiedManifestJson(manifest, metainfoByHash)
+    }
+
     internal fun archiveFingerprint(manifest: Manifest, metainfoByHash: Map<String, ByteArray>): String =
         SnapshotArchiveV1.encodedFingerprint(verifiedManifestJson(manifest, metainfoByHash), metainfoByHash)
 

@@ -40,6 +40,8 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -250,9 +252,11 @@ internal fun LocalInventorySnapshotPanel(
                                 scope.launch {
                                     try {
                                         val candidate = withContext(Dispatchers.IO) {
+                                            val worker = currentCoroutineContext()
                                             val recovery = LocalResumeMetainfoSourceV1.capture(
                                                 File(context.filesDir, "local-engine"),
-                                                frozen, Instant.now(), usePaths) { row ->
+                                                frozen, Instant.now(), usePaths,
+                                                checkActive = { worker.ensureActive() }) { row ->
                                                 val live = LocalEngineHolder.current()
                                                 if (live == null || !live.registrationCurrent(row)) null
                                                 else live.comparisonMetainfo(row.infoHash)?.takeIf {
