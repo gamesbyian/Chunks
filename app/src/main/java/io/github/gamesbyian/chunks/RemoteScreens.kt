@@ -623,8 +623,6 @@ internal fun ConnectionScreen(
                     EnvironmentColourPreference(
                         id = io.github.gamesbyian.chunks.model.EnvironmentId(profile.id),
                         label = profile.label,
-                        configuredIds = listOf(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) +
-                            savedProfiles.map { io.github.gamesbyian.chunks.model.EnvironmentId(it.id) },
                         accessibilityLabel = profile.label + " on " + profile.address)
                 }
             }
@@ -759,9 +757,6 @@ internal fun ConnectionScreen(
                     EnvironmentColourPreference(
                         id = io.github.gamesbyian.chunks.model.EnvironmentId(profile.id),
                         label = profile.label,
-                        configuredIds = listOf(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL) +
-                            (savedProfiles.map { io.github.gamesbyian.chunks.model.EnvironmentId(it.id) } +
-                                readOnlySavedProfiles.map { io.github.gamesbyian.chunks.model.EnvironmentId(it.id) }),
                         accessibilityLabel = profile.label + " connection")
                 }
                 if (profile.id == readOnlyConnectedProfileId && pendingForget != profile.id)

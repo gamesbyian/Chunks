@@ -50,8 +50,8 @@ import java.math.BigDecimal
 import io.github.gamesbyian.chunks.seeding.SeedingController
 import io.github.gamesbyian.chunks.seeding.SeedingLastKnown
 import io.github.gamesbyian.chunks.seeding.SeedingRuleApply
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,22 +86,15 @@ internal fun SeedingRulesScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var colours by remember { mutableStateOf<Map<String, Color>>(emptyMap()) }
-    androidx.compose.runtime.LaunchedEffect(context, environments, EnvironmentColourStore.revision) {
-        colours = try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val saved = EnvironmentColourStore(context)
-                if (!saved.showEnvironmentColours()) return@withContext emptyMap<String, Color>()
-                val palette = saved.load()
-                environments.mapNotNull { env ->
-                    val id = env.id.removePrefix("remote:").takeIf { EnvironmentId.isStoredKey(it) }
-                    id?.let { palette.hueOf(EnvironmentId(it)) }?.let { env.id to it.displayColor }
-                }.toMap()
+    val appearance = LocalEnvironmentAppearance.current
+    val palette = ChunksColors.palette
+    val colours = remember(environments, appearance, palette) {
+        buildMap {
+            if (appearance.shown) for (environment in environments) {
+                val id = environment.id.removePrefix("remote:")
+                if (!EnvironmentId.isStoredKey(id)) continue
+                appearance.displayedHue(EnvironmentId(id))?.let { put(environment.id, palette.hue(it)) }
             }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            emptyMap()
         }
     }
     val source = dryRun ?: remember { LocalOnlySeedingDryRunSource(context) }
