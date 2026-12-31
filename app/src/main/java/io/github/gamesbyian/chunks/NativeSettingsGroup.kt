@@ -91,12 +91,16 @@ internal object NativeSettingsGroup {
         val reports = linkedMapOf<Client, Map<String, Long>>()
         val parts = text.removePrefix(HEADER).split("\n\n")
         if (parts.size !in 1..allowed.size) return null
+        var last = -1
         for (part in parts) {
-            val client = allowed.singleOrNull { it.wire == part.substringBefore('\n').substringAfter(' ') } ?: return null
-            if (client in reports) return null
-            reports[client] = PortableNativeSettings.parse(client, part) ?: return null
+            val wire = part.substringBefore('\n').substringAfter(' ')
+            val index = allowed.indexOfFirst { it.wire == wire }
+            if (index <= last) return null
+            val client = allowed[index]
+            reports[client] = PortableNativeSettings.parseCanonical(client, part) ?: return null
+            last = index
         }
-        return reports.takeIf { encode(kind, it) == text }
+        return reports
     }
 }
 

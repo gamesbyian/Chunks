@@ -286,7 +286,14 @@ internal object PortableNativeSettings {
 
     fun parse(client: Client, input: String): Map<String, Long>? {
         if (input.length > MAX_CHARS) return null
-        val lines = SettingsReportInput.lines(input)
+        return parseLines(client, SettingsReportInput.lines(input), legacyUnits = true)
+    }
+
+    /** Grouped documents admit the current wire format only, after normalization of the outer document. */
+    internal fun parseCanonical(client: Client, section: String): Map<String, Long>? =
+        parseLines(client, section.splitToSequence('\n').iterator(), legacyUnits = false)
+
+    private fun parseLines(client: Client, lines: Iterator<String>, legacyUnits: Boolean): Map<String, Long>? {
         if (lines.next() != "$HEADER ${client.wire}") return null
         val allowed = fields(client)
         val values = linkedMapOf<String, Long>()
@@ -297,7 +304,7 @@ internal object PortableNativeSettings {
             val value = raw.toLongOrNull() ?: return null
             if (raw != value.toString()) return null
             // Earlier rTorrent reports used whole KiB. Canonical order uses the normalized key.
-            val legacyMemory = client == Client.RTORRENT_DISK && key == "memory_limit"
+            val legacyMemory = legacyUnits && client == Client.RTORRENT_DISK && key == "memory_limit"
             if (legacyMemory && value !in 1024L..64L * 1024 * 1024) return null
             val canonicalKey = if (legacyMemory) "piece_memory_bytes" else key
             val canonicalValue = if (legacyMemory) value * 1024 else value
@@ -391,8 +398,9 @@ internal fun PortableNativeSettingsControls(
         }) }
     // Keep only a pending document request across a picker background transition.
     // Imported comparisons and the ordinary editor are still lifecycle scoped.
+    val exact = if (open) remember(client, values) { PortableNativeSettings.export(client, values) } else null
     key(client, owner, policy, ticket) {
-        NativeReportFile(client, open, values, lifecycle, { authorized() }) { report ->
+        NativeReportFile(client, exact, values, lifecycle, { authorized() }) { report ->
             if (authorized()) {
                 open = true
                 saved = report
@@ -402,11 +410,10 @@ internal fun PortableNativeSettingsControls(
             }
         }
     }
-    if (!open) return
+    if (exact == null) return
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Copy reported ${client.title} settings to compare elsewhere. No connection details, credentials, paths or job identities are included.")
-        val exact = PortableNativeSettings.export(client, values)
         val clipboard = rememberInformationClipboard(listOf(owner, exact, policy, lifecycle, ticket), sensitive = true) {
             open && authorized()
         }

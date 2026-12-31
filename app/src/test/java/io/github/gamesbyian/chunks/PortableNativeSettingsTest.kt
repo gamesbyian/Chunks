@@ -49,6 +49,8 @@ class PortableNativeSettingsTest {
             assertEquals(fields, NativeSettingsGroup.decode(kind, text.replace("\n", "\r\n")))
             assertNull(NativeSettingsGroup.decode(if (kind == "Deluge") "qBittorrent" else "Deluge", text))
             assertNull(NativeSettingsGroup.decode(kind, text + "\n\n" + text.substringAfter("\n")))
+            val reordered = text.substringBefore('\n') + "\n" + text.substringAfter('\n').split("\n\n").reversed().joinToString("\n\n")
+            assertNull(NativeSettingsGroup.decode(kind, reordered))
             assertNull(NativeSettingsGroup.decode(kind, text.replace("4096", "04096")))
             assertNull(NativeSettingsGroup.decode(kind, text + "\npassword=1"))
             assertNull(NativeSettingsGroup.decode(kind, text + " ".repeat(4096)))
