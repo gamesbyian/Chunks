@@ -29,24 +29,27 @@ class RemoteListContinuityTest {
     private val first = "https://seed.example/rutorrent/RPC2\u0000alice"
     private val second = "https://seed.example/rutorrent2/RPC2\u0000alice"
 
+    private val accountA = requireNotNull(RemoteListContinuity.tagOf(first))
+    private val accountB = requireNotNull(RemoteListContinuity.tagOf(second))
+
     @Test fun eachExactAccountKeepsItsOwnPositionAndSearch() {
         val continuity = RemoteListContinuity()
-        val a = continuity.listState(first)
-        assertSame("route switches reuse the same list state", a, continuity.listState(first))
-        val b = continuity.listState(second)
+        val a = continuity.listState(accountA)
+        assertSame("route switches reuse the same list state", a, continuity.listState(accountA))
+        val b = continuity.listState(accountB)
         assertTrue("another numbered instance never inherits a position", a !== b)
-        continuity.rememberQuery(first, "ubuntu")
-        assertEquals("ubuntu", continuity.query(first))
-        assertEquals("", continuity.query(second))
-        continuity.rememberQuery("", "ignored")
-        assertEquals("", continuity.query(""))
+        continuity.rememberQuery(accountA, "ubuntu")
+        assertEquals("ubuntu", continuity.query(accountA))
+        assertEquals("", continuity.query(accountB))
+        continuity.rememberQuery(null, "ignored")
+        assertEquals("", continuity.query(null))
     }
 
     @Test fun savedStateHoldsOnlyADigestNotTheEndpointOrUser() {
-        val tag = RemoteListContinuity.tagOf(first)
+        val tag = accountA.digest
         assertEquals(24, tag.length)
         assertFalse(tag.contains("seed") || tag.contains("alice"))
-        assertTrue(tag != RemoteListContinuity.tagOf(second))
+        assertTrue(accountA != accountB)
     }
 
     @Test fun positionAndSearchSurviveRecreationForTheSameAccountOnly() {
@@ -57,23 +60,23 @@ class RemoteListContinuityTest {
                 RemoteListContinuity()
             }
             restored = continuity
-            LazyColumn(Modifier.fillMaxSize(), state = continuity.listState(first)) {
+            LazyColumn(Modifier.fillMaxSize(), state = continuity.listState(accountA)) {
                 items(200) { Text("Row $it", Modifier.height(48.dp)) }
             }
         }
-        rule.runOnIdle { restored!!.rememberQuery(first, "debian") }
+        rule.runOnIdle { restored!!.rememberQuery(accountA, "debian") }
         rule.runOnIdle {
-            runBlocking { restored!!.listState(first).scrollToItem(120) }
+            runBlocking { restored!!.listState(accountA).scrollToItem(120) }
         }
         rule.onNodeWithText("Row 120").assertExists()
         tester.emulateSavedInstanceStateRestore()
         rule.onNodeWithText("Row 120").assertExists()
         rule.runOnIdle {
             val again = restored!!
-            assertEquals(120, again.listState(first).firstVisibleItemIndex)
-            assertEquals("debian", again.query(first))
-            assertEquals("", again.query(second))
-            assertEquals(0, again.listState(second).firstVisibleItemIndex)
+            assertEquals(120, again.listState(accountA).firstVisibleItemIndex)
+            assertEquals("debian", again.query(accountA))
+            assertEquals("", again.query(accountB))
+            assertEquals(0, again.listState(accountB).firstVisibleItemIndex)
         }
     }
 }

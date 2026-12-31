@@ -19,52 +19,58 @@ import java.security.MessageDigest
  * endpoint or user name.
  */
 internal class RemoteListContinuity(
-    private var restoredTag: String? = null,
-    private var restoredIndex: Int = 0,
-    private var restoredOffset: Int = 0,
+    restoredTag: AccountTag? = null,
+    restoredIndex: Int = 0,
+    restoredOffset: Int = 0,
     restoredQuery: String = ""
 ) {
-    private val states = mutableMapOf<String, LazyListState>()
-    private var lastTag: String? = restoredTag
-    private val queries = mutableMapOf<String, String>().apply {
-        restoredTag?.let { put(it, restoredQuery) }
+    @JvmInline
+    value class AccountTag internal constructor(val digest: String)
+
+    private class AccountView(
+        var query: String = "",
+        val initialIndex: Int = 0,
+        val initialOffset: Int = 0
+    ) {
+        var list: LazyListState? = null
     }
 
-    /** The same state object for repeated calls with one account. */
-    fun listState(aliasScope: String): LazyListState {
-        val tag = tagOf(aliasScope)
+    private val views = mutableMapOf<AccountTag, AccountView>().apply {
+        restoredTag?.let { put(it, AccountView(restoredQuery, restoredIndex, restoredOffset)) }
+    }
+    private var lastTag: AccountTag? = restoredTag
+
+    /** The same state object for repeated calls with one authenticated account. */
+    fun listState(tag: AccountTag?): LazyListState {
+        if (tag == null) return LazyListState()
         lastTag = tag
-        return states.getOrPut(tag) {
-            if (tag == restoredTag) LazyListState(restoredIndex, restoredOffset).also {
-                restoredTag = null
-            } else LazyListState()
-        }
+        val row = views.getOrPut(tag) { AccountView() }
+        return row.list ?: LazyListState(row.initialIndex, row.initialOffset).also { row.list = it }
     }
 
-    /** Search typed for this exact account, or empty for any other account. */
-    fun query(aliasScope: String): String = queries[tagOf(aliasScope)].orEmpty()
+    fun query(tag: AccountTag?): String = tag?.let { views[it]?.query }.orEmpty()
 
-    fun rememberQuery(aliasScope: String, query: String) {
-        if (aliasScope.isBlank()) return
-        queries[tagOf(aliasScope)] = query
+    fun rememberQuery(tag: AccountTag?, query: String) {
+        if (tag != null) views.getOrPut(tag) { AccountView() }.query = query
     }
 
     private fun snapshot(): List<Any> {
         val tag = lastTag ?: return emptyList()
-        val state = states[tag]
+        val row = views.getValue(tag)
         return listOf(
-            tag,
-            state?.firstVisibleItemIndex ?: restoredIndex,
-            state?.firstVisibleItemScrollOffset ?: restoredOffset,
-            queries[tag].orEmpty()
+            tag.digest,
+            row.list?.firstVisibleItemIndex ?: row.initialIndex,
+            row.list?.firstVisibleItemScrollOffset ?: row.initialOffset,
+            row.query
         )
     }
 
     companion object {
-        fun tagOf(aliasScope: String): String {
+        fun tagOf(aliasScope: String): AccountTag? {
+            if (aliasScope.isBlank()) return null
             val digest = MessageDigest.getInstance("SHA-256")
                 .digest(aliasScope.toByteArray(Charsets.UTF_8))
-            return digest.toHexString(0, 12)
+            return AccountTag(digest.toHexString(0, 12))
         }
 
         val Saver: Saver<RemoteListContinuity, Any> = Saver(
@@ -74,7 +80,7 @@ internal class RemoteListContinuity(
                 val tag = values?.getOrNull(0) as? String
                 if (tag == null) RemoteListContinuity()
                 else RemoteListContinuity(
-                    restoredTag = tag,
+                    restoredTag = AccountTag(tag),
                     restoredIndex = (values.getOrNull(1) as? Int ?: 0).coerceAtLeast(0),
                     restoredOffset = (values.getOrNull(2) as? Int ?: 0).coerceAtLeast(0),
                     restoredQuery = values.getOrNull(3) as? String ?: ""
