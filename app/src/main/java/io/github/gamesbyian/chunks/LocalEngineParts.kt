@@ -817,9 +817,7 @@ internal fun LocalFileSelection(
         }
     }
     pageFiles.forEach { file ->
-        // Multiplying done bytes by 100 can overflow Long for large files.
-        val percent = if (file.sizeBytes <= 0L) 100 else
-            (file.doneBytes.toDouble() / file.sizeBytes * 100).toInt().coerceIn(0, 100)
+        val percent = file.completionPercent
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 48.dp)
                 .testTag("local-file-toggle-${file.index}")

@@ -414,7 +414,14 @@ data class LocalTransferFile(
     /** Native libtorrent file priority from IGNORE (0) to TOP (7). */
     val priority: Int = if (wanted) 4 else 0,
     internal val registration: LocalFolderOwner? = null
-)
+) {
+    internal val completionPercent: Int
+        get() = when {
+            sizeBytes <= 0 || doneBytes >= sizeBytes -> 100
+            doneBytes <= 0 -> 0
+            else -> (doneBytes.toDouble() / sizeBytes * 100).toInt().coerceAtMost(99)
+        }
+}
 
 /** Exact native observation in file-index order. Each doneBytes value counts only verified pieces. */
 internal data class LocalVerifiedFileInventory(

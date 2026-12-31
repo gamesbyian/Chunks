@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -37,7 +38,7 @@ internal fun LocalPreviewPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var files by remember(infoHash) { mutableStateOf<List<LocalTransferFile>?>(null) }
+    var files by remember(infoHash) { mutableStateOf<PreviewFiles?>(null) }
     var busy by remember(infoHash) { mutableStateOf(false) }
     var notice by remember(infoHash) { mutableStateOf<String?>(null) }
 
@@ -51,11 +52,21 @@ internal fun LocalPreviewPanel(
                         !row.stopped && matchesFileOwner(expected, row.infoHash, row.nativeReviewToken,
                             row.savePath, row.verifiedV2Identity)
                     } == true
-                    if (!current()) null else port.files(infoHash)?.takeIf { current() }
+                    if (!current()) return@withContext null
+                    val inventory = port.files(infoHash) ?: return@withContext null
+                    val visible = ArrayList<LocalTransferFile>(MAX_PREVIEW_FILES)
+                    var remaining = 0
+                    for (file in inventory) {
+                        ensureActive()
+                        if (file.wanted && file.priority > 0 && file.sizeBytes > 0 && file.doneBytes < file.sizeBytes) {
+                            if (visible.size < MAX_PREVIEW_FILES) visible += file else remaining++
+                        }
+                    }
+                    PreviewFiles(visible, remaining).takeIf { current() }
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                 catch (_: Exception) { null }
             }
-            files = read?.filter { it.wanted && it.priority > 0 && it.sizeBytes > 0 && it.doneBytes < it.sizeBytes }
+            files = read
             if (read == null) notice = "Preview needs this transfer to be running. Start it first; Chunks does not start it for a preview."
             busy = false
         }
@@ -102,15 +113,15 @@ internal fun LocalPreviewPanel(
                 "this transfer. Skipped files are never fetched for a preview, and file priorities are not changed. " +
                 "The app gets temporary read-only access for up to 10 minutes and may keep bytes it has read.",
                 style = MaterialTheme.typography.bodySmall)
-            if (shown.isEmpty()) Text("No selected file is still downloading. Finished files open from Open or share.",
+            if (shown.visible.isEmpty()) Text("No selected file is still downloading. Finished files open from Open or share.",
                 style = MaterialTheme.typography.bodyMedium)
-            shown.take(MAX_PREVIEW_FILES).forEach { file ->
+            shown.visible.forEach { file ->
                 OutlinedButton(onClick = { preview(file) }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("${ChunksSemantics.DETAILS_LOCAL_PREVIEW}.file")) {
-                    Text("Preview ${file.path} (${file.doneBytes * 100 / file.sizeBytes}% here)")
+                    Text("Preview ${file.path} (${file.completionPercent}% here)")
                 }
             }
-            if (shown.size > MAX_PREVIEW_FILES) Text("and ${shown.size - MAX_PREVIEW_FILES} more", style = MaterialTheme.typography.bodySmall)
+            if (shown.remaining > 0) Text("and ${shown.remaining} more", style = MaterialTheme.typography.bodySmall)
         }
         if (busy) Text("Checking this transfer…", style = MaterialTheme.typography.bodySmall)
         notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium,
@@ -119,3 +130,5 @@ internal fun LocalPreviewPanel(
 }
 
 private const val MAX_PREVIEW_FILES = 20
+
+private class PreviewFiles(val visible: List<LocalTransferFile>, val remaining: Int)
