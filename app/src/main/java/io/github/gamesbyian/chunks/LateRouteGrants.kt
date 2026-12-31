@@ -193,7 +193,7 @@ internal object LateRouteGrants {
             }
             // The engine may still be loading this job after a restart; the permission waits.
             val running = engine() ?: return@withContext attempted
-            val row = running.status(grant.hash) ?: continue
+            val row = running.status(grant.hash, readAvailability = false, readTrackers = false) ?: continue
             if (row.infoHash != grant.hash || row.savePath != grant.place || row.addedAtEpochMillis != grant.addedAt) {
                 store.settle(grant, LateRouteGrant.State.ENDED, now)
                 continue
@@ -366,7 +366,7 @@ internal object LateRouteGrants {
     /** A job the person started after the copy is kept. An absent one has nothing left to remove. */
     private fun neverStarted(running: LocalTorrentEngine, device: LocalTorrentClient, grant: LateRouteGrant,
                              registration: LocalJobRegistration, identity: TorrentIdentity?) =
-        running.status(grant.hash).let {
+        running.status(grant.hash, readAvailability = false, readTrackers = false).let {
             it == null || it.payloadDownloadedBytes == 0L && device.stillStoppedAndWanted(grant.hash, registration, null, identity)
         }
 

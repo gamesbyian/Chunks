@@ -67,7 +67,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
                 try {
                     val engine = LocalEngineHolder.current() ?: return@launch
                     val visibility = TransferPrivacyRuntime.visibilityRevision
-                    val status = withContext(Dispatchers.IO) { engine.status(hash) } ?: return@launch
+                    val status = withContext(Dispatchers.IO) { engine.status(hash, readAvailability = false, readTrackers = false) } ?: return@launch
                     if (reviewed.token != status.nativeReviewToken || reviewed.place != status.savePath ||
                         status.metadataKnown || status.nativeReviewToken.isBlank() || status.savePath.isBlank() ||
                         status.infoHash != hash || !owner()) return@launch
@@ -137,7 +137,7 @@ internal fun LateRouteControl(hash: String, target: ProtocolMoveTarget, reviewed
         loading = true
         scope.launch {
             try {
-                val row = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.status(hash) }
+                val row = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.status(hash, readAvailability = false, readTrackers = false) }
                 if (draft === proposed && proposed.current() && row != null && row.infoHash == hash &&
                     !row.metadataKnown && row.nativeReviewToken == reviewed.token && row.savePath == reviewed.place) {
                     armed = true
@@ -259,7 +259,7 @@ private fun LateRouteGrantOffer(proposed: LateRoute, target: ProtocolMoveTarget,
             var ok = false
             try {
                 ok = withContext(Dispatchers.IO) {
-                    val row = LocalEngineHolder.current()?.status(proposed.hash)
+                    val row = LocalEngineHolder.current()?.status(proposed.hash, readAvailability = false, readTrackers = false)
                     val added = row?.addedAtEpochMillis
                     row != null && added != null && added > 0 && proposed.current() && row.infoHash == proposed.hash &&
                         !row.metadataKnown && row.nativeReviewToken == proposed.registration.token &&

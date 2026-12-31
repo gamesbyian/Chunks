@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.routing.RoutingCondition
 import io.github.gamesbyian.chunks.routing.RoutingFallback
 import org.json.JSONArray
@@ -49,11 +50,14 @@ internal class SmartRoutingPolicyStore(context: Context) {
     private val prefs: SharedPreferences = context.applicationContext
         .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
+    private val observedPolicy = ExactPreferenceRecord(prefs, KEY, DEFAULT_POLICY, ::decode)
+
     companion object {
         private const val PREFERENCES = "chunks-smart-routing-policy"
         private const val KEY = "routing-policy-v1"
         private const val LEGACY_SCHEMA = 1
         private const val SCHEMA = 2
+        private const val DEFAULT_POLICY = """{"schema":2,"revision":0,"enabled":false,"fallback":"ASK","rules":[]}"""
         private const val MAX_RULES = 500
         private const val MAX_STORED_CHARS = 250_000
         private val safeRuleId = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
@@ -86,10 +90,9 @@ internal class SmartRoutingPolicyStore(context: Context) {
     }
 
     /** A malformed saved policy is not an invitation to invent defaults. */
-    fun read(): Read {
-        val raw = try { prefs.getString(KEY, null) }
-            catch (_: RuntimeException) { return Read.Unavailable }
-            ?: return Read.Ready(0L, Policy())
+    fun read(): Read = observedPolicy.read() ?: Read.Unavailable
+
+    private fun decode(raw: String): Read {
         if (raw.length > MAX_STORED_CHARS) return Read.Unavailable
         return try {
             val objectValue = JSONObject(raw)
@@ -129,7 +132,7 @@ internal class SmartRoutingPolicyStore(context: Context) {
                 else objectValue.get("autoSelect") as? Boolean ?: return Read.Unavailable
             val leave = if (!objectValue.has("leaveInPlace")) false
                 else objectValue.get("leaveInPlace") as? Boolean ?: return Read.Unavailable
-            val policy = Policy(enabledValue, fallback, rules, autoSelect, leave)
+            val policy = Policy(enabledValue, fallback, java.util.Collections.unmodifiableList(rules), autoSelect, leave)
             if (!valid(policy)) Read.Unavailable else Read.Ready(revision, policy)
         } catch (_: Exception) {
             // Never overwrite an unknown future schema, legacy bytes, or a
@@ -140,11 +143,11 @@ internal class SmartRoutingPolicyStore(context: Context) {
 
     private fun readConditions(values: JSONArray): List<RoutingCondition> {
         require(values.length() <= 16)
-        return List(values.length()) { index ->
+        return java.util.Collections.unmodifiableList(List(values.length()) { index ->
             val entry = values.getJSONObject(index)
             val input = SmartRoutingConditionInput.valueOf(entry.strictString("type"))
             requireNotNull(input.parse(entry.strictString("value")))
-        }
+        })
     }
 
     /**

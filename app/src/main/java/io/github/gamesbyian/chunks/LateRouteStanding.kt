@@ -159,7 +159,7 @@ internal object StandingRoutes {
             val earlier = grants.read() ?: return
             if (!magnet.live(now) || earlier.any { it.hash == magnet.hash && it.grantedAt >= magnet.at }) { store.drop(magnet.hash); continue }
             // Still loading after a restart, or removed: a removed one simply runs out.
-            val row = engine.status(magnet.hash) ?: continue
+            val row = engine.status(magnet.hash, readAvailability = false, readTrackers = false) ?: continue
             if (row.savePath != magnet.place || row.addedAtEpochMillis != magnet.addedAt || row.payloadDownloadedBytes > 0) {
                 store.drop(magnet.hash)
                 continue
