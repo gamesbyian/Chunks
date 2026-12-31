@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.security.DigestInputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 
@@ -45,6 +46,19 @@ internal inline fun AtomicFile.writeChecksummedRecord(
     }
     return checksum
 }
+
+/** Decode one bounded format body, then verify its trailer before returning any values. */
+internal inline fun <T> AtomicFile.readChecksummedRecord(read: (DataInputStream) -> T): Pair<T, ByteArray> =
+    openRead().buffered().use { stream ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        val hashed = DigestInputStream(stream, digest)
+        val input = DataInputStream(hashed)
+        val body = read(input)
+        hashed.on(false)
+        val checksum = ByteArray(32).also(input::readFully)
+        require(input.read() == -1 && MessageDigest.isEqual(checksum, digest.digest()))
+        body to checksum
+    }
 
 /** Require independent readback when a caller will act on the durable replacement. */
 internal fun AtomicFile.writeVerifiedRecord(expected: ByteArray) {

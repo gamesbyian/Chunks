@@ -7,8 +7,8 @@ import android.content.Context
 import android.util.AtomicFile
 import io.github.gamesbyian.chunks.engine.LocalPeerBlocklist
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
+import io.github.gamesbyian.chunks.storage.readChecksummedRecord
 import io.github.gamesbyian.chunks.storage.writeChecksummedRecord
-import java.io.DataInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
@@ -53,7 +53,6 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
     private val legacyFile = File(app.filesDir, LEGACY_FILE)
 
     private data class Saved(val list: LocalPeerBlocklist, val provenance: LocalBlocklistProvenance)
-    private data class Record(val saved: Saved?, val checksum: ByteArray)
 
     override fun read(): Pair<LocalPeerBlocklist, LocalBlocklistProvenance>? = synchronized(lock) {
         runCatching { load()?.let { it.list to it.provenance } }.getOrNull()
@@ -65,18 +64,15 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
     }
 
     private fun load(): Saved? = try {
-        readRecord().saved
+        readRecord().first
     } catch (missing: FileNotFoundException) {
         if (file.baseFile.exists() || File(app.filesDir, "$FILE.bak").exists()) throw missing
         readLegacy()
     }
 
-    private fun readRecord(): Record = file.openRead().buffered().use { stream ->
-        val digest = MessageDigest.getInstance("SHA-256")
-        val hashed = DigestInputStream(stream, digest)
-        val input = DataInputStream(hashed)
+    private fun readRecord() = file.readChecksummedRecord { input ->
         check(input.readInt() == MAGIC)
-        val saved = when (input.readUnsignedByte()) {
+        when (input.readUnsignedByte()) {
             0 -> null
             1 -> {
                 val provenance = JSONObject(input.readUTF()).provenance()
@@ -84,10 +80,6 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
             }
             else -> error("Invalid saved blocklist state")
         }
-        hashed.on(false)
-        val checksum = ByteArray(32).also(input::readFully)
-        check(input.read() == -1 && MessageDigest.isEqual(checksum, digest.digest()))
-        Record(saved, checksum)
     }
 
     private fun readLegacy(): Saved? {
@@ -115,7 +107,7 @@ internal class LocalBlocklistStore(context: Context) : LocalBlocklistJournal {
                     next.list.write(body)
                 }
             }
-            readRecord().checksum.contentEquals(checksum)
+            readRecord().second.contentEquals(checksum)
         }.getOrDefault(false)
         if (written && legacyPrefs.contains(K_META) && legacyPrefs.edit().remove(K_META).commit()) legacyFile.delete()
         written
