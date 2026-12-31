@@ -7,6 +7,9 @@ import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 
 /**
@@ -70,14 +73,21 @@ internal object ClientConnectionSteps {
             }) return
         if (!step(Step.PORT) {
                 val tried = addresses.take(MAX_ADDRESSES)
-                var failure: IOException? = null
-                val answered = tried.filter { address ->
-                    try {
-                        withDirectSocket(address, port, TIMEOUT_MS) { true }
-                            ?: throw SocketTimeoutException("Connection probe timed out")
-                    } catch (refused: IOException) { failure = refused; false }
+                val failures = coroutineScope {
+                    tried.map { address ->
+                        async {
+                            try {
+                                withDirectSocket(address, port, TIMEOUT_MS) { true }
+                                    ?: throw SocketTimeoutException("Connection probe timed out")
+                                null
+                            } catch (refused: IOException) {
+                                refused
+                            }
+                        }
+                    }.awaitAll()
                 }
-                if (answered.isEmpty()) throw failure ?: IOException("No address")
+                val answered = tried.filterIndexed { index, _ -> failures[index] == null }
+                if (answered.isEmpty()) throw failures.lastOrNull() ?: IOException("No address")
                 true to "The $whom accepts connections on port $port." + if (answered.size == tried.size) "" else
                     " Only ${answered.size} of ${tried.size} addresses answered (${families(answered)}). " +
                         "A connection that tries another one first can be slow or fail."
