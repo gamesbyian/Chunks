@@ -663,8 +663,9 @@ internal object FeedAutoIntake {
             // Rotate across feeds so a permanently mismatched record cannot occupy the budget every hour.
             val followUp = if (pending.isEmpty()) emptyList() else {
                 val first = (passTime / INTERVAL_MS % pending.size).toInt()
-                (pending.drop(first) + pending.take(first)).take(MAX_PER_CHECK)
+                List(minOf(pending.size, MAX_PER_CHECK)) { offset -> pending[(first + offset) % pending.size] }
             }
+            val receiptsByFeed = (open + followUp).groupBy(Record::feedId)
             for (rule in due) {
                 val now = clock()
                 fun active() = ownerCurrent() && gate.stillAllowed(ticket) && gate.automaticIntakeAllowed &&
@@ -682,7 +683,7 @@ internal object FeedAutoIntake {
                 val guard = sourceGuard(sub)
                 fun authorized() = guard() && active() && ready(rule) && rule.inWindow(clock())
                 if (!authorized()) continue
-                val selected = (open + followUp).filter { it.feedId == rule.feedId }
+                val selected = receiptsByFeed[rule.feedId].orEmpty()
                 if (selected.isNotEmpty()) {
                     reconcile(profileId, ops, selected) {
                         authorized() && sources().singleOrNull { it.id == sub.id } == sub &&
@@ -732,12 +733,18 @@ internal object FeedAutoIntake {
             val deferred = mutableSetOf<String>()
             var sent = 0
             var downloads = 0
-            // Asked once per check, and only when a new item needs it.
-            var acceptsFull: Boolean? = null
-            suspend fun fullAllowed(): Boolean? = acceptsFull ?: try {
-                ops.acceptsFull().also { acceptsFull = it }
-            } catch (cancel: CancellationException) { throw cancel
-            } catch (_: Exception) { null }
+            // A failed capability read also applies for this feed check. Retry at the next scheduled check.
+            var fullCapability: Result<Boolean>? = null
+            suspend fun fullAllowed(): Boolean? {
+                val checked = fullCapability ?: try {
+                    Result.success(ops.acceptsFull())
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    Result.failure(failure)
+                }.also { fullCapability = it }
+                return checked.getOrNull()
+            }
             for ((index, entry) in entries.withIndex()) {
                 val digest = digests[index]
                 if (digest in known) continue
