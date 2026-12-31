@@ -6,7 +6,14 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +47,7 @@ class RuTorrentFolderCreateHttpTest {
         var configuredRoot = "/srv/tenant"
         var configStatus = 200
         var listingStatus = 200
+        @Volatile var beforeConfig: (() -> Unit)? = null
         var symlinkParent = false
         var symlinkBrowserRoot = false
         var symlinkChildAfterWrite = false
@@ -94,8 +102,10 @@ class RuTorrentFolderCreateHttpTest {
                     val command = JSONObject(URLDecoder.decode(
                         body.substringAfter("action="), Charsets.UTF_8.name()))
                     when (command.getString("method")) {
-                        "getConfig" -> send(ex, configStatus,
-                            JSONObject().put("homedir", configuredRoot).toString())
+                        "getConfig" -> {
+                            beforeConfig?.invoke()
+                            send(ex, configStatus, JSONObject().put("homedir", configuredRoot).toString())
+                        }
                         "listDirectory" -> {
                             val path = command.getString("dir").trim('/').let {
                                 if (it.isEmpty()) configuredRoot
@@ -136,6 +146,25 @@ class RuTorrentFolderCreateHttpTest {
         }
         fun remote() = RTorrentRemote(RemoteCredentials(rpc, "alice", "secret"))
         override fun close() = server.stop(0)
+    }
+
+    @Test fun cancellationClosesTheHeldPreflightBeforeAnyFolderWrite() = runBlocking {
+        Fixture().use { fx ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val baseline = ClientRpcHttp.inFlight
+            fx.beforeConfig = {
+                entered.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            try {
+                val request = launch { fx.remote().createServerFolder("/srv/tenant", "/srv/tenant/TV", "New") }
+                assertTrue(withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) })
+                withTimeout(2_000) { request.cancelAndJoin() }
+                assertEquals(baseline, ClientRpcHttp.inFlight)
+                assertEquals(0, fx.writes.get())
+            } finally { release.countDown() }
+        }
     }
 
     @Test fun malformedTypedInventoryNeverQualifiesAsCompleteFolderEvidence() {
