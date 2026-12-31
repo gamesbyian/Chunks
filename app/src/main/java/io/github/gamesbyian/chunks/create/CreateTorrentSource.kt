@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import io.github.gamesbyian.chunks.ProviderReadLane
+import io.github.gamesbyian.chunks.storage.DocumentTreeRow
 import io.github.gamesbyian.chunks.storage.openableDocumentMetadata
 import io.github.gamesbyian.chunks.storage.openableDocumentName
 import java.io.IOException
@@ -65,11 +66,6 @@ internal class CreateTorrentSource private constructor(
 
     companion object {
         private val listings = ProviderReadLane(2)
-        private val childColumns = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE
-        )
-
         private data class Child(val id: String, val name: String, val folder: Boolean, val size: Long)
 
         private suspend fun listed(read: (ProviderReadLane.Read) -> CreateTorrentSource): CreateTorrentSource =
@@ -107,22 +103,19 @@ internal class CreateTorrentSource private constructor(
                 val rows = ArrayList<Child>()
                 var fileRows = 0
                 resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId),
-                    childColumns, null as android.os.Bundle?, signal)?.use { c ->
-                    val id = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val name = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mime = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val size = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    DocumentTreeRow.columns, null as android.os.Bundle?, signal)?.use { c ->
+                    val row = DocumentTreeRow(c)
                     while (true) {
                         read.checkActive()
                         if (!c.moveToNext()) break
-                        val folder = c.getString(mime) == DocumentsContract.Document.MIME_TYPE_DIR
+                        val folder = row.folder
                         if (!folder) {
                             fileRows++
                             require(fileRows <= TorrentMetainfoBuilder.MAX_FILES - entries.size) {
                                 "More than ${TorrentMetainfoBuilder.MAX_FILES} files"
                             }
                         }
-                        rows += Child(c.getString(id), c.getString(name).orEmpty(), folder, if (size < 0 || c.isNull(size)) -1L else c.getLong(size))
+                        rows += Child(requireNotNull(row.id), row.name, folder, row.size ?: -1L)
                     }
                     if (c.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
                         throw IOException("The folder is still loading. Try again when the file list is ready.")

@@ -46,8 +46,9 @@ internal object OriginalTorrentDocuments {
         DocumentsContract.isDocumentUri(context, document) &&
             context.contentResolver.query(document, arrayOf(DocumentsContract.Document.COLUMN_FLAGS),
                 null, null, null)?.use {
-                it.moveToFirst() &&
-                    (it.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
+                val flags = it.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
+                flags >= 0 && it.moveToFirst() &&
+                    (it.getInt(flags) and DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
             } == true
     } catch (_: Exception) { false }
 

@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.storage
 
 import android.content.ContentResolver
-import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -37,8 +36,7 @@ internal data class SafRoute(val tree: String, val label: String) {
 
         /** The name the folder's app shows for the chosen folder. */
         fun label(resolver: ContentResolver, tree: Uri): String = runCatching {
-            resolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
-                arrayOf(Document.COLUMN_DISPLAY_NAME), null as android.os.Bundle?, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            resolver.openableDocumentName(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)))
         }.getOrNull()?.filterNot(Char::isISOControl)?.take(200)?.ifBlank { null } ?: "Chosen folder"
     }
 }
@@ -274,33 +272,33 @@ internal class SafFolderDelivery(
 
     private fun child(parent: String, name: String): Doc? =
         oneChild(parent, { Conflict("There are several files named $name.") }) { row, _ ->
-            row.getString(1).orEmpty() == name
+            row.name == name
         }
 
     private inline fun oneChild(
-        parent: String, ambiguous: () -> Exception, matches: (Cursor, String) -> Boolean
+        parent: String, ambiguous: () -> Exception, matches: (DocumentTreeRow, String) -> Boolean
     ): Doc? {
         var found: Doc? = null
         scanChildren(parent) { row, id ->
             if (matches(row, id)) {
                 if (found != null) throw ambiguous()
-                found = Doc(id, row.getString(1).orEmpty(), row.getString(2) == Document.MIME_TYPE_DIR,
-                    if (row.isNull(3)) null else row.getLong(3), row.getInt(4))
+                found = Doc(id, row.name, row.folder, row.size, row.flags)
             }
         }
         return found
     }
 
     /** A successful lookup sees the complete bounded provider listing, even when the match comes first. */
-    private inline fun scanChildren(parent: String, observe: (Cursor, String) -> Unit): Int {
+    private inline fun scanChildren(parent: String, observe: (DocumentTreeRow, String) -> Unit): Int {
         active()
         return provider {
-            resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), COLUMNS, null as android.os.Bundle?, null)?.use { rows ->
+            resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), DocumentTreeRow.writableColumns, null as android.os.Bundle?, null)?.use { rows ->
                 if (rows.extras?.getBoolean(DocumentsContract.EXTRA_LOADING) == true) throw IOException("The folder is still loading.")
+                val row = DocumentTreeRow(rows)
                 var count = 0
                 while (rows.moveToNext()) {
                     if (++count > MAX_ROWS) throw Conflict("This folder has too many files to check.")
-                    observe(rows, rows.getString(0) ?: throw IOException("The folder could not be read."))
+                    observe(row, row.id ?: throw IOException("The folder could not be read."))
                 }
                 count
             } ?: throw IOException("The folder could not be read.")
@@ -336,8 +334,6 @@ internal class SafFolderDelivery(
         private const val CHECKPOINT = 64L * 1024 * 1024
         private const val MAX_ROWS = 50_000
         private const val NEEDED = Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_DELETE
-        private val COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
-            Document.COLUMN_SIZE, Document.COLUMN_FLAGS)
 
         /** Android's own storage replaces these characters with `_`, so the same is asked for from the start. */
         fun shown(name: String) = name.map { if (it.code < 32 || it.code == 127 || it in "\"*/:<>?\\|") '_' else it }.joinToString("")
