@@ -120,17 +120,22 @@ internal object LocalFolderDeliveries {
     /** Off main. An unreadable record is kept on disk and never acted on. */
     @Synchronized fun load(context: Context) {
         if (loaded) return
-        loaded = true
-        folder(context).listFiles().orEmpty().filter { it.name.endsWith(".json") }.forEach { stored ->
-            runCatching { decode(JSONObject(String(AtomicFile(stored).readFully(), Charsets.UTF_8))) }.getOrNull()?.let {
-                rules[it.owner] = when (it.phase) {
-                    Phase.SENDING -> it.copy(phase = Phase.RETRY)
-                    Phase.ENDING -> it.copy(phase = Phase.REVIEW, note = NOT_REMOVED)
-                    else -> it
+        val restored = folder(context).listFiles().orEmpty().asSequence()
+            .filter { it.name.endsWith(".json") }.mapNotNull(::readSavedRule).associateBy(Rule::owner) { rule ->
+                when (rule.phase) {
+                    Phase.SENDING -> rule.copy(phase = Phase.RETRY)
+                    Phase.ENDING -> rule.copy(phase = Phase.REVIEW, note = NOT_REMOVED)
+                    else -> rule
                 }
             }
-        }
+        rules.putAll(restored)
+        loaded = true
     }
+
+    /** The persisted delivery format is also used by remote folder copies. */
+    internal fun readSavedRule(stored: File): Rule? = runCatching {
+        decode(JSONObject(String(AtomicFile(stored).readFully(), Charsets.UTF_8)))
+    }.getOrNull()
 
     /** As after a process restart: only what was saved remains. */
     @androidx.annotation.VisibleForTesting
