@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks
 
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
+import io.github.gamesbyian.chunks.rpc.LocalMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.rpc.TorrentV2Definition
@@ -71,6 +72,23 @@ internal class MappedPieces private constructor(
     fun named(names: Map<Int, String>) = if (names.isEmpty()) this else
         MappedPieces(layout.mapIndexed { index, file -> names[index]?.let { file.copy(path = it) } ?: file }, pieceLength, total, payload, fileEnds, sums)
 
+    /** Parsed definition only. Each candidate still opens and verifies its own files. */
+    class V1Review private constructor(val preview: LocalMetainfoPreview, internal val pieces: MappedPieces) {
+        fun forTopic(hash: String): MappedPieces? = pieces.takeIf { preview.infoHashV1.equals(hash, ignoreCase = true) }
+
+        companion object {
+            fun read(metainfo: ByteArray, hash: String): V1Review? {
+                val preview = TorrentMetainfoReader.preview(metainfo)
+                if (!preview.infoHashV1.equals(hash, ignoreCase = true)) return null
+                val digests = TorrentMetainfoReader.v1PieceHashes(metainfo)
+                val layout = preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) }
+                return V1Review(preview, MappedPieces(layout, preview.pieceLength, preview.sizeBytes, preview.sizeBytes) {
+                    V1Sum(digests)
+                })
+            }
+        }
+    }
+
     companion object {
         private fun endsOf(layout: List<TorrentMetainfoFile>): LongArray {
             var end = 0L
@@ -80,13 +98,7 @@ internal class MappedPieces private constructor(
             }
         }
 
-        fun v1(metainfo: ByteArray, hash: String): MappedPieces? {
-            val preview = TorrentMetainfoReader.preview(metainfo)
-            if (!preview.infoHashV1.equals(hash, ignoreCase = true)) return null
-            val digests = TorrentMetainfoReader.v1PieceHashes(metainfo)
-            return MappedPieces(preview.files.ifEmpty { listOf(TorrentMetainfoFile(preview.name, preview.sizeBytes, false)) },
-                preview.pieceLength, preview.sizeBytes, preview.sizeBytes) { V1Sum(digests) }
-        }
+        fun v1(metainfo: ByteArray, hash: String): MappedPieces? = V1Review.read(metainfo, hash)?.pieces
 
         fun v2(definition: TorrentV2Definition): MappedPieces {
             val layout = ArrayList<TorrentMetainfoFile>()

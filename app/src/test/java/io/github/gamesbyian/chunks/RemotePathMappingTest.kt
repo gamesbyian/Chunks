@@ -111,6 +111,25 @@ class RemotePathMappingTest {
     private fun torrent(hash: String, total: Long, dir: String?, done: Long = total, state: ClientRunState = ClientRunState.SEEDING) =
         ClientTorrent(hash, "Album", state, total, done, 0, 0, dir)
 
+    @Test fun aReviewedDefinitionDoesNotReuseAnyPreviousFileObservation() = runBlocking {
+        val (built, files) = fixture()
+        val root = temp.newFolder("candidate")
+        write(root, "Album", files)
+        val tree = FileMappedTree(root)
+        val row = torrent(built.infoHashV1, built.totalBytes, "/downloads")
+        val definition = requireNotNull(MappedPieces.V1Review.read(built.torrent, row.hash))
+        suspend fun verify(hash: String) = RemotePathMapper.checkRecovery(
+            "/downloads", tree, row.copy(hash = hash), definition, allPieces = true, current = { true }
+        )
+        assertTrue(verify(row.hash) is MappingCheck.Verified)
+        val opened = tree.opened.size
+        assertEquals(MappingCheck.Reason.METAINFO_MISMATCH, (verify("d".repeat(40)) as MappingCheck.Refused).reason)
+        assertEquals(opened, tree.opened.size)
+        File(root, "Album/two.flac").writeBytes(ByteArray(files.getValue("two.flac").size))
+        assertEquals(MappingCheck.Reason.HASH_DIFFERS, (verify(row.hash) as MappingCheck.Refused).reason)
+        assertTrue(tree.opened.size > opened)
+    }
+
     @Test fun recoveryReusesItsListingRootAndIndependentlyChecksEveryCandidate() = runBlocking {
         val root = temp.newFolder("recovery-share")
         val original = File(root, "original").apply { mkdir() }
