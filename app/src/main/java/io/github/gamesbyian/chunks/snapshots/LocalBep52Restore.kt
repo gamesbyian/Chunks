@@ -6,7 +6,6 @@ import io.github.gamesbyian.chunks.engine.LocalPayloadCollisionSurvey
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.TorrentIdentity
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -135,27 +134,29 @@ internal object LocalBep52Restore {
                 !target.matches(Regex("[0-9a-f]{64}"))) return stopped()
             // Freeze and validate even the last definition before asking for any native registration.
             val frozen = group.archive.metainfoByHash.toMutableMap()
-            for (row in rows) frozen[requireNotNull(row.identity.v2)] = group.archive.originalDefinition(row)
-            val pinned = place(folder) ?: return stopped()
-            val archive = group.archive.copy(metainfoByHash = frozen)
             val paths = mutableListOf<String>()
+            for (row in rows) {
+                if (!current()) return stopped()
+                val (preview, bytes) = group.archive.checkedDefinition(row)
+                frozen[requireNotNull(row.identity.v2)] = bytes
+                for (file in preview.files) if (!file.padding) paths += file.path
+                if (paths.size > 12_000) return stopped()
+            }
+            val pinned = place(folder) ?: return stopped()
+            val digest = archiveDigest(group.archive.copy(metainfoByHash = frozen))
             for ((index, row) in rows.withIndex()) {
                 if (!current() || rows.take(index).any { it.identity.conflictsWithLocal(row.identity) } ||
                     store.read(receiptKey(target, row.identity)) != null) return stopped()
-                val preview = TorrentMetainfoReader.reviewLocalFile(archive.originalDefinition(row))
-                if (preview.identity != row.identity || preview.name != row.originalName) return stopped()
-                paths += preview.files.filterNot { it.padding }.map { it.path }
-                if (paths.size > 12_000) return stopped()
             }
             if (LocalPayloadCollisionSurvey.inspect(folder, paths) !is LocalPayloadCollisionSurvey.Result.ClearAtObservation)
                 return stopped()
             val expected = group.before.toMutableList()
             for (row in rows) {
                 if (!current()) return stopped()
-                val review = Review(archive, row, expected.toList(), group.generation)
+                val review = Review(group.archive, row, expected.toList(), group.generation)
                 sending = true
-                val outcome = execute(review, engine, store, target, folder, checkOnly = false,
-                    current = { current() && place(folder) == pinned },
+                val outcome = executePrepared(review, engine, store, target, folder, checkOnly = false,
+                    frozen.getValue(requireNotNull(row.identity.v2)), digest, pinned, current,
                     confirmed = { expected += it })
                 if (outcome != Outcome.VERIFIED) {
                     sending = outcome == Outcome.UNKNOWN
@@ -209,18 +210,32 @@ internal object LocalBep52Restore {
      * a record, rewrites a receipt, dispatches a command, or materializes a Place. */
     fun execute(review: Review, engine: LocalTorrentEngine, store: SnapshotRestoreJournalV1.Store,
                 target: String, folder: File, checkOnly: Boolean, current: () -> Boolean = { true },
-                confirmed: (SnapshotRestorePreviewV1.LocalObservation) -> Unit = {}): Outcome {
+                confirmed: (SnapshotRestorePreviewV1.LocalObservation) -> Unit = {}): Outcome = try {
+        if (!review.eligible || !target.matches(Regex("[0-9a-f]{64}")) ||
+            folder.canonicalFile != folder || !folder.isDirectory) Outcome.BLOCKED
+        else {
+            val pinned = place(folder)
+            if (pinned == null) Outcome.BLOCKED
+            else executePrepared(review, engine, store, target, folder, checkOnly,
+                review.archive.originalDefinition(review.row), archiveDigest(review.archive), pinned, current, confirmed)
+        }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        if (checkOnly) Outcome.UNKNOWN else Outcome.BLOCKED
+    }
+
+    private fun executePrepared(
+        review: Review, engine: LocalTorrentEngine, store: SnapshotRestoreJournalV1.Store,
+        target: String, folder: File, checkOnly: Boolean, frozen: ByteArray, archiveDigest: String, pinned: String,
+        current: () -> Boolean, confirmed: (SnapshotRestorePreviewV1.LocalObservation) -> Unit
+    ): Outcome {
         var dispatched = false
         return try {
-            if (!review.eligible || !target.matches(Regex("[0-9a-f]{64}")) ||
-                folder.canonicalFile != folder || !folder.isDirectory) return Outcome.BLOCKED
-            val pinned = place(folder) ?: return Outcome.BLOCKED
+            if (!review.eligible || place(folder) != pinned) return Outcome.BLOCKED
             val id = review.row.identity
-            val frozen = review.archive.originalDefinition(review.row)
-            val preview = TorrentMetainfoReader.reviewLocalFile(frozen)
-            if (preview.identity != id || preview.name != review.row.originalName) return Outcome.BLOCKED
             val key = receiptKey(target, id)
-            val scope = scope(id, target, archiveDigest(review.archive), pinned, frozen)
+            val scope = scope(id, target, archiveDigest, pinned, frozen)
             val pending = "PENDING $scope"
             val settled = "VERIFIED $scope"
             val observed = store.read(key)
