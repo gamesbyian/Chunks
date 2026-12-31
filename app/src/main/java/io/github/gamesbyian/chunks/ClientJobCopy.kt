@@ -5,12 +5,9 @@ import io.github.gamesbyian.chunks.media.TransferMediaController.CarriedArt
 import io.github.gamesbyian.chunks.model.TransferMove
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.LateRoute
 import io.github.gamesbyian.chunks.rpc.LocalJobRegistration
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,12 +41,7 @@ internal suspend fun performJobCopy(
     val result = try {
         if (transfer == null) {
             ClientJobTransfer.CopyResult.Refused(hash, "Could not open the destination")
-        } else withContext(
-            RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-                if (!ownerCurrent() || !receiptOwner.possibleWrite(ticket))
-                    throw ClientRefusedException("The selected connection changed")
-            }
-        ) {
+        } else withContext(receiptOwner.writeContext(ticket, ownerCurrent, "The selected connection changed")) {
             transfer.copy(hash, targetDirectory = late?.directory, startOnTarget = late == null && start, late = late,
                 prepareManualLookup = { exact ->
                     withContext(Dispatchers.IO) {

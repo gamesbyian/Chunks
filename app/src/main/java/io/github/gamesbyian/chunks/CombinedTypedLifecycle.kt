@@ -9,14 +9,11 @@ import io.github.gamesbyian.chunks.rpc.Aria2LifecycleClient
 import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.delugeAdmissionVersions
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.ReviewedAdmissionClient
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
@@ -67,11 +64,7 @@ internal fun typedLifecycleAdapter(
         try {
             var sent = false
             val outcome = try {
-                withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-                    if (!ownerCurrent() || !receipts.possibleWrite(ticket))
-                        throw ClientRefusedException("The selected connection changed; nothing was written")
-                    sent = true
-                }) {
+                withContext(receipts.writeContext(ticket, ownerCurrent) { sent = true }) {
                     if (full) requireNotNull(qbittorrent).setReportedStarted(requireNotNull(registration), start)
                     else if (slot != null) operations.queueAria2(hash, slot)
                     else operations.setStarted(hash, start)

@@ -12,6 +12,10 @@ import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.conflictsWithLocal
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
+import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
+import io.github.gamesbyian.chunks.rpc.ClientRefusedException
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import kotlin.coroutines.CoroutineContext
 import io.github.gamesbyian.chunks.rpc.recorded
 
 /** Durable command names, their fixed history descriptions and owned readback scope. */
@@ -274,6 +278,17 @@ internal class ProtocolOperationReceiptOwner(private val capacity: Int = 256) {
             entries.remove(evict.ticket.key)
         }
         return Ticket(key, generation, kind, ++sequence).also { entries[key] = Receipt(it, phase) }
+    }
+
+    /** Keep the exact owner at wire dispatch and allow only this ticket's durably recorded write. */
+    fun writeContext(
+        ticket: Ticket,
+        current: () -> Boolean,
+        refusal: String = "The selected connection changed; nothing was written",
+        admitted: () -> Unit = {}
+    ): CoroutineContext = RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary {
+        if (!current() || !possibleWrite(ticket)) throw ClientRefusedException(refusal)
+        admitted()
     }
 
     @Synchronized fun possibleWrite(ticket: Ticket): Boolean {

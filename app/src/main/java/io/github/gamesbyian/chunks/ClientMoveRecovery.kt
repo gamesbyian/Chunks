@@ -28,11 +28,8 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.rpc.ClientJobTransfer
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.ClientTorrent
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,10 +97,7 @@ internal suspend fun finishJobMove(
     clients: () -> Pair<ClientOperations, ClientOperations>, ownerCurrent: () -> Boolean
 ): ClientOperationOutcome {
     val hash = record.infoHash
-    val outcome = withContext(RemoteWriteOwnerFence(ownerCurrent) + ClientOperationWriteBoundary {
-        if (!ownerCurrent() || !receipts.possibleWrite(ticket))
-            throw ClientRefusedException("The selected connection changed; source kept")
-    }) {
+    val outcome = withContext(receipts.writeContext(ticket, ownerCurrent, "The selected connection changed; source kept")) {
         val opened = try { clients() }
             catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
         if (opened == null) ClientOperationOutcome.Refused(hash, "Could not open both clients; source kept")

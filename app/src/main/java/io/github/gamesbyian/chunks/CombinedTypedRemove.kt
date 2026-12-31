@@ -20,14 +20,11 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.FullIdentityJobPort
 import io.github.gamesbyian.chunks.rpc.FullJob
 import io.github.gamesbyian.chunks.rpc.LocalJobRegistration
 import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -188,10 +185,7 @@ private suspend fun removeV1Job(
             if (folder != null) ProtocolOperationKind.REMOVE_DATA else ProtocolOperationKind.REMOVE)
     if (ticket == null) return ClientOperationOutcome.Refused(key.hash, "An earlier request needs checking first")
     return try {
-        val outcome = withContext(RemoteWriteOwnerFence(owner) + ClientOperationWriteBoundary {
-            if (!owner() || !receipts.possibleWrite(ticket))
-                throw ClientRefusedException("The selected connection changed; nothing was written")
-        }) {
+        val outcome = withContext(receipts.writeContext(ticket, owner)) {
             if (folder != null) operations.removeReviewedPayload(key.hash, folder)
             else operations.remove(key.hash, deleteData = false)
         }

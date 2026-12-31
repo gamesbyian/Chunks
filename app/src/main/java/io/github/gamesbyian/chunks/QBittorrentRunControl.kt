@@ -20,8 +20,6 @@ import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient.WantedPriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
@@ -108,9 +106,7 @@ internal fun QBittorrentRunControl(
             message = ""
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
-                    val result = withContext(RemoteWriteOwnerFence(::current) + ClientOperationWriteBoundary {
-                        if (!current() || !owner.possibleWrite(ticket)) throw ClientRefusedException("Review expired")
-                    }) { action() }
+                    val result = withContext(owner.writeContext(ticket, ::current, "Review expired")) { action() }
                     owner.complete(ticket, result)
                     if (current()) {
                         message = admission?.confirmed?.takeIf { result is ClientOperationOutcome.Verified && kind == ProtocolOperationKind.QBITTORRENT_START }

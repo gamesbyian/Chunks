@@ -25,12 +25,9 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.ClientOperationWriteBoundary
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
-import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -149,10 +146,7 @@ internal object SelectedFilePriority {
             ?: return FileResult(file, State.NOT_SENT, "An earlier request for this transfer needs checking first")
         try {
             val outcome = try {
-                withContext(Dispatchers.IO + RemoteWriteOwnerFence(writer.authorized) + ClientOperationWriteBoundary {
-                    if (!writer.authorized() || !receipts.possibleWrite(ticket))
-                        throw ClientRefusedException("The selected connection changed; nothing was written")
-                }) {
+                withContext(Dispatchers.IO + receipts.writeContext(ticket, writer.authorized)) {
                     val client = writer.operations().client as? QBittorrentClient
                         ?: return@withContext refused(key, "The selected connection changed")
                     val review = client.reviewReportedPriorities(reported) ?: return@withContext refused(key,
@@ -192,10 +186,7 @@ internal object SelectedFilePriority {
         try {
             var already = emptySet<Int>()
             val outcome = try {
-                withContext(Dispatchers.IO + RemoteWriteOwnerFence(writer.authorized) + ClientOperationWriteBoundary {
-                    if (!writer.authorized() || !receipts.possibleWrite(ticket))
-                        throw ClientRefusedException("The selected connection changed; nothing was written")
-                }) {
+                withContext(Dispatchers.IO + receipts.writeContext(ticket, writer.authorized)) {
                     val operations = writer.operations()
                     val session = operations.session()
                     if (ClientCapability.FILE_PRIORITIES !in session.capabilities)
