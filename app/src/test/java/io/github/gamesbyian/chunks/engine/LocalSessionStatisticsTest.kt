@@ -14,7 +14,7 @@ class LocalSessionStatisticsTest {
             engine.start()
             val source = requireNotNull(engine.sessionStatistics)
             repeat(2) {
-                val rows = requireNotNull(source.read())
+                val rows = requireNotNull(source.read()).lines().toList()
                 assertEquals(46, rows.size)
                 assertEquals(43, rows.count { it.substringAfterLast(" · ").toLongOrNull() != null })
                 assertTrue(rows.sumOf { it.length + 1 } <= 8192)
@@ -43,7 +43,7 @@ class LocalSessionStatisticsTest {
 
     @Test fun missingInvalidAndUnrequestedValuesStayOutOfTheReport() {
         val rows = LocalSessionStatistics.report(mapOf("net.recv_payload_bytes" to 50L,
-            "net.recv_failed_bytes" to -1L, "secret.example" to 654321L))
+            "net.recv_failed_bytes" to -1L, "secret.example" to 654321L)).lines().toList()
         assertTrue(rows.contains("Received payload bytes · 50"))
         assertTrue(rows.contains("Failed hash check bytes · unavailable"))
         assertTrue(rows.contains("Queued disk jobs · unavailable"))
@@ -59,7 +59,10 @@ class LocalSessionStatisticsTest {
             "net.recv_payload_bytes" to 222L, "peer.disconnected_peers" to 15L, "utp.utp_packets_in" to 25L,
             "ses.num_outgoing_request" to 39L, "ses.waste_piece_end_game" to 53L,
             "peer.transport_timeout_peers" to 8L, "disk.num_read_ops" to 0L, "net.sent_bytes" to Long.MAX_VALUE, "private" to 1234567L))
-        val rows = requireNotNull(LocalSessionStatistics.interval(first, last(2_500, 1_500)))
+        val report = requireNotNull(LocalSessionStatistics.interval(first, last(2_500, 1_500)))
+        assertEquals(listOf(LocalSessionStatistics.Section.RATES, LocalSessionStatistics.Section.CONNECTIONS,
+            LocalSessionStatistics.Section.BLOCKS), report.groups.map { it.section })
+        val rows = report.lines().toList()
         assertEquals(78, rows.size)
         assertEquals(57, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))

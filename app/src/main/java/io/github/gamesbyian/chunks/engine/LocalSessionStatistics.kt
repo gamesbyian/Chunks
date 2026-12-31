@@ -18,10 +18,10 @@ internal class LocalSessionStatistics {
 
     internal class Frame(val timestamp: Long, val observed: Long, val values: Map<String, Long>)
 
-    suspend fun read(): List<String>? = read(false)
-    suspend fun measure(): List<String>? = read(true)
+    suspend fun read(): Report? = read(false)
+    suspend fun measure(): Report? = read(true)
 
-    private suspend fun read(compare: Boolean): List<String>? {
+    private suspend fun read(compare: Boolean): Report? {
         if (closed) return null
         val observed = metricIndexes ?: return null
         val indexes = if (compare) observed.interval else observed.snapshot
@@ -56,6 +56,12 @@ internal class LocalSessionStatistics {
     fun close() {
         closed = true
         pending.getAndSet(null)?.response?.complete(null)
+    }
+
+    enum class Section { TOTALS, GAUGES, RATES, CONNECTIONS, BLOCKS }
+    class Group(val section: Section, val lines: List<String>)
+    class Report(val groups: List<Group>) {
+        fun lines(): Sequence<String> = groups.asSequence().flatMap { it.lines.asSequence() }
     }
 
     companion object {
@@ -153,7 +159,7 @@ internal class LocalSessionStatistics {
             "disk.num_write_ops" to "Disk write operations"
         )
 
-        internal fun interval(first: Frame, last: Frame): List<String>? {
+        internal fun interval(first: Frame, last: Frame): Report? {
             if (first.timestamp <= 0 || last.timestamp <= first.timestamp) return null
             val ms = last.timestamp - first.timestamp
             // Discard stale bursts, clock changes and late deliveries, even within the caller timeout.
@@ -164,7 +170,11 @@ internal class LocalSessionStatistics {
                 val b = last.values[key] ?: return null
                 return if (a < 0 || b < a) null else b - a
             }
-            return buildList {
+            fun counts(section: Section, title: String, fields: Map<String, String>) = Group(section, buildList {
+                add(title)
+                for ((key, label) in fields) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
+            })
+            val measured = Group(Section.RATES, buildList {
                 add("This device · Engine averages over $ms ms across all transfers, rounded down. Counters can overlap and exclude some wire traffic.")
                 for ((key, label) in rates) {
                     val bytes = delta(key)
@@ -173,11 +183,9 @@ internal class LocalSessionStatistics {
                 }
                 add("Events during the same interval · Counts can overlap. Zero means none observed.")
                 for ((key, label) in events) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
-                add(TRANSPORT_HEADING)
-                for ((key, label) in transport) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
-                add(REQUEST_HEADING)
-                for ((key, label) in requests) add("$label · " + (delta(key)?.toString() ?: "unavailable"))
-            }
+            })
+            return Report(listOf(measured, counts(Section.CONNECTIONS, TRANSPORT_HEADING, transport),
+                counts(Section.BLOCKS, REQUEST_HEADING, requests)))
         }
 
         private val gauges = linkedMapOf(
@@ -213,36 +221,41 @@ internal class LocalSessionStatistics {
 
         private val metricIndexes: MetricIndexes? by lazy {
             val metrics = LibTorrent.sessionStatsMetrics()
-            if (metrics.isEmpty() || metrics.size > 4096 ||
-                metrics.map { it.valueIndex }.toSet() != metrics.indices.toSet() ||
-                metrics.map { it.name }.distinct().size != metrics.size) return@lazy null
+            if (metrics.size !in 1..4096) return@lazy null
+            val seenIndex = BooleanArray(metrics.size)
+            val seenName = HashSet<String>(metrics.size)
             val intervalCounters = rates.keys + events.keys + transport.keys + requests.keys
             val snapshot = mutableMapOf<String, Int>()
             val interval = mutableMapOf<String, Int>()
             for (metric in metrics) {
                 val name = metric.name
-                when (metric.type) {
+                val index = metric.valueIndex
+                if (index !in seenIndex.indices || seenIndex[index] || !seenName.add(name)) return@lazy null
+                seenIndex[index] = true
+                val total = name in totals
+                val rate = name in intervalCounters
+                val gauge = name in gauges
+                if (total || rate || gauge) when (metric.type) {
                     StatsMetric.TYPE_COUNTER -> {
-                        if (name in totals) snapshot[name] = metric.valueIndex
-                        if (name in intervalCounters) interval[name] = metric.valueIndex
+                        if (total) snapshot[name] = index
+                        if (rate) interval[name] = index
                     }
-                    StatsMetric.TYPE_GAUGE -> if (name in gauges) snapshot[name] = metric.valueIndex
+                    StatsMetric.TYPE_GAUGE -> if (gauge) snapshot[name] = index
                 }
             }
             MetricIndexes(snapshot, interval)
         }
 
-        fun report(sample: Map<String, Long>): List<String> = buildList {
-            fun group(title: String, fields: Map<String, String>) {
-                add(title)
-                for ((name, label) in fields) {
-                    val observed = sample[name]?.takeIf { it >= 0 }?.toString() ?: "unavailable"
-                    add("$label · $observed")
-                }
+        fun report(sample: Map<String, Long>): Report {
+            fun fields(labels: Map<String, String>): List<String> = labels.map { (name, label) ->
+                val observed = sample[name]?.takeIf { it >= 0 }?.toString() ?: "unavailable"
+                "$label · $observed"
             }
-            add("This device · One sample across all transfers. Counts and byte totals can overlap.")
-            group("Totals since engine start · reset on restart", totals)
-            group(SNAPSHOT_HEADING, gauges)
+            return Report(listOf(
+                Group(Section.TOTALS, listOf("This device · One sample across all transfers. Counts and byte totals can overlap.",
+                    "Totals since engine start · reset on restart") + fields(totals)),
+                Group(Section.GAUGES, listOf(SNAPSHOT_HEADING) + fields(gauges))
+            ))
         }
     }
 }

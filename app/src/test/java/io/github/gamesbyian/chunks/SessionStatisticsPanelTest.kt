@@ -65,7 +65,11 @@ class SessionStatisticsPanelTest {
         rule.setContent {
             ChunksTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    SessionStatisticsPanel({ source }, measure = { listOf("Received payload bytes · 17 B/s") })
+                    SessionStatisticsPanel({ source }, measure = {
+                        LocalSessionStatistics.Report(listOf(LocalSessionStatistics.Group(
+                            LocalSessionStatistics.Section.RATES, listOf("Received payload bytes · 17 B/s")
+                        )))
+                    })
                 }
             }
         }

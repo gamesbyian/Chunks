@@ -135,7 +135,7 @@ class LocalTransferCountersEngineTest {
                 delay(80)
             }
         }
-        val rows = requireNotNull(report.await())
+        val rows = requireNotNull(report.await()).lines().toList()
         assertEquals(78, rows.size)
         assertEquals(57, rows.indexOf(LocalSessionStatistics.REQUEST_HEADING))
         assertEquals(32, rows.indexOf(LocalSessionStatistics.TRANSPORT_HEADING))
