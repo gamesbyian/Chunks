@@ -54,6 +54,7 @@ internal object CompletionHandoff {
     const val DEVICE = "this-device"
     private const val RETRY_MS = 10L * 60_000
     private const val MAX_RETRY_MS = 6L * 60 * 60_000
+    private val MATCH_WORD_SEPARATOR = Regex("\\s+")
 
     data class Rule(
         val id: String,
@@ -106,7 +107,8 @@ internal object CompletionHandoff {
     /** Every word of [words] is in the transfer's name, and the client gives it exactly [label] as category, tag or label. */
     data class Match(val words: String? = null, val label: String? = null) {
         init { require((words != null || label != null) && listOfNotNull(words, label).all { it.isNotBlank() && it.length <= 100 }) }
-        fun name(name: String) = words == null || words.trim().split(Regex("\\s+")).all { name.contains(it, ignoreCase = true) }
+        private val terms = words?.trim()?.split(MATCH_WORD_SEPARATOR).orEmpty()
+        fun name(name: String) = terms.all { name.contains(it, ignoreCase = true) }
         override fun toString() = "Transfer match (redacted)"
     }
 
@@ -356,6 +358,7 @@ internal object CompletionHandoff {
         fun advance(expected: Rule, next: Rule): Boolean = synchronized(LOCK) {
             val all = rulesOrNull() ?: return@synchronized false
             if (all.none { it == expected }) return@synchronized false
+            if (expected == next) return@synchronized true
             write { putString(K_RULES, encodeRules(all.map { if (it == expected) next else it })) }
         }
 
@@ -570,6 +573,9 @@ internal object CompletionHandoff {
             val listed = torrentClient.torrents()
             if (!ownerCurrent()) return 0
             val completeNow by lazy(LazyThreadSafetyMode.NONE) { listed.filter { complete(it, torrentClient.kind) } }
+            val initialKnown by lazy(LazyThreadSafetyMode.NONE) {
+                completeNow.asSequence().map { it.recordId }.distinct().take(MAX_KNOWN + 1).toList()
+            }
             val listedHashes by lazy(LazyThreadSafetyMode.NONE) {
                 buildSet {
                     for (row in listed) {
@@ -582,33 +588,32 @@ internal object CompletionHandoff {
             for (rule in eligible) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
+                val known = rule.known?.toMutableSet()
                 if (rule.onError) {
                     val rows = mutableListOf<DeviceTransfer>()
-                    for (row in listed.filter { it.hash.matches(HASH) && covers(rule, it) }) {
+                    for (row in listed) {
+                        if (!row.hash.matches(HASH) || !covers(rule, row)) continue
                         val failing = row.runState == ClientRunState.ERROR
                         // A first check records every failure. Later a transfer that does not match stays unknown.
-                        if (failing && rule.known != null && !row.recordedIn(rule.known) && matches(rule, row, torrentClient) != true) continue
+                        if (failing && known != null && !row.recordedIn(known) && matches(rule, row, torrentClient) != true) continue
                         // One that failed before this change stays claimed under the name it was claimed with.
-                        rows += DeviceTransfer(if (rule.known != null && row.hash in rule.known) row.hash else row.recordId,
+                        rows += DeviceTransfer(if (known != null && row.hash in known) row.hash else row.recordId,
                             finished = false, running = row.runState in WORKING, row.totalBytes, failing)
                     }
-                    attempted += failures(rule, rows, ownerCurrent) { true }
+                    attempted += failures(rule, rows, known, ownerCurrent) { true }
                     continue
                 }
-                val known = rule.known
                 if (known == null) {
                     // First check: what is complete now is recorded, not handed off.
-                    val now = completeNow.map { it.recordId }.distinct()
-                    store.advance(rule, if (now.size <= MAX_KNOWN) rule.copy(known = now)
+                    store.advance(rule, if (initialKnown.size <= MAX_KNOWN) rule.copy(known = initialKnown)
                         else rule.copy(lastIssue = "This client lists too many completed transfers.", nextDueMillis = clock() + MAX_RETRY_MS))
                     continue
                 }
-                val knownSet = known.toHashSet()
                 val handled = mutableSetOf<String>()
                 var issue: String? = null
                 for (row in completeNow) {
                     if (attempted >= MAX_PER_CHECK || issue != null || !current()) break
-                    if (row.recordedIn(knownSet) || store.sent(rule.id, row.recordId, row.hash)) continue
+                    if (row.recordedIn(known) || store.sent(rule.id, row.recordId, row.hash)) continue
                     val matched: Boolean?
                     val t = try {
                         val found = if (rule.clientRoot.isEmpty()) row else placed(rule, row, torrentClient) ?: continue
@@ -663,10 +668,11 @@ internal object CompletionHandoff {
                     }
                 }
                 // Known = complete jobs the client still lists that were known or handled; removed jobs drop out.
-                val nextKnown = (known.filter { it in listedHashes } + handled).distinct()
+                known.retainAll(listedHashes)
+                known.addAll(handled)
                 val failures = if (issue != null) rule.failures + 1 else 0
                 val delay = if (issue != null) minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0
-                store.advance(rule, rule.copy(known = nextKnown, failures = failures, lastIssue = issue,
+                store.advance(rule, rule.copy(known = known.toList(), failures = failures, lastIssue = issue,
                     nextDueMillis = if (issue != null) clock() + delay else 0))
             }
             return attempted
@@ -681,26 +687,26 @@ internal object CompletionHandoff {
          * Later a failing transfer is claimed in the saved rule before anything is sent, so a crash can lose an
          * announcement but never repeat it. Only working again releases the claim.
          */
-        private fun failures(start: Rule, rows: List<DeviceTransfer>, ownerCurrent: () -> Boolean,
-                             fresh: (DeviceTransfer) -> Boolean): Int {
+        private fun failures(start: Rule, rows: List<DeviceTransfer>, known: MutableSet<String>?,
+                             ownerCurrent: () -> Boolean, fresh: (DeviceTransfer) -> Boolean): Int {
             var rule = start
             fun current() = ownerCurrent() && store.rules().any { it == rule }
-            val failing = rows.filter { it.failing }
-            if (rule.known == null) {
-                store.advance(rule, rule.copy(known = failing.map { it.hash }.distinct().take(MAX_KNOWN)))
+            if (known == null) {
+                val alreadyFailing = rows.asSequence().filter { it.failing }.map { it.hash }
+                    .distinct().take(MAX_KNOWN).toList()
+                store.advance(rule, rule.copy(known = alreadyFailing))
                 return 0
             }
             fun save(known: Collection<String>, issue: String? = null): Boolean {
                 val failures = if (issue != null) rule.failures + 1 else 0
                 val next = rule.copy(known = known.toList().takeLast(MAX_KNOWN), failures = failures, lastIssue = issue,
                     nextDueMillis = if (issue != null) clock() + minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0)
-                if (next == rule) return true
                 return store.advance(rule, next).also { if (it) rule = next }
             }
-            val working = rows.filter { it.running || it.finished }.map { it.hash }.toSet()
-            val known = LinkedHashSet(rule.known.orEmpty().filter { it !in working })
+            for (row in rows) if (row.running || row.finished) known.remove(row.hash)
             var attempted = 0
-            for (row in failing) {
+            for (row in rows) {
+                if (!row.failing) continue
                 if (attempted >= MAX_PER_CHECK || !current()) break
                 if (row.hash in known || !fresh(row)) continue
                 val at = clock()
@@ -756,6 +762,9 @@ internal object CompletionHandoff {
             if (eligible.isEmpty() || !ownerCurrent()) return 0
             val rows = inventory()
             val finished by lazy(LazyThreadSafetyMode.NONE) { rows.filter { it.finished && it.hash.matches(HASH) } }
+            val initialKnown by lazy(LazyThreadSafetyMode.NONE) {
+                finished.asSequence().map { it.identity }.distinct().take(MAX_KNOWN).toList()
+            }
             val validErrorRows by lazy(LazyThreadSafetyMode.NONE) { rows.filter { it.hash.matches(HASH) } }
             val running by lazy(LazyThreadSafetyMode.NONE) {
                 buildSet {
@@ -769,16 +778,16 @@ internal object CompletionHandoff {
             for (rule in eligible) {
                 fun current() = ownerCurrent() && store.rules().any { it == rule }
                 if (!current()) return attempted
+                val known = rule.known?.toMutableSet()
                 if (rule.onError) {
                     attempted += failures(rule, validErrorRows.filter {
-                        !it.failing || rule.known == null || it.hash in rule.known || rule.match?.name(it.name) != false }, ownerCurrent, failed)
+                        !it.failing || known == null || it.hash in known || rule.match?.name(it.name) != false }, known, ownerCurrent, failed)
                     continue
                 }
-                if (rule.known == null) {
-                    store.advance(rule, rule.copy(known = finished.map { it.identity }.distinct().take(MAX_KNOWN)))
+                if (known == null) {
+                    store.advance(rule, rule.copy(known = initialKnown))
                     continue
                 }
-                val known = LinkedHashSet(rule.known)
                 known.removeAll(running)
                 var issue: String? = null
                 for (row in finished) {
@@ -809,7 +818,7 @@ internal object CompletionHandoff {
                 val failures = if (issue != null) rule.failures + 1 else 0
                 val next = rule.copy(known = known.toList().takeLast(MAX_KNOWN), failures = failures, lastIssue = issue,
                     nextDueMillis = if (issue != null) clock() + minOf(MAX_RETRY_MS, RETRY_MS shl minOf(failures - 1, 6)) else 0)
-                if (next != rule) store.advance(rule, next)
+                store.advance(rule, next)
             }
             return attempted
         }
