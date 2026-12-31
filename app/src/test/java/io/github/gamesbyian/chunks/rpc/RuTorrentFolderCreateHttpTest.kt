@@ -54,6 +54,7 @@ class RuTorrentFolderCreateHttpTest {
         var hideTypedParentChildren = false
         var partialTypedParentChildren = false
         var extraTypedParentChild = false
+        var browserUnavailableAfterWrite = false
         var applyWrite = true
         var ackStatus = 200
         var ackBody = JSONObject().put("error", false).toString()
@@ -82,6 +83,10 @@ class RuTorrentFolderCreateHttpTest {
         init {
             server.createContext("/tenant/rutorrent2/plugins/_getdir/listdir.php") { ex ->
                 require(ex.requestMethod == "GET")
+                if (browserUnavailableAfterWrite && writes.get() > 0) {
+                    send(ex, 503)
+                    return@createContext
+                }
                 val dir = URLDecoder.decode(
                     ex.requestURI.rawQuery.orEmpty().substringAfter("dir=", ""),
                     Charsets.UTF_8.name()).ifEmpty { "/srv/tenant" }
@@ -216,6 +221,17 @@ class RuTorrentFolderCreateHttpTest {
             assertEquals(0, fx.siblingCalls.get())
             assertTrue("Capability and write must not reuse a Digest header",
                 fx.observedDigestHeaders.size >= 3)
+        }
+    }
+
+    @Test fun aMissingBrowserReadbackCannotTurnTheAcknowledgementIntoCreation() = runBlocking {
+        Fixture().use { fx ->
+            fx.browserUnavailableAfterWrite = true
+            val result = fx.remote().createServerFolder("/srv/tenant", "/srv/tenant/TV", "Unconfirmed")
+            assertEquals(RemoteFolderCreateOutcome.Uncertain, result)
+            assertEquals(1, fx.writes.get())
+            assertEquals(listOf("/srv/tenant", "/srv/tenant/TV"), fx.typedListPaths)
+            assertTrue("The acknowledged write can still have reached the tenant", "Unconfirmed" in fx.created)
         }
     }
 
