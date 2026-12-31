@@ -45,6 +45,8 @@ import io.github.gamesbyian.chunks.AdditionalClientFeedIntake
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -432,6 +434,7 @@ internal enum class IntakeOutcome(val label: String) {
 internal fun intakeMatches(records: List<FeedAutoIntake.Record>, outcome: IntakeOutcome, query: String,
                           feedName: (String) -> String?, clientName: (String) -> String?): List<FeedAutoIntake.Record> {
     val term = query.trim()
+    if (outcome == IntakeOutcome.ALL && term.isEmpty()) return records
     return records.filter { row ->
         outcome.accepts(row) && (term.isEmpty() || row.hash.contains(term, ignoreCase = true) ||
             feedName(row.feedId)?.contains(term, ignoreCase = true) == true ||
@@ -448,17 +451,20 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
     val ticket = remember(gate, records, foreground, privacy) { gate.begin() }
     var outcome by remember(records) { mutableStateOf(IntakeOutcome.ALL) }
     var query by remember(TransferPrivacyRuntime.visibilityRevision, privacy) { mutableStateOf("") }
-    fun feedName(id: String) = feeds.singleOrNull { it.id == id }?.label
-    fun clientName(id: String) = clients.singleOrNull { it.first == id }?.second
-    val selected = remember(records, feeds, clients, outcome, query) {
+    val feedLabels = remember(feeds) { feeds.groupBy { it.id }.mapValues { (_, rows) -> rows.singleOrNull()?.label } }
+    val clientLabels = remember(clients) { clients.groupBy { it.first }.mapValues { (_, rows) -> rows.singleOrNull()?.second } }
+    fun feedName(id: String) = feedLabels[id]
+    fun clientName(id: String) = clientLabels[id]
+    val selected = remember(records, feedLabels, clientLabels, outcome, query) {
         intakeMatches(records, outcome, query, ::feedName, ::clientName)
     }
     var page by remember(selected, outcome, query) { mutableIntStateOf(0) }
     val button = Modifier.heightIn(min = 48.dp)
     OutlinedButton(onClick = refresh, modifier = button) { GlyphLabel(R.drawable.chunks_glyph_refresh, "Refresh saved records") }
     OutlinedTextField(query, { query = it.take(120) }, label = { Text("Find a feed, client or torrent hash") }, singleLine = true)
-    IntakeOutcome.entries.forEach { option ->
-        val count = records.count(option::accepts)
+    val counts = remember(records) { IntakeOutcome.entries.map { option -> records.count(option::accepts) } }
+    IntakeOutcome.entries.forEachIndexed { index, option ->
+        val count = counts[index]
         if (count > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .selectable(outcome == option, role = Role.RadioButton) { outcome = option },
             verticalAlignment = Alignment.CenterVertically) {
@@ -471,8 +477,11 @@ private fun IntakeReceipts(records: List<FeedAutoIntake.Record>, feeds: List<Fee
         Text("No matching records.")
         return
     }
-    Text("Records ${page * 10 + 1}–${minOf(selected.size, (page + 1) * 10)} of ${selected.size}")
-    selected.drop(page * 10).take(10).forEach { record ->
+    val first = page * 10
+    val end = minOf(selected.size, first + 10)
+    Text("Records ${first + 1}–$end of ${selected.size}")
+    for (index in first until end) {
+        val record = selected[index]
         val feed = feedName(record.feedId) ?: "Removed feed"
         val client = clientName(record.profileId) ?: "Client unavailable"
         Text("${record.state.description} · $feed · $client · ${record.hash} · " +
@@ -576,7 +585,10 @@ private fun IntakeSample(feed: FeedSubscription, filter: String, local: Boolean,
     }
     var sample by remember(feed, snapshot, filter, local, links) { mutableStateOf<FeedAutoIntake.Sample?>(null) }
     LaunchedEffect(feed, snapshot, filter, local, links) {
-        val counts = withContext(Dispatchers.Default) { FeedAutoIntake.preview(feed, snapshot, filter, local, links) }
+        val counts = withContext(Dispatchers.Default) {
+            val worker = currentCoroutineContext()
+            FeedAutoIntake.preview(feed, snapshot, filter, local, links) { worker.ensureActive() }
+        }
         if (DiscoveryResults.states[feed.id].fromCurrentSource(feed) === snapshot) sample = counts
     }
     val counts = sample ?: return
