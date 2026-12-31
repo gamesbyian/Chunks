@@ -120,10 +120,15 @@ class RemoteFileHandoffTest {
         assertArrayEquals(byteArrayOf(8, 9), tail.copyOf(2))
         assertEquals(-1, stream.read())
         assertThrows(IOException::class.java) { MediaByteStream(source, 11) }
-        val oversized = object : MediaByteSource by source {
+        val oversized = object : MediaByteSource {
+            override val size = source.size
             override fun read(offset: Long, length: Int) = ByteArray(length + 1)
         }
         assertThrows(IOException::class.java) { MediaByteStream(oversized, 10).read() }
+        val inconsistentFill = object : MediaByteSource by source {
+            override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int) = length + 1
+        }
+        assertThrows(IOException::class.java) { MediaByteStream(inconsistentFill, 10).read() }
     }
 
     @Test fun changedBytesAndEndedAccessNeverReachTheReader() {
