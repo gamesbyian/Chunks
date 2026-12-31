@@ -166,6 +166,8 @@ internal interface LocalDetailsPort {
     fun wantedMagnet(reviewed: LocalVerifiedInfohashes): LocalWantedMagnet? = null
     fun recoveryRecord(reviewed: LocalVerifiedInfohashes): io.github.gamesbyian.chunks.engine.LocalRecoveryRecord? = null
     fun verifiedInfohashes(infoHash: String): LocalVerifiedInfohashes? = null
+    fun copyEarlierAlias(store: TransferAliasStore, review: TransferAliasStore.EarlierAlias,
+                        current: () -> Boolean): Boolean? = null
     fun verifiedPieceMap(reviewed: LocalTransferStatus):
         io.github.gamesbyian.chunks.engine.LocalVerifiedPieceMap? = null
     /** F03.14 read-only: which files share a boundary piece, by native file index; null when not read. */
@@ -337,6 +339,9 @@ internal class EngineLocalDetailsPort(private val engine: LocalTorrentEngine) : 
     override fun wantedMagnet(reviewed: LocalVerifiedInfohashes) = LocalWantedMagnet.read(engine, reviewed)
     override fun recoveryRecord(reviewed: LocalVerifiedInfohashes) = engine.recoveryRecord(reviewed)
     override fun verifiedInfohashes(infoHash: String) = engine.readVerifiedInfohashes(infoHash)
+    override fun copyEarlierAlias(store: TransferAliasStore, review: TransferAliasStore.EarlierAlias,
+                                  current: () -> Boolean): Boolean? =
+        engine.withEarlierLocalOwner(review.owner, current) { store.copyEarlierAlias(review, review.owner, current) }
     override fun sharedPieces(infoHash: String) = engine.readSharedPieces(infoHash)
     override fun verifiedPieceMap(reviewed: LocalTransferStatus) =
         engine.readVerifiedPieceMap(reviewed.infoHash, reviewed.nativeReviewToken, reviewed.savePath, reviewed.verifiedV2Identity)

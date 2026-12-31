@@ -102,8 +102,7 @@ internal class TransferOutcomeStore(context: Context) {
     }
 
     fun earlierGoal(owner: LocalVerifiedInfohashes): EarlierGoal? = synchronized(lock) {
-        val v1 = owner.identity.v1 ?: return@synchronized null
-        if (owner.identity.v2 == null || owner.nativeRegistration.isBlank()) return@synchronized null
+        val v1 = owner.earlierV1 ?: return@synchronized null
         val scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
         val old = read(scope, v1)
         val next = read(scope, owner.identity.encode())

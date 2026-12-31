@@ -8358,6 +8358,16 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) { null }
     }
 
+    /** Keep the Local owner current through one reviewed, app-private record operation. */
+    @Synchronized
+    internal fun <T> withEarlierLocalOwner(
+        reviewed: LocalVerifiedInfohashes, current: () -> Boolean, work: () -> T?
+    ): T? = synchronized(handles) {
+        val key = reviewed.earlierV1 ?: return@synchronized null
+        if (!current() || readVerifiedInfohashes(key) != reviewed || !current()) return@synchronized null
+        work()
+    }
+
     /** Stop all needs every readable job, even when a neighbour cannot be observed.
      * A null slot withholds a complete count without discarding the readable registrations. */
     @Synchronized

@@ -1020,7 +1020,16 @@ class LocalV2DiskCheckTest {
         assertTrue(store.add(scope, key, "Later"))
         assertTrue(!store.copyMembership(changed, owner, "History") { true })
         val current = requireNotNull(store.earlierMemberships(owner))
-        assertTrue(store.copyMembership(current, owner, "History") { true })
+        assertNull(local.withEarlierLocalOwner(owner.copy(nativeRegistration = "other"), { true }) {
+            error("A stale registration must not copy")
+        })
+        var authorizationChecks = 0
+        assertNull(local.withEarlierLocalOwner(owner, { ++authorizationChecks == 1 }) {
+            error("A withdrawn review must not copy")
+        })
+        assertEquals(true, local.withEarlierLocalOwner(owner, { true }) {
+            store.copyMembership(current, owner, "History") { true }
+        })
         assertTrue(!store.copyMembership(current, owner, "History") { true })
         val fresh = io.github.gamesbyian.chunks.TransferCollectionStore(app)
         assertEquals(listOf("History", "Keep", "WATCH"), fresh.readForEdit(scope, pair))
