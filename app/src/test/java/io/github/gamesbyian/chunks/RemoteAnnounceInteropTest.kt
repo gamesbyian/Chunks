@@ -20,6 +20,8 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -120,13 +122,21 @@ class RemoteAnnounceInteropTest {
                 val store = RemoteStallStore(context)
                 val profile = (if (v2Only) "a" else "b").repeat(64)
                 var now = 1_000_000L
-                assertTrue(store.arm(RemoteStallWatch(profile, "account", locator, RemoteStallAction.ANNOUNCE), now))
+                val locatorOnly = RemoteStallWatch(profile, "account", locator, RemoteStallAction.ANNOUNCE)
+                suspend fun tick() = RemoteStallRecovery.tick(context, profile, "account", { true },
+                    elapsed = { now }, clock = { now }) {
+                    io.github.gamesbyian.chunks.rpc.ClientOperations(client)
+                }
+                // A locator-only watch cannot grant authority over a full-identity job.
+                assertTrue(store.arm(locatorOnly, now))
+                assertFalse(tick())
+                assertNull(store.find(profile, locator))
+
+                assertTrue(store.arm(locatorOnly.copy(full = exact.storedIdentity), now))
                 before = announces.get()
                 val sent = (0..10).map {
                     now += 60_000
-                    RemoteStallRecovery.tick(context, profile, "account", { true }, elapsed = { now }, clock = { now }) {
-                        io.github.gamesbyian.chunks.rpc.ClientOperations(client)
-                    }
+                    tick()
                 }
                 assertEquals(List(10) { false } + true, sent)
                 assertEquals(1, store.find(profile, locator)?.runs)
