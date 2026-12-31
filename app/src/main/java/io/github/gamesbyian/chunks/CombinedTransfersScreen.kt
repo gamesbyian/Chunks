@@ -2827,9 +2827,9 @@ private fun rememberCombinedObservedInventory(
     // Privacy lifecycle/policy revisions break stale provider authority even if
     // the same account/title later reappears after lock and unlock.
     // Fresh inventory timestamps do not restart the unchanged ongoing work.
-    val mediaSnapshot = remember(sources, aliasScopes, mediaPrivacyEpoch) {
+    val mediaSnapshot = remember(rawSources, aliasScopes, mediaPrivacyEpoch) {
         io.github.gamesbyian.chunks.media.AuthorizedMediaInventorySnapshot.build(
-            sources, aliasScopes, mediaPrivacyEpoch)
+            rawSources, aliasScopes, mediaPrivacyEpoch)
     }
     // The activity-lifetime host (#1453) keeps working on the last fed inventory after this
     // screen unmounts and runs the connectivity/retry heartbeat itself. This screen only
@@ -2853,7 +2853,7 @@ private fun rememberCombinedObservedInventory(
     }
     LaunchedEffect(mediaHost, mediaSession, mediaSnapshot) {
         if (mediaHost != null) mediaHost.feed(mediaSnapshot)
-        else mediaSession?.replace(mediaSnapshot.entries) { key ->
+        else mediaSession?.replace(mediaSnapshot) { key ->
             // Never accept the historical lookup's cached authorization: compare against
             // the current privacy/profile scope, fresh source and exact job membership.
             mediaSnapshot.stillAuthorizes(key, currentMediaSnapshot.value)

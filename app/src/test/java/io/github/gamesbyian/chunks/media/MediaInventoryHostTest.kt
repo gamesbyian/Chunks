@@ -52,6 +52,26 @@ class MediaInventoryHostTest {
         val host = MediaInventoryHost(session)
     }
 
+    @Test fun equivalentFreshFeedKeepsTheCurrentLookup() = runBlocking {
+        var starts = 0
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val release = CompletableDeferred<Unit>()
+        val host = MediaInventoryHost(MediaInventoryEnrichmentSession(scope, enrich = { _, allowed ->
+            starts++
+            release.await()
+            assertTrue(allowed(key(local)))
+        }))
+        try {
+            host.feed(snapshot("epoch-1", local to "Hackers.1995"))
+            host.feed(snapshot("epoch-1", local to "Hackers.1995"))
+            assertEquals(1, starts)
+        } finally {
+            release.complete(Unit)
+            host.close()
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     @Test fun leavingTheFeedingScreenDoesNotCancelTheRetainedInventory() = runBlocking {
         val h = Harness()
         h.host.feed(snapshot("epoch-1", local to "Hackers.1995", remote to "Away.We.Go.2009"))

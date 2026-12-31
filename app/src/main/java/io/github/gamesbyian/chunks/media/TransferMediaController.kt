@@ -858,11 +858,11 @@ class TransferMediaController(
             }
         }
 
-    /** Fresh unlocked inventory only; cancellation ends authorization, including between HTTP requests. */
-    suspend fun enrichInventory(entries: Collection<Pair<MediaTransferKey, String>>,
+    /** Consume the session's unique rows. Cancellation ends authorization, including between HTTP requests. */
+    internal suspend fun enrichInventory(entries: Collection<Pair<MediaTransferKey, String>>,
                                 isAuthorized: (MediaTransferKey) -> Boolean = { true }) {
         kotlinx.coroutines.withContext(backgroundDispatcher) {
-            for ((key, name) in entries.distinctBy { it.first }) {
+            for ((key, name) in entries) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (!store.available) return@withContext
                 if (!isAuthorized(key)) continue
