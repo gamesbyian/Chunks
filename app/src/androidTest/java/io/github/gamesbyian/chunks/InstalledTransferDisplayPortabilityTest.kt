@@ -57,7 +57,8 @@ class InstalledTransferDisplayPortabilityTest {
         fun visible(label: String) = rule.onAllNodes(hasText(label, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
         try {
-            assertTrue(store.save(initial))
+            store.save(initial)
+            assertEquals(initial, store.load())
             assertTrue(store.saveNamed(name, initial))
             val saved = requireNotNull(store.namedViews()).single()
             assertEquals(name, saved.name)

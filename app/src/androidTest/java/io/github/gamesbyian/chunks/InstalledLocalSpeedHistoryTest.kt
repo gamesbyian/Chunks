@@ -59,7 +59,8 @@ class InstalledLocalSpeedHistoryTest {
             rule.onAllNodes(hasText(label, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
         try {
-            assertTrue(settings.save(UnifiedTransferQuery()))
+            settings.save(UnifiedTransferQuery())
+            assertEquals(UnifiedTransferQuery(), settings.load())
             assertTrue(engine.addStopped(metainfo.torrent, root) is LocalAddResult.AddedStopped)
             rule.waitUntil(25_000) {
                 engine.status(exact)?.let { it.stopped && it.metadataKnown && it.savePath == root.absolutePath } == true
