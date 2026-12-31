@@ -1,6 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
-import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
+import io.github.gamesbyian.chunks.model.Bep52FileHasher
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.ByteArrayOutputStream
@@ -53,7 +53,7 @@ internal class LocalPeerLayers private constructor(
         document?.let { layers.putAll(it.layers) }
         val block = ByteArray(PieceBytes.BLOCK)
         for (copy in copies) {
-            val hasher = TorrentMetainfoBuilder.V2FileHasher(pieceSize)
+            val hasher = Bep52FileHasher(pieceSize)
             copy.chunks(0, copy.size, block) { _, count -> hasher.update(block, count) }
             val (root, layer) = hasher.finish(copy.size) ?: return null
             val key = root.toHexString()

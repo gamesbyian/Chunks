@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.model.Bep52FileHasher
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -192,7 +193,7 @@ object TorrentMetainfoBuilder {
         require(entries.size + padding.count { it > 0 } <= MAX_FILES) { "File alignment exceeds the metainfo file limit" }
         val paddingBytes = padding.sumOf { it.toLong() }
         require(total <= Long.MAX_VALUE - paddingBytes) { "Aligned torrent size overflow" }
-        val v2 = if (includeV2) entries.map { V2FileHasher(pieceLength) } else null
+        val v2 = if (includeV2) ArrayList<Pair<ByteArray, ByteArray?>?>(entries.size) else null
         // Compare the same source bytes with browser peers without reopening the document.
         val browserDigest = if (!request.private && request.peerRoot == null && !includeV2 && entries.size == 1 && total in 1L..67_108_864L)
             MessageDigest.getInstance("SHA-256") else null
@@ -202,7 +203,7 @@ object TorrentMetainfoBuilder {
         val fileTree = linkedMapOf<String, Any>()
         if (v2 != null) entries.forEachIndexed { index, entry ->
             val leaf = linkedMapOf<String, Any>("length" to entry.sizeBytes)
-            v2[index].finish(entry.sizeBytes)?.let { (root, layer) ->
+            v2[index]?.let { (root, layer) ->
                 leaf["pieces root"] = root
                 if (layer != null) layers[root] = layer
             }
@@ -283,7 +284,7 @@ object TorrentMetainfoBuilder {
 
     private fun hashPieces(
         entries: List<Entry>, padding: IntArray, pieceLength: Int, total: Long,
-        onProgress: (Long) -> Unit, isCancelled: () -> Boolean, v2: List<V2FileHasher>?, v2Only: Boolean,
+        onProgress: (Long) -> Unit, isCancelled: () -> Boolean, v2: MutableList<Pair<ByteArray, ByteArray?>?>?, v2Only: Boolean,
         browserDigest: MessageDigest?
     ): ByteArray {
         val digests = ByteArrayOutputStream()
@@ -294,6 +295,7 @@ object TorrentMetainfoBuilder {
         var hashed = 0L
         for ((index, entry) in entries.withIndex()) {
             var remaining = entry.sizeBytes
+            val fileHasher = if (v2 == null || remaining == 0L) null else Bep52FileHasher(pieceLength)
             entry.open().use { input ->
                 while (remaining > 0) {
                     if (isCancelled()) throw Cancelled()
@@ -302,7 +304,7 @@ object TorrentMetainfoBuilder {
                     check(read > 0) { "${entry.path.joinToString("/")} is shorter than expected; it may have changed" }
                     sha1?.update(buffer, 0, read)
                     browserDigest?.update(buffer, 0, read)
-                    v2?.get(index)?.update(buffer, read)
+                    fileHasher?.update(buffer, read)
                     inPiece += read; remaining -= read; hashed += read
                     if (inPiece == pieceLength) {
                         sha1?.let { digests.write(it.digest()) }
@@ -312,6 +314,7 @@ object TorrentMetainfoBuilder {
                 }
                 check(input.read() == -1) { "${entry.path.joinToString("/")} is longer than expected; it may have changed" }
             }
+            v2?.add(fileHasher?.finish(entry.sizeBytes))
             if (v2Only) {
                 if (inPiece > 0) onProgress(hashed)
                 inPiece = 0
@@ -342,64 +345,6 @@ object TorrentMetainfoBuilder {
             if (d != 0) return d
         }
         return a.size - b.size
-    }
-
-    /**
-     * BEP 52 Merkle hashing of one file, streamed: SHA-256 leaves of 16 KiB blocks (the last
-     * block hashed as it is), one piece-layer hash per piece over its leaves padded with zero
-     * hashes, and the pieces root over the piece layer padded with zero-subtree hashes. A file
-     * no longer than a piece has its root over its own leaves and no piece-layer entry.
-     */
-    internal class V2FileHasher(private val pieceLength: Int) {
-        private val sha = MessageDigest.getInstance("SHA-256")
-        private val blocksPerPiece = pieceLength / BLOCK
-        private var inBlock = 0
-        private var length = 0L
-        private val leaves = ArrayList<ByteArray>()
-        private val pieceHashes = ArrayList<ByteArray>()
-
-        fun update(buffer: ByteArray, count: Int) {
-            var offset = 0
-            while (offset < count) {
-                val take = minOf(count - offset, BLOCK - inBlock)
-                sha.update(buffer, offset, take)
-                inBlock += take; offset += take; length += take
-                if (inBlock == BLOCK) endBlock()
-            }
-        }
-
-        private fun endBlock() {
-            leaves += sha.digest()
-            inBlock = 0
-            if (leaves.size == blocksPerPiece) { pieceHashes += merkle(leaves, blocksPerPiece, ZERO); leaves.clear() }
-        }
-
-        /** The pieces root and (for a file longer than a piece) its piece layer; null for an empty file. */
-        fun finish(expectedLength: Long): Pair<ByteArray, ByteArray?>? {
-            check(expectedLength == length) { "v2 hashing saw a different file length" }
-            if (inBlock > 0) endBlock()
-            if (length == 0L) return null
-            if (length <= pieceLength) {
-                val only = pieceHashes.singleOrNull() ?: merkle(leaves, powerOfTwo(leaves.size), ZERO)
-                return only to null
-            }
-            if (leaves.isNotEmpty()) { pieceHashes += merkle(leaves, blocksPerPiece, ZERO); leaves.clear() }
-            val pad = merkle(emptyList(), blocksPerPiece, ZERO)
-            val layer = ByteArrayOutputStream(pieceHashes.size * 32).also { out -> pieceHashes.forEach(out::write) }
-            return merkle(pieceHashes, powerOfTwo(pieceHashes.size), pad) to layer.toByteArray()
-        }
-
-        private companion object {
-            const val BLOCK = 16 * 1024
-            val ZERO = ByteArray(32)
-            fun powerOfTwo(n: Int): Int { var p = 1; while (p < n) p *= 2; return p }
-            fun merkle(nodes: List<ByteArray>, width: Int, pad: ByteArray): ByteArray {
-                var level = List(width) { nodes.getOrElse(it) { pad } }
-                val sha = MessageDigest.getInstance("SHA-256")
-                while (level.size > 1) level = level.chunked(2) { (l, r) -> sha.update(l); sha.update(r); sha.digest() }
-                return level.single()
-            }
-        }
     }
 
     private fun checkedSegmentBytes(value: String): ByteArray {
