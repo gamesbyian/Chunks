@@ -6546,12 +6546,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Wait on one exact file registration without holding the engine monitor between observations. */
     private fun settleManualPriorities(
         key: String, handle: TorrentHandle, owner: LocalFolderOwner, timeoutMs: Long,
-        checkpoint: Boolean, matches: (Array<Priority>) -> Boolean
+        checkpoint: Boolean, verifyLayout: (() -> Boolean)? = null, matches: (Array<Priority>) -> Boolean
     ): LocalFileBatchOutcome {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             val actual = reviewedPriorities(key, handle, owner) ?: return LocalFileBatchOutcome.UNCERTAIN
-            if (matches(actual)) return confirmManualPriorities(key, handle, owner, actual, checkpoint)
+            if (matches(actual)) {
+                if (verifyLayout?.invoke() == false) return LocalFileBatchOutcome.UNCERTAIN
+                return confirmManualPriorities(key, handle, owner, actual, checkpoint)
+            }
             if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
             try {
                 Thread.sleep(25)
@@ -6978,16 +6981,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (changes.isEmpty()) return LocalFileBatchOutcome.UNCHANGED
         val key = normal(infoHash)
         val reviewed = record.policy.order.associateBy { it.index }
-        fun matches(rows: List<LocalTransferFile>): Boolean {
-            val byIndex = rows.associateBy { it.index }
-            return rows.size == byIndex.size && reviewed.values.all { expected ->
+        fun matches(rows: List<LocalTransferFile>, byIndex: Map<Int, LocalTransferFile>): Boolean =
+            rows.size == byIndex.size && reviewed.values.all { expected ->
                 val file = byIndex[expected.index]
                 file != null && file.path == expected.path && file.sizeBytes == expected.sizeBytes
             }
-        }
         val submitted: TorrentHandle
         val desired: Array<Priority>
-        val owner: LocalFolderOwner?
+        val owner: LocalFolderOwner
+        val contentIndices: IntArray
         synchronized(this) {
             if (magnetSelectOnly.containsKey(key) || deferredStartNotices[key]?.selection == true)
                 return LocalFileBatchOutcome.STALE_REVIEW
@@ -6998,7 +7000,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val current = readNativeFiles(key, handle, TorrentMetainfoReader.MAX_FILES)?.files
                 ?: return LocalFileBatchOutcome.STALE_REVIEW
             val byIndex = current.associateBy { it.index }
-            if (!matches(current) || changes.size > FinishInOrderPlanner.MAX_FILES ||
+            if (!matches(current, byIndex) || changes.size > FinishInOrderPlanner.MAX_FILES ||
                 changes.map { it.index }.toSet().size != changes.size ||
                 changes.any { change ->
                     val fresh = byIndex[change.index]
@@ -7015,8 +7017,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (checkedPriorityMutationProblem(key, handle) != null || shareModeHeld(key, handle))
                 return LocalFileBatchOutcome.STALE_REVIEW
             submitted = handle
-            owner = fileRegistration(key, handle)
-            if (registration != null && owner == null) return LocalFileBatchOutcome.STALE_REVIEW
+            owner = fileRegistration(key, handle) ?: return LocalFileBatchOutcome.STALE_REVIEW
+            contentIndices = IntArray(current.size) { current[it].index }
             try {
                 desired = handle.filePriorities()
                 if (current.any { desired.getOrNull(it.index)?.swig()?.toInt() != it.priority })
@@ -7029,25 +7031,25 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 handle.prioritizeFiles(desired)
             } catch (_: Exception) { return LocalFileBatchOutcome.UNCERTAIN }
         }
-        val deadline = System.nanoTime() + readbackTimeoutMs * 1_000_000L
-        while (true) {
-            val actual = try {
+        fun expectedPriorities(actual: Array<Priority>) =
+            actual.size == desired.size && contentIndices.all { actual[it] == desired[it] }
+
+        // Wait for the small native priority vector. Rebuild the complete path
+        // roster only at the settlement boundary, before the durable witness.
+        return settleManualPriorities(key, submitted, owner, readbackTimeoutMs, checkpoint = true, verifyLayout = {
+            try {
                 synchronized(this) {
-                    if (handles[key] !== submitted || !submitted.isValid ||
-                        registration != null && !registrationCurrent(registration)) return LocalFileBatchOutcome.UNCERTAIN
                     val observed = readNativeFiles(key, submitted, TorrentMetainfoReader.MAX_FILES)
-                        ?.takeIf { matches(it.files) } ?: return LocalFileBatchOutcome.UNCERTAIN
-                    observed.values.takeIf { priorities ->
-                        priorities.size == desired.size &&
-                            observed.files.all { priorities[it.index] == desired[it.index] }
-                    }
+                        ?: return@synchronized false
+                    observed.files.firstOrNull()?.registration == owner &&
+                        (registration == null || registrationCurrent(registration)) &&
+                        observed.values.size == desired.size &&
+                        observed.files.size == contentIndices.size &&
+                        observed.files.all { observed.values[it.index] == desired[it.index] } &&
+                        matches(observed.files, observed.files.associateBy { it.index })
                 }
-            } catch (_: Exception) { null }
-            if (actual != null) return if (owner == null) LocalFileBatchOutcome.VERIFIED
-                else confirmManualPriorities(key, submitted, owner, actual, checkpoint = true)
-            if (System.nanoTime() >= deadline) return LocalFileBatchOutcome.UNCERTAIN
-            Thread.sleep(25)
-        }
+            } catch (_: Exception) { false }
+        }, matches = ::expectedPriorities)
     }
 
     /** Read only the exact current registration. A calendar change invalidates an open review. */
