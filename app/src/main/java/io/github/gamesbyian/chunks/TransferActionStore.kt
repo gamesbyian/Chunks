@@ -6,6 +6,7 @@ import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import java.security.MessageDigest
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,20 +61,38 @@ internal class TransferActionStore(
 
     /** [identities]: every exact spelling a command for this one transfer may have used. */
     fun of(environment: String, identities: Set<String>): List<TransferAction> {
-        val keys = identities.mapNotNull { runCatching { privateTransferRecordKey(environment, it) }.getOrNull() }
-        return read().filter { it.transfer in keys }
+        if (identities.isEmpty()) return emptyList()
+        val observed = read()
+        if (observed.isEmpty()) return observed
+        val digest = MessageDigest.getInstance("SHA-256")
+        val keys = identities.mapNotNullTo(HashSet()) { historyKey(environment, it, digest) }
+        return observed.filter { it.transfer in keys }
     }
 
     /** The records of many transfers in one pass, each oldest first. Transfers without any are left out. */
     fun of(keys: Collection<UnifiedTransferKey>): Map<UnifiedTransferKey, List<TransferAction>> {
-        val rows = read().groupBy { it.transfer }
-        if (rows.isEmpty()) return emptyMap()
-        return keys.associateWith { key ->
-            key.actionIdentities().flatMap { identity ->
-                runCatching { rows[privateTransferRecordKey(key.environment.value, identity)] }.getOrNull().orEmpty()
-            }.sortedBy { it.id }
-        }.filterValues { it.isNotEmpty() }
+        if (keys.isEmpty()) return emptyMap()
+        val byTransfer = read().groupBy { it.transfer }
+        if (byTransfer.isEmpty()) return emptyMap()
+        val digest = MessageDigest.getInstance("SHA-256")
+        return buildMap {
+            for (key in keys) {
+                var matches: MutableList<TransferAction>? = null
+                for (identity in key.actionIdentities()) {
+                    val history = byTransfer[historyKey(key.environment.value, identity, digest)] ?: continue
+                    val records = matches ?: mutableListOf<TransferAction>().also { matches = it }
+                    records.addAll(history)
+                }
+                if (matches != null) {
+                    matches.sortBy { it.id }
+                    put(key, matches)
+                }
+            }
+        }
     }
+
+    private fun historyKey(environment: String, identity: String, digest: MessageDigest): String? =
+        try { privateTransferRecordKey(environment, identity, digest) } catch (_: IllegalArgumentException) { null }
 
     /** False when Android did not confirm the change. */
     fun setEnabled(on: Boolean): Boolean = synchronized(this) {
@@ -92,8 +111,11 @@ internal class TransferActionStore(
         saved
     }
 
-    private fun List<TransferAction>.recent(now: Long) =
-        filter { it.at in (now - RETENTION_MS)..(now + CLOCK_SKEW_MS) }.takeLast(MAX_ROWS)
+    private fun List<TransferAction>.recent(now: Long): List<TransferAction> {
+        val retained = (now - RETENTION_MS)..(now + CLOCK_SKEW_MS)
+        if (size <= MAX_ROWS && all { it.at in retained }) return this
+        return filter { it.at in retained }.takeLast(MAX_ROWS)
+    }
 
     private fun load(): List<TransferAction> = rows ?: decode(prefs.getString(K_ROWS, null)).also { rows = it }
 
@@ -143,14 +165,18 @@ internal class TransferActionStore(
         /** A row this version cannot read is dropped alone; the record is information, never authority. */
         internal fun decode(packed: String?): List<TransferAction> {
             val array = try { JSONArray(packed ?: return emptyList()) } catch (_: org.json.JSONException) { return emptyList() }
-            return (0 until array.length()).mapNotNull { index ->
-                runCatching {
-                    val row = array.getJSONArray(index)
-                    TransferAction(row.getLong(0), row.getLong(1), row.getString(2), row.getString(3),
-                        TransferActionKind.valueOf(row.getString(4)), TransferActionOrigin.valueOf(row.getString(5)),
-                        TransferActionResult.valueOf(row.getString(6)))
-                }.getOrNull()
-            }.takeLast(MAX_ROWS)
+            return buildList {
+                for (index in array.length() - 1 downTo 0) {
+                    val action = runCatching {
+                        val row = array.getJSONArray(index)
+                        TransferAction(row.getLong(0), row.getLong(1), row.getString(2), row.getString(3),
+                            TransferActionKind.valueOf(row.getString(4)), TransferActionOrigin.valueOf(row.getString(5)),
+                            TransferActionResult.valueOf(row.getString(6)))
+                    }.getOrNull() ?: continue
+                    add(action)
+                    if (size == MAX_ROWS) break
+                }
+            }.asReversed()
         }
     }
 }
