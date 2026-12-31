@@ -206,7 +206,7 @@ internal object FeedAutoIntake {
 
     /** Offline eligibility only. No baseline, Add history, sign-in or network access. */
     fun preview(feed: FeedSubscription, snapshot: FeedRefreshState.Updated, filterText: String,
-                local: Boolean, links: Boolean): Sample? {
+                local: Boolean, links: Boolean, checkActive: () -> Unit = {}): Sample? {
         val filter = DiscoveryFilter.parse(filterText)
         if (filter.isEmpty || filter.invalid.isNotEmpty() || snapshot.fromCurrentSource(feed) == null) return null
         val magnets = mutableSetOf<String>()
@@ -214,6 +214,7 @@ internal object FeedAutoIntake {
         val full = mutableSetOf<String>()
         var matches = 0
         for (entry in snapshot.entries) {
+            checkActive()
             if (!filter.matches(entry, snapshot.atMillis, feed.host)) continue
             matches++
             if (!local) FullFeedItem.magnet(entry)?.let { full += it.key }
