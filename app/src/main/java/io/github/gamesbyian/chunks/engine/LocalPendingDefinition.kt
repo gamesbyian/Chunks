@@ -106,7 +106,7 @@ internal class LocalPendingDefinition private constructor(
             val parsed = AddTorrentParams(raw)
             if (parsed.savePath != place || LocalResumeIdentity.read(parsed.infoHashes) != identity ||
                 LocalResumeIdentity.read(parsed.torrentInfo ?: return null) != identity ||
-                !parsed.flags.and_(TorrentFlags.PAUSED).non_zero() ||
+                !parsed.flags.hasNativeFlag(TorrentFlags.PAUSED) ||
                 !fields.matchesMagnetRequest(witness, false) ||
                 fields.orderId() != request.orderId) return null
             if (checkedIndices != null) {

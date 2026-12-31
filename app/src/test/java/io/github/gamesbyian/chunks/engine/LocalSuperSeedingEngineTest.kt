@@ -132,14 +132,19 @@ class LocalSuperSeedingEngineTest {
         val payload = payload("Restart")
         val first = engine(state)
         val hash = seed(first, payload)
-        assertEquals(LocalSuperSeedingOutcome.APPLIED, first.setSuperSeeding(hash, true))
+        val reviewed = requireNotNull(first.status(hash))
+        assertEquals(LocalSuperSeedingOutcome.UNCONFIRMED,
+            first.setSuperSeeding(hash, true, reviewed = reviewed.copy(nativeReviewToken = "stale")))
+        assertEquals(false, first.superSeeding(hash))
+        assertEquals(LocalSuperSeedingOutcome.APPLIED, first.setSuperSeeding(hash, true, reviewed = reviewed))
         first.close()
         engines.remove(first)
 
         val second = engine(state)
         waitFor { second.status(hash) != null }
         assertEquals(true, second.superSeeding(hash))
-        assertEquals(LocalSuperSeedingOutcome.APPLIED, second.setSuperSeeding(hash, false))
+        assertEquals(LocalSuperSeedingOutcome.APPLIED,
+            second.setSuperSeeding(hash, false, reviewed = requireNotNull(second.status(hash))))
         second.close()
         engines.remove(second)
 
