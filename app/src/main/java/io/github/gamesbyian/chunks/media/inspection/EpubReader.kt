@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks.media.inspection
 
 /**
  * Reads a completed local EPUB in place (it is a ZIP): the package document's title, first
- * creator and date, and the cover image it declares. Uses [ComicArchiveReader]'s bounded ZIP
+ * creator and date, and the cover image it declares. Uses the shared bounded ZIP
  * access, so the same budgets and refusals apply. Never writes or changes the book.
  */
 object EpubReader {
@@ -25,13 +25,14 @@ object EpubReader {
     private val coverExtensions = setOf("jpg", "jpeg", "png", "webp")
 
     fun read(source: MediaByteSource): EmbeddedMediaTags? = mediaObservation {
-        val bounded = BudgetedMediaByteSource(source, ComicArchiveReader.READ_BUDGET)
-        val entries = ComicArchiveReader.directory(bounded) ?: return@mediaObservation null
+        val archive = BoundedMediaZip(source)
+        val entries = mutableListOf<BoundedMediaZip.Entry>()
+        if (!archive.visit { entries.add(it) }) return@mediaObservation null
         fun entry(path: String) = entries.firstOrNull { it.name == path } ?: entries.firstOrNull { it.name.equals(path, ignoreCase = true) }
-        val container = entry("META-INF/container.xml")?.let { ComicArchiveReader.data(bounded, it, MAX_XML_BYTES) }
+        val container = entry("META-INF/container.xml")?.let { archive.read(it, MAX_XML_BYTES) }
             ?.toString(Charsets.UTF_8) ?: return@mediaObservation null
         val opfPath = rootPath.find(container)?.groupValues?.get(1) ?: return@mediaObservation null
-        val opf = entry(opfPath)?.let { ComicArchiveReader.data(bounded, it, MAX_XML_BYTES) }?.toString(Charsets.UTF_8)
+        val opf = entry(opfPath)?.let { archive.read(it, MAX_XML_BYTES) }?.toString(Charsets.UTF_8)
             ?: return@mediaObservation null
         val title = element(opf, titleField)
         val creator = element(opf, creatorField)
@@ -41,7 +42,7 @@ object EpubReader {
         val coverPath = href?.let { resolve(base, it) }
         val cover = coverPath?.let { entry(it) }
         val ext = cover?.name?.substringAfterLast('.', "")?.lowercase()
-        val picture = cover?.takeIf { ext in coverExtensions }?.let { ComicArchiveReader.data(bounded, it, MAX_COVER_BYTES) }
+        val picture = cover?.takeIf { ext in coverExtensions }?.let { archive.read(it, MAX_COVER_BYTES) }
         if (title == null && picture == null) return@mediaObservation null
         val isbn = identifier.findAll(opf)
             .firstNotNullOfOrNull { io.github.gamesbyian.chunks.media.Isbn.normalize(it.groupValues[1].removePrefix("urn:isbn:")) }
