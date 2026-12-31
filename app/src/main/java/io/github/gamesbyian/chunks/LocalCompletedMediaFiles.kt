@@ -35,21 +35,13 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
         LocalFileDiskCheck.classify(file, LocalFileDiskCheck.observe(root.toPath(), file.path)) ==
             LocalFileDiskCheck.Status.PRESENT
 
-    /** Non-authorizing diagnostic only. No reader may use the result as an
-     * unpinned filename. Kept for point-in-time selection/path tests. */
-    internal fun resolve(hint: MediaFileHint): File? {
-        val file = row(hint) ?: return null
-        val root = root() ?: return null
-        return File(root, file.path).takeIf { present(root, file) }
-    }
-
     /** Bounded whole-file read for a small cover. Never File.readBytes(),
      * which can allocate beyond the reviewed limit if the file grows. */
     fun read(hint: MediaFileHint, limit: Int = MAX_COVER_BYTES): ByteArray? {
         val row = row(hint) ?: return null
         if (limit !in 1..MAX_COVER_BYTES || row.sizeBytes > limit) return null
         return try {
-            val source = open(hint) ?: return null
+            val source = openPhysical(row) ?: return null
             source.read(0, row.sizeBytes.toInt()).takeIf { it.size.toLong() == row.sizeBytes }
         } catch (_: Exception) { null }
     }
@@ -60,14 +52,17 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
     }
 
     private val pieceBoundaryFiles by lazy {
-        val indices = files.groupingBy { it.index }.eachCount()
-        val paths = files.groupingBy { it.path }.eachCount()
-        buildMap {
-            for (file in files) {
-                if (file.wanted && file.sizeBytes > 0 && indices[file.index] == 1 && paths[file.path] == 1)
-                    put(file.index, file)
-            }
+        val indices = HashSet<Int>()
+        val paths = HashSet<String>()
+        val repeatedPaths = HashSet<String>()
+        val rows = HashMap<Int, LocalTransferFile>()
+        for (file in files) {
+            if (!paths.add(file.path)) repeatedPaths += file.path
+            if (!indices.add(file.index)) rows.remove(file.index)
+            else if (file.wanted && file.sizeBytes > 0) rows[file.index] = file
         }
+        if (repeatedPaths.isNotEmpty()) rows.values.removeAll { it.path in repeatedPaths }
+        rows
     }
 
     /** Only for independently metainfo-hashed piece reads. A wanted
@@ -144,8 +139,11 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
 
     /** Exact completed rows of formats the bounded header reader can inspect. */
     val inspectableFiles: List<MediaFileHint> by lazy {
-        byPath.values.filter { it.wanted && it.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in INSPECTABLE }
-            .map { MediaFileHint(it.path, it.sizeBytes) }
+        byPath.values.mapNotNull { file ->
+            if (file.wanted && file.path.substringAfterLast('.', "").lowercase(Locale.ROOT) in INSPECTABLE)
+                MediaFileHint(file.path, file.sizeBytes)
+            else null
+        }
     }
 
     companion object {
@@ -154,9 +152,13 @@ internal class LocalCompletedMediaFiles(private val savePath: String, private va
         val INSPECTABLE = setOf("mkv", "mka", "webm", "mp4", "m4v", "m4a", "m4b", "mov", "flac", "wav", "wave", "ogg", "opus", "oga", "mp3", "aif", "aiff")
 
         internal fun eligible(files: List<LocalTransferFile>): Map<String, LocalTransferFile> {
-            if (files.map { it.index }.toSet().size != files.size ||
-                files.map { it.path }.toSet().size != files.size) return emptyMap()
-            return files.filter { it.sizeBytes > 0 && it.doneBytes == it.sizeBytes }.associateBy { it.path }
+            val indices = HashSet<Int>()
+            val rows = LinkedHashMap<String, LocalTransferFile>()
+            for (file in files) {
+                if (!indices.add(file.index) || rows.putIfAbsent(file.path, file) != null) return emptyMap()
+            }
+            rows.values.removeAll { it.sizeBytes <= 0 || it.doneBytes != it.sizeBytes }
+            return rows
         }
     }
 }
