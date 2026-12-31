@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.content.ClipDescription
 import android.content.ClipboardManager
 
@@ -23,6 +26,7 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -128,6 +132,39 @@ class TransferOutcomeTest {
         assertEquals(outcome, TransferOutcomeStore.decode(TransferOutcomeStore.encode(outcome)))
         assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, store.save(scope, hash, outcome, null).status)
         assertNull(store.read(scope, hash).outcome)
+    }
+
+    @Test fun cachedReceiptAfterAnUnconfirmedWriteNeedsExplicitConfirmation() {
+        val prefs = context.getSharedPreferences("chunks_transfer_outcomes_v1", Context.MODE_PRIVATE)
+        var failCommit = true
+        val writer = TransferOutcomeStore(object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                object : SharedPreferences by prefs {
+                    override fun edit(): SharedPreferences.Editor {
+                        val delegate = prefs.edit()
+                        return object : SharedPreferences.Editor by delegate {
+                            override fun commit(): Boolean = delegate.commit() && !failCommit
+                        }
+                    }
+                }
+        })
+        val reader = TransferOutcomeStore(context)
+        val principal = "$scope-outcome-recovery"
+        val receipt = OutcomeReceipt(7, OutcomeEvidenceSource.CLIENT_READ)
+        val saved = TransferOutcome(5, 9, receipt)
+        try {
+            assertEquals(TransferOutcomeStore.SaveStatus.UNVERIFIED, writer.save(principal, hash, null, saved).status)
+            assertEquals(TransferOutcomeStore.Observation(saved, writeUnverified = true), reader.read(principal, hash))
+            assertNull(reader.reviewReceipt(principal, hash, receipt))
+
+            failCommit = false
+            assertEquals(TransferOutcomeStore.SaveStatus.VERIFIED, writer.save(principal, hash, saved, saved).status)
+            assertNotNull(reader.reviewReceipt(principal, hash, receipt))
+        } finally {
+            failCommit = false
+            writer.save(principal, hash, reader.read(principal, hash).outcome, null)
+        }
     }
 
     @Test fun wordingNeverClaimsMoreThanTheReadOrReceipt() {
