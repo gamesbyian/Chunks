@@ -43,6 +43,7 @@ import io.github.gamesbyian.chunks.media.PlexNameAnalyzer
 import io.github.gamesbyian.chunks.media.inspection.FactSource
 import io.github.gamesbyian.chunks.media.inspection.AvcConfigurationFacts
 import io.github.gamesbyian.chunks.media.inspection.HevcConfigurationFacts
+import io.github.gamesbyian.chunks.media.inspection.withReadFence
 import io.github.gamesbyian.chunks.media.inspection.MediaByteSource
 import io.github.gamesbyian.chunks.media.inspection.MediaChapter
 import io.github.gamesbyian.chunks.media.inspection.MediaTechnicalInfo
@@ -242,13 +243,9 @@ internal suspend fun inspectReviewedMedia(readAllowed: () -> Boolean, open: () -
         catch (_: IOException) { null }
         catch (_: SecurityException) { null }
         if (reviewed == null) return@withContext null
-        MediaTrackInspector.inspect(object : MediaByteSource {
-            override val size = reviewed.size
-            override fun read(offset: Long, length: Int): ByteArray {
-                job?.ensureActive()
-                check(readAllowed()) { "Media review expired" }
-                return reviewed.read(offset, length)
-            }
+        MediaTrackInspector.inspect(reviewed.withReadFence {
+            job?.ensureActive()
+            check(readAllowed()) { "Media review expired" }
         }).takeIf { allowed() }
     }
 

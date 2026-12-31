@@ -25,6 +25,24 @@ interface MediaByteSource {
     }
 }
 
+/** A review fence also covers callers that lend a buffer to the underlying source. */
+internal fun MediaByteSource.withReadFence(checkCurrent: () -> Unit): MediaByteSource {
+    val source = this
+    return object : MediaByteSource {
+        override val size = source.size
+
+        override fun read(offset: Long, length: Int): ByteArray {
+            checkCurrent()
+            return source.read(offset, length)
+        }
+
+        override fun readInto(offset: Long, target: ByteArray, start: Int, length: Int): Int {
+            checkCurrent()
+            return source.readInto(offset, target, start, length)
+        }
+    }
+}
+
 class FileMediaByteSource(private val file: File) : MediaByteSource {
     override val size: Long get() = file.length()
     override fun read(offset: Long, length: Int): ByteArray = RandomAccessFile(file, "r").use { f ->

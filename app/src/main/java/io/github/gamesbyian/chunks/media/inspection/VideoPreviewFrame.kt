@@ -67,11 +67,10 @@ object VideoPreviewFrame {
             override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
                 if (!allowed()) throw IOException("Preview no longer allowed")
                 if (position >= source.size || size <= 0) return -1
-                val bytes = budget.read(position, size)
-                if (bytes.isEmpty()) return -1
-                System.arraycopy(bytes, 0, buffer, offset, bytes.size)
-                read += bytes.size
-                return bytes.size
+                val count = budget.readInto(position, buffer, offset, size)
+                if (count == 0) return -1
+                read += count
+                return count
             }
             override fun close() = Unit
         }
