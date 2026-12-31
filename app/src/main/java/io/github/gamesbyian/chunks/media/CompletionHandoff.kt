@@ -3,7 +3,7 @@ package io.github.gamesbyian.chunks.media
 import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
-import io.github.gamesbyian.chunks.DispatchPreference
+import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.decodeDispatchIds
 import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
@@ -259,15 +259,15 @@ internal object CompletionHandoff {
 
         // SharedPreferences remains the authority. Reuse a decode only after reading the exact
         // current preference value, including during checks against changes from another Store.
-        private val savedRules = DispatchPreference(prefs, K_RULES, "[]") { source ->
+        private val savedRules = ExactPreferenceRecord(prefs, K_RULES, "[]") { source ->
             val json = JSONArray(source)
             (0 until json.length()).map { decodeRule(json.getJSONObject(it)) }
         }
-        private val savedJournal = DispatchPreference(prefs, K_JOURNAL, "[]") { source ->
+        private val savedJournal = ExactPreferenceRecord(prefs, K_JOURNAL, "[]") { source ->
             val json = JSONArray(source)
             (0 until json.length()).map { decodeRecord(json.getJSONObject(it)) }
         }
-        private val savedDispatches = DispatchPreference(prefs, K_SENT, "{}") { source ->
+        private val savedDispatches = ExactPreferenceRecord(prefs, K_SENT, "{}") { source ->
             decodeDispatchIds(source, ::validRecordId)
         }
 

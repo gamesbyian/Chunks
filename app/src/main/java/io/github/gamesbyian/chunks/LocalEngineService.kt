@@ -145,6 +145,8 @@ class LocalEngineService : Service() {
     }
     private val privacyPolicy by lazy { TransferPrivacyPolicyStore(this) }
     private val watchdogStore by lazy { LocalWatchdogStore(this) }
+    private val spaceGuardStore by lazy { LocalSpaceGuardStore(this) }
+    private val dataBudgetStore by lazy { LocalDataBudgetStore(this) }
 
     // Native status observation and user/OS stop commands MUST use independent
     // lanes. Otherwise a hung status() call strands Stop all and FGS timeout
@@ -333,7 +335,7 @@ class LocalEngineService : Service() {
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {
                 liveEngine?.takeIf { observationCurrent() }?.let { engine ->
-                    val store = LocalSpaceGuardStore(this)
+                    val store = spaceGuardStore
                     val limits = storageLimits.read(this, engine, store.read(), observed)
                     val held = TransferActionLog.by(TransferActionOrigin.STORAGE) { LocalSpaceGuard.tick(store, LocalSpaceGuard.Port { reviewed ->
                         engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
@@ -355,7 +357,7 @@ class LocalEngineService : Service() {
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
                 liveEngine?.takeIf { observationCurrent() }?.let { engine ->
-                    val store = LocalDataBudgetStore(this)
+                    val store = dataBudgetStore
                     val result = TransferActionLog.by(TransferActionOrigin.DATA_LIMIT) { LocalDataBudget.tick(store, LocalDataBudget.Port { reviewed ->
                         engine.pauseIfMatching(reviewed, readbackTimeoutMs = 2_000L) { latest ->
                             !stopping && LocalEngineHolder.current() === engine &&

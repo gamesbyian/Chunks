@@ -152,8 +152,11 @@ internal object LocalWatchdogPolicy {
                     else w.attempted(LocalCommandOutcome.UNCERTAIN).copy(ended = Ended.UNCERTAIN)
                 running(t) -> {
                     val recovered = w.lastAttemptAt != null && now - w.lastAttemptAt >= STABLE_MS
-                    w.copy(armed = true, failingSince = null,
-                        attempts = if (recovered) 0 else w.attempts, lastAttemptAt = if (recovered) null else w.lastAttemptAt)
+                    when {
+                        recovered -> w.copy(armed = true, failingSince = null, attempts = 0, lastAttemptAt = null)
+                        w.armed && w.failingSince == null -> w
+                        else -> w.copy(armed = true, failingSince = null)
+                    }
                 }
                 failed(t) && w.armed -> when {
                     // Stopped after the failure: a Pause by the person or a rule, which the watchdog respects.
@@ -164,7 +167,8 @@ internal object LocalWatchdogPolicy {
                     else -> w
                 }
                 // Stopped without an engine error, or a safety refusal: not the watchdog's to undo.
-                else -> w.copy(armed = false, failingSince = null)
+                w.armed || w.failingSince != null -> w.copy(armed = false, failingSince = null)
+                else -> w
             }
         }
         return Plan(next, start)
@@ -183,8 +187,8 @@ internal interface LocalWatchdogJournal {
 internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    override fun read(): Map<String, LocalWatchdogPolicy.Watch> = try {
-        val json = JSONObject(prefs.getString(K_WATCHES, "{}") ?: "{}")
+    private val journal = ExactPreferenceRecord(prefs, K_WATCHES, "{}") { source ->
+        val json = JSONObject(source)
         json.keys().asSequence().mapNotNull { hash ->
             if (watchdogIdentity(hash) == null) return@mapNotNull null
             val o = json.getJSONObject(hash)
@@ -208,10 +212,10 @@ internal class LocalWatchdogStore(context: Context) : LocalWatchdogJournal {
                     }.takeLast(LocalWatchdogPolicy.MAX_HISTORY)
                 }.orEmpty())
         }.toMap()
-    } catch (_: Exception) {
-        // An unreadable journal must never cause a Start: nothing is watched.
-        emptyMap()
     }
+
+    // An unreadable journal must never cause a Start: nothing is watched.
+    override fun read(): Map<String, LocalWatchdogPolicy.Watch> = journal.read().orEmpty()
 
     override fun write(watches: Map<String, LocalWatchdogPolicy.Watch>): Boolean {
         val json = JSONObject()
@@ -399,7 +403,7 @@ internal fun LocalTorrentEngine.watchdogRegistration(hash: String, expected: Loc
 internal class StoreLocalWatchdogPort(private val context: Context,
     private val expected: LocalFolderOwner? = null, private val permitted: () -> Boolean = { true }
 ) : LocalWatchdogPort {
-    private val store get() = LocalWatchdogStore(context)
+    private val store by lazy { LocalWatchdogStore(context) }
     override fun watch(infoHash: String) = if (permitted()) store.read()[infoHash] else null
     override fun currentRegistration(infoHash: String): String? {
         if (!permitted()) return null

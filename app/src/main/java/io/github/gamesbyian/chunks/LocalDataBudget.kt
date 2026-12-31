@@ -156,6 +156,13 @@ internal interface LocalDataBudgetJournal {
 /** Device-private settings, the period's count and the at-most-once hold journal. */
 internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val savedMarks = ExactPreferenceRecord(prefs, K_MARKS, "{}") { source ->
+        val marksJson = JSONObject(source)
+        marksJson.keys().asSequence().mapNotNull { hash ->
+            runCatching { hash to LocalDataBudgetPolicy.Mark.valueOf(marksJson.getString(hash)) }.getOrNull()
+        }.toMap()
+    }
+
 
     data class State(
         val settings: LocalDataBudgetPolicy.Settings,
@@ -175,10 +182,7 @@ internal class LocalDataBudgetStore(context: Context) : LocalDataBudgetJournal {
             limitBytes = prefs.getLong(K_LIMIT, LocalDataBudgetPolicy.DEFAULT_LIMIT).coerceIn(256L * 1024 * 1024, 10_000 * LocalDataBudgetPolicy.GIB),
             resetDay = prefs.getInt(K_DAY, 1).coerceIn(1, 28),
             meteredOnly = prefs.getBoolean(K_METERED, true))
-        val marksJson = JSONObject(prefs.getString(K_MARKS, "{}") ?: "{}")
-        val marks = marksJson.keys().asSequence().mapNotNull { hash ->
-            runCatching { hash to LocalDataBudgetPolicy.Mark.valueOf(marksJson.getString(hash)) }.getOrNull()
-        }.toMap()
+        val marks = requireNotNull(savedMarks.read())
         val usage = prefs.getString(K_USAGE, null)?.let { text ->
             val o = JSONObject(text)
             val c = o.getJSONObject("counters")
