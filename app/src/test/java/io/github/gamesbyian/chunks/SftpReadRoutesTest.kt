@@ -42,6 +42,17 @@ class SftpReadRoutesTest {
         assertNull(SftpReadRoutes.tree(route).root())
     }
 
+    @Test fun replacingTheSameRouteRetiresTheReviewedSession() {
+        assertTrue(SftpReadRoutes.signIn(route, "first"))
+        val previous = SftpReadRoutes.reviewedSessions().single()
+        assertTrue(previous.live())
+        assertTrue(SftpReadRoutes.signIn(route, "second"))
+        val active = SftpReadRoutes.reviewedSessions().single()
+        assertNotSame(previous, active)
+        assertFalse(previous.live())
+        assertTrue(active.live())
+    }
+
     @Test fun setupTestsTheExactPlaceAndForgetsTheTypedPassword() {
         val tested = ArrayList<String>()
         rule.setContent { ChunksTheme { SftpReadSetup("/downloads", true, null) { to, _ -> tested += to } } }

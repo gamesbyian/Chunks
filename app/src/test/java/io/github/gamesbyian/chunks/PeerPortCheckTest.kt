@@ -60,6 +60,8 @@ class PeerPortCheckTest {
         assertTrue(PeerPortCheck.local(facts.copy(listenPort = null), "me@box") { never() }.single().contains("not listening"))
         val carrier = PeerPortCheck.local(facts.copy(externalAddresses = listOf("100.70.1.2")), "me@box") { never() }.single()
         assertTrue(carrier, carrier.contains("not a public address"))
+        val reachable = facts.copy(externalAddresses = listOf("203.0.113.9"))
+        assertTrue(PeerPortCheck.local(reachable, "me@box", current = { false }) { never() }.isEmpty())
     }
 
     @Test fun aServerReachedThroughAProxyIsNeitherLookedUpNorContacted() = runBlocking {
