@@ -28,7 +28,7 @@ internal enum class FinishOrderCategory(val label: String) {
             for (path in paths) {
                 if (path.length > 1024) return null
                 if (path.substringAfterLast('.', "").lowercase() in companions) continue
-                val category = when (MediaNameInterpreter.interpret(path).category) {
+                val category = when (MediaNameInterpreter.category(path)) {
                     MediaNameCategory.TV_EPISODE -> EPISODES
                     MediaNameCategory.VIDEO -> VIDEO
                     MediaNameCategory.AUDIO -> AUDIO
