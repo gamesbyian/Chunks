@@ -146,6 +146,8 @@ internal class TransferCollectionStore(context: Context) {
     /**
      * Validate every reviewed member before opening an editor. An invalid or
      * uncertain member refuses the whole batch without silently applying a subset.
+     * Success confirms existing memberships while holding the edit lock and
+     * freshly reads back every changed set after commit.
      */
     fun addBatch(scope: String, hashes: Collection<String>, proposedName: String): Boolean = synchronized(editLock) {
         if (scope.isBlank() || hashes.isEmpty() || hashes.size > 512) return@synchronized false

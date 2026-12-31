@@ -35,7 +35,12 @@ object CollectionMembershipRules {
 
     internal fun nameKey(name: String): String = name.lowercase(Locale.ROOT)
 
-    fun ordered(existing: Collection<String>): List<String> =
-        existing.mapNotNull(::cleanName).distinctBy(::nameKey)
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+    fun ordered(existing: Collection<String>): List<String> {
+        val unique = LinkedHashMap<String, String>()
+        for (input in existing) {
+            val clean = cleanName(input) ?: continue
+            unique.putIfAbsent(nameKey(clean), clean)
+        }
+        return unique.values.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
 }
