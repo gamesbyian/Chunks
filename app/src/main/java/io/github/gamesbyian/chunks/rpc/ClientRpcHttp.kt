@@ -45,6 +45,7 @@ internal object ClientRpcHttp {
     suspend fun <T> exchange(
         endpoint: URI, account: String, method: String, payload: ByteArray?, contentType: MediaType?,
         requestHeaders: Map<String, String?>, timeoutMs: Long? = null, readTimeoutMs: Long? = null,
+        beforeDispatch: (() -> Unit)? = null,
         read: (Response) -> T
     ): T {
         val owner = currentCoroutineContext()[RemoteWriteOwnerFence]
@@ -61,8 +62,14 @@ internal object ClientRpcHttp {
                                 if (!reply.isActive) throw CancellationException()
                                 val call = prepare(endpoint, account, method, payload, contentType, requestHeaders, timeoutMs, readTimeoutMs)
                                 activeCall.set(call)
-                                if (!reply.isActive) call.cancel()
+                                if (!reply.isActive) throw CancellationException()
                                 owner?.ensureCurrent()
+                                if (beforeDispatch != null) {
+                                    beforeDispatch()
+                                    // Writing a durable receipt may outlast the current client owner.
+                                    if (!reply.isActive) throw CancellationException()
+                                    owner?.ensureCurrent()
+                                }
                                 call.execute().use(read)
                             } finally {
                                 inFlightCount.decrementAndGet()

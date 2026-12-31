@@ -8,8 +8,6 @@ import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 
@@ -1824,46 +1822,34 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 if (!RuTorrentDeleteData.registeredLegacyHooks(
                         call("method.get", listOf("", "event.download.erased")), auth.username))
                     return refused(RemoteDeleteRefusal.CAPABILITY_UNKNOWN)
-                onStage(RemoteRemovalStage.SUBMITTING)
-                recordWrite()
                 val commands = listOf(
                     mapOf("methodName" to "d.custom5.set", "params" to listOf(hash, "1")),
                     mapOf("methodName" to "d.delete_tied", "params" to listOf(hash)),
                     mapOf("methodName" to "d.erase", "params" to listOf(hash)))
-                RuTorrentDeleteData.acceptedLegacyResponse(call("system.multicall", listOf(commands)))
-            } else withContext(Dispatchers.IO) {
-                val target = plugin.rawPath
-                // Credentials, when required, are learned through a harmless
-                // HEAD challenge at this exact plugin endpoint, not a POST retry.
-                val authorization = preauthorizeWrite(plugin, target)
-                val bytes = "mode=removewithdata&hash=$hash&v=1".toByteArray(Charsets.US_ASCII)
-                val connection = ClientTrusts.open(plugin.toURL(), auth.username)
-                connection.connectTimeout = 8_000
-                connection.readTimeout = 20_000
-                connection.instanceFollowRedirects = false
-                connection.requestMethod = "POST"
-                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-                connection.setRequestProperty("Accept", "application/json")
-                if (authorization != null) connection.setRequestProperty("Authorization", authorization)
-                connection.doOutput = true
-                connection.setFixedLengthStreamingMode(bytes.size)
-                try {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                RuTorrentDeleteData.acceptedLegacyResponse(call("system.multicall", listOf(commands)) {
                     onStage(RemoteRemovalStage.SUBMITTING)
                     recordWrite()
-                    connection.outputStream.use { it.write(bytes) }
-                    if (connection.responseCode in setOf(401, 403, 407))
-                        throw RpcHttpStatusException(connection.responseCode)
-                    if (connection.responseCode in setOf(404, 405))
-                        throw RpcHttpStatusException(connection.responseCode)
-                    if (connection.responseCode !in 200..299)
-                        return@withContext false
-                    if (connection.contentLengthLong > 16_384L)
-                        return@withContext false
-                    val response = connection.inputStream.use { it.readAtMost(16_385) }
-                    response.size <= 16_384 && RuTorrentDeleteData.acceptedResponse(
-                        response.toString(Charsets.UTF_8))
-                } finally { connection.disconnect() }
+                })
+            } else {
+                // Negotiate on this exact resource before the one write.
+                val authorization = preauthorizeWrite(plugin, plugin.rawPath)
+                val bytes = "mode=removewithdata&hash=$hash&v=1".toByteArray(Charsets.US_ASCII)
+                ClientRpcHttp.exchange(plugin, auth.username, "POST", bytes,
+                    "application/x-www-form-urlencoded".toMediaType(),
+                    mapOf("Accept" to "application/json", "Authorization" to authorization),
+                    readTimeoutMs = 20_000, beforeDispatch = {
+                        onStage(RemoteRemovalStage.SUBMITTING)
+                        recordWrite()
+                    }) { response ->
+                    when (val status = response.code) {
+                        401, 403, 407, 404, 405 -> throw RpcHttpStatusException(status)
+                        !in 200..299 -> return@exchange false
+                    }
+                    val body = response.body ?: return@exchange false
+                    if (body.contentLength() > 16_384L) return@exchange false
+                    val received = body.byteStream().readAtMost(16_385)
+                    received.size <= 16_384 && RuTorrentDeleteData.acceptedResponse(received.toString(Charsets.UTF_8))
+                }
             }
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
@@ -3174,7 +3160,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
     }
 
     internal suspend fun call(
-        method: String, params: List<Any> = emptyList(), beforeWrite: () -> Unit = {}
+        method: String, params: List<Any> = emptyList(), beforeWrite: (() -> Unit)? = null
     ): Any? = withContext(Dispatchers.IO) {
         val request = XmlRpcCodec.request(method, params).toByteArray(Charsets.UTF_8)
         val requestTarget = (endpoint.rawPath?.ifEmpty { "/" } ?: "/") +
@@ -3182,27 +3168,16 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         if (isReadOnlyRpcMethod(method, params)) return@withContext readRpc(request, requestTarget)
         // A 401 can arrive after a gateway has applied the write.
         val authorization = preauthorizeWrite(endpoint, requestTarget)
-        val connection = ClientTrusts.open(endpoint.toURL(), auth.username)
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 15_000
-        connection.instanceFollowRedirects = false
-        connection.requestMethod = "POST"
-        connection.setRequestProperty("Content-Type", "text/xml; charset=utf-8")
-        connection.setRequestProperty("Accept", "text/xml")
-        if (authorization != null) connection.setRequestProperty("Authorization", authorization)
-        connection.doOutput = true
-        connection.setFixedLengthStreamingMode(request.size)
-        try {
-            currentCoroutineContext().ensureActive()
-            RemoteWriteOwnerFence.check()
-            beforeWrite()
-            connection.outputStream.use { it.write(request) }
-            requireRpcSuccess(connection.responseCode)
-            requireRpcReplySize(connection.contentLengthLong)
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use(::decodeRpcReply)
-        } finally {
-            connection.disconnect()
-        }
+        ClientRpcHttp.exchange(endpoint, auth.username, "POST", request, XML_CONTENT_TYPE,
+            mapOf("Accept" to "text/xml", "Authorization" to authorization), readTimeoutMs = 15_000,
+            beforeDispatch = beforeWrite, read = ::readRpcResponse)
+    }
+
+    private fun readRpcResponse(response: okhttp3.Response): Any? {
+        requireRpcSuccess(response.code)
+        val body = response.body ?: throw IOException("Missing rTorrent RPC response")
+        requireRpcReplySize(body.contentLength())
+        return body.byteStream().bufferedReader(Charsets.UTF_8).use(::decodeRpcReply)
     }
 
     private data class ReadReply(val value: Any?, val challenge: List<String>? = null)
@@ -3216,10 +3191,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
                 authorization == null && auth.username.isNotEmpty()) {
                 ReadReply(null, response.headers.values("WWW-Authenticate"))
             } else {
-                requireRpcSuccess(response.code)
-                val body = response.body ?: throw IOException("Missing rTorrent RPC response")
-                requireRpcReplySize(body.contentLength())
-                ReadReply(body.byteStream().bufferedReader(Charsets.UTF_8).use(::decodeRpcReply))
+                ReadReply(readRpcResponse(response))
             }
         }
         val first = exchange(null)

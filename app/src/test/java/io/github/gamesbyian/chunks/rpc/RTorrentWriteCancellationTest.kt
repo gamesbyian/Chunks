@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -83,9 +84,11 @@ class RTorrentWriteCancellationTest {
                 val job = launch(Dispatchers.IO) { returned = action(remote) }
                 assertTrue("$write was dispatched (calls: $calls)", writeSeen.await(15, TimeUnit.SECONDS))
                 job.cancel()
-                release.countDown()
-                job.join()
+                // The gateway is still withholding the reply. Joining must retire the client call.
+                withTimeout(3_000) { job.join() }
                 assertTrue(job.isCancelled)
+                assertEquals(0, ClientRpcHttp.inFlight)
+                release.countDown()
             }
             assertNull("a cancelled $write returns no outcome (it propagates): $returned", returned)
             assertEquals("$write is never replayed", 1, calls.count { it == write })
