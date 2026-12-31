@@ -7,7 +7,6 @@ import io.github.gamesbyian.chunks.engine.deviceCommand
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalAnnouncePolicy
 import io.github.gamesbyian.chunks.engine.LocalPeerTuning
-import io.github.gamesbyian.chunks.engine.LocalSeedRotation
 import io.github.gamesbyian.chunks.engine.LocalPeerTransports
 import io.github.gamesbyian.chunks.engine.LocalHandshake
 import io.github.gamesbyian.chunks.engine.LocalWebSeedLimit
@@ -60,7 +59,7 @@ internal object LocalEngineHolder {
         val proxy = savedProxy.takeIf { route == null }
         val listenPort = checkNotNull(LocalPeerListenPortStore(context).read()) { "Local listening port is unreadable" }
         val policy = savedAnnouncePolicy(context)
-        val tuning = savedPeerTuning(context)
+        val tuning = LocalPeerTuningPreferences.read(prefs(context))
         val queuePolicy = savedQueuePolicy(context)
         val webLimit = savedWebSeedLimit(context)
         val sslStore = LocalSslCredentialStore.open(context.applicationContext)
@@ -118,45 +117,9 @@ internal object LocalEngineHolder {
     private fun prefs(context: Context) = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
     fun dhtPreferred(context: Context) = prefs(context).getBoolean("dht", false)
 
-    private fun savedPeerTuning(context: Context) = with(prefs(context)) {
-        val defaults = LocalPeerTuning()
-        LocalPeerTuning(getInt("peer-attempts", defaults.attempts),
-            getInt("peer-connect-timeout", defaults.connectSeconds),
-            getInt("peer-idle-timeout", defaults.idleSeconds),
-            getBoolean("peer-balance", defaults.balance),
-            getBoolean("peer-partial-first", defaults.partialFirst),
-            getBoolean("peer-rate-slots", defaults.rateBased),
-            LocalSeedRotation.from(getInt("peer-seed-rotation", defaults.rotation.code)),
-            getBoolean("peer-strict-end-game", defaults.strictEndGame),
-            getBoolean("peer-piece-grouping", defaults.groupPieces),
-            getInt("peer-request-window", defaults.queueSeconds),
-            getInt("peer-whole-window", defaults.wholeSeconds),
-            getInt("peer-list-running", defaults.knownPeers),
-            getInt("peer-list-paused", defaults.pausedPeers),
-            getInt("peer-max_allowed_in_request_queue", defaults.incomingRequests),
-            getInt("peer-max_out_request_queue", defaults.outgoingRequests),
-            getInt("peer-piece_timeout", defaults.pieceSeconds),
-            getInt("peer-request_timeout", defaults.requestSeconds),
-            getInt("peer-handshake_timeout", defaults.handshakeSeconds),
-            getInt("peer-inactivity_timeout", defaults.inactiveSeconds),
-            getInt("peer-unchoke_interval", defaults.unchokeSeconds),
-            getInt("peer-optimistic_unchoke_interval", defaults.optimisticSeconds),
-            getInt("peer-minimumKiB", defaults.minimumKiB),
-            getInt("peer-maximumKiB", defaults.maximumKiB),
-            getInt("peer-bufferFactor", defaults.bufferFactor),
-            getInt("peer-reconnectSeconds", defaults.reconnectSeconds),
-            getInt("peer-failureLimit", defaults.failureLimit),
-            getInt("peer-portFirst", defaults.portFirst),
-            getInt("peer-portLast", defaults.portLast),
-            getInt("peer-dscp", defaults.dscp),
-            getInt("peer-dhtBytes", defaults.dhtBytes),
-            getBoolean("peer-countOverhead", defaults.countOverhead),
-            getBoolean("peer-limitLan", defaults.limitLan))
-    }
-
     @Synchronized
     fun peerTuningReview(context: Context) =
-        PeerTuningReview(savedPeerTuning(context), engine, engine?.peerTuning())
+        PeerTuningReview(LocalPeerTuningPreferences.read(prefs(context)), engine, engine?.peerTuning())
 
     @Synchronized
     fun savePeerTuning(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean =
@@ -165,39 +128,8 @@ internal object LocalEngineHolder {
     private fun savePeerTuningNow(context: Context, before: PeerTuningReview, target: LocalPeerTuning): Boolean {
         if (before != peerTuningReview(context) || before.saved == target ||
             before.engine != null && before.running == null) return false
-        fun save(value: LocalPeerTuning) = prefs(context).edit()
-            .putInt("peer-attempts", value.attempts)
-            .putInt("peer-connect-timeout", value.connectSeconds)
-            .putInt("peer-idle-timeout", value.idleSeconds)
-            .putBoolean("peer-balance", value.balance)
-            .putBoolean("peer-partial-first", value.partialFirst)
-            .putBoolean("peer-rate-slots", value.rateBased)
-            .putInt("peer-seed-rotation", value.rotation.code)
-            .putBoolean("peer-strict-end-game", value.strictEndGame)
-            .putBoolean("peer-piece-grouping", value.groupPieces)
-            .putInt("peer-request-window", value.queueSeconds)
-            .putInt("peer-whole-window", value.wholeSeconds)
-            .putInt("peer-list-running", value.knownPeers)
-            .putInt("peer-list-paused", value.pausedPeers)
-            .putInt("peer-max_allowed_in_request_queue", value.incomingRequests)
-            .putInt("peer-max_out_request_queue", value.outgoingRequests)
-            .putInt("peer-piece_timeout", value.pieceSeconds)
-            .putInt("peer-request_timeout", value.requestSeconds)
-            .putInt("peer-handshake_timeout", value.handshakeSeconds)
-            .putInt("peer-inactivity_timeout", value.inactiveSeconds)
-            .putInt("peer-unchoke_interval", value.unchokeSeconds)
-            .putInt("peer-optimistic_unchoke_interval", value.optimisticSeconds)
-            .putInt("peer-minimumKiB", value.minimumKiB)
-            .putInt("peer-maximumKiB", value.maximumKiB)
-            .putInt("peer-bufferFactor", value.bufferFactor)
-            .putInt("peer-reconnectSeconds", value.reconnectSeconds)
-            .putInt("peer-failureLimit", value.failureLimit)
-            .putInt("peer-portFirst", value.portFirst)
-            .putInt("peer-portLast", value.portLast)
-            .putInt("peer-dscp", value.dscp)
-            .putInt("peer-dhtBytes", value.dhtBytes)
-            .putBoolean("peer-countOverhead", value.countOverhead)
-            .putBoolean("peer-limitLan", value.limitLan).commit()
+        val preferences = prefs(context)
+        fun save(value: LocalPeerTuning) = LocalPeerTuningPreferences.write(preferences, value)
         if (runCatching { save(target) }.getOrDefault(false)) return true
         save(before.saved)
         return false

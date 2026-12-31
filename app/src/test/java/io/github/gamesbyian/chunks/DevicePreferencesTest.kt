@@ -97,6 +97,28 @@ class DevicePreferencesTest {
         "speed.network.unmetered.download" to "3072", "speed.network.unmetered.upload" to "4096",
         "speed.network.vpn.download" to "5120", "speed.network.vpn.upload" to "6144")
 
+    @Test fun peerTuningRetainsLegacyKeysAndStoresTheExactReviewedPolicy() {
+        val prefs = context.getSharedPreferences("local-engine", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().putInt("peer-portFirst", 50000).putInt("peer-portLast", 50100)
+            .putInt("peer-dhtBytes", 9000).putInt("peer-seed-rotation", 2)
+            .putBoolean("peer-limitLan", true).commit())
+        val review = LocalEngineHolder.peerTuningReview(context)
+        assertEquals(50000, review.saved.portFirst)
+        assertEquals(50100, review.saved.portLast)
+        assertEquals(9000, review.saved.dhtBytes)
+        assertEquals(io.github.gamesbyian.chunks.engine.LocalSeedRotation.ANTI_LEECH, review.saved.rotation)
+        assertTrue(review.saved.limitLan)
+
+        val target = review.saved.copy(portFirst = 0, portLast = 0, dhtBytes = 12000, limitLan = false)
+        assertTrue(LocalEngineHolder.savePeerTuning(context, review, target))
+        assertEquals(target, LocalEngineHolder.peerTuningReview(context).saved)
+        assertEquals(0, prefs.getInt("peer-portFirst", -1))
+        assertEquals(0, prefs.getInt("peer-portLast", -1))
+        assertEquals(12000, prefs.getInt("peer-dhtBytes", -1))
+        assertEquals(2, prefs.getInt("peer-seed-rotation", -1))
+        assertFalse(prefs.getBoolean("peer-limitLan", true))
+    }
+
     @Test fun everySettingSurvivesExportImportAndResetThroughItsOwnStore() = offMain {
         assertEquals(defaults, DevicePreferences.read(context))
         assertEquals(defaults.keys, changed.keys)
