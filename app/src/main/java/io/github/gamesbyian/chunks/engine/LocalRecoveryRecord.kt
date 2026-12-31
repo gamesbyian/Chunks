@@ -111,37 +111,51 @@ internal data class LocalPieceDifference(
     }
 
     companion object {
-        // Bound the report even for a fully fragmented map. Still count every piece.
-        private fun MutableList<IntRange>.include(index: Int) {
-            val last = lastOrNull()
-            if (last != null && last.last + 1 == index) this[lastIndex] = last.first..index
-            else if (size < 8) add(index..index)
+        // Retain the first eight ranges and keep extending the last one if it is still contiguous.
+        private class RangeSample {
+            private var endpoints: IntArray? = null
+            private var used = 0
+
+            fun include(index: Int) {
+                val points = endpoints ?: IntArray(16).also { endpoints = it }
+                if (used > 0 && points[used - 1] + 1 == index) points[used - 1] = index
+                else if (used < points.size) {
+                    points[used++] = index
+                    points[used++] = index
+                }
+            }
+
+            fun ranges(): List<IntRange> {
+                val points = endpoints ?: return emptyList()
+                return List(used / 2) { points[it * 2]..points[it * 2 + 1] }
+            }
         }
 
         fun observe(count: Int, saved: (Int) -> Boolean, live: (Int) -> Boolean,
                     layout: (() -> LocalSharedPieces.Layout?)? = null): LocalPieceDifference? {
             if (count !in 1..LocalVerifiedPieceMap.MAX_PIECES) return null
-            val changes = if (layout == null) null else ByteArray(count)
+            var changes: ByteArray? = null
             var lost = 0
             var gained = 0
-            val savedRanges = mutableListOf<IntRange>()
-            val liveRanges = mutableListOf<IntRange>()
+            val savedRanges = RangeSample()
+            val liveRanges = RangeSample()
             for (index in 0 until count) {
                 val before = saved(index)
-                val now = live(index)
-                if (before && !now) {
-                    changes?.set(index, 1)
+                if (before == live(index)) continue
+                if (layout != null) {
+                    val changed = changes ?: ByteArray(count).also { changes = it }
+                    changed[index] = if (before) 1 else 2
+                }
+                if (before) {
                     lost++
                     savedRanges.include(index)
-                } else if (!before && now) {
-                    changes?.set(index, 2)
+                } else {
                     gained++
                     liveRanges.include(index)
                 }
             }
-            val impact = if (changes == null || lost + gained == 0) null else
-                layout?.invoke()?.let { fileImpact(it, changes) }
-            return LocalPieceDifference(lost, gained, savedRanges, liveRanges, impact)
+            val impact = changes?.let { changed -> layout?.invoke()?.let { fileImpact(it, changed) } }
+            return LocalPieceDifference(lost, gained, savedRanges.ranges(), liveRanges.ranges(), impact)
         }
 
         /** Intersect changed pieces with nonoverlapping native files. Shared pieces

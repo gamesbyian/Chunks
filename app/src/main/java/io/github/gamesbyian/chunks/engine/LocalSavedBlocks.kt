@@ -20,7 +20,10 @@ internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blo
                 total <= 0 || (total - 1) / length + 1 != count.toLong()) return null
             val masks = raw.get_unfinished_pieces()
             try {
-                if (masks.size > minOf(4096, count)) return null
+                val pieces = masks.size
+                if (pieces == 0) return LocalSavedBlocks(0, 0, 0L)
+                if (pieces > minOf(4096, count)) return null
+                val haveWidth = have.size()
                 val width = length / BLOCK
                 val padded = (width + 7) / 8 * 8
                 var blocks = 0L
@@ -29,7 +32,7 @@ internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blo
                 var offsets = if (layout != null) mutableListOf<Long>() else null
                 for ((piece, mask) in masks) {
                     try {
-                        if (piece !in 0 until count || (piece < have.size() && have.get_bit(piece))) return null
+                        if (piece !in 0 until count || (piece < haveWidth && have.get_bit(piece))) return null
                         val bytes = minOf(length.toLong(), total - piece.toLong() * length)
                         val actual = ((bytes + BLOCK - 1) / BLOCK).toInt()
                         if (mask.size() != padded) return null
@@ -50,7 +53,7 @@ internal data class LocalSavedBlocks(val pieces: Int, val finished: Int, val blo
                     layout?.invoke()?.takeIf { it.pieceLength == length.toLong() && it.numPieces == count }
                         ?.let { payloadImpact(it, total, starts.sorted()) }
                 }
-                return LocalSavedBlocks(masks.size, finished, blocks, impact)
+                return LocalSavedBlocks(pieces, finished, blocks, impact)
             } finally {
                 // All map entries are borrowed; their bitfield values were copied and released.
                 masks.delete()
