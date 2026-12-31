@@ -115,9 +115,12 @@ internal fun TransferNameDialog(naming: TransferNaming, editor: TransferAliasEdi
                     Text(suggestion.name, maxLines = Int.MAX_VALUE)
                 }
             }
-            if (naming.alias != null) OutlinedButton(onClick = { save(null) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Use original torrent name") }
             Text("Original: $original", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            // Also offered while the original shows, because choosing it is what keeps automatic naming away.
+            OutlinedButton(onClick = { save(null) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .testTag("transfer-name-restore")) { Text("Restore original name") }
+            Text("Automatic naming leaves a restored name alone.", style = MaterialTheme.typography.bodySmall,
+                color = ChunksColors.TextSecondary)
             Text("Files and sharing keep the original name.", style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
     }

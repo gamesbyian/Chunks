@@ -121,7 +121,7 @@ class TransferAliasEditorInstrumentedTest {
         }
         capture("alias-saved-real-compose")
         rule.onNodeWithText("Name").performClick()
-        rule.onNodeWithText("Use original torrent name").performClick()
+        rule.onNodeWithText("Restore original name").performClick()
         rule.runOnIdle {
             assertEquals(listOf("Celebrity Jeopardy S04E02", null), committed)
             assertEquals(null, alias)

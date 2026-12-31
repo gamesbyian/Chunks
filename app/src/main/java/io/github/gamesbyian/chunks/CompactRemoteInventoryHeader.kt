@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.gamesbyian.chunks.model.EnvironmentId
 
 /**
@@ -113,10 +114,11 @@ internal fun observedAgeText(ageMillis: Long): String {
 /** Shared compact identity for everyday Local and remote navigation. */
 @Composable
 internal fun CompactChunksHeader() {
+    // The heading face at its own proportions, about four fifths of its usual size.
+    val word = MaterialTheme.typography.headlineMedium.copy(fontSize = 21.sp, lineHeight = 26.sp)
     DisplayTextScale { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Chunks", style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+        Text("Chunks", style = word, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
             modifier = Modifier.semantics { heading() })
-        Text(".", style = MaterialTheme.typography.headlineMedium, color = ChunksColors.Pink)
+        Text(".", style = word, color = ChunksColors.Pink)
     } }
 }

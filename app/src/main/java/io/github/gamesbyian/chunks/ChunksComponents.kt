@@ -116,8 +116,9 @@ internal val RatioBadgeShape = MouldedShape("badge.ratio", ChunksMoulds.Badge)
 
 /** A ratio's label and value on the colour band of the rounded display value. */
 @Composable
-internal fun RatioBadge(thousandths: Long, modifier: Modifier = Modifier, prefix: String = "Ratio ", fresh: Boolean = true) =
-    RatioBadgeText(prefix + RatioDisplay.text(thousandths), RatioDisplay.reached(thousandths), modifier, fresh)
+internal fun RatioBadge(thousandths: Long, modifier: Modifier = Modifier, prefix: String = "Ratio ", fresh: Boolean = true,
+                        style: androidx.compose.ui.text.TextStyle? = null) =
+    RatioBadgeText(prefix + RatioDisplay.text(thousandths), RatioDisplay.reached(thousandths), modifier, fresh, style)
 
 /** This ratio is computed from the Local capacity sample's byte counts. */
 @Composable
@@ -125,9 +126,10 @@ internal fun RatioBadge(ratio: Double) =
     RatioBadgeText("Ratio " + RatioDisplay.text(ratio), RatioDisplay.reached(ratio), Modifier, fresh = true)
 
 @Composable
-private fun RatioBadgeText(label: String, reached: Boolean, modifier: Modifier, fresh: Boolean) =
+private fun RatioBadgeText(label: String, reached: Boolean, modifier: Modifier, fresh: Boolean,
+                           style: androidx.compose.ui.text.TextStyle? = null) =
     Text(label, modifier.background(RatioDisplay.ground(reached, fresh), RatioBadgeShape).padding(horizontal = 7.dp, vertical = 1.dp),
-        color = ChunksColors.Text, style = MaterialTheme.typography.bodySmall)
+        color = ChunksColors.Text, style = style ?: MaterialTheme.typography.bodySmall)
 
 /** One wrapping pass over item sizes: which line each item is on, line heights and total size. */
 private class WrapLines(widths: List<Int>, heights: List<Int>, maxWidth: Int, space: Int, val between: Int) {
@@ -253,7 +255,8 @@ internal fun ActionTile(
     /** Up to four across: a smaller label and less side room, icon above. */
     compact: Boolean = false,
     /** What the tile is for, wherever its label also tells its state. It decides the tile's outline. */
-    identity: String = label
+    identity: String = label,
+    ink: Color = ChunksColors.OnAccent
 ) {
     Button(
         onClick = onClick, enabled = enabled,
@@ -261,8 +264,8 @@ internal fun ActionTile(
         shape = MouldedShape(identity, ChunksMoulds.Tile),
         colors = if (unavailable) ButtonDefaults.buttonColors(ChunksColors.Muted, ChunksColors.TextSecondary)
             // In a dashboard row a disabled tile's own words stay as readable as an unavailable one's.
-            else if (compact) ButtonDefaults.buttonColors(color, ChunksColors.OnAccent, ChunksColors.Muted, ChunksColors.TextSecondary)
-            else ButtonDefaults.buttonColors(containerColor = color, contentColor = ChunksColors.OnAccent),
+            else if (compact) ButtonDefaults.buttonColors(color, ink, ChunksColors.Muted, ChunksColors.TextSecondary)
+            else ButtonDefaults.buttonColors(containerColor = color, contentColor = ink),
         contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = 8.dp)
     ) {
         if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) {

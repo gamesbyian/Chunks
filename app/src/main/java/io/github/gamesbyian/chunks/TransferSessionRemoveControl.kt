@@ -141,7 +141,7 @@ fun TransferSessionRemoveControl(
         if (!attemptedForThisTarget && !reviewCurrent) {
             val reviewReady = environmentLabel != null && mainView && !snapshotStale && !pending && !checking
             val openReview = { reviewedIdentity = currentReview; confirming = true }
-            ActionTile("Remove from rTorrent…", ChunksColors.Orange,
+            ActionTile("Remove from rTorrent…", RemovalColours.Keep, ink = RemovalColours.Ink,
                 onClick = openReview,
                 enabled = reviewReady,
                 modifier = Modifier.fillMaxWidth(),
@@ -173,7 +173,7 @@ fun TransferSessionRemoveControl(
                         style = MaterialTheme.typography.bodySmall)
                     Text("Choose what to remove. Removing the transfer keeps downloaded files on the remote client. Custom client hooks could still have additional effects.",
                         style = MaterialTheme.typography.bodySmall)
-                    AccentCardOutlinedButton(
+                    Button(
                         onClick = { confirmSensitive("Delete this transfer's files") {
                             scope.launchMutation(
                                 admit = {
@@ -231,6 +231,7 @@ fun TransferSessionRemoveControl(
                         } },
                         enabled = canRequestDataDeletion && environmentLabel != null &&
                             !pending && !checking && mainView && !snapshotStale,
+                        colors = RemovalColours.button(files = true),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     ) { Text(if (capabilityChecking) "Checking data-deletion support…"
                         else if (canRequestDataDeletion) "Remove transfer and data"
@@ -304,8 +305,7 @@ fun TransferSessionRemoveControl(
                                 }
                             },
                             enabled = environmentLabel != null && !pending && mainView && !snapshotStale,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error),
+                            colors = RemovalColours.button(files = false),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         ) { Text("Remove transfer, keep data") }
                         AccentCardOutlinedButton(

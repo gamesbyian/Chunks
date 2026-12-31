@@ -488,7 +488,7 @@ internal fun LocalTransferCard(
                     },
                     icon = if (transfer.stopped) R.drawable.chunks_glyph_play else R.drawable.chunks_glyph_stop,
                     stacked = !wideText, identity = "Start/Stop")
-                ActionTile("Remove…", ChunksColors.Orange, onClick = { confirmRemove = true },
+                ActionTile("Remove…", RemovalColours.Keep, ink = RemovalColours.Ink, onClick = { confirmRemove = true },
                     enabled = !busy && !confirmRemove,
                     modifier = each.semantics {
                         contentDescription = "Remove transfer " + transfer.name + " from this device"
@@ -599,9 +599,10 @@ internal fun LocalTransferCard(
                     cancelLabel = "Cancel",
                     enabled = !busy,
                     onConfirm = { confirmRemove = false; onRemove() },
-                    onCancel = { confirmRemove = false }
+                    onCancel = { confirmRemove = false },
+                    colors = RemovalColours.button(files = false)
                 )
-                OutlinedButton(
+                Button(
                     onClick = {
                         if (canRemoveData) confirmSensitive("Delete this transfer's files") {
                             confirmRemove = false
@@ -609,6 +610,7 @@ internal fun LocalTransferCard(
                         }
                     },
                     enabled = canRemoveData,
+                    colors = RemovalColours.button(files = true),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text(if (!canRemoveData) "Remove transfer and data (unavailable)"
                     else "Remove transfer and data") }

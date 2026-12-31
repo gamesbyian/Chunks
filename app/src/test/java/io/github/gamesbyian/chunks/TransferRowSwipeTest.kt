@@ -11,8 +11,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -65,6 +67,52 @@ class TransferRowSwipeTest {
         rule.onNodeWithText("Remove").performClick()
         assertEquals(listOf("row1" to TransferRowReview.REMOVE), reviews)
         assertNull(opened.value)
+    }
+
+    /** Remove turns into its two outcomes in the room of the three actions. The card neither moves nor starts anything. */
+    @Test fun removeAsksInPlaceWithTwoEqualChoicesAndTheCardStaysWhereItIs() {
+        val scale = mutableStateOf(1f)
+        val row = io.github.gamesbyian.chunks.model.UnifiedTransferObservation(
+            key = UnifiedTransferKey.of(EnvironmentId("client-a"), "ab".repeat(20)), displayName = "Job", originalName = "Job",
+            sizeBytes = 1, progressPpm = 0, started = false, downloadBytesPerSecond = 0, uploadBytesPerSecond = 0, peers = 0, hasError = false)
+        val said = mutableListOf<String>(); val started = mutableListOf<Boolean>()
+        rule.setContent {
+            val asking = androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(density, scale.value)) {
+                val host = RemovalHost(asking, { null }, { null }, { _, _, files -> started += files }, explain = { said += it })
+                TransferRowSwipe("row", "Job", opened, removal = SwipeRemoval(host, row), onReview = { reviews += "row" to it }) {
+                    Text("Body", Modifier.fillMaxWidth().height(152.dp).testTag("body").clickable { taps++ })
+                }
+            }
+        }
+        for (text in listOf(1f, 1.3f, 2f)) {
+            rule.runOnIdle { scale.value = text; opened.value = "row" }
+            rule.waitForIdle()
+            val before = rule.onNodeWithTag("body").fetchSemanticsNode().boundsInRoot
+            rule.onNodeWithText("Remove").performClick()
+            rule.waitForIdle()
+            assertEquals("at $text", before, rule.onNodeWithTag("body").fetchSemanticsNode().boundsInRoot)
+            val keep = rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_KEEP).assertIsDisplayed().fetchSemanticsNode().size
+            val data = rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_DATA).assertIsDisplayed().fetchSemanticsNode().size
+            assertTrue("equal at $text, but for a rounded pixel: $keep $data", keep.height == data.height && kotlin.math.abs(keep.width - data.width) <= 1)
+            assertTrue("$keep", keep.height >= 48 && keep.width >= 48)
+            // Without its client the choice says what is missing instead of doing nothing.
+            rule.onNodeWithTag(ChunksSemantics.TRANSFER_REMOVE_DATA).performClick()
+            assertTrue(said.removeAt(0).startsWith("Connect to this transfer's client"))
+            rule.onNodeWithContentDescription("Cancel removing Job").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Move").assertIsDisplayed()
+        }
+        assertTrue(started.isEmpty() && reviews.isEmpty())
+        assertEquals(0, taps)
+        // A tap on the moved card closes the actions and is not passed on.
+        rule.runOnIdle { scale.value = 1f }
+        rule.onNodeWithTag("body").performTouchInput { click(androidx.compose.ui.geometry.Offset(right - 20f, 20f)) }
+        rule.waitForIdle()
+        assertNull(opened.value)
+        assertEquals(0, taps)
     }
 
     /** Beside a short card, at any text size: every action keeps a full touch target and part of the card stays in sight. */

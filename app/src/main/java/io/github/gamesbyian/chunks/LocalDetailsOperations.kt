@@ -873,6 +873,7 @@ internal fun LocalDetailsRemove(
     LocalTransferConfirmationActions(
         confirmLabel = "Remove transfer, keep data",
         cancelLabel = "Cancel",
+        colors = RemovalColours.button(files = false),
         enabled = !locked,
         onConfirm = {
             reviewed = null
@@ -961,7 +962,7 @@ private fun VerifiedFileDeletionReview(
         checked.scope.files.forEach { Text("${it.path} · ${it.bytes} bytes") }
     } else Text("Permanently delete ${checked.scope.files.single().path} (${checked.scope.bytes} bytes) and remove this transfer? " +
         "This also deletes a matching file that was already here before Add. This cannot be undone. " + LocalDeleteSpace.describe(space))
-    OutlinedButton(enabled = !locked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    Button(enabled = !locked, colors = RemovalColours.button(files = true), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         .testTag(ChunksSemantics.DETAILS_LOCAL_REMOVE_DATA), onClick = { confirmSensitive("Delete this transfer's files") {
             dismiss()
             LocalDetailsRuns.run(requireNotNull(identity.v2)) {

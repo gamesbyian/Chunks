@@ -153,7 +153,7 @@ internal fun HueChoices(
 private fun ColourPreview(picking: ColourRole?) {
     val state = ChunksTone.entries.firstOrNull { it.badge == picking || it.progress == picking }
     // On the page's own ground, as in the list.
-    Box(Modifier.background(ChunksColors.Background, RoundedCornerShape(14.dp)).padding(8.dp).testTag("colours.preview").clearAndSetSemantics { contentDescription = "Example transfers in these colours" }) {
+    Box(Modifier.background(ChunksColors.Canvas, RoundedCornerShape(14.dp)).padding(8.dp).testTag("colours.preview").clearAndSetSemantics { contentDescription = "Example transfers in these colours" }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ExampleCard(state?.takeUnless { it == ChunksTone.COMPLETE } ?: ChunksTone.ACTIVE, EnvironmentHue.CYAN)
             ExampleCard(ChunksTone.COMPLETE, EnvironmentHue.BLUE)

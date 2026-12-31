@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
@@ -109,7 +110,7 @@ class TransferCardInteractionTest {
             reveal(hasContentDescription("Recheck the files of Small Episode"))
             assertEquals(6, rule.onAllNodes(controls, useUnmergedTree = true).fetchSemanticsNodes().size)
             for (label in listOf("Start", "Limits", "Priority", "Files", "Organize", "Recheck"))
-                rule.onNode(hasText(label) and hasClickAction()).assertExists()
+                rule.onNode(hasText(label) and hasClickAction() and !hasTestTag("transfer-search-mode-$label")).assertExists()
             for (label in listOf("Move", "Remove", "Share", "Pause", "Resume"))
                 assertTrue(label, rule.onAllNodes(hasText(label)).fetchSemanticsNodes().isEmpty())
             for (fact in listOf("Added", "Size", "Uploaded", "Peers")) assertTrue(fact, has("$fact "))
@@ -148,7 +149,7 @@ class TransferCardInteractionTest {
         }
     }
 
-    @Test fun removeAsksInTheCollapsedCardAndCancelChangesNothing() {
+    @Test fun removeAsksBesideTheCollapsedCardAndCancelChangesNothing() {
         FakeRTorrent().use { fake ->
             val row = list(fake)
             val actions = rule.onNodeWithContentDescription(row).fetchSemanticsNode().config[SemanticsActions.CustomActions]
@@ -161,7 +162,52 @@ class TransferCardInteractionTest {
             rule.waitForIdle()
             assertTrue(rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)).fetchSemanticsNodes().isEmpty())
             assertTrue(fake.methods.none { it == "d.erase" })
+            for (label in listOf("Move", "Remove", "Share")) rule.onNodeWithText(label).assertIsDisplayed()
         }
+    }
+
+    /** The footer row opens Details in both states of the card and never expands it. */
+    @Test fun theDetailsRowOpensDetailsWhereverItIsTappedAndKeepsTheCardAsItWas() {
+        val opened = mutableListOf<String>(); var toggles = 0
+        val expanded = mutableStateOf(false)
+        rule.setContent { ChunksTheme { CombinedTransferRow(remoteRow, "Seedbox", EnvironmentHue.CYAN,
+            source = EnvironmentTransferSnapshot(remoteRow.key.environment, EnvironmentAvailability.LIVE, true, System.currentTimeMillis(),
+                listOf(remoteRow)), onDetails = { opened += "details" }, expanded = expanded.value, onToggleExpanded = { toggles++ }) } }
+        val row = hasContentDescription("Details for ", substring = true)
+        for (open in listOf(false, true)) {
+            rule.runOnIdle { expanded.value = open }
+            val bounds = rule.onNode(row).fetchSemanticsNode().boundsInRoot
+            val card = rule.onRoot().fetchSemanticsNode().boundsInRoot
+            assertTrue("the whole width answers", bounds.width > card.width * .9f)
+            rule.onNode(row).performTouchInput { click(androidx.compose.ui.geometry.Offset(30f, height / 2f)) }
+            rule.onNode(row).performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 30f, height / 2f)) }
+        }
+        assertEquals(4, opened.size)
+        assertEquals(0, toggles)
+    }
+
+    /** Both ways to tell the client apart, in every combination, with the client still said to a screen reader. */
+    @Test fun identificationChoicesKeepTheClientSpokenAndLeaveNoGap() {
+        val every = listOf(true to true, true to false, false to true, false to false)
+        fun choose(stripe: Boolean, name: Boolean) = kotlinx.coroutines.runBlocking {
+            InterfaceDisplay.choose(context, DisplayOption.CLIENT_STRIPE, stripe)
+            InterfaceDisplay.choose(context, DisplayOption.CLIENT_NAME, name)
+        }
+        try {
+            choose(true, true)
+            rule.setContent { ChunksTheme { Surface(color = ChunksColors.Canvas) { Column(Modifier.padding(12.dp)) {
+                Card(remoteRow, false, EnvironmentHue.CYAN, null, false) } } } }
+            for ((stripe, name) in every) {
+                rule.runOnIdle { choose(stripe, name) }
+                rule.waitForIdle()
+                assertEquals("$stripe $name", name, rule.onAllNodes(hasText("Seedbox", substring = true), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty())
+                rule.onNode(hasContentDescription("${remoteRow.displayName} on Seedbox")).assertExists()
+                rule.onRoot().captureRoboImage("build/chunks-visual/card-identity-$stripe-$name.png")
+                InterfaceDisplay.load(context)
+                assertEquals("kept over a restart", stripe to name, DisplayOption.CLIENT_STRIPE.on to DisplayOption.CLIENT_NAME.on)
+            }
+        } finally { choose(true, true) }
     }
 
     @Test fun shareOpensTheSharingView() {
@@ -263,7 +309,7 @@ class TransferCardInteractionTest {
                       selected: Set<Int>? = null, textOnly: Boolean = false) {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text)) {
-                ChunksTheme(theme) { Surface(color = ChunksColors.Background) { Column(Modifier.fillMaxWidth().background(ChunksColors.Background)
+                ChunksTheme(theme) { Surface(color = ChunksColors.Canvas) { Column(Modifier.fillMaxWidth().background(ChunksColors.Canvas)
                     .verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val open = androidx.compose.runtime.remember { mutableStateOf(swiped?.let { "card$it" }) }
                     rows.forEachIndexed { at, (row, expanded) -> TransferRowSwipe("card$at", row.displayName, open, onReview = {}) {
@@ -279,13 +325,12 @@ class TransferCardInteractionTest {
 
     @Composable
     private fun Card(row: UnifiedTransferObservation, expanded: Boolean, hue: EnvironmentHue, selection: Boolean?, textOnly: Boolean) {
-        val host = RemovalHost(androidx.compose.runtime.remember { mutableStateOf(null) }, { null }, { null }, { _, _, _ -> })
         val label = if (row.key.environment == EnvironmentSnapshots.LOCAL) "This device" else "Seedbox"
         CombinedTransferRow(row, label, hue, selection = selection,
             presentation = io.github.gamesbyian.chunks.model.TransferRowPresentation(textOnly = textOnly), source = EnvironmentTransferSnapshot(
             row.key.environment, EnvironmentAvailability.LIVE, true, System.currentTimeMillis(), listOf(row)), onDetails = {}, expanded = expanded && selection == null,
             onToggleExpanded = if (selection == null) ({}) else null,
-            controls = if (selection != null) null else { open -> TransferRowControls(row, open, fresh = true, connected = true, removal = host,
+            controls = if (selection != null) null else { open -> TransferRowControls(row, open, fresh = true, connected = true,
                 recheck = rowRecheck(row, true, running = false, busy = false), onRecheck = {}, notes = emptyList(), open = {}) { cell ->
                     ActionTile(if (row.started == true) "Stop" else "Start", if (row.started == true) ChunksColors.Purple else
                         ChunksColors.Green, {}, cell, icon = if (row.started == true) R.drawable.chunks_glyph_stop else

@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -142,15 +144,15 @@ class CombinedTransfersScreenTest {
         assertEquals("A restored source notice must not dispatch Add", 0, addReviews)
     }
 
-    @Test fun cardTitleSitsBesideArtworkAndProgressSpansBeneathIt() {
+    @Test fun cardArtworkStandsInItsOwnColumnBesideEverythingElse() {
         show()
         revealText("Big Archive")
         val artwork = rule.onAllNodesWithTag("combined-card-artwork", useUnmergedTree = true)
             .fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
         val progress = rule.onAllNodesWithTag("combined-card-progress", useUnmergedTree = true)
             .fetchSemanticsNodes().minBy { it.boundsInRoot.top }.boundsInRoot
-        assertTrue("Progress starts below the artwork and uses the full card width",
-            progress.top >= artwork.bottom && progress.left <= artwork.left)
+        assertTrue("The bar stays right of the artwork and within its height",
+            progress.left >= artwork.right && progress.top >= artwork.top && progress.bottom <= artwork.bottom)
         assertTrue("Both artwork and progress must have measured width",
             progress.width > 0f && artwork.width > 0f)
         assertTrue("Artwork should be taller than the old 40dp thumbnail (against a 20dp bar)",
@@ -487,11 +489,12 @@ class CombinedTransfersScreenTest {
         seen("Big Archive")
         seen("Sharing")
         seen("100%")
-        seen("10 B/s")
+        seen("10B/s")
         seen("Small Episode")
         seen("Stopped")
         seen("50%")
-        seen("Ratio not reported")
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasAnyDescendant(hasContentDescription("Ratio not reported")))
+        rule.onAllNodesWithContentDescription("Ratio not reported", useUnmergedTree = true)[0].assertExists()
         rule.onRoot().captureRoboImage("build/chunks-visual/combined-all.png")
         // A read-only view must not bring up the local device engine for a remote-only user.
         assertNull(LocalEngineHolder.current())

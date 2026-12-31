@@ -21,6 +21,8 @@ import org.robolectric.annotation.Config
 class TransferAliasStoreExactPrincipalTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val prefs get() = context.getSharedPreferences("chunks_display_aliases_v1", Context.MODE_PRIVATE)
+    /** Stored names only; the store also numbers its writes. */
+    private val names get() = prefs.all.keys.count { it.startsWith("alias_") }
     private val endpoint = "https://seed.example/RPC2"
     private val hash = "ab".repeat(20)
     private val alice = endpoint + "\u0000alice"
@@ -133,7 +135,7 @@ class TransferAliasStoreExactPrincipalTest {
         assertTrue(store.save(aliceSpace, hash, "Account Alice Space"))
         assertEquals("Account Alice", store.get(alice, hash))
         assertEquals("Account Alice Space", store.get(aliceSpace, hash))
-        assertEquals(2, prefs.all.size)
+        assertEquals(2, names)
         // A change on one account must never erase another account's alias.
         assertTrue(store.save(alice, hash, null))
         assertNull(store.get(alice, hash))
@@ -189,7 +191,7 @@ class TransferAliasStoreExactPrincipalTest {
         assertEquals("My personal title", store.get(alice, hash))
         assertEquals("My personal title", store.get(local, hash))
         assertNull(store.get(aliceSpace, hash))
-        assertEquals(2, prefs.all.size)
+        assertEquals(2, names)
     }
 
     @Test fun existingDestinationAliasAlwaysWinsEvenAcrossIndependentStoreWrappers() {
@@ -228,7 +230,7 @@ class TransferAliasStoreExactPrincipalTest {
             store.carryVerifiedMoveAlias(alice + 0.toChar() + "ambiguous", local, hash))
         assertEquals(TransferAliasStore.MoveAliasCarry.TARGET_ALREADY_SET,
             store.carryVerifiedMoveAlias(alice, alice, hash))
-        assertEquals(1, prefs.all.size)
+        assertEquals(1, names)
         assertNull(store.get(local, hash))
     }
 

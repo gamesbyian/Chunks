@@ -20,6 +20,8 @@ import org.robolectric.annotation.Config
 class SnapshotRemoteAliasApplyTest {
     private val context get() = ApplicationProvider.getApplicationContext<Context>()
     private val prefs get() = context.getSharedPreferences("chunks_display_aliases_v1", Context.MODE_PRIVATE)
+    /** Stored names only; the store also numbers its writes. */
+    private val names get() = prefs.all.keys.count { it.startsWith("alias_") }
     private val hash = "ab".repeat(20)
     private val alice = "https://seed.example/RPC2\u0000alice"
     private val bob = "https://seed.example/RPC2\u0000bob"
@@ -39,7 +41,7 @@ class SnapshotRemoteAliasApplyTest {
         assertNull(store.get(bob, hash))
         assertEquals("This account already uses the saved alias.",
             applyRemoteSnapshotAlias(store, alice, entry, remote))
-        assertEquals(1, prefs.all.size)
+        assertEquals(1, names)
     }
     @Test fun existingManualAliasOnEitherPrincipalAlwaysWins() {
         val store = TransferAliasStore(context)

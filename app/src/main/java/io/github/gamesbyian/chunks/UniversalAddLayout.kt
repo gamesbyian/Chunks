@@ -79,7 +79,7 @@ internal const val ADD_MORE_OPTIONS = "chunks.add.more_options"
 @Composable
 internal fun UniversalAddFooter(submit: UniversalAddAction?, modifier: Modifier = Modifier) {
     if (submit == null) return
-    Column(modifier.fillMaxWidth().background(ChunksColors.Background).padding(horizontal = 16.dp, vertical = 8.dp),
+    Column(modifier.fillMaxWidth().background(ChunksColors.Canvas).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         submit.unavailableReason?.takeIf { !submit.enabled && it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,

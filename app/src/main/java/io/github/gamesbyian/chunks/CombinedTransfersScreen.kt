@@ -1167,6 +1167,7 @@ internal fun CombinedTransfersScreen(
         onDispose { probeBinding?.let(detailProbes::retire) }
     }
 
+    var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     // One Remove for a list row and for Details. The choice is offered for one transfer at a time and
     // never survives leaving the app or a lock; the removal itself outlives both surfaces.
     val removalAsk = remember(batchIdentity, privacyRevision) { mutableStateOf<String?>(null) }
@@ -1191,14 +1192,15 @@ internal fun CombinedTransfersScreen(
             serverId -> serverPrivacyScope
             else -> protocolPrivacyScopes[key.environment]
         }
-    }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) })
+    }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) },
+        explain = { recoveryActivity = StripItem("removal", it, false, justNow = true) })
     CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
-    var recoveryActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     var protocolActionActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     var batchRecoveryActivity by rememberRecoveryStripItem(batchIdentity, privacyVisibilityRevision)
+    val naming = rememberAutoNaming()
     val activityItems = combinedTransferActivity(appActivity, addActivityByEnvironment, addReveal, onReviewAdd,
         aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
-        localPrivacy.mayShow, recoveryActivity, batchRecoveryActivity, protocolActionActivity)
+        localPrivacy.mayShow, listOfNotNull(naming.report, recoveryActivity, batchRecoveryActivity, protocolActionActivity))
 
 
     // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
@@ -1986,11 +1988,12 @@ internal fun CombinedTransfersScreen(
     val textSelection = remember(batchIdentity, query.scope, query.filter, query.search) { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(textSelection.value) { textSelection.value = false }
     // Presentation only. Leaving the list closes the revealed row.
-    val swipedRow = remember(batchIdentity) { mutableStateOf<String?>(null) }
+    val swipedRow = remember(batchIdentity) { SwipedRow() }
     fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) {
         if (review == TransferRowReview.REMOVE) {
-            // Asks in the card itself, expanded or not, so the list keeps its place.
+            // Asks beside the card, in the place of its swipe actions, so the list keeps its place.
             TransferRemovals.dismiss(row.key)
+            swipedRow.value = rowKeyText(row.key)
             removalHost.ask(row.key, true)
             return
         }
@@ -2014,7 +2017,7 @@ internal fun CombinedTransfersScreen(
                 })
         } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
             enabled = !batchControls.selecting && !batchControls.findingFiles,
-            available = commandsReady(row.key),
+            available = commandsReady(row.key), removal = SwipeRemoval(removalHost, row),
             onReview = { openRowReview(row, it) }) {
             CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
                 visibleEnvironmentLabel = rowLabels[row.key.environment],
@@ -2036,7 +2039,7 @@ internal fun CombinedTransfersScreen(
                 actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles) { openRowReview(row, it) },
                 controls = if (batchControls.selecting || batchControls.findingFiles) null else ({ expanded ->
                     TransferRowControls(row, expanded, fresh = source?.canClaimCompleteLiveInventory == true,
-                        connected = commandsReady(row.key), removal = removalHost,
+                        connected = commandsReady(row.key),
                         recheck = rowRecheck(row, commandsReady(row.key),
                             running = batchControls.quickRunning == row.key && batchControls.quickRecheck,
                             busy = batchControls.quickRunning != null || batchControls.batchRunning ||
@@ -2071,16 +2074,15 @@ internal fun CombinedTransfersScreen(
         view = listOf(query, sessionView.collection, disclosures.showingViewOptions),
         reload = { id -> if (id == serverId) server?.refresh?.invoke()
             else if (id != EnvironmentSnapshots.LOCAL) protocolSources.reload(id) })
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().dismissesSwipe(swipedRow)) {
     val activeListState = if (fileMode) fileListState else listState
-    val topDocked = returnToTopDocked()
     val showBackToTop = rememberReturnToTop(
         activeListState, result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal, viewportHeightPx
     )
-    ListRefreshBox(listRefresh, Modifier.weight(1f)) {
-        LazyColumn(Modifier.fillMaxSize().returnToTopStrip(topDocked, showBackToTop).testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = 16.dp)
+    ListRefreshBox(listRefresh, Modifier.weight(1f).chunkCanvas()) {
+        LazyColumn(Modifier.fillMaxSize().testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = "Transfers" }.padding(horizontal = ScreenInset)
                 .onSizeChanged { viewportHeightPx.intValue = it.height },
-            state = activeListState, contentPadding = PaddingValues(bottom = if (!highlight.room) LIST_END
+            state = activeListState, contentPadding = PaddingValues(top = 8.dp, bottom = if (!highlight.room) LIST_END
                 else with(androidx.compose.ui.platform.LocalDensity.current) { viewportHeightPx.intValue.toDp() }.coerceAtLeast(LIST_END)),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // The global wordmark and footer already supply location and navigation.
@@ -2206,7 +2208,15 @@ internal fun CombinedTransfersScreen(
                         selectingEnabled = !fileMode && batchControls.idle,
                         onSelecting = batchControls::toggleSelecting,
                         highlight = highlight, fileMode = fileMode
-                    )
+                    ) {
+                        AutoNameButton(naming, !fileMode) {
+                            if (searched == null) null else NamingView(result.transfers, aliasScopes) {
+                                latestBatchIdentity.value == batchIdentity && TransferPrivacyPolicyStore.revision == policyRevision &&
+                                    TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                                    TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+                            }
+                        }
+                    }
                     TransferToolButtons(fileMode, onFilesMode = { fileMode = it },
                         onTasks = {
                             fileMode = false
@@ -2557,7 +2567,7 @@ internal fun CombinedTransfersScreen(
         } // genuine Welcome/probe has no management chrome or list actions
         }
         ReturnToTopControl(showBackToTop, { batchScope.launch { activeListState.returnToTop(context) } },
-            Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked))
+            Modifier.align(Alignment.BottomEnd))
         FilterTooltip(highlight)
     } // scroll viewport
     // What a selection offers is docked under the list, so choosing a card never moves the cards.
@@ -2767,9 +2777,8 @@ private fun combinedTransferActivity(
     byEnvironment: Map<EnvironmentId, EnvironmentTransferSnapshot>,
     controls: CombinedBatchViewControls,
     localMayShow: Boolean,
-    recovery: StripItem?,
-    batchRecovery: StripItem?,
-    protocolAction: StripItem?
+    /** What the person just did here, newest concerns first. */
+    own: List<StripItem>
 ): List<StripItem> {
     val added = addedStripItem(reveal, { id ->
         if (id in visible) environmentToggleName(id, rowLabels[id] ?: labels[id].orEmpty()) else null
@@ -2779,7 +2788,7 @@ private fun combinedTransferActivity(
     }
     return appActivity + addReceipts.mapNotNull { (environment, item) ->
         item.takeIf { environment in visible }
-    } + listOfNotNull(recovery, batchRecovery, protocolAction, added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
+    } + own + listOfNotNull(added) + transferActivity(refresh, TransferRemovals.runs.toList(), sources,
         visible = visible::contains, batchRunning = controls.batchRunning, quickName = quick,
         priority = controls.filePriority, localChange = localMayShow && LocalDetailsRuns.running.isNotEmpty())
 }

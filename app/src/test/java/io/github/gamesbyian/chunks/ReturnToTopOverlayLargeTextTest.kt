@@ -88,10 +88,11 @@ class ReturnToTopOverlayLargeTextTest {
 
     @Test
     @Config(sdk = [35], qualifiers = "w600dp-h700dp-mdpi")
-    fun wideDefaultTextKeepsNamedVisibleButton() {
+    fun wideScreensKeepTheSameSmallChunk() {
         val clicks = mutableListOf<String>()
         show(width = 560, scale = 1f, clicks)
-        rule.onNodeWithText("Back to top").assertExists()
+        val float = rule.onNodeWithContentDescription("Back to top").getUnclippedBoundsInRoot()
+        assertTrue("44 to 48dp", float.right - float.left in 44.dp..48.dp && float.bottom - float.top in 44.dp..48.dp)
         rule.onNodeWithContentDescription("Back to top").performClick()
         assertEquals(listOf("top"), clicks)
     }

@@ -298,7 +298,7 @@ internal fun combinedCompactRowFacts(row: UnifiedTransferObservation, fresh: Boo
     } ?: "Ratio not reported"
 ).joinToString(" · ")
 
-private fun Modifier.exactRowRates(row: UnifiedTransferObservation): Modifier = exactValues {
+internal fun Modifier.exactRowRates(row: UnifiedTransferObservation): Modifier = exactValues {
     rate("Download", row.downloadBytesPerSecond)
     rate("Upload", row.uploadBytesPerSecond)
     ratio("Ratio", row.ratioThousandths?.toLong())
@@ -310,171 +310,10 @@ internal fun Modifier.exactTotals(totals: io.github.gamesbyian.chunks.model.Unif
 }
 
 /** Takes [height] in the layout while the control keeps its full, centred touch target. */
-private fun Modifier.overhangHeight(height: androidx.compose.ui.unit.Dp): Modifier = this.layout { measurable, constraints ->
+internal fun Modifier.overhangHeight(height: androidx.compose.ui.unit.Dp): Modifier = this.layout { measurable, constraints ->
     val control = measurable.measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
     val taken = height.roundToPx()
     layout(control.width, taken) { control.placeRelative(0, (taken - control.height) / 2) }
-}
-
-@Composable
-internal fun CombinedTransferRow(
-    row: UnifiedTransferObservation,
-    environmentLabel: String,
-    hue: EnvironmentHue?,
-    /** Compact unique origin shown in the row; spoken actions keep [environmentLabel]. */
-    visibleEnvironmentLabel: String? = null,
-    source: EnvironmentTransferSnapshot?,
-    /** Null when not selecting. */
-    selection: Boolean? = null,
-    onSelect: (Boolean) -> Unit = {},
-    /** Read-only details are available even for saved, unsigned-in profiles. */
-    onDetails: () -> Unit,
-    /** Tapping the row body expands it in place; Details stays one tap away. */
-    expanded: Boolean = false,
-    onToggleExpanded: (() -> Unit)? = null,
-    /** What stands below the rates, told whether the card is expanded (see [TransferRowControls]). */
-    controls: (@Composable (Boolean) -> Unit)? = null,
-    /** The swipe's actions for a screen reader. */
-    actions: Modifier = Modifier,
-    presentation: TransferRowPresentation = TransferRowPresentation()
-) {
-    // The compact row expands in place to expose quick controls. Its header Details
-    // button opens the one full Details destination for the exact environment/hash.
-    // One resolved hue drives rail, dot and text. The neutral fallback has
-    // readable contrast on Surface and avoids a grey rail with white label.
-    val accent = hue?.let { it.displayColor } ?: ChunksColors.TextSecondary
-    val labelColour = accent
-    val spacing = when (presentation.density) {
-        TransferRowDensity.COMPACT -> 2.dp
-        TransferRowDensity.STANDARD -> 4.dp
-        TransferRowDensity.ROOMY -> 7.dp
-    }
-    val collapsedArtworkHeight = when (presentation.density) {
-        TransferRowDensity.COMPACT -> 60.dp
-        TransferRowDensity.STANDARD -> 72.dp
-        TransferRowDensity.ROOMY -> 100.dp
-    }
-    // The left edge is straight on every card, so the colour bands line up. Only their ends follow the corners.
-    val frame = remember(row.key) { TransferShapes.card(row.key) }
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(frame).background(ChunksColors.Surface)) {
-        // Colour is supplementary: the exact environment name is always present.
-        Box(Modifier.width(6.dp).fillMaxHeight().background(accent))
-        val toggle = onToggleExpanded ?: onDetails
-        val detailsTag = "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${row.key.environment.value}.${row.key.infoHash}"
-        val rowDetailsTag = if (onToggleExpanded == null) Modifier.testTag(detailsTag) else Modifier
-        Column(Modifier.weight(1f).heightIn(min = 48.dp)
-            .padding(start = 10.dp, end = 10.dp, top = spacing + 4.dp, bottom = spacing + 4.dp)
-            .then(if (selection != null) Modifier.toggleable(selection, role = Role.Checkbox, onValueChange = onSelect)
-                .semantics { contentDescription = "Select ${row.displayName} on $environmentLabel" }
-            else rowDetailsTag.clickable(role = Role.Button,
-                onClickLabel = if (onToggleExpanded == null) "Open full transfer details"
-                    else if (expanded) "Collapse transfer" else "Expand transfer controls",
-                onClick = toggle)
-            .semantics {
-                contentDescription = if (onToggleExpanded == null)
-                    "Details for ${row.displayName} on $environmentLabel"
-                    else "${row.displayName} on $environmentLabel"
-                if (onToggleExpanded != null) stateDescription = if (expanded) "Expanded" else "Collapsed"
-            }).then(actions),
-            verticalArrangement = Arrangement.spacedBy(spacing)) {
-            // Intrinsic-height rows cannot query a BoxWithConstraints/SubcomposeLayout.
-            // Observe only the available horizontal size, leaving the source-colour rail
-            // and right-column intrinsic height free of unsupported measurements.
-            val density = LocalDensity.current
-            var measuredWidth by remember { mutableStateOf(0.dp) }
-            val artMaxWidth = if (measuredWidth > 0.dp)
-                minOf(measuredWidth * 0.32f, 112.dp,
-                    (measuredWidth - 164.dp).coerceAtLeast(48.dp))
-            else 96.dp
-            Row(Modifier.fillMaxWidth().onSizeChanged {
-                    measuredWidth = with(density) { it.width.toDp() }
-                }, verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // The tick lies over the picture's corner, so nothing on the card moves when selecting begins.
-                    if (!presentation.textOnly) Box {
-                        TransferRowArtwork(row.privateRecordKey, row.originalName,
-                            modifier = Modifier.testTag("combined-card-artwork"),
-                            hidden = source?.availability == EnvironmentAvailability.LOCKED,
-                            height = if (expanded) 100.dp else collapsedArtworkHeight,
-                            maxWidth = artMaxWidth)
-                        if (selection != null) SelectionMark(selection, Modifier.align(Alignment.TopStart).padding(2.dp))
-                    }
-                    Column(Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(spacing)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                EnvironmentDot(hue, size = 8)
-                // Short profile name beside its colour; the exact server identity stays in
-                // the spoken name, Details and Connections.
-                Text(environmentToggleName(row.key.environment, visibleEnvironmentLabel ?: environmentLabel),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = labelColour, fontWeight = FontWeight.Bold,
-                    // Enlarged text wraps rather than losing the end of the client's name.
-                    maxLines = if (density.fontScale >= 1.3f) 2 else 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(start = 6.dp))
-                if (selection != null) {
-                    if (presentation.textOnly) SelectionMark(selection, Modifier.overhangHeight(16.dp))
-                } else if (onToggleExpanded == null) Text("Details", style = MaterialTheme.typography.labelSmall,
-                    color = ChunksColors.TextSecondary)
-            }
-            // The title has the whole column: nothing shares its line.
-            Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = 16.sp, lineHeight = 20.sp,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().semantics {
-                    contentDescription = row.displayName
-                })
-            // A time estimate needs a live, complete source; last-known facts never get one.
-            val fresh = source?.canClaimCompleteLiveInventory == true
-            val status: @Composable () -> Unit = {
-                StatusPill(combinedRowPill(row, fresh), combinedStatusTone(row))
-                Text(row.progressPpm?.let { "${it / 10_000}%" } ?: "Progress unknown",
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.exactValues { percent("Progress", row.progressPpm) })
-            }
-            // Opening Details never toggles the row. Beside the status it keeps its 48dp target
-            // without adding height; at large text it takes its own place in the wrapping line.
-            val roomy = density.fontScale < 1.3f
-            val details: @Composable () -> Unit = {
-                if (onToggleExpanded != null) androidx.compose.material3.TextButton(onClick = onDetails,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = (if (roomy) Modifier.overhangHeight(24.dp) else Modifier)
-                        .heightIn(min = 48.dp).testTag(detailsTag).semantics {
-                        contentDescription = "Details for ${row.displayName} on $environmentLabel"
-                    }) { Text("Details", style = MaterialTheme.typography.labelMedium) }
-            }
-            if (roomy) Row(verticalAlignment = Alignment.CenterVertically) {
-                WrapRow(Modifier.weight(1f)) { status() }
-                details()
-            } else WrapRow { status(); details() }
-                    }
-                }
-            // Progress, rates and controls use the full card width beneath the artwork.
-            val fresh = source?.canClaimCompleteLiveInventory == true
-            row.progressPpm?.let { ppm ->
-                ChunkedProgressBar(
-                    progress = ppm / 1_000_000f,
-                    modifier = Modifier.fillMaxWidth().testTag("combined-card-progress"),
-                    fresh = fresh,
-                    // Same colour meaning as the local device and rTorrent cards: green complete, paused stopped.
-                    tone = combinedProgressTone(row),
-                    chunkEnds = TransferProgressChunks.of(row.privateRecordKey),
-                    shape = TransferProgressChunks.shape(row.privateRecordKey)
-                )
-            }
-            TransferMetrics(row.downloadBytesPerSecond, row.uploadBytesPerSecond,
-                Modifier.exactRowRates(row), ratioThousandths = row.ratioThousandths?.toLong(),
-                showUnreported = true, fresh = fresh)
-            CombinedExpertRowFields(row, if (expanded) presentation.fields - statisticsFields else presentation.fields)
-            combinedRowFreshnessLabel(source)?.let { warning ->
-                Text(warning, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (row.hasError) Text("Needs attention in its own list",
-                color = ChunksColors.Red, style = MaterialTheme.typography.bodySmall)
-            controls?.invoke(expanded)
-        }
-    }
 }
 
 /**

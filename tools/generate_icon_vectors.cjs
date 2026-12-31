@@ -56,6 +56,7 @@ const ICONS = {
   chunks_glyph_browse_file: solid("icons/transfers/browse-file.svg"),
   chunks_glyph_document: solid("icons/files/document-text.svg"),
   chunks_glyph_rename: solid("icons/files/rename.svg"),
+  chunks_glyph_auto_name: solid("icons/files/auto-name.svg", { body: 3 }),
   chunks_glyph_folder: solid("icons/files/folder.svg"),
   chunks_glyph_scan: mono("icons/storage/scan.svg"),
   chunks_glyph_automation: solid("icons/transfers/sync.svg", { line: 8 }),

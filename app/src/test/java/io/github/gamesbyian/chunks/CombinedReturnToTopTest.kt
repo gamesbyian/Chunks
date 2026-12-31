@@ -8,12 +8,15 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,8 +69,22 @@ class CombinedReturnToTopTest {
         } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
             throw AssertionError("The transfer list never reported row 25; last row count: $rows", timeout)
         }
-        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
-        rule.onNodeWithContentDescription("Back to top").assertExists().performClick()
+        // It stays for two seconds after the list stops, then leaves by itself.
+        fun shown() = rule.onAllNodesWithContentDescription("Back to top").fetchSemanticsNodes().isNotEmpty()
+        fun fling() {
+            rule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp(durationMillis = 200) }
+            rule.mainClock.advanceTimeBy(300)
+        }
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        fling()
+        assertTrue("while the list moves", shown())
+        rule.mainClock.advanceTimeBy(15_000)
+        assertTrue("two seconds after it stopped", !shown())
+        fling()
+        rule.onNodeWithContentDescription("Back to top").performClick()
+        rule.mainClock.autoAdvance = true
         rule.waitUntil(10_000) {
             rule.onAllNodesWithContentDescription("Back to top").fetchSemanticsNodes().isEmpty()
         }

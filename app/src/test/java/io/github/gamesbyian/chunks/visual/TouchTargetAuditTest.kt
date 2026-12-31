@@ -46,7 +46,11 @@ internal fun SemanticsNodeInteractionsProvider.smallTouchTargets(density: Float)
         val h = node.size.height / density
         // A clipped, off-screen node reports zero visible bounds; audit it after scrolling.
         if (visible.width == 0f || visible.height == 0f) null
-        else if (w + 0.5f >= 48f && h + 0.5f >= 48f) null else {
+        else if (w + 0.5f >= 48f && h + 0.5f >= 48f) null
+        // Owner decision, Batch 10: a card's Details row is slim but takes the card's whole width.
+        else if (h + 0.5f >= 24f && w >= 240f && node.config.getOrNull(SemanticsProperties.ContentDescription)
+                ?.singleOrNull()?.startsWith("Details for ") == true) null
+        else {
             val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
             val desc = node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
             "${desc ?: text ?: "?"} (${w.toInt()}x${h.toInt()}dp)"

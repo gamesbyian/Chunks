@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/files/auto-name.svg (solid) by tools/generate_icon_vectors.cjs (sha256 5e05f9c26a4b4dc8); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M12 48 L37 23 L37.507 22.549 L38.028 22.194 L38.563 21.938 L39.111 21.778 L39.674 21.715 L40.25 21.75 L40.84 21.882 L41.444 22.111 L42.063 22.438 L42.694 22.861 L43.34 23.382 L44 24 L46 26 L46.458 26.66 L46.833 27.306 L47.125 27.938 L47.333 28.556 L47.458 29.16 L47.5 29.75 L47.458 30.326 L47.333 30.889 L47.125 31.438 L46.833 31.972 L46.458 32.493 L46 33 L21 58 L9 60 Z M29.232 30.768 L40.232 41.768 L41.353 42.415 L42.647 42.415 L43.768 41.768 L44.415 40.647 L44.415 39.353 L43.768 38.232 L32.768 27.232 L31.647 26.585 L30.353 26.585 L29.232 27.232 L28.585 28.353 L28.585 29.647 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M12 48 L37 23 L37.507 22.549 L38.028 22.194 L38.563 21.938 L39.111 21.778 L39.674 21.715 L40.25 21.75 L40.84 21.882 L41.444 22.111 L42.063 22.438 L42.694 22.861 L43.34 23.382 L44 24 L46 26 L46.458 26.66 L46.833 27.306 L47.125 27.938 L47.333 28.556 L47.458 29.16 L47.5 29.75 L47.458 30.326 L47.333 30.889 L47.125 31.438 L46.833 31.972 L46.458 32.493 L46 33 L21 58 L9 60 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M17 6 L20 14 L28 17 L20 20 L17 28 L14 20 L6 17 L14 14 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M50 4 L52 10 L58 12 L52 14 L50 20 L48 14 L42 12 L48 10 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M55 40 L56.5 44.5 L61 46 L56.5 47.5 L55 52 L53.5 47.5 L49 46 L53.5 44.5 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+</group>
+</vector>

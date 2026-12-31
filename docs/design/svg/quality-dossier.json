@@ -3298,6 +3298,22 @@
       "notes": []
     },
     {
+      "id": "files/auto-name",
+      "category": "files",
+      "inventoryStatus": "vector-draft",
+      "source": "owner Batch 10 specification, 2026-12-31",
+      "path": "docs/design/svg/icons/files/auto-name.svg",
+      "aliasOf": null,
+      "svgBytes": 698,
+      "liveSvgText": false,
+      "usesFilter": false,
+      "usesClipOrMask": false,
+      "nestedSvg": false,
+      "provenanceClass": "illustrative-vector-draft",
+      "opticalApproval": "not-verified",
+      "notes": []
+    },
+    {
       "id": "files/sort-az",
       "category": "files",
       "inventoryStatus": "vector-draft",

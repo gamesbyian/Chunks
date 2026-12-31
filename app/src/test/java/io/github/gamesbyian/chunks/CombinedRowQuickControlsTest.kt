@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -124,7 +126,8 @@ class CombinedRowQuickControlsTest {
             reveal(hasContentDescription(runningRow))
             rule.onNodeWithContentDescription(runningRow).performClick()
             reveal(hasContentDescription("Stop Big Archive"))
-            rule.onNodeWithContentDescription(runningRow).performClick()
+            // On its title: the controls below take their own taps.
+            rule.onNodeWithContentDescription(runningRow).performTouchInput { click(androidx.compose.ui.geometry.Offset(width / 2f, 16f)) }
             rule.waitForIdle()
             assertTrue(rule.onAllNodes(hasContentDescription("Stop Big Archive")).fetchSemanticsNodes().isEmpty())
             assertTrue("Expanding and collapsing never commands",
@@ -232,7 +235,7 @@ class CombinedRowQuickControlsTest {
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("Original torrent name: $release"))
             .fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Name").performScrollTo().performClick()
-        rule.onNodeWithText("Use original torrent name").performScrollTo().performClick()
+        rule.onNodeWithText("Restore original name").performScrollTo().performClick()
         rule.waitUntil(5_000) { TransferAliasStore(context).get(aliasScope, hash) == null }
         assertTrue("A display rename never commands or renames the torrent", commands.isEmpty())
     }

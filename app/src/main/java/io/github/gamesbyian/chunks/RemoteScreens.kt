@@ -1090,14 +1090,13 @@ internal fun TransfersScreen(
     // hard-coded footer-height guess: 200% font and accessibility text may
     // increase its actual height.
     Column(Modifier.fillMaxSize()) {
-        val topDocked = returnToTopDocked()
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).chunkCanvas()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().returnToTopStrip(topDocked, showBackToTop),
+            modifier = Modifier.fillMaxSize(),
             // Keep the final transfer reachable above the floating return
             // control, without reserving nonexistent footer space in the list.
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 72.dp),
+            contentPadding = PaddingValues(start = ScreenInset, end = ScreenInset, top = 8.dp, bottom = 72.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
         item {
@@ -1503,7 +1502,7 @@ internal fun TransfersScreen(
         }
         ReturnToTopControl(
             visible = showBackToTop,
-            modifier = Modifier.align(Alignment.BottomEnd).returnToTopMargin(topDocked),
+            modifier = Modifier.align(Alignment.BottomEnd),
             onClick = {
                 topControlScope.launch {
                     listState.returnToTop(context)

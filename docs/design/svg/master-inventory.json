@@ -10,7 +10,7 @@
   },
   "totals": {
     "approved": 1,
-    "vectorDraft": 826,
+    "vectorDraft": 827,
     "planned": 0,
     "aliases": 20
   },
@@ -1635,6 +1635,14 @@
       "label": "rename",
       "status": "vector-draft",
       "source": "02-iconography-contact-sheet.png"
+    },
+    {
+      "id": "files/auto-name",
+      "path": "docs/design/svg/icons/files/auto-name.svg",
+      "category": "files",
+      "label": "auto name",
+      "status": "vector-draft",
+      "source": "owner Batch 10 specification, 2026-12-31"
     },
     {
       "id": "files/sort-az",

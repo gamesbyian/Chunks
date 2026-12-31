@@ -22,7 +22,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -332,4 +334,30 @@ class AuthenticatedTransfersFooterTest {
             footerDestinationForVisibleScreen("SERVER", authenticated = true))
     }
 
+    /** The two looks are independent, and only colour or fill changes: never a size, an order or what is spoken. */
+    @Test fun colourAndHighlightCombineWithoutMovingAnything() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun choose(coloured: Boolean, highlight: Boolean) = kotlinx.coroutines.runBlocking {
+            InterfaceDisplay.choose(context, DisplayOption.FOOTER_COLOURED, coloured)
+            InterfaceDisplay.choose(context, DisplayOption.FOOTER_HIGHLIGHT, highlight)
+        }
+        val light = androidx.compose.runtime.mutableStateOf(false)
+        try {
+            rule.setContent { ChunksTheme(if (light.value) AppTheme.LIGHT else AppTheme.DARK) { Box(Modifier.width(412.dp)) {
+                AuthenticatedTransfersFooter(true, {}, {}, {}, onConnections = {}, imeVisible = false) } } }
+            fun places() = listOf(ChunksSemantics.FOOTER_TRANSFERS, ChunksSemantics.FOOTER_ADD).map {
+                rule.onNodeWithTag(it).getUnclippedBoundsInRoot() } +
+                listOf("Connections", "Options").map { rule.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+            val first = places()
+            for (inLight in listOf(false, true)) for (coloured in listOf(true, false)) for (highlight in listOf(false, true)) {
+                rule.runOnIdle { choose(coloured, highlight); light.value = inLight }
+                rule.waitForIdle()
+                assertEquals(first, places())
+                rule.onRoot().captureRoboImage("build/chunks-visual/footer-${if (inLight) "light" else "dark"}-colour$coloured-highlight$highlight.png")
+            }
+            val widths = first.map { it.right - it.left }
+            assertTrue("$widths", widths.all { kotlin.math.abs((it - widths[0]).value) <= 1f })
+            assertEquals("in line with the cards", ScreenInset, first.first().left)
+        } finally { choose(true, false) }
+    }
 }

@@ -427,6 +427,14 @@
       "reference": "02-iconography-contact-sheet.png"
     },
     {
+      "id": "files/auto-name",
+      "path": "icons/files/auto-name.svg",
+      "label": "auto name",
+      "kind": "files",
+      "status": "vector-draft",
+      "reference": "owner Batch 10 specification, 2026-12-31"
+    },
+    {
       "id": "files/copy-folder",
       "path": "icons/files/copy-folder.svg",
       "label": "copy folder",
