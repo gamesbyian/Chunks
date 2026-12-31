@@ -62,28 +62,28 @@ class RuTorrentUploadAddTest {
     }
 
     @Test fun uploadUrlRetainsEncodedHostedAccountPrefix() {
-        val remote = RTorrentRemote(RemoteCredentials(
+        val remote = RuTorrentUploadFixture(RemoteCredentials(
             "https://box.test/my%20account/rutorrent/", "", ""))
         assertEquals(
             "https://box.test/my%20account/rutorrent/php/addtorrent.php",
-            remote.ruTorrentUploadAddress().toString()
+            remote.address().toString()
         )
-        val percent = RTorrentRemote(RemoteCredentials(
+        val percent = RuTorrentUploadFixture(RemoteCredentials(
             "https://box.test/%25members/rutorrent/", "", ""))
         assertEquals(
             "https://box.test/%25members/rutorrent/php/addtorrent.php",
-            percent.ruTorrentUploadAddress().toString()
+            percent.address().toString()
         )
         // An ordinary direct RPC endpoint must not invent a ruTorrent upload.
-        assertNull(RTorrentRemote(RemoteCredentials(
-            "https://box.test/my%20account/RPC2", "", "")).ruTorrentUploadAddress())
+        assertNull(RuTorrentUploadFixture(RemoteCredentials(
+            "https://box.test/my%20account/RPC2", "", "")).address())
     }
 
     @Test fun uploadsStoppedIntoTheChosenFolderAndVerifiesByReadback() = runBlocking {
         server(retain = true).use { fixture ->
-            val remote = RTorrentRemote(RemoteCredentials(fixture.base, "", ""))
-            assertTrue(remote.ruTorrentUploadAddress().toString().endsWith("/rutorrent/php/addtorrent.php"))
-            val outcome = remote.loadStoppedViaRuTorrentUpload(bytes, "/home/dev/downloads")
+            val remote = RuTorrentUploadFixture(RemoteCredentials(fixture.base, "", ""))
+            assertTrue(remote.address().toString().endsWith("/rutorrent/php/addtorrent.php"))
+            val outcome = remote.loadStopped(bytes, "/home/dev/downloads")
             assertEquals(RemoteAddOutcome.VerifiedStopped(hash, "/home/dev/downloads/test.txt".substringBeforeLast('/')), outcome)
             val form = fixture.uploads.single()
             assertTrue(form.contains("name=\"dir_edit\"\r\n\r\n/home/dev/downloads\r\n"))
@@ -91,24 +91,24 @@ class RuTorrentUploadAddTest {
             assertTrue(form.contains("name=\"torrent_file\"; filename=\"chunks.torrent\""))
             assertTrue(form.contains(String(bytes, Charsets.ISO_8859_1)))
             // A duplicate is refused before any second upload.
-            assertEquals(RemoteAddOutcome.AlreadyPresent(hash), remote.loadStoppedViaRuTorrentUpload(bytes, "/home/dev/downloads"))
+            assertEquals(RemoteAddOutcome.AlreadyPresent(hash), remote.loadStopped(bytes, "/home/dev/downloads"))
             assertEquals(1, fixture.uploads.size)
         }
     }
 
     @Test fun acknowledgedButNotRetainedIsNeverReportedAsSuccess() = runBlocking {
         server(retain = false).use { fixture ->
-            val remote = RTorrentRemote(RemoteCredentials(fixture.base, "", ""))
-            assertEquals(RemoteAddOutcome.PendingVerification(hash), remote.loadStoppedViaRuTorrentUpload(bytes, "/home/dev/downloads"))
+            val remote = RuTorrentUploadFixture(RemoteCredentials(fixture.base, "", ""))
+            assertEquals(RemoteAddOutcome.PendingVerification(hash), remote.loadStopped(bytes, "/home/dev/downloads"))
             assertEquals("No automatic retry", 1, fixture.uploads.size)
         }
     }
 
     @Test fun serverErrorAfterSendingIsUncertainAndPlainRpcGatewaysHaveNoUploadPath() = runBlocking {
         server(retain = false, uploadStatus = 500).use { fixture ->
-            val remote = RTorrentRemote(RemoteCredentials(fixture.base, "", ""))
-            assertEquals(RemoteAddOutcome.Uncertain(hash), remote.loadStoppedViaRuTorrentUpload(bytes, "/home/dev/downloads"))
+            val remote = RuTorrentUploadFixture(RemoteCredentials(fixture.base, "", ""))
+            assertEquals(RemoteAddOutcome.Uncertain(hash), remote.loadStopped(bytes, "/home/dev/downloads"))
         }
-        assertNull(RTorrentRemote(RemoteCredentials("http://127.0.0.1:9/RPC2", "", "")).ruTorrentUploadAddress())
+        assertNull(RuTorrentUploadFixture(RemoteCredentials("http://127.0.0.1:9/RPC2", "", "")).address())
     }
 }

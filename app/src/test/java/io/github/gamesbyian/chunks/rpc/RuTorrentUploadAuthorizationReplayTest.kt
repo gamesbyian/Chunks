@@ -94,8 +94,8 @@ class RuTorrentUploadAuthorizationReplayTest {
     @Test fun basicAndDigestChallengeAreResolvedReadOnlyBeforeOneUpload() = runBlocking {
         for (challenge in listOf(challengeBasic, challengeDigest)) {
             Fake(challenge, rejectAfterUpload = true, headChallenge = challenge).use { fake ->
-                val remote = RTorrentRemote(RemoteCredentials(fake.root, "alice", "secret"))
-                val result = remote.loadStoppedViaRuTorrentUpload(torrent, "/srv/media")
+                val remote = RuTorrentUploadFixture(RemoteCredentials(fake.root, "alice", "secret"))
+                val result = remote.loadStopped(torrent, "/srv/media")
                 assertEquals(RemoteAddOutcome.Uncertain(hash), result)
                 assertEquals(1, fake.uploads)
                 assertEquals(1, fake.heads)
@@ -113,9 +113,9 @@ class RuTorrentUploadAuthorizationReplayTest {
 
     @Test fun uploadOnlyChallengeAfterAnonymousRpcPreflightNeverReplaysForm() = runBlocking {
         Fake(null, rejectAfterUpload = true).use { fake ->
-            val remote = RTorrentRemote(RemoteCredentials(fake.root, "alice", "secret"))
+            val remote = RuTorrentUploadFixture(RemoteCredentials(fake.root, "alice", "secret"))
             assertEquals(RemoteAddOutcome.Uncertain(hash),
-                remote.loadStoppedViaRuTorrentUpload(torrent, "/srv/media"))
+                remote.loadStopped(torrent, "/srv/media"))
             assertEquals(1, fake.uploads)
             assertNull(fake.authorizations.single())
             assertEquals(listOf("d.multicall2", "d.name"), fake.methods)
@@ -125,9 +125,9 @@ class RuTorrentUploadAuthorizationReplayTest {
     @Test fun uploadTargetHeadChallengeAuthorizesOneFormWithoutReplay() = runBlocking {
         for (challenge in listOf(challengeBasic, challengeDigest)) {
             Fake(null, rejectAfterUpload = true, headChallenge = challenge).use { fake ->
-                val remote = RTorrentRemote(RemoteCredentials(fake.root, "alice", "secret"))
+                val remote = RuTorrentUploadFixture(RemoteCredentials(fake.root, "alice", "secret"))
                 assertEquals(RemoteAddOutcome.Uncertain(hash),
-                    remote.loadStoppedViaRuTorrentUpload(torrent, "/srv/media"))
+                    remote.loadStopped(torrent, "/srv/media"))
                 assertEquals(1, fake.uploads)
                 val header = fake.authorizations.single().orEmpty()
                 assertTrue(header.startsWith(if (challenge == challengeBasic) "Basic " else "Digest "))
@@ -140,9 +140,9 @@ class RuTorrentUploadAuthorizationReplayTest {
     @Test fun rpcChallengeDoesNotAuthorizeASeparateUploadPath() = runBlocking {
         for (headStatus in listOf(200, 403, 404, 405, 501)) {
             Fake(challengeDigest, rejectAfterUpload = true, headStatus = headStatus, protectListing = true).use { fake ->
-                val remote = RTorrentRemote(RemoteCredentials(fake.root, "alice", "secret"))
+                val remote = RuTorrentUploadFixture(RemoteCredentials(fake.root, "alice", "secret"))
                 assertEquals(RemoteAddOutcome.Uncertain(hash),
-                    remote.loadStoppedViaRuTorrentUpload(torrent, "/srv/media"))
+                    remote.loadStopped(torrent, "/srv/media"))
                 assertEquals(1, fake.heads)
                 assertEquals(1, fake.uploads)
                 assertNull(fake.authorizations.single())
@@ -156,9 +156,9 @@ class RuTorrentUploadAuthorizationReplayTest {
 
     @Test fun uploadHeadRedirectPreventsAnyFormSubmission() = runBlocking {
         Fake(challengeBasic, rejectAfterUpload = true, headStatus = 302).use { fake ->
-            val remote = RTorrentRemote(RemoteCredentials(fake.root, "alice", "secret"))
+            val remote = RuTorrentUploadFixture(RemoteCredentials(fake.root, "alice", "secret"))
             assertEquals(RemoteAddOutcome.Uncertain(hash),
-                remote.loadStoppedViaRuTorrentUpload(torrent, "/srv/media"))
+                remote.loadStopped(torrent, "/srv/media"))
             assertEquals(1, fake.heads)
             assertEquals(0, fake.uploads)
         }
@@ -166,9 +166,9 @@ class RuTorrentUploadAuthorizationReplayTest {
 
     @Test fun noCredentialsCannotReplayUploadAfterServerChallenge() = runBlocking {
         Fake(challengeBasic, rejectAfterUpload = true).use { fake ->
-            val remote = RTorrentRemote(RemoteCredentials(fake.root, "", ""))
+            val remote = RuTorrentUploadFixture(RemoteCredentials(fake.root, "", ""))
             assertEquals(RemoteAddOutcome.Uncertain(hash),
-                remote.loadStoppedViaRuTorrentUpload(torrent, "/srv/media"))
+                remote.loadStopped(torrent, "/srv/media"))
             assertEquals(1, fake.uploads)
             assertTrue("No preflight when no credentials are supplied",
                 fake.methods.none { it == "system.client_version" })
