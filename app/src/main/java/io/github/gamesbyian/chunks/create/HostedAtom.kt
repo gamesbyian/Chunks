@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks.create
 
-import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
@@ -86,9 +85,7 @@ internal class HostedAtom(
     private fun download(address: String, current: () -> Boolean, limit: Int = 512 * 1024): ByteArray? {
         if (!current()) return null
         val uri = publicAtomAddress(address) ?: return null
-        if (!current()) return null
-        val pins = route.resolve(uri.host)
-        if (pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed) || !current()) return null
+        val pins = route.publicPins(uri.host, current) ?: return null
         val headers = mapOf("Accept" to PublicShareAtom.MIME, "Accept-Encoding" to "identity",
             "Cache-Control" to "no-cache")
         route.transport.getSigned(uri, pins, 10_000, headers, current).use { response ->

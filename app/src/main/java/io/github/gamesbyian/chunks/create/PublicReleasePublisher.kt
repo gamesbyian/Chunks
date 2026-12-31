@@ -4,7 +4,6 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
 import io.github.gamesbyian.chunks.model.TransferActionResult
-import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.TorrentLinkTransportRefusal
 import io.github.gamesbyian.chunks.WebTraffic
@@ -133,8 +132,7 @@ internal class PublicReleasePublisher(
         if (bytes.size > 16 * 1024) return Report(Outcome.INVALID, before)
         val headers = signIn + ("Content-Type" to "application/json")
         val status = try {
-            val pins = route.resolve(target.host)
-            if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return Report(Outcome.NOT_READY, before)
+            val pins = route.publicPins(target.host, current) ?: return Report(Outcome.NOT_READY, before)
             val hop = if (action == Action.PUBLISH) route.transport.postJsonSigned(target, pins, 15000, headers, bytes, current)
                 else route.transport.patchJsonSigned(target, pins, 15000, headers, bytes, current)
             hop.use { it.status }

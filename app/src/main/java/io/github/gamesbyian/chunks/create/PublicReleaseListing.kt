@@ -1,6 +1,5 @@
 package io.github.gamesbyian.chunks.create
 
-import io.github.gamesbyian.chunks.TorrentLinkAddressPolicy
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.TorrentLinkTransport
 import io.github.gamesbyian.chunks.WebTraffic
@@ -95,9 +94,7 @@ internal class PublicReleaseListing(
 
     internal fun read(base: URI, suffix: String, current: () -> Boolean, signIn: Map<String, String> = emptyMap(),
                       onMissing: () -> Unit = {}): String? {
-        if (!current()) return null
-        val pins = route.resolve(base.host)
-        if (!current() || pins.isEmpty() || !pins.all(TorrentLinkAddressPolicy::allowed)) return null
+        val pins = route.publicPins(base.host, current) ?: return null
         val headers = mapOf("Accept" to "application/json", "Cache-Control" to "no-cache") + signIn
         route.transport.getSigned(URI("$base$suffix"), pins, 10000, headers, current).use { response ->
             if (response.status == 404) onMissing()
