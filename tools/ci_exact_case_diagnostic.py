@@ -68,6 +68,12 @@ CASES = {
 
 # Each cohort is a fixed disposable fixture. Observe actual runner order.
 INSTALLED_GROUPS = {
+    "original-torrent-deletion": tuple(
+        PKG + "OriginalTorrentHandlingInstrumentedTest#" + case for case in (
+            "deleteNeedsItsOwnConfirmationAndRemovesOnlyTheOriginal",
+            "archiveThenConfirmedRemovalMovesTheOriginalIntoChunks",
+        )
+    ),
     "legacy-resume-migration": tuple(
         PKG + "engine.LocalResumeEventStoreInstrumentedTest#" + case for case in (
             "realAndroidBrokenLatestEventNeverRestoresEarlierValidData",
