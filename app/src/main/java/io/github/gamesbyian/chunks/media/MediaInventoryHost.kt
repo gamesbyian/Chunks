@@ -57,8 +57,9 @@ class MediaInventoryHost internal constructor(
     private fun acceptLocked(snapshot: AuthorizedMediaInventorySnapshot) {
         awaitingEpoch = null
         currentEpoch = snapshot.privacyEpoch
+        if (latest == snapshot) return
         latest = snapshot
-        session.replace(snapshot.entries) { key ->
+        session.replace(snapshot) { key ->
             // Never accept the historical lookup's cached authorization: compare against
             // the current privacy/profile scope, fresh source and exact job membership.
             val current = latest ?: return@replace false
@@ -83,7 +84,7 @@ class MediaInventoryHost internal constructor(
                 acceptLocked(waiting)
             } else if (latest != null) {
                 latest = null
-                session.replace(emptyList()) { false }
+                session.replace(null) { false }
             }
         }
     }

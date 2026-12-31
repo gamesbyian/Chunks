@@ -24,8 +24,7 @@ class MediaInventoryEnrichmentSession internal constructor(
     private val onClosed: (MediaInventoryEnrichmentSession) -> Unit = {}
 ) : AutoCloseable {
     private class Snapshot(
-        val rows: List<Pair<MediaTransferKey, String>>,
-        val keys: Set<MediaTransferKey>,
+        val inventory: AuthorizedMediaInventorySnapshot,
         val isStillAuthorized: (MediaTransferKey) -> Boolean
     ) {
         @Volatile var revoked = false
@@ -34,7 +33,7 @@ class MediaInventoryEnrichmentSession internal constructor(
     private class Run(val snapshot: Snapshot) {
         @Volatile var revoked = false
         fun allowed(key: MediaTransferKey): Boolean =
-            !revoked && !snapshot.revoked && key in snapshot.keys &&
+            !revoked && !snapshot.revoked && key in snapshot.inventory &&
                 // A transient privacy-gate or account-error callback must fail closed.
                 runCatching { snapshot.isStillAuthorized(key) }.getOrDefault(false) &&
                 !revoked && !snapshot.revoked
@@ -56,15 +55,13 @@ class MediaInventoryEnrichmentSession internal constructor(
     /**
      * Replace, never append to, the last verified inventory. A replaced snapshot
      * revokes even synchronous in-flight HTTP callbacks that ignore coroutine
-     * interruption. The observer may supply an empty list when offline/locked.
+     * interruption. A null observation clears the held snapshot.
      */
-    fun replace(entries: Collection<Pair<MediaTransferKey, String>>,
-                isStillAuthorized: (MediaTransferKey) -> Boolean) {
-        val rows = entries.distinctBy { it.first }
+    fun replace(inventory: AuthorizedMediaInventorySnapshot?, isStillAuthorized: (MediaTransferKey) -> Boolean) {
         synchronized(lock) {
             if (closed) return
             snapshot?.revoked = true
-            snapshot = Snapshot(rows, rows.mapTo(HashSet()) { it.first }, isStillAuthorized)
+            snapshot = inventory?.let { Snapshot(it, isStillAuthorized) }
             refreshPending = false
             scheduleLocked()
         }
@@ -97,8 +94,8 @@ class MediaInventoryEnrichmentSession internal constructor(
     private fun scheduleLocked() {
         active?.revoked = true
         activeJob?.cancel()
-        val next = snapshot ?: return
-        if (next.rows.isEmpty()) {
+        val next = snapshot
+        if (next == null || next.inventory.isEmpty()) {
             active = null
             activeJob = null
             return
@@ -111,7 +108,7 @@ class MediaInventoryEnrichmentSession internal constructor(
                     // A queued run may have been replaced while waiting for an older
                     // uninterruptible provider request. Only the newest active witness
                     // may now enter the sole controller, preserving exact-job isolation.
-                    if (!run.revoked && !next.revoked) enrich(next.rows, run::allowed)
+                    if (!run.revoked && !next.revoked) enrich(next.inventory.entries, run::allowed)
                 }
             } finally {
                 synchronized(lock) {

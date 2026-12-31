@@ -123,17 +123,17 @@ class AuthorizedMediaInventorySnapshotTest {
                         writes.add(if (attempt == 1) "stale-provider-write" else "fresh-provider-write")
                     }
                 })
-            lease.replace(original.entries) { id -> original.stillAuthorizes(id, current.get()) }
+            lease.replace(original) { id -> original.stillAuthorizes(id, current.get()) }
             firstEntered.await()
             val locked = build(listOf(snapshot(local, "Hackers.1995",
                 EnvironmentAvailability.LOCKED)), scopes, epoch = "background-101/policy-4")
             current.set(locked)
-            lease.replace(locked.entries) { id -> locked.stillAuthorizes(id, current.get()) }
+            lease.replace(locked) { id -> locked.stillAuthorizes(id, current.get()) }
             // The same original title and hash can return after fresh device unlock.
             // Its new right of disclosure must not authenticate the old HTTP result.
             val reopened = build(inventory, scopes, epoch = "foreground-102/policy-4")
             current.set(reopened)
-            lease.replace(reopened.entries) { id -> reopened.stillAuthorizes(id, current.get()) }
+            lease.replace(reopened) { id -> reopened.stillAuthorizes(id, current.get()) }
             releaseOldHttp.complete(Unit)
             assertEquals("The prior process/generation cannot write into the new grant",
                 listOf("fresh-provider-write"), writes)

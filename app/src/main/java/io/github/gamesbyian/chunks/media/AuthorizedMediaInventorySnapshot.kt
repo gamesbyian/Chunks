@@ -17,30 +17,33 @@ import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
  * snapshot at the moment of *each* network or storage commit.
  */
 class AuthorizedMediaInventorySnapshot private constructor(
-    val entries: List<Pair<MediaTransferKey, String>>,
     private val witnesses: Map<MediaTransferKey, Witness>,
     /** The privacy lifecycle/policy generation every witness in this snapshot was built under. */
     val privacyEpoch: String
 ) {
-    // A privacy lifecycle/policy revision invalidates every old provider request.
-    // Reopening the identical account/title cannot resurrect pre-lock authority.
-    private data class Witness(
-        val accountScope: String,
-        val originalName: String,
-        val privacyEpoch: String
-    )
+    private data class Witness(val accountScope: String, val originalName: String)
 
-    // Compose LaunchedEffect compares snapshot keys by value. Unchanged transfers
-    // must NOT restart on every periodic read of the same authenticated account.
-    override fun equals(other: Any?): Boolean =
-        other is AuthorizedMediaInventorySnapshot &&
-            entries == other.entries && witnesses == other.witnesses &&
-            privacyEpoch == other.privacyEpoch
-    override fun hashCode(): Int =
-        31 * (31 * entries.hashCode() + witnesses.hashCode()) + privacyEpoch.hashCode()
+    // Most inventory ticks equal the previous one. Materialize controller rows only when used.
+    val entries: List<Pair<MediaTransferKey, String>> by lazy {
+        buildList(witnesses.size) { witnesses.forEach { (key, witness) -> add(key to witness.originalName) } }
+    }
+
+    internal fun isEmpty(): Boolean = witnesses.isEmpty()
+    internal operator fun contains(key: MediaTransferKey): Boolean = key in witnesses
+
+    // Row order is the controller's work order. Compare observations without building another row list.
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AuthorizedMediaInventorySnapshot || privacyEpoch != other.privacyEpoch ||
+            witnesses.size != other.witnesses.size) return false
+        val expected = other.witnesses.entries.iterator()
+        return witnesses.entries.all { it == expected.next() }
+    }
+
+    override fun hashCode(): Int = 31 * witnesses.hashCode() + privacyEpoch.hashCode()
 
     fun stillAuthorizes(key: MediaTransferKey, current: AuthorizedMediaInventorySnapshot): Boolean =
-        witnesses[key]?.let { it == current.witnesses[key] } ?: false
+        privacyEpoch == current.privacyEpoch && witnesses[key]?.let { it == current.witnesses[key] } == true
 
     companion object {
         fun build(sources: List<EnvironmentTransferSnapshot>,
@@ -49,10 +52,10 @@ class AuthorizedMediaInventorySnapshot private constructor(
             require(privacyEpoch.isNotBlank()) { "Privacy generation witness must be explicit" }
             // Multiple snapshots claiming one environment would make profile identity
             // ambiguous. Fail the entire projection closed rather than guess.
-            if (sources.map { it.environment }.toSet().size != sources.size)
-                return AuthorizedMediaInventorySnapshot(emptyList(), emptyMap(), privacyEpoch)
+            val environments = HashSet<EnvironmentId>()
+            if (!sources.all { environments.add(it.environment) })
+                return AuthorizedMediaInventorySnapshot(emptyMap(), privacyEpoch)
             val found = LinkedHashMap<MediaTransferKey, Witness>()
-            val names = LinkedHashMap<MediaTransferKey, String>()
             for (source in sources) {
                 // A timestamped LIVE label without a *complete* inventory is
                 // insufficient: rTorrent may have returned a filtered view, or
@@ -64,11 +67,10 @@ class AuthorizedMediaInventorySnapshot private constructor(
                 val scope = ownerScopes[source.environment]?.takeIf { it.isNotBlank() } ?: continue
                 for (job in source.transfers) {
                     val key = MediaTransferKey.of(job.privateRecordKey ?: continue)
-                    found[key] = Witness(scope, job.originalName, privacyEpoch)
-                    names[key] = job.originalName
+                    found[key] = Witness(scope, job.originalName)
                 }
             }
-            return AuthorizedMediaInventorySnapshot(names.map { it.key to it.value }, found, privacyEpoch)
+            return AuthorizedMediaInventorySnapshot(found, privacyEpoch)
         }
     }
 }

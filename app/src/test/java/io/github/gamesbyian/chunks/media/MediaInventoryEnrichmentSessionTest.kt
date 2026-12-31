@@ -1,5 +1,10 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.EnvironmentAvailability
+import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +34,16 @@ class MediaInventoryEnrichmentSessionTest {
         enrich: suspend (Collection<Pair<MediaTransferKey, String>>, (MediaTransferKey) -> Boolean) -> Unit,
         onClosed: (MediaInventoryEnrichmentSession) -> Unit = {}
     ) = MediaInventoryEnrichmentSession(scope, enrich, onClosed).also(sessions::add)
+
+    private fun inventory(vararg rows: Pair<MediaTransferKey, String>): AuthorizedMediaInventorySnapshot {
+        val sources = rows.map { (key, name) ->
+            val environment = EnvironmentId(key.value.substringBefore('|'))
+            val identity = UnifiedTransferKey.restore(environment, key.value.substringAfter('|'))
+            EnvironmentTransferSnapshot(environment, EnvironmentAvailability.LIVE, true, 1L,
+                listOf(UnifiedTransferObservation(identity, name, name, null, null, null, null, null, null)))
+        }
+        return AuthorizedMediaInventorySnapshot.build(sources, sources.associate { it.environment to it.environment.value }, "test")
+    }
 
     private fun heldResponse() = CompletableDeferred<Unit>().also(responses::add)
 
@@ -65,7 +80,7 @@ class MediaInventoryEnrichmentSessionTest {
                 committed.set(witness(entries.single().first))
             }
         })
-        session.replace(listOf(local to "Held response")) { true }
+        session.replace(inventory(local to "Held response")) { true }
         withTimeout(5_000) { started.await() }
         assertTrue("The intentionally held response owns a live child", ownerJob.children.any { it.isActive })
         val retained = runCatching(::assertWorkerRetired).exceptionOrNull()
@@ -84,7 +99,7 @@ class MediaInventoryEnrichmentSessionTest {
                     if (witness(key)) seen.add(name)
                 }
             })
-        session.replace(listOf(local to "Hackers.1995", secondProfile to "Away.We.Go.2009")) {
+        session.replace(inventory(local to "Hackers.1995", secondProfile to "Away.We.Go.2009")) {
             allowed.get()
         }
         assertEquals(listOf("Hackers.1995", "Away.We.Go.2009"), seen)
@@ -110,9 +125,9 @@ class MediaInventoryEnrichmentSessionTest {
                 }
                 if (witness(entries.first().first)) observed.add(entries.first().first)
             })
-        session.replace(listOf(local to "Hackers.1995")) { true }
+        session.replace(inventory(local to "Hackers.1995")) { true }
         initial.await()
-        session.replace(listOf(secondProfile to "Away.We.Go.2009")) { true }
+        session.replace(inventory(secondProfile to "Away.We.Go.2009")) { true }
         finish.complete(Unit)
         assertEquals(listOf(secondProfile), observed)
         session.close()
@@ -138,7 +153,7 @@ class MediaInventoryEnrichmentSessionTest {
                     events.add("authorized-retry")
                 }
             })
-        session.replace(listOf(local to "Babylon.5.S02E07")) { true }
+        session.replace(inventory(local to "Babylon.5.S02E07")) { true }
         firstStarted.await()
         // A consent/network transition, followed by a quick second inventory
         // refresh, must not race the previous provider's in-flight exact key.
@@ -171,7 +186,7 @@ class MediaInventoryEnrichmentSessionTest {
                     if (witness(key)) events.add("pass$passes:$name")
                 }
             })
-        session.replace(listOf(local to "Beginning", secondProfile to "Tail")) { true }
+        session.replace(inventory(local to "Beginning", secondProfile to "Tail")) { true }
         started.await()
         repeat(100) { session.refresh() }
         assertEquals("No heartbeat can interrupt an otherwise authorized scan", 1, passes)
@@ -199,7 +214,7 @@ class MediaInventoryEnrichmentSessionTest {
                 entries.forEach { (key, name) -> if (witness(key)) accepted.add(name) }
             })
         val consent = AtomicBoolean(true)
-        session.replace(listOf(local to "Old HTTP body")) { consent.get() }
+        session.replace(inventory(local to "Old HTTP body")) { consent.get() }
         started.await()
         session.refresh() // routine heartbeat is pending, not revoking
         consent.set(false)
@@ -224,10 +239,10 @@ class MediaInventoryEnrichmentSessionTest {
                 }
                 entries.forEach { (key, name) -> if (witness(key)) seen.add(name) }
             })
-        session.replace(listOf(local to "Old private account")) { true }
+        session.replace(inventory(local to "Old private account")) { true }
         started.await()
         repeat(4) { session.refresh() }
-        session.replace(listOf(secondProfile to "Current exact account")) { true }
+        session.replace(inventory(secondProfile to "Current exact account")) { true }
         releaseSlowRequest.complete(Unit)
         assertEquals(listOf("Current exact account"), seen)
         session.close()
@@ -245,11 +260,11 @@ class MediaInventoryEnrichmentSessionTest {
                 attempted = witness(entries.single().first)
             },
             onClosed = { closedCount++ })
-        session.replace(listOf(local to "Hackers.1995")) { true }
+        session.replace(inventory(local to "Hackers.1995")) { true }
         ready.await()
         session.close()
         release.complete(Unit)
-        session.replace(listOf(secondProfile to "Another.Title")) { true }
+        session.replace(inventory(secondProfile to "Another.Title")) { true }
         session.refresh()
         session.close()
         assertFalse(attempted)
@@ -264,10 +279,12 @@ class MediaInventoryEnrichmentSessionTest {
                 calls++
                 authorized += entries.count { witness(it.first) }
             })
-        session.replace(listOf(local to "Hackers.1995", local to "Duplicate")) { error("Locked") }
+        session.replace(inventory(local to "Hackers.1995", local to "Duplicate")) { error("Locked") }
+        assertEquals(0, calls)
+        session.replace(inventory(local to "Hackers.1995")) { error("Locked") }
         assertEquals(1, calls)
         assertEquals(0, authorized)
-        session.replace(emptyList()) { true }
+        session.replace(null) { true }
         session.refresh()
         assertEquals(1, calls)
         session.close()
