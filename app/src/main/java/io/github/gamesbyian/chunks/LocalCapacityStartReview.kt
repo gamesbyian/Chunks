@@ -273,7 +273,7 @@ internal class LocalCapacityStartReview(
                                 if (!fresh()) return@recorded LocalCommandOutcome.REFUSED
                                 engine.removeQueuePayload(row, scopes.getValue(key))
                             }
-                            val absence = awaitDeleteReadback(receipt)
+                            val absence = receipt.awaitReadback()
                             val retired = drained(key)
                             receipts[index] = "$label · job absence ${if (retired) "confirmed" else "unconfirmed"} · files $absence"
                             receipt.dispatch == LocalDeleteDataDispatch.REQUESTED && retired &&

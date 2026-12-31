@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
@@ -43,7 +42,6 @@ import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.alerts.TorrentAlert
 import org.libtorrent4j.alerts.TorrentDeletedAlert
 import org.libtorrent4j.alerts.TorrentDeleteFailedAlert
-import java.util.concurrent.atomic.AtomicReference
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
@@ -573,58 +571,6 @@ data class LocalCommandResult(
 
 /** Exact v1 identity-gated, stopped-only repair of a legacy transfer with no trackers. */
 enum class LocalTrackerRepairOutcome { VERIFIED, REFUSED, UNCERTAIN, NOT_FOUND }
-
-/**
- * A verified exact-identity user request, not a claim that asynchronous native
- * deletion has finished. Separate readback must inspect the real payload files.
- */
-enum class LocalDeleteDataDispatch { REQUESTED, REFUSED, UNCERTAIN, NOT_FOUND }
-enum class LocalDeleteDataReadback { ABSENT, STILL_PRESENT, UNAVAILABLE, NATIVE_FAILED }
-
-internal sealed interface LocalDeleteDataPreview {
-    /** [allocatedBytes] is what the files hold on disk now, or null when it could not be measured. */
-    data class Reviewed(val fileCount: Int, val allocatedBytes: Long? = null) : LocalDeleteDataPreview
-    data class Blocked(val reason: String) : LocalDeleteDataPreview
-}
-
-data class LocalDeleteDataReceipt(
-    val dispatch: LocalDeleteDataDispatch,
-    val targets: List<File> = emptyList(),
-    val reason: String? = null,
-    internal val nativeCompletion: CompletableDeferred<Boolean?>? = null
-) {
-    /** Free space on the files' volume just before the request, and once they were confirmed absent. */
-    internal var volumeBefore: io.github.gamesbyian.chunks.DownloadsSpaceChange? = null
-    @Volatile internal var volumeAfter: io.github.gamesbyian.chunks.DownloadsSpaceChange? = null
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    internal fun nativeDeletionResult(): Boolean? =
-        nativeCompletion?.takeIf { it.isCompleted }?.getCompleted()
-
-    /** Independent read-only witness, including pre-existing ordinary payload files. */
-    fun payloadReadback(): LocalDeleteDataReadback {
-        if (targets.isEmpty() || dispatch !in setOf(
-                LocalDeleteDataDispatch.REQUESTED, LocalDeleteDataDispatch.UNCERTAIN))
-            return LocalDeleteDataReadback.UNAVAILABLE
-        // JNI removal is asynchronous. Mere absence before a matching native
-        // deletion alert cannot certify this delete-data operation.
-        when (nativeDeletionResult()) {
-            true -> Unit
-            false -> return LocalDeleteDataReadback.NATIVE_FAILED
-            null -> return LocalDeleteDataReadback.UNAVAILABLE
-        }
-        for (target in targets) {
-            val path = target.toPath()
-            try {
-                if (Files.exists(path, LinkOption.NOFOLLOW_LINKS))
-                    return LocalDeleteDataReadback.STILL_PRESENT
-                if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
-                    return LocalDeleteDataReadback.UNAVAILABLE
-            } catch (_: Exception) { return LocalDeleteDataReadback.UNAVAILABLE }
-        }
-        return LocalDeleteDataReadback.ABSENT
-    }
-}
 
 /** The longest one file check is waited for. */
 private const val MAX_CHECK_MS = 24L * 3_600_000L

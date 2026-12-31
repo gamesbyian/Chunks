@@ -1011,11 +1011,11 @@ class LocalTorrentEngineTest {
         val target = temp.newFile("later-delete.txt")
         val native = kotlinx.coroutines.CompletableDeferred<Boolean?>()
         val receipt = LocalDeleteDataReceipt(LocalDeleteDataDispatch.REQUESTED, listOf(target), nativeCompletion = native)
-        assertEquals(LocalDeleteDataReadback.UNAVAILABLE, io.github.gamesbyian.chunks.awaitDeleteReadback(receipt, 1))
+        assertEquals(LocalDeleteDataReadback.UNAVAILABLE, receipt.awaitReadback(1))
         assertFalse(native.isCompleted)
         assertTrue(target.delete())
         native.complete(true)
-        assertEquals(LocalDeleteDataReadback.ABSENT, io.github.gamesbyian.chunks.awaitDeleteReadback(receipt, 1_000))
+        assertEquals(LocalDeleteDataReadback.ABSENT, receipt.awaitReadback(1_000))
     }
 
     @Test fun deleteDataRefusesInvalidReviewedIdentityWithoutMutatingPayload() {

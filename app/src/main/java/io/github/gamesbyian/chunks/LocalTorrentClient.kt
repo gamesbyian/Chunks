@@ -538,7 +538,7 @@ internal class LocalTorrentClient(
                 LocalDeleteDataDispatch.NOT_FOUND -> throw ClientRefusedException("Transfer is not in this client")
                 LocalDeleteDataDispatch.REQUESTED, LocalDeleteDataDispatch.UNCERTAIN -> Unit
             }
-            when (awaitDeleteReadback(receipt, deleteReadbackTimeoutMs)) {
+            when (receipt.awaitReadback(deleteReadbackTimeoutMs)) {
                 LocalDeleteDataReadback.ABSENT -> Unit
                 LocalDeleteDataReadback.UNAVAILABLE -> throw ClientPostWritePendingException(
                     "Deletion of downloaded files is not yet independently verified")
