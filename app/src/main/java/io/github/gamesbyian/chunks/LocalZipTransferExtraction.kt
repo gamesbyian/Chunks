@@ -169,7 +169,7 @@ internal object LocalZipTransferExtraction {
     }
 
     /** One name for the exact bytes under review. */
-    private fun whole(hashes: List<String>) = hashes.singleOrNull() ?: digest("local-archive-volumes-v1", *hashes.toTypedArray())
+    private fun whole(hashes: List<String>) = hashes.singleOrNull() ?: archiveReceiptId("local-archive-volumes-v1", *hashes.toTypedArray())
 
     fun inspect(context: Context, engine: LocalTorrentEngine, reviewed: Review, file: LocalTransferFile,
                 password: CharArray? = null, nested: Boolean = true, sets: Boolean = true,
