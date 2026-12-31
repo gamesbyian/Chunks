@@ -5,15 +5,18 @@ import io.github.gamesbyian.chunks.media.MediaFileHint
 import io.github.gamesbyian.chunks.media.MediaKind
 import io.github.gamesbyian.chunks.media.MediaRecognizer
 import io.github.gamesbyian.chunks.model.EnvironmentId
+import io.github.gamesbyian.chunks.model.fileLabelExtension
 import java.util.Locale
 import java.util.TreeSet
 
+private val routingExtension = Regex("[a-zA-Z0-9]{1,16}")
+
 sealed interface RoutingCondition {
     data class Extension(val value: String) : RoutingCondition {
-        init { require(value.removePrefix(".").matches(Regex("[a-zA-Z0-9]{1,16}"))) }
+        init { require(value.removePrefix(".").matches(routingExtension)) }
     }
     data class EveryExtension(val value: String) : RoutingCondition {
-        init { require(value.removePrefix(".").matches(Regex("[a-zA-Z0-9]{1,16}"))) }
+        init { require(value.removePrefix(".").matches(routingExtension)) }
     }
     data class FileCount(val value: Int) : RoutingCondition { init { require(value in 1..2000) } }
     data class MinimumFiles(val value: Int) : RoutingCondition { init { require(value in 1..2000) } }
@@ -69,12 +72,22 @@ internal class SmartRoutingEvaluator(
 
     private val normalizedName by lazy(LazyThreadSafetyMode.NONE) { name.lowercase(Locale.ROOT) }
     private val extensions by lazy(LazyThreadSafetyMode.NONE) {
-        files?.mapTo(TreeSet(String.CASE_INSENSITIVE_ORDER)) { path ->
-            path.substringAfterLast('/').substringAfterLast('\\').substringAfterLast('.', "")
-        }
+        files?.mapTo(TreeSet(String.CASE_INSENSITIVE_ORDER), String::fileLabelExtension)
     }
     private val folders by lazy(LazyThreadSafetyMode.NONE) {
-        files?.flatMapTo(TreeSet(String.CASE_INSENSITIVE_ORDER)) { it.split('/', '\\').dropLast(1) }
+        files?.let {
+            val segments = TreeSet(String.CASE_INSENSITIVE_ORDER)
+            for (path in it) {
+                var start = 0
+                for (index in path.indices) {
+                    if (path[index] == '/' || path[index] == '\\') {
+                        segments.add(path.substring(start, index))
+                        start = index + 1
+                    }
+                }
+            }
+            segments
+        }
     }
     private val hosts = trackerHosts?.mapTo(HashSet()) { requireNotNull(canonicalHost(it)) }
     private val classification by lazy(LazyThreadSafetyMode.NONE) {

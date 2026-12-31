@@ -36,7 +36,7 @@ object TransferDisplayNames {
      * No network access, guessing, metadata service, or automatic write.
      */
     fun suggestions(originalName: String): List<DisplayNameSuggestion> {
-        val leaf = originalName.substringAfterLast('/').substringAfterLast('\\').trim()
+        val leaf = originalName.fileLabelLeaf().trim()
         if (leaf.isBlank()) return emptyList()
         // Unknown dotted suffixes may be real extensions, not release tokens.
         // Abstain instead of recommending a potentially misleading cleanup.

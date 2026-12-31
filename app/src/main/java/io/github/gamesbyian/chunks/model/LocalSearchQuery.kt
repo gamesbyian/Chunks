@@ -167,7 +167,7 @@ internal class LocalSearchQuery(rawQuery: String, private val domain: Domain) {
         private fun normalize(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
 
         private fun fileExtension(value: String): String? {
-            val leaf = value.substringAfterLast('/').substringAfterLast('\\')
+            val leaf = value.fileLabelLeaf()
             val suffix = leaf.substringAfterLast('.', "")
             return suffix.takeIf(suffixPattern::matches)
         }

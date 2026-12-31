@@ -131,7 +131,7 @@ internal object SmartRoutingPreview {
         for (name in candidates) {
             // Classify only the final file extension, not a directory that
             // happens to contain a dot or a private tracker host.
-            val leaf = name.substringAfterLast('/').substringAfterLast('\\')
+            val leaf = name.fileLabelLeaf()
             val ext = leaf.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val kind = when {
                 ext in video -> if (episode.containsMatchIn(leaf) ||

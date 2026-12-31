@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.organize
 
+import io.github.gamesbyian.chunks.model.fileLabelLeaf
+
 /**
  * Local-only, non-mutating classifier. Filename hints are weak evidence;
  * category confidence is intentionally NOT authorization to move files.
@@ -20,8 +22,6 @@ object Classifier {
     private val books = setOf("epub", "mobi", "azw3", "pdf")
     private val music = setOf("flac", "mp3", "ogg", "m4a", "opus")
     private val video = setOf("mkv", "mp4", "avi", "mov", "webm")
-
-    private fun basename(path: String) = path.substringAfterLast('/').substringAfterLast('\\')
 
     private fun readableName(base: String) = base.replace(normalizedSeparators, " ")
 
@@ -45,10 +45,10 @@ object Classifier {
         else -> null
     }
 
-    internal fun collectionHint(filename: String): String? = franchise(readableName(basename(filename)))
+    internal fun collectionHint(filename: String): String? = franchise(readableName(filename.fileLabelLeaf()))
 
     internal fun needsSorting(filename: String): Boolean {
-        val base = basename(filename)
+        val base = filename.fileLabelLeaf()
         return extensionCategory(extension(base)) == null && !episode.containsMatchIn(readableName(base))
     }
 
@@ -62,7 +62,7 @@ object Classifier {
         }
 
     private inline fun <T> withHints(filename: String, use: (String, String?, String) -> T): T {
-        val base = basename(filename)
+        val base = filename.fileLabelLeaf()
         val readable = readableName(base)
         val ext = extension(base)
         val category = if (episode.containsMatchIn(readable)) "TV" else extensionCategory(ext) ?: "Unsorted"
