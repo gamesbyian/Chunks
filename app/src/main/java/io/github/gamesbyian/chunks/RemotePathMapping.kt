@@ -347,14 +347,12 @@ internal object RemotePathMapper {
 
         // Then read the chosen pieces across file boundaries; padding files are zeros.
         val count = pieces.count
-        var origin = 0L
         val checkedBytes = HashMap<String, (MappedTree, () -> Boolean) -> MediaByteSource>()
         for ((index, entry) in layout.withIndex()) {
-            val start = origin
-            origin += entry.sizeBytes
+            val start = pieces.fileStart(index)
             if (index in ready && pieces.handoffReadable()) checkedBytes[entry.path] = { provider, allowed ->
                 pieces.checkedReader(start, entry.sizeBytes, allowed, { !whole && pieces.lacks(it, ready) }) { from, length, sum, into, check ->
-                    readRange(provider, layout, nodes, from, length, sum, null, into, check)
+                    readRange(provider, pieces, nodes, from, length, sum, null, into, check)
                 }
             }
         }
@@ -367,7 +365,7 @@ internal object RemotePathMapper {
                     (selected.node.size ?: 0) <= 0) return refuse(MappingCheck.Reason.METAINFO_MISMATCH)
                 if (found.single { it.path == selected.path }.unproven > 0) return refuse(MappingCheck.Reason.SOME_FILES)
                 val index = layout.indexOfFirst { !it.padding && it.path == selected.path }
-                val startByte = layout.take(index).sumOf { it.sizeBytes }
+                val startByte = pieces.fileStart(index)
                 first = (startByte / pieceLength).toInt()
                 after = ((startByte + layout[index].sizeBytes - 1) / pieceLength).toInt() + 1
             }
@@ -384,16 +382,14 @@ internal object RemotePathMapper {
                 matches.map { it.copy(checkedBytes = checkedBytes[it.path]) }) else refuse(MappingCheck.Reason.HASH_DIFFERS)
         }
         val middles = ArrayList<Int>()
-        var start0 = 0L
         val unproved = HashSet<String>()
         for ((index, file) in layout.withIndex()) {
-            val middle = ((start0 + file.sizeBytes / 2) / pieceLength).toInt()
+            val middle = ((pieces.fileStart(index) + file.sizeBytes / 2) / pieceLength).toInt()
             if (index in ready && file.sizeBytes > 0 && (target == null || index == target)) {
                 val provable = if (whole || !pieces.lacks(middle, ready)) middle
                     else pieces.span(index)?.firstOrNull { !pieces.lacks(it, ready) }
                 if (provable != null) middles += provable else unproved += file.path
             }
-            start0 += file.sizeBytes
         }
         found.removeAll { it.path in unproved || target != null && it.path != layout[target].path }
         val sampleLimit = minOf(MAX_PIECES, (MAX_SAMPLE_BYTES / pieceLength).coerceAtLeast(1).toInt())
@@ -408,7 +404,7 @@ internal object RemotePathMapper {
             val offset = piece.toLong() * pieceLength
             val length = minOf(pieceLength, total - offset)
             sum.begin(piece)
-            try { readRange(tree, layout, nodes, offset, length, { b, n -> sum.update(b, 0, n) }, streamBudget) { operation.ensureActive() } }
+            try { readRange(tree, pieces, nodes, offset, length, { b, n -> sum.update(b, 0, n) }, streamBudget) { operation.ensureActive() } }
             catch (_: ReadLimit) { return refuse(MappingCheck.Reason.READ_LIMIT) }
             catch (error: IOException) { return refusal(error, MappingCheck.Reason.READ_FAILED) }
             catch (_: SecurityException) { return refuse(MappingCheck.Reason.FOLDER_UNAVAILABLE) }
@@ -418,11 +414,9 @@ internal object RemotePathMapper {
         // Large members cannot use the full-file check. A sample alone never authorizes
         // preview bytes. Re-read and verify each requested piece including shared edges.
         if (target == null && pieceLength in 16384L..SNAPSHOT_BYTES.toLong()) {
-            var position = 0L
             var member = 0
             for ((at, entry) in layout.withIndex()) {
-                val origin = position
-                position += entry.sizeBytes
+                val origin = pieces.fileStart(at)
                 if (at !in ready || entry.path in unproved) continue
                 val file = found[member]
                 if (entry.sizeBytes > MAX_SAMPLE_BYTES &&
@@ -432,7 +426,7 @@ internal object RemotePathMapper {
                         VerifiedMediaReader(entry.sizeBytes, origin, total, width, allowed) { index, startByte, size, check ->
                             val block = ByteArray(size)
                             val piece = pieces.sum().apply { begin(index) }
-                            readRange(provider, layout, nodes, startByte, size.toLong(), { b, n -> piece.update(b, 0, n) }, null, block, check)
+                            readRange(provider, pieces, nodes, startByte, size.toLong(), { b, n -> piece.update(b, 0, n) }, null, block, check)
                             if (!piece.matches() && (whole || !pieces.lacks(index, ready)))
                                 throw IOException("Mapped piece changed")
                             block
@@ -448,7 +442,7 @@ internal object RemotePathMapper {
 
     /** The pieces an entry has bytes in. */
     private fun MappedPieces.span(index: Int): IntRange? {
-        val start = layout.take(index).sumOf { it.sizeBytes }
+        val start = fileStart(index)
         val size = layout[index].sizeBytes
         return if (size == 0L) null else (start / pieceLength).toInt()..((start + size - 1) / pieceLength).toInt()
     }
@@ -464,8 +458,8 @@ internal object RemotePathMapper {
         span(index)?.let { listOf(it.first, it.last) }.orEmpty().filterTo(HashSet()) { lacks(it, ready) }
 
     private fun MappedPieces.overlap(index: Int, piece: Int): Long {
-        val start = layout.take(index).sumOf { it.sizeBytes }
-        return minOf(start + layout[index].sizeBytes, (piece + 1) * pieceLength) - maxOf(start, piece * pieceLength)
+        val start = fileStart(index)
+        return minOf(fileEnd(index), (piece + 1) * pieceLength) - maxOf(start, piece * pieceLength)
     }
 
     /**
@@ -515,11 +509,10 @@ internal object RemotePathMapper {
             remaining = pieceLength
             return true
         }
-        var position = 0L
         for ((index, file) in pieces.layout.withIndex()) {
             operation.ensureActive()
-            val start = position
-            position += file.sizeBytes
+            val start = pieces.fileStart(index)
+            val position = pieces.fileEnd(index)
             if (selected != null && (position <= from || start >= end)) continue
             if (!current()) throw IOException("Review expired")
             val readStart = maxOf(start, from)
@@ -563,16 +556,17 @@ internal object RemotePathMapper {
     }
 
     private fun readRange(
-        tree: MappedTree, layout: List<io.github.gamesbyian.chunks.rpc.TorrentMetainfoFile>,
+        tree: MappedTree, pieces: MappedPieces,
         nodes: List<MappedTree.Node?>, offset: Long, length: Long, sum: ((ByteArray, Int) -> Unit)?,
         streamBudget: StreamBudget?, capture: ByteArray? = null, check: () -> Unit
     ) {
-        var fileStart = 0L
         val buffer = ByteArray(64 * 1024)
-        for ((index, file) in layout.withIndex()) {
-            val fileEnd = fileStart + file.sizeBytes
+        val end = offset + length
+        for (index in pieces.firstFileWithBytesAtOrAfter(offset) until pieces.layout.size) {
+            val fileStart = pieces.fileStart(index)
+            if (fileStart >= end) break
             val from = maxOf(offset, fileStart)
-            val to = minOf(offset + length, fileEnd)
+            val to = minOf(end, pieces.fileEnd(index))
             if (from < to) {
                 check()
                 val node = nodes[index]
@@ -607,8 +601,6 @@ internal object RemotePathMapper {
                     }
                 }
             }
-            fileStart = fileEnd
-            if (fileStart >= offset + length) break
         }
     }
 
