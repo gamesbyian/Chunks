@@ -56,6 +56,19 @@ class ForeignPartialLayoutScannerTest {
         assertTrue(S.scan(root, listOf("link/x.bin")) is S.Result.Unknown)
     }
 
+    @Test fun linkedControlAndOccupiedExactNamesDoNotOfferTheirSiblings() {
+        val root = tmp.newFolder()
+        val outside = tmp.newFile()
+        val dangling = File(root, "missing-target").toPath()
+        Files.createSymbolicLink(File(root, "a.bin.aria2").toPath(), outside.toPath())
+        Files.createSymbolicLink(File(root, "b.bin").toPath(), dangling)
+        file(root, "b.bin.part")
+        file(root, "c.bin")
+        val result = S.scan(root, listOf("a.bin", "b.bin")) as S.Result.Found
+        assertTrue(result.candidates.isEmpty())
+        assertTrue(S.scan(root, listOf("c.bin/child.bin")) is S.Result.Unknown)
+    }
+
     @Test fun refusesUnsafeRootsAndPaths() {
         val root = tmp.newFolder()
         for (bad in listOf("../x", "/abs", "a//b", "a\\b", "./x", "")) {

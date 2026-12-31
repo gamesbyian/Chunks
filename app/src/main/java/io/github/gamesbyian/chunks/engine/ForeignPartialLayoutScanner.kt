@@ -3,7 +3,9 @@ package io.github.gamesbyian.chunks.engine
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Read-only, bounded detection of other BitTorrent clients' incomplete-file
@@ -86,7 +88,7 @@ internal object ForeignPartialLayoutScanner {
             val lexical = root.toPath().toAbsolutePath()
             if (lexical.any { it.toString() == ".." }) return Result.Unknown("Download root contains parent traversal")
             val normal = lexical.normalize()
-            if (Files.isSymbolicLink(normal) || !Files.isDirectory(normal, LinkOption.NOFOLLOW_LINKS))
+            if (!Files.isDirectory(normal, LinkOption.NOFOLLOW_LINKS))
                 return Result.Unknown("Download root is unavailable or indirect")
             normal.toRealPath()
         } catch (_: Exception) { return Result.Unknown("Download root cannot be inspected") }
@@ -116,9 +118,10 @@ internal object ForeignPartialLayoutScanner {
                 var parentsOk = true
                 for (segment in segments.dropLast(1)) {
                     dir = dir.resolve(segment)
-                    if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) { parentsOk = false; break }
-                    if (Files.isSymbolicLink(dir)) return Result.Unknown("Torrent payload path crosses a symbolic link")
-                    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS))
+                    val parent = attributes(dir)
+                    if (parent == null) { parentsOk = false; break }
+                    if (parent.isSymbolicLink) return Result.Unknown("Torrent payload path crosses a symbolic link")
+                    if (!parent.isDirectory)
                         return Result.Unknown("Torrent payload parent is not a directory")
                 }
                 if (!parentsOk) continue
@@ -130,16 +133,14 @@ internal object ForeignPartialLayoutScanner {
                         else found += Candidate(relative, relative + Kind.ARIA2_CONTROL.suffix, Kind.ARIA2_CONTROL, size)
                     }
                 }
-                if (Files.exists(exact, LinkOption.NOFOLLOW_LINKS)) continue
+                if (attributes(exact) != null) continue
                 for (kind in Kind.entries) {
                     if (kind == Kind.ARIA2_CONTROL) continue
                     val ending = if (kind == Kind.CUSTOM) suffix ?: continue else kind.suffix
                     val leaf = segments.last() + ending
                     if (kind.importable && leaf.endsWith(Kind.BITCOMET_PIECE_PART.suffix, ignoreCase = true)) continue
                     val sibling = dir.resolve(leaf)
-                    if (!Files.exists(sibling, LinkOption.NOFOLLOW_LINKS)) continue
-                    // Symlinks, directories and special files are ignored, never followed.
-                    if (!Files.isRegularFile(sibling, LinkOption.NOFOLLOW_LINKS)) continue
+                    val entry = attributes(sibling)?.takeIf { it.isRegularFile } ?: continue
                     // The presentation cap must not turn a partially listed pair
                     // into an apparently unique reusable file. Keep counting
                     // importable siblings even when their rows are omitted.
@@ -147,7 +148,7 @@ internal object ForeignPartialLayoutScanner {
                     if (found.size >= MAX_CANDIDATES) { truncated = true; continue }
                     val stamp = if (kind.importable) ForeignPartialRebind.capture(sibling) else null
                     found += Candidate(relative, relative + ending, kind,
-                        stamp?.file?.backing?.size ?: Files.size(sibling),
+                        stamp?.file?.backing?.size ?: entry.size(),
                         sharedOrUnknownLinks = kind.importable && stamp == null, reviewed = stamp)
                 }
             } catch (_: Exception) {
@@ -161,6 +162,12 @@ internal object ForeignPartialLayoutScanner {
     /** Size of a regular, non-link `<name>.aria2` in [dir], or null. Never opened. */
     private fun aria2Control(dir: Path, name: String): Long? {
         val control = dir.resolve(name + Kind.ARIA2_CONTROL.suffix)
-        return if (Files.isRegularFile(control, LinkOption.NOFOLLOW_LINKS)) Files.size(control) else null
+        return attributes(control)?.takeIf { it.isRegularFile }?.size()
+    }
+
+    private fun attributes(path: Path): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: NoSuchFileException) {
+        null
     }
 }

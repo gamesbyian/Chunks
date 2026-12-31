@@ -14,6 +14,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 
 /**
  * Non-replacing rename of one regular, single-link payload file within its own folder
@@ -55,13 +56,29 @@ internal object LocalExclusiveRename {
 
     const val FOLDER_EXISTS = "A file or folder with the new name already exists; nothing was renamed"
 
+    /** Type, backing, timestamp and link count must describe the same filesystem observation. */
     fun observe(path: Path): Observed? = try {
-        val backing = LocalBackingIdentity.of(path)
-        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        val links = PayloadLinkCount.of(path)
-        if (backing == null || links == null || !attributes.isRegularFile || attributes.size() != backing.size) null
-        else Observed(Identity(backing, attributes.lastModifiedTime().toMillis()), links)
-    } catch (_: IOException) { null } catch (_: SecurityException) { null }
+        if (Build.VERSION.SDK_INT != 0) {
+            val stat = Os.lstat(path.toString())
+            if (!OsConstants.S_ISREG(stat.st_mode)) null else {
+                val backing = LocalBackingIdentity(stat.st_dev, stat.st_ino, stat.st_size)
+                val modified = stat.st_mtim.tv_sec * 1_000 + stat.st_mtim.tv_nsec / 1_000_000
+                Observed(Identity(backing, modified), stat.st_nlink.toInt())
+            }
+        } else {
+            val attributes = Files.readAttributes(
+                path, "unix:dev,ino,size,mode,nlink,lastModifiedTime", LinkOption.NOFOLLOW_LINKS
+            )
+            if ((attributes["mode"] as Number).toInt() and 0xF000 != 0x8000) null else {
+                val backing = LocalBackingIdentity(
+                    (attributes["dev"] as Number).toLong(), (attributes["ino"] as Number).toLong(),
+                    (attributes["size"] as Number).toLong()
+                )
+                val modified = (attributes["lastModifiedTime"] as FileTime).toMillis()
+                Observed(Identity(backing, modified), (attributes["nlink"] as Number).toInt())
+            }
+        }
+    } catch (_: Exception) { null }
 
     fun folder(path: Path): Folder? {
         if (Build.VERSION.SDK_INT != 0) try {
