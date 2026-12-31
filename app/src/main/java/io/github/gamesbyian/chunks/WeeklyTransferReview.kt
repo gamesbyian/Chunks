@@ -41,20 +41,48 @@ internal data class WeeklyTransferReview(
     val time get() = java.time.LocalTime.ofSecondOfDay(startMinute * 60L).toString()
 
     fun matches(snapshot: EnvironmentTransferSnapshot, now: Long): Int? {
-        val date = now / DAY
-        val observed = snapshot.observedAtEpochMillis ?: return null
-        if (paused || snapshot.environment != EnvironmentSnapshots.LOCAL || !snapshot.canClaimCompleteLiveInventory ||
-            observed !in (now - 15_000)..now || observed / DAY != date || observed % DAY < startMinute * 60_000L ||
-            now % DAY >= (lastMinute + 1) * 60_000L || date <= handled || LocalDate.ofEpochDay(date).dayOfWeek !in days) return null
-        return snapshot.transfers.count { filter.includes(it) }.takeIf { it >= minimum }
+        val observed = freshLocalTime(snapshot, now) ?: return null
+        if (!scheduled(observed, now)) return null
+        return snapshot.transfers.count(filter::includes).takeIf { it >= minimum }
     }
+
+    private fun scheduled(observed: Long, now: Long): Boolean {
+        val date = now / DAY
+        return !paused && date > handled && LocalDate.ofEpochDay(date).dayOfWeek in days &&
+            observed % DAY >= startMinute * 60_000L && now % DAY < (lastMinute + 1) * 60_000L
+    }
+
+    data class Offer(val rule: WeeklyTransferReview, val index: Int, val day: Long, val count: Int, val expiresAt: Long)
 
     companion object {
         const val DAY = 86_400_000L
         val local = EnvironmentViewScope.Only(setOf(EnvironmentSnapshots.LOCAL))
         private fun storage(context: Context) = AtomicFile(File(context.noBackupFilesDir, "weekly-transfer-review"))
         const val LIMIT = 8
-        fun read(context: Context) = readAll(context).singleOrNull()
+
+        private fun freshLocalTime(snapshot: EnvironmentTransferSnapshot, now: Long): Long? {
+            val observed = snapshot.observedAtEpochMillis ?: return null
+            return observed.takeIf {
+                snapshot.environment == EnvironmentSnapshots.LOCAL && snapshot.canClaimCompleteLiveInventory &&
+                    observed in (now - 15_000)..now && observed / DAY == now / DAY
+            }
+        }
+
+        /** Saved order determines which offer appears first. Only due filters need a roster count. */
+        fun firstOffer(rules: List<WeeklyTransferReview>, snapshot: EnvironmentTransferSnapshot, now: Long): Offer? {
+            val observed = freshLocalTime(snapshot, now) ?: return null
+            val counts = mutableMapOf<UnifiedTransferFilter, Int>()
+            for ((index, rule) in rules.withIndex()) {
+                if (!rule.scheduled(observed, now)) continue
+                val count = counts.getOrPut(rule.filter) { snapshot.transfers.count(rule.filter::includes) }
+                if (count >= rule.minimum) {
+                    val expiresAt = minOf(observed + 15_001, now - now % DAY + (rule.lastMinute + 1) * 60_000L)
+                    return Offer(rule, index, now / DAY, count, expiresAt)
+                }
+            }
+            return null
+        }
+
         @Synchronized fun readAll(context: Context): List<WeeklyTransferReview> {
             val file = storage(context)
             if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return emptyList()
@@ -84,11 +112,6 @@ internal data class WeeklyTransferReview(
                 check(input.read() == -1 && result.distinctBy { it.id }.size == count)
                 result
             }
-        }
-
-        fun change(context: Context, before: WeeklyTransferReview?, after: WeeklyTransferReview?,
-                                 current: () -> Boolean): Boolean {
-            return replace(context, listOfNotNull(before), listOfNotNull(after), current)
         }
 
         @Synchronized fun replace(context: Context, expected: List<WeeklyTransferReview>,
@@ -159,9 +182,9 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     }
     if (!ready) return
     val expected = rules
-    val now = System.currentTimeMillis()
+    val offer = snapshot?.let { WeeklyTransferReview.firstOffer(expected, it, System.currentTimeMillis()) }
     val before = when {
-        snapshot != null -> expected.firstOrNull { it.matches(snapshot, now) != null }
+        snapshot != null -> offer?.rule
         adding -> null
         else -> expected.find { it.id == selected } ?: expected.firstOrNull()
     }
@@ -202,20 +225,18 @@ internal fun WeeklyReview(snapshot: EnvironmentTransferSnapshot?, applyFilter: (
     }
     val button = Modifier.heightIn(min = 48.dp)
     if (snapshot != null) {
-        val count = before?.matches(snapshot, now) ?: return
-        val cutoff = minOf(requireNotNull(snapshot.observedAtEpochMillis) + 15_001,
-            now - now % WeeklyTransferReview.DAY + (before.lastMinute + 1) * 60_000L)
-        var expired by remember(cutoff) { mutableStateOf(false) }
-        LaunchedEffect(cutoff) {
-            delay((cutoff - System.currentTimeMillis()).coerceAtLeast(1))
+        val shown = offer ?: return
+        val reviewed = shown.rule
+        var expired by remember(shown.expiresAt) { mutableStateOf(false) }
+        LaunchedEffect(shown.expiresAt) {
+            delay((shown.expiresAt - System.currentTimeMillis()).coerceAtLeast(1))
             expired = true
         }
         if (expired) return
-        val day = now / WeeklyTransferReview.DAY
-        Text("Weekly Local review ${expected.indexOf(before) + 1} · ${before.label} · $count · through ${before.until} UTC")
+        Text("Weekly Local review ${shown.index + 1} · ${reviewed.label} · ${shown.count} · through ${reviewed.until} UTC")
         ResponsiveActionGroup(maxColumns = 2) { place ->
-            OutlinedButton({ change(before.decide(day, true), true) }, place, enabled = !busy) { Text("Apply this Local filter") }
-            OutlinedButton({ change(before.decide(day, false)) }, place, enabled = !busy) { Text("Skip today") }
+            OutlinedButton({ change(reviewed.decide(shown.day, true), true) }, place, enabled = !busy) { Text("Apply this Local filter") }
+            OutlinedButton({ change(reviewed.decide(shown.day, false)) }, place, enabled = !busy) { Text("Skip today") }
         }
         return
     }
