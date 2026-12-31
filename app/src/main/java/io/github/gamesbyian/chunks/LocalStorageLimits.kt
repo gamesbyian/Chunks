@@ -1,8 +1,11 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.engine.LocalFolderOwner
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
+import io.github.gamesbyian.chunks.model.TorrentIdentity
+import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import java.io.File
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -45,8 +48,26 @@ internal object LocalStorageLimits {
         return verdicts
     }
 
+    /** Only a measured, covering limit can use a more precise estimate of future allocation. */
+    fun demands(
+        limits: List<Limit>,
+        running: List<LocalTransferStatus>,
+        marks: Map<String, LocalSpaceGuardPolicy.Mark>,
+        growth: (LocalTransferStatus) -> Long
+    ): List<Demand> {
+        val measured = limits.filter { it.used != null }
+        return running.map { row ->
+            val key = row.pauseJournalKey()
+            val place = Path(row.savePath).normalize()
+            val remaining = if (measured.any { it.covers(place) }) growth(row) else 0L
+            Demand(key, row.savePath, remaining, marks[key] == LocalSpaceGuardPolicy.Mark.OVERRIDE)
+        }
+    }
+
     /** Saved limits only; measures nothing. */
     private data class Saved(val roots: List<File>, val cap: Long)
+    private data class ReviewedDemand(val key: String, val registration: String, val place: String,
+                                      val wantedBytes: Long, val overridden: Boolean)
 
     private fun saved(context: Context): List<Saved> {
         val store = LocalCapPreferenceStore(context)
@@ -63,7 +84,7 @@ internal object LocalStorageLimits {
      * progresses, so a changed roster or limit, or a minute, is what calls for another scan.
      */
     class Survey(private val clock: () -> Long = android.os.SystemClock::elapsedRealtime) {
-        private var signature: Any? = null
+        private var signature: Pair<List<Saved>, Set<ReviewedDemand>>? = null
         private var measuredAt = Long.MIN_VALUE / 2
         private var limits: List<Saved> = emptyList()
         private var verdicts: Map<String, Verdict> = emptyMap()
@@ -71,18 +92,26 @@ internal object LocalStorageLimits {
         /** Empty when no scan was due: an earlier verdict is not repeated as a new observation. */
         fun read(context: Context, engine: LocalTorrentEngine, state: LocalSpaceGuardStore.State,
                  observed: List<LocalTransferStatus>): Map<String, Verdict> {
+            if (!state.settings.enforceLimits) return clear()
             val running = observed.filter { !it.stopped && LocalSpaceGuardPolicy.incomplete(it) }
-            if (!state.settings.enforceLimits || running.none(LocalSpaceGuardPolicy::holdable)) return clear()
+            if (running.none(LocalSpaceGuardPolicy::holdable)) return clear()
             val now = clock()
             if (now - measuredAt < MIN_GAP_MS) return emptyMap()
             val saved = saved(context)
             if (saved.isEmpty()) return clear()
-            val current = saved to running.map { it.pauseJournalKey() to it.wantedBytes }.toSet()
+            val current = saved to running.mapTo(HashSet()) { row ->
+                val key = row.pauseJournalKey()
+                ReviewedDemand(key, row.nativeReviewToken, row.savePath, row.wantedBytes,
+                    state.marks[key] == LocalSpaceGuardPolicy.Mark.OVERRIDE)
+            }
             if (current == signature && now - measuredAt < MAX_AGE_MS) return emptyMap()
-            val measured = saved.map { Limit(it.roots, it.cap, LocalAllocatedFolderProbe.measureRoots(it.roots)
-                .let { reading -> reading.allocatedBytes.takeIf { reading.complete } }) }
-            val demands = running.map { row -> Demand(row.pauseJournalKey(), row.savePath, growth(engine, row),
-                state.marks[row.pauseJournalKey()] == LocalSpaceGuardPolicy.Mark.OVERRIDE) }
+            val measuredByRoots = saved.map { it.roots }.distinct().associateWith { roots ->
+                LocalAllocatedFolderProbe.measureRoots(roots).let { reading ->
+                    reading.allocatedBytes.takeIf { reading.complete }
+                }
+            }
+            val measured = saved.map { Limit(it.roots, it.cap, measuredByRoots.getValue(it.roots)) }
+            val demands = demands(measured, running, state.marks) { growth(engine, it) }
             verdicts = project(measured, demands, verdicts.filterValues { it == Verdict.FITS }.keys)
             limits = saved
             signature = current
@@ -104,8 +133,13 @@ internal object LocalStorageLimits {
         /** Preallocated extents already count as used, so they are not projected again. */
         private fun growth(engine: LocalTorrentEngine, row: LocalTransferStatus): Long {
             val allocated = try {
-                engine.files(row.infoHash)?.filter { it.wanted }
+                val owner = LocalFolderOwner(row.verifiedV2Identity ?: TorrentIdentity(row.infoHash, null),
+                    row.nativeReviewToken, row.savePath)
+                engine.readFilePriorities(row.infoHash, TorrentMetainfoReader.MAX_FILES)
+                    ?.takeIf { files -> files.all { it.registration == owner } }
+                    ?.filter { it.wanted }
                     ?.let { checkLocalAllocation(File(row.savePath), it).allocation?.allocated }
+                    ?.takeIf { engine.registrationCurrent(row) }
             } catch (_: Exception) { null }
             return (row.wantedBytes - maxOf(row.doneBytes, allocated ?: 0L)).coerceAtLeast(0L)
         }
