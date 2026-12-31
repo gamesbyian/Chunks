@@ -100,6 +100,19 @@ class LocalVerifiedPieceMapTest {
         assertNull(LocalVerifiedPieceMap.inProgress(count, blocks + blocks.first()))
     }
 
+    @Test fun realBytesCanShareAcrossPaddingButEmptyFilesNeverClaimPieces() {
+        val layout = requireNotNull(LocalPieceLayoutEvidence.from(
+            LocalSharedPieces.Layout(16, 2, longArrayOf(0, 2, 5, 5, 16),
+                longArrayOf(2, 3, 0, 11, 3), booleanArrayOf(false, true, false, false, false))
+        ) { it == 3 })
+        assertTrue(layout.shared(0))
+        assertFalse(layout.shared(1))
+        assertEquals(13L, layout.payloadBytes(0))
+        assertEquals(11L, layout.selectedBytes(0))
+        assertFalse(layout.skippedOnly(0))
+        assertTrue(layout.skippedOnly(1))
+    }
+
     @Test fun invalidGeometryCannotProduceAPieceOwnershipClaim() {
         assertNull(LocalPieceLayoutEvidence.from(
             LocalSharedPieces.Layout(16, 2, longArrayOf(0L, 12L), longArrayOf(16L, 12L), BooleanArray(2))
