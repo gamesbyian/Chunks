@@ -1,5 +1,6 @@
 """Offline fail-closed checks for full two-emulator native Add acceptance."""
 import json
+import re
 import hashlib
 import os
 import struct
@@ -259,6 +260,19 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.change(0, lambda d: d["test_cases"][34].update(id_sha256="f" * 64))
         with self.assertRaisesRegex(ValueError, "excessive skips"):
             self.check()
+
+    def test_isolated_picker_journeys_run_on_one_shard_each(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "tools/native_add_prebuilt.sh").read_text()
+        workflow = (root / ".github/workflows/native-add-instrumentation.yml").read_text()
+        count = int(re.search(r'CHUNKS_NATIVE_ADD_SHARD_COUNT: "(\d)"', workflow).group(1))
+        choice = script[script.index("picker_method=\n"):script.index("# A further shard has no picker journey")]
+        chosen = [subprocess.run(["bash", "-euc", f'index={index}\n{choice}\nprintf %s "$picker_method"'],
+                                 check=True, capture_output=True, text=True).stdout for index in range(count)]
+        journeys = [name for name in chosen if name]
+        self.assertEqual(2, len(journeys), chosen)
+        self.assertEqual(2, len(set(journeys)), chosen)
+        self.assertIn('if [[ -n "$picker_method" ]]; then', script)
 
     def test_only_exact_public_media_phases_can_extend_existing_skip_ceiling(self):
         # Real TVmaze/CDN verification is a separate *explicitly opted-in*,

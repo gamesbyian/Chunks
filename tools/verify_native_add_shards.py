@@ -200,7 +200,7 @@ def verify(root, count, sha, screenshot_manifest=None):
         for case in cases:
             ident = case.get("id_sha256", "")
             if len(ident) != 64 or any(ch not in "0123456789abcdef" for ch in ident) or ident in known_test_ids:
-                raise ValueError("invalid or overlapping shard identity")
+                raise NativeShardRejection("shard_identity", "invalid or overlapping shard identity")
             known_test_ids.add(ident)
             if case.get("outcome") not in ("passed", "skipped"):
                 raise ValueError("failed test in accepted shard")

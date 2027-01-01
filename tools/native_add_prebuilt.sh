@@ -153,34 +153,38 @@ fresh_android_boot before-picker
 # the broad invocation can accumulate activity/provider/engine state.
 # Keep its exact JUnit alongside the same shard's full remaining suite;
 # the final verifier requires both identities, with no skip allowance.
+picker_method=
 picker_class=io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest
 if (( index == 0 )); then
   picker_method=selectPersistsReadOnlyAndTheExactFileOpensOrdinaryAddReview
-else
+elif (( index == 1 )); then
   picker_method=androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation
 fi
-picker_case="$picker_class#$picker_method"
-picker_raw="$RUNNER_TEMP/chunks-watched-picker-$index.txt"
-picker_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-watched-picker-$index.xml"
-set +e
-timeout 180 adb shell am instrument -w -r -e class "$picker_case" \
-  io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$picker_raw" 2>&1
-picker_adb_status=$?
-python3 tools/parse_instrumentation_stream.py --raw "$picker_raw" --junit "$picker_junit" --require-case "$picker_case"
-picker_receipt_status=$?
-set -e
-if (( picker_adb_status != 0 || picker_receipt_status != 0 )); then
-  isolated_failed=1
-  echo "CHUNKS_PREBUILT_INSTRUMENT: watched-picker shard=$index adb_exit=$picker_adb_status receipt_exit=$picker_receipt_status"
-  safe_focus_diagnostics
-  # Close either known emulator DocumentsUI variant after preserving the picker
-  # failure. Its separate task can otherwise retain focus through an app clear.
-  timeout 15s adb shell am force-stop --user 0 com.google.android.documentsui
-  timeout 15s adb shell am force-stop --user 0 com.android.documentsui
+# A further shard has no picker journey: an identity counted twice is rejected.
+if [[ -n "$picker_method" ]]; then
+  picker_case="$picker_class#$picker_method"
+  picker_raw="$RUNNER_TEMP/chunks-watched-picker-$index.txt"
+  picker_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-watched-picker-$index.xml"
+  set +e
+  timeout 180 adb shell am instrument -w -r -e class "$picker_case" \
+    io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$picker_raw" 2>&1
+  picker_adb_status=$?
+  python3 tools/parse_instrumentation_stream.py --raw "$picker_raw" --junit "$picker_junit" --require-case "$picker_case"
+  picker_receipt_status=$?
+  set -e
+  if (( picker_adb_status != 0 || picker_receipt_status != 0 )); then
+    isolated_failed=1
+    echo "CHUNKS_PREBUILT_INSTRUMENT: watched-picker shard=$index adb_exit=$picker_adb_status receipt_exit=$picker_receipt_status"
+    safe_focus_diagnostics
+    # Close either known emulator DocumentsUI variant after preserving the picker
+    # failure. Its separate task can otherwise retain focus through an app clear.
+    timeout 15s adb shell am force-stop --user 0 com.google.android.documentsui
+    timeout 15s adb shell am force-stop --user 0 com.android.documentsui
+  fi
+  # Same disposable emulator and exact APKs, no replay. Restore the original
+  # clean app starting state before the remaining independent journeys.
+  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 fi
-# Same disposable emulator and exact APKs, no replay. Restore the original
-# clean app starting state before the remaining independent journeys.
-adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
 
 raw="$RUNNER_TEMP/chunks-prebuilt-status-$index.txt"
 junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-chunks-prebuilt-$index.xml"

@@ -1,6 +1,6 @@
 # Engineering review after the January 2027 maintenance
 
-**Reviewed source:** `5db676f` on 2027-01-01: main `9329059` plus the architecture slice (#4865) and Batch 12 item 2. Corrections made from this review follow it as one separate commit. Roadmap item 4 of the [consolidation plan](../V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap).
+**Reviewed source:** 2027-01-01, main `faff7b2` (with the architecture slice, #4865) plus Batch 12 item 2. The corrections made from this review were integrated together with item 2. Roadmap item 4 of the [consolidation plan](../V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap).
 
 **Not independent, not comprehensive.** The agent that made the January changes wrote this review. It re-counted the findings of the [December 31 review](ENGINEERING-QUALITY-REVIEW-2026-12-31.md) over all production source, read the areas under "Read" below, and measured the engine's transfer list. Everything else keeps its earlier status. An independent reviewer is still worth having before a public release.
 
@@ -17,6 +17,7 @@ No further campaign is recommended. The open items below fit ordinary maintenanc
 | R1 | Each row of this device's transfer list asked the engine for a complete status twice, the second time only for its folder. The list is read every second while a transfer screen is open and every two seconds by the service, under the engine lock. | One query. 1,000 stopped transfers, median: 91 ms before, 48 ms after. |
 | R2 | Automatic extraction and folder delivery catch failures on their own threads, outside the service's fault record, so a repeated failure left no trace. Extraction also caught only unchecked exceptions; any other would have ended the app. | Both are in the diagnostic summary, extraction as a new step `device.archives`. |
 | R3 | Two messages about saved transfers that could not be restored were always English. | In the language catalogue. |
+| R4 | The device suite's final check could not pass since #4862 went from two to three shards: two shards ran the same isolated test, and the check refuses a test counted twice. | Each isolated test runs on one shard; a unit test covers any shard count. |
 
 Measured on the build machine, not a phone, with stopped one-file transfers, no peers and the real engine. Treat the ratio as the result, not the milliseconds.
 
@@ -35,7 +36,7 @@ Measured on the build machine, not a phone, with stopped one-file transfers, no 
 | F2 Giant composables | 3,662 / 2,698 / 2,205 lines | `LocalEngineScreen` 1,438, `ChunksApp` 1,563, `CombinedTransfersScreen` 2,109 | Open for Combined: A1 |
 | F3 Engine state | about 37 maps | 21 have declared endings in `LocalRegistrationStates` | File size is unchanged: A2 |
 | F4 Client type checks outside `rpc/` | 116 in 34 files | 116 in 36 files | Open: A3 |
-| F5 Change lock left held | reproduced | Every site that takes the local lock was read. The screen sites take and release it in one coroutine, or through `launchMutation` | Closed |
+| F5 Change lock left held | reproduced | Every site that takes the local lock was read. The screen sites take and release it in one coroutine, or through a launcher that settles it on cancellation | Closed |
 | F6 Vanishing failures | 1,564 discarding catches | 1,301; the unattended loops are recorded | R2 closed the two found |
 | F7 Flat root package | 713 of 1,234 files | 741 of 1,294 | Move files when touched |
 | F8 Preferences | 83 files, 159 commits | 85 files, 151 commits. No lost write with a visible consequence was found among the unchecked ones | When touched |
@@ -43,7 +44,7 @@ Measured on the build machine, not a phone, with stopped one-file transfers, no 
 | F10 Workflows and tools | 114 / 256 | 106 / 288 | Prefer deleting to adding |
 | F11 Resume records read twice | unmeasured | Measured; left alone with reasons in the plan | Closed |
 | F12 Two list pollers | unmeasured | Measured above; halved | A4 |
-| F15 Wrapper, Lint, dependency verification | absent | No Lint or dependency verification found | A5 |
+| F15 Wrapper, Lint, dependency verification | absent | Still no Gradle wrapper, Lint or dependency verification | A5 |
 | F16 English only | yes | Language packs; R3 | Closed as a design question |
 
 F13 and F14 were not looked at again.
@@ -54,7 +55,7 @@ F13 and F14 were not looked at again.
 - **A2. `LocalTorrentEngine`.** Next useful cuts: file layout, then recovery. Each needs its own native tests. Do not split it into extension files.
 - **A3. Client capabilities.** `ProtocolClientOperationsPanel` is the best first consumer. aria2 and BiglyBT still have part-clients for each feature.
 - **A4. List reads at scale.** Upload-only choices are looked up on disk for every row, now the largest cost outside the engine (about 15%). Worth caching only if a phone with many hundreds of transfers shows a delay.
-- **A5. Android Lint with a baseline, and dependency verification,** before a public release.
+- **A5. Gradle wrapper, Android Lint with a baseline, and dependency verification,** before a public release.
 - **A6. Joined phrases.** Six places join words with a fixed English "and" or "or", so translations read oddly there. Cosmetic.
 
 ## Read for this review
