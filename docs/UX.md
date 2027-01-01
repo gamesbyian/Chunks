@@ -562,8 +562,8 @@ These replace conflicting older presentation requirements. Safety, privacy and e
 - **Six controls at most**, three across, or two with large text: Start or Stop, Limits, Priority, Files, Organize, Recheck. While the client reports an error, Diagnose takes the place of Organize.
 - Limits, Priority, Files, Organize and Diagnose open the matching Details view. Back from there returns to the list at the same place.
 - Recheck uses the same check as Details on this device, and the batch file check on a remote client. It sends one request and never repeats it. When it cannot be sent, pressing it says why.
-- **Swiping** shows Move, Remove and Share, which the expanded card does not repeat. Move and Share open their Details views. Remove asks in the card, expanded or not, with the same choices to keep or delete the files.
-- Without a gesture: Move, Remove and Share are also accessibility actions of the card, and all three are in Details.
+- **Swiping** shows a [two-by-two grid](design/TRANSFERS-COMPACT-LIST-FIRST.md#batch-12-swipe-action-grid): Move / Pin (or Unpin) above Remove / Share. The expanded card does not repeat these controls. Move and Share open their existing focused views; Pin toggles the existing transfer pin. Remove asks in the same revealed area, expanded or not, with the same explicit equal-size keep/delete-data choices and Cancel.
+- Without a gesture: Move, Pin/Unpin, Remove and Share are also accessibility actions of the card, and all four are available in Details.
 - Start and Stop are the everyday words. Pause appears only in Details, for a client where it is a different action.
 
 ### Transfers toolbar, filter window and selection (2026-12-28)
