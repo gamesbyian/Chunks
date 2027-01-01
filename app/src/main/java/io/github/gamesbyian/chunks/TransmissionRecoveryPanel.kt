@@ -59,7 +59,6 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
     var probe by remember(client, hash, visibility, lifecycle, policy, ticket) { mutableStateOf<PendingLocalAdd?>(null) }
     var setup by remember(client, hash, visibility, lifecycle, policy, ticket) { mutableStateOf(false) }
     var choosing by remember { mutableStateOf<Boolean?>(null) }
-    var readied by remember(client, hash) { mutableStateOf(0) }
     var reading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val latestCurrent by rememberUpdatedState(current)
@@ -99,31 +98,7 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
         }
     }
     val touch = Modifier.heightIn(min = 48.dp)
-    problem?.let { Text(it) }
-    val definition = document
-    if (definition == null) {
-        Text(tr("transmission_recovery_panel.transmission_needs_the_original_torrent_to_verify",
-            "Transmission needs the original .torrent to verify recovered files."))
-        OutlinedButton({ choose(false) }, modifier = touch, enabled = current && !reading && choosing == null) {
-            Text(tr("common.find_moved_or_renamed_files", "Find moved or renamed files…"))
-        }
-    } else {
-        val preview = definition.preview
-        val transfer = remember(definition, directory) {
-            RemoteTransfer(hash, preview.name, preview.sizeBytes, 0, false, directory)
-        }
-        val binding = remember(client, definition, directory) {
-            TransmissionRecoveryBinding(client, hash, directory) { definition.bytes }
-        }
-        val files = remember(clientId, label, copyOwner) { RemoteFilesOwner(clientId, label, copyOwner) }
-        RecoveryReviewPanel(binding, transfer, files, current, acquire, settle, ownerCurrent, activity, ::matches, beginWrite, settleReceipt,
-            accessNeeded = { if (it) setup = true }, accessReady = readied)
-    }
-
-    TextButton({ setup = !setup }, modifier = touch, enabled = current) {
-        Text(if (setup) tr("transmission_recovery_panel.close_file_access", "Close file access") else tr("transmission_recovery_panel.file_access", "File access…"))
-    }
-    if (setup) {
+    val accessSetup: @Composable (searching: String?, connected: (String) -> Unit) -> Unit = { searching, connected ->
         val routePicker = folderPicker ?: rememberRemotePathFolderPicker()
         Text(tr("transmission_recovery_panel.a_new_route_needs_a_matching_torrent",
             "A new route needs a matching .torrent for a completed transfer on this Transmission account."))
@@ -145,11 +120,35 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
                 else FileProofs.None(tr("transmission_recovery_panel.choose_the_matching_torrent_for_a_completed",
                     "Choose the matching .torrent for a completed transfer in this folder."))
             }, login = { savedLogin(context, clientId)?.takeIf(::matches) },
-            lease = ::admitted, discoveryAllowed = ::matches, ready = { readied++ }, recoveryDirectory = directory,
+            lease = ::admitted, discoveryAllowed = ::matches, ready = connected, recoveryDirectory = searching,
             verified = { _, _, _ -> })
     }
-}
+    problem?.let { Text(it) }
+    val definition = document
+    if (definition == null) {
+        Text(tr("transmission_recovery_panel.transmission_needs_the_original_torrent_to_verify",
+            "Transmission needs the original .torrent to verify recovered files."))
+        OutlinedButton({ choose(false) }, modifier = touch, enabled = current && !reading && choosing == null) {
+            Text(tr("common.find_moved_or_renamed_files", "Find moved or renamed files…"))
+        }
+    } else {
+        val preview = definition.preview
+        val transfer = remember(definition, directory) {
+            RemoteTransfer(hash, preview.name, preview.sizeBytes, 0, false, directory)
+        }
+        val binding = remember(client, definition, directory) {
+            TransmissionRecoveryBinding(client, hash, directory) { definition.bytes }
+        }
+        val files = remember(clientId, label, copyOwner) { RemoteFilesOwner(clientId, label, copyOwner) }
+        RecoveryReviewPanel(binding, transfer, files, current, acquire, settle, ownerCurrent, activity, ::matches, beginWrite, settleReceipt,
+            setup = { connected -> accessSetup(directory, connected) })
+    }
 
+    TextButton({ setup = !setup }, modifier = touch, enabled = current) {
+        Text(if (setup) tr("transmission_recovery_panel.close_file_access", "Close file access") else tr("transmission_recovery_panel.file_access", "File access…"))
+    }
+    if (setup) accessSetup(null) {}
+}
 
 @Composable
 internal fun SelectedTransmissionRecovery(

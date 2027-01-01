@@ -66,6 +66,10 @@ internal object SftpReadRoutes {
     private class SignIn(val tree: SftpReadTree, val session: SftpSession)
     private val signIns = ReadRouteSignIns<SignIn> { it.session.close() }
 
+    /** One observed visit to a signed-in folder; see [visitSftpFolder]. */
+    @androidx.annotation.VisibleForTesting
+    internal var visit: (String, () -> Boolean, (FileAccessStep) -> Unit) -> FileAccessRefusal? = ::visitSftpFolder
+
     fun isSftp(value: String) = value.startsWith("sftp:")
 
     fun encode(place: SftpReadPlace): String = Uri.Builder().scheme("sftp")
@@ -109,11 +113,17 @@ internal object SftpReadRoutes {
     /** A recovery review stays bound to the exact pinned sign-in used for discovery. */
     class RecoveryAccess(val tree: SftpReadTree, val current: () -> Boolean)
 
-    fun recoveryAccess(value: String): RecoveryAccess? {
+    fun recoveryAccess(value: String, /** The host key matched; the password goes next. */ atLogin: () -> Unit = {},
+                       loggedIn: () -> Unit = {}): RecoveryAccess? {
         val place = place(value) ?: return null
         val session = signIns[value]?.session ?: return null
         fun current() = signIns[value]?.session === session && session.live()
-        return RecoveryAccess(SftpReadTree(place, session.route, ::current, session.login, strict = true), ::current)
+        val login = SftpDelivery.Login { ssh, user ->
+            atLogin()
+            session.login.authenticate(ssh, user)
+            loggedIn()
+        }
+        return RecoveryAccess(SftpReadTree(place, session.route, ::current, login, strict = true), ::current)
     }
 
     /** Separately confirmed: one new folder under this route's root, on its own connection. The read tree never writes. */
@@ -139,6 +149,11 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
                            opened: Boolean = false,
                            /** The client's own password, offered only for the documented server and account. Never shown. */
                            savedSignIn: (() -> String?)? = null,
+                           /** States the suggested server and account in one line; their fields open on request. */
+                           brief: Boolean = false,
+                           action: String = tr("common.test_save", "Test & save"),
+                           passwordHelp: @Composable () -> Unit = {}, beforeAction: @Composable () -> Unit = {},
+                           afterAction: @Composable () -> Unit = {},
                            test: (String, String) -> Unit) {
     var open by remember { mutableStateOf(saved != null || opened) }
     var typing by remember { mutableStateOf(false) }
@@ -153,6 +168,7 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
     var pin by remember { mutableStateOf(saved?.pin.orEmpty()) }
     val secret = remember { SecretDraft() }
     var folder by remember(remoteRoot) { mutableStateOf(saved?.root ?: remoteRoot) }
+    var fields by remember { mutableStateOf(!brief || suggested == null || suggested.needsPort) }
     val place = SftpReadPlace.of(server, user.trim(), pin.trim(), folder.trim())
         ?.takeUnless { saved == null && suggested?.needsPort == true && ':' !in server.removePrefix("sftp://") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -161,15 +177,26 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
             tr("sftp_read_routes.enter_the_server_port_and_host_fingerprint",
                 "Enter the server port and host fingerprint shown by your provider.")
         else tr("sftp_read_routes.get_the_host_fingerprint_from_your_provider", "Get the host fingerprint from your provider."), style = MaterialTheme.typography.bodySmall)
+        FingerprintHelp()
         RestoredServerChoice(webDav = false, enabled) { restored ->
             SftpReadRoutes.place(restored.route)?.let {
                 server = "${it.host}:${it.port}"; user = it.user; pin = it.pin; folder = it.root; secret.useSaved(restored.password) }
         }
-        SftpField(tr("common.server_or_server_port", "Server or server:port"), "server", server, enabled) { secret.moved(); server = it }
-        SftpField(tr("common.sftp_account", "SFTP account"), "user", user, enabled) { secret.moved(); user = it }
+        if (fields) {
+            SftpField(tr("common.server_or_server_port", "Server or server:port"), "server", server, enabled) { secret.moved(); server = it }
+            SftpField(tr("common.sftp_account", "SFTP account"), "user", user, enabled) { secret.moved(); user = it }
+        } else {
+            Text(tr("sftp_read_routes.server_and_account", "Server {server}, account {account}", server, user), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { fields = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)
+                .testTag("$REMOTE_PATHS_TAG.sftp.change")) {
+                Text(tr("sftp_read_routes.change_server_or_account", "Change server or account"))
+            }
+        }
         SftpField(tr("common.host_fingerprint_sha256", "Host fingerprint (SHA256:…)"), "pin", pin, enabled) { secret.moved(); pin = it }
-        SftpField(tr("sftp_read_routes.the_same_folder_as_sftp_shows_it", "The same folder as SFTP shows it"), "folder", folder, enabled) { folder = it }
+        // A search needs the client and SFTP to name the folder alike, so there is nothing to ask.
+        if (!brief) SftpField(tr("sftp_read_routes.the_same_folder_as_sftp_shows_it", "The same folder as SFTP shows it"), "folder", folder, enabled) { folder = it }
         // The saved password goes to the documented server and account only; editing either asks for a password.
+        passwordHelp()
         val reuse = savedSignIn != null && !typing && suggested != null && server == suggested.server && user == suggested.user &&
             secret.isEmpty
         if (reuse) {
@@ -181,6 +208,15 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
             }
         } else SecretInput(secret, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled,
             tr("common.sftp_password", "SFTP password"), 512)
+        beforeAction()
+        val missing = when {
+            pin.isBlank() -> tr("sftp_read_routes.enter_the_fingerprint", "Enter the host fingerprint to continue.")
+            !pin.trim().matches(Regex("SHA256:[A-Za-z0-9+/]{43}")) -> tr("sftp_read_routes.fingerprint_form",
+                "The fingerprint is SHA256: followed by 43 letters, digits, + or /.")
+            place == null -> tr("sftp_read_routes.check_server_account_folder", "Check the server, port, account and folder.")
+            !reuse && secret.isEmpty -> tr("sftp_read_routes.enter_the_password", "Enter the SFTP password to continue.")
+            else -> null
+        }
         OutlinedButton(onClick = {
             val route = place?.let(SftpReadRoutes::encode)
             val password = if (reuse) savedSignIn?.invoke().orEmpty() else secret.use()
@@ -190,8 +226,10 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
             secret.clear()
         }, enabled = enabled && place != null && (reuse || !secret.isEmpty) && remoteRoot.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
-            Text(tr("common.test_save", "Test & save"))
+            Text(action)
         }
+        if (enabled && missing != null) Text(missing, style = MaterialTheme.typography.bodySmall)
+        afterAction()
     }
 }
 

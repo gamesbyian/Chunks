@@ -4,11 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -56,6 +52,7 @@ class RecoverySftpSetupInteropTest {
     private val root by lazy { File(env("ROOT")) }
     private val strip: MutableList<StripItem?> = Collections.synchronizedList(mutableListOf())
     @Volatile private var status: String? = null
+    @Volatile private var steps: FileAccessAttempt? = null
     private val tag = System.nanoTime().toString()
     private val added = mutableListOf<String>()
     private val made = mutableListOf<File>()
@@ -108,33 +105,40 @@ class RecoverySftpSetupInteropTest {
                 val store = remember { RemotePathRuleStore(ApplicationProvider.getApplicationContext()) }
                 val access = remember { FileAccessState() }
                 FileAccessRules(access, id, store)
-                var setup by remember { mutableStateOf(false) }
-                var readied by remember { mutableIntStateOf(0) }
                 val binding = remember { TransmissionRecoveryBinding(client, moved.hash, directory) { moved.torrent } }
                 RecoveryReviewPanel(binding, remember { RemoteTransfer(moved.hash, moved.name, moved.size, 0, false, directory) },
                     remember { RemoteFilesOwner(id, "Studio", owner) }, current = true, acquire = { false }, settle = {},
-                    ownerCurrent = { true }, activity = { strip += it }, accountMatches = { true },
-                    accessNeeded = { if (it) setup = true }, accessReady = readied, login = { saved })
-                if (setup) FileAccessEditor(id, "Studio", true, access, store, ::mappedTree, System::currentTimeMillis,
+                    ownerCurrent = { true }, activity = { strip += it }, accountMatches = { true }, login = { saved }, setup = { connected -> FileAccessEditor(id, "Studio", true, access, store, ::mappedTree, System::currentTimeMillis,
                     rememberRemotePathFolderPicker(), "checked", { directory }, proofs = { allowed ->
                         attempts += allowed
                         FileProofs.Some(FileProof(requireNotNull(client.torrent(proof.hash)), proof.torrent, null))
-                    }, login = { saved }, ready = { readied++ }, recoveryDirectory = directory) { _, _, _ -> }
-                status = "${access.busy} ${access.status} ready=$readied"
+                    }, login = { saved }, ready = connected, recoveryDirectory = directory) { _, _, _ -> } })
+                status = "${access.busy} ${access.status}"
+                steps = access.attempt
             } } } }
 
             rule.onNodeWithText("Find moved or renamed files…").performScrollTo().performClick()
-            rule.onNodeWithText("Search").performClick()
-            until("the SFTP setup opens by itself") { shown(pinField) }
+            until("the SFTP setup is in the same window") { shown(pinField) }
+            // Nothing has been searched, so nothing says so.
+            assertTrue("$strip", strip.filterNotNull().isEmpty())
             val first = strip.toList()
-            // What the owner called a flicker: a strip that appears and is taken away without an explanation.
-            assertTrue("$first", first.last()?.running == false && first.last()!!.text.startsWith("Set up a verified SFTP"))
             assertEquals(saved.username, env("USER"))
             rule.onNodeWithText(env("PASS")).assertDoesNotExist()
             if (wrongPinFirst) {
                 rule.onNodeWithTag(pinField).performScrollTo().performTextInput("SHA256:" + "A".repeat(43))
                 rule.onNodeWithTag(testButton).performScrollTo().performClick()
-                until("the wrong fingerprint is refused") { attempts.size == 1 && status.orEmpty().startsWith("false Not saved") && shown("$REMOTE_PATHS_TAG.sftp.password") }
+                until("the wrong fingerprint is refused") { status.orEmpty().startsWith("false Not saved") && shown("$REMOTE_PATHS_TAG.sftp.password") }
+                assertEquals(FileAccessAttempt(at = FileAccessStep.SERVER, failed = true), steps)
+                assertTrue("$status", "password was not sent" in status.orEmpty())
+                // The server is right now, but the password is not.
+                rule.onNodeWithTag(pinField).performScrollTo()
+                rule.onNodeWithTag(pinField).performTextClearance()
+                rule.onNodeWithTag(pinField).performTextInput(env("PIN"))
+                rule.onNodeWithTag("$REMOTE_PATHS_TAG.sftp.password").performScrollTo().performTextInput("not-the-password")
+                rule.onNodeWithTag(testButton).performScrollTo().performClick()
+                until("the wrong password is refused") { "did not accept this password" in status.orEmpty() && status.orEmpty().startsWith("false") }
+                assertEquals(FileAccessAttempt(listOf(FileAccessStep.SERVER), FileAccessStep.SIGN_IN, failed = true), steps)
+                assertTrue("$attempts", attempts.isEmpty() && strip.filterNotNull().isEmpty())
                 rule.onNodeWithTag(pinField).performScrollTo()
                 rule.onNodeWithTag(pinField).performTextClearance()
                 rule.onNodeWithTag("$REMOTE_PATHS_TAG.sftp.password").performScrollTo().performTextInput(env("PASS"))
