@@ -49,6 +49,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.media.ui.dismissesArtworkReveal
 
 /**
  * Shared detail surface, independent of engine navigation and command executors.
@@ -121,13 +122,15 @@ internal fun UnifiedTransferDetailPanel(
     val dashboardScroll = rememberScrollState()
     val sectionScrolls = remember { mutableMapOf<DetailsSection, ScrollState>() }
     val current = detail.readState == TransferDetailReadState.CURRENT
+    val reveal = remember { io.github.gamesbyian.chunks.media.ui.ArtworkRevealArea() }
     CompositionLocalProvider(io.github.gamesbyian.chunks.media.ui.LocalDetailsBannerBleed provides 16.dp,
+        io.github.gamesbyian.chunks.media.ui.LocalArtworkRevealArea provides reveal,
         LocalDetailsNav provides nav, LocalSeedDisclosureState provides seedDisclosures) {
         DetailsColumn(
             // The global root keeps its Transfers pane title, but entering
             // dedicated Details is a distinct screen-reader window. Never put
             // a file name, passkey or remote account in this route announcement.
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().dismissesArtworkReveal(reveal)
                 .verticalScroll(section?.let { sectionScrolls.getOrPut(it) { ScrollState(0) } } ?: dashboardScroll).padding(16.dp)
                 .testTag(ChunksSemantics.DETAILS_SCREEN)
                 .semantics { paneTitle = section?.let { tr("unified_transfer_detail_panel.transfer_details",

@@ -74,7 +74,8 @@ internal fun TransferMediaDetailSection(
     val key = MediaTransferKey.of(transferKey)
     var editing by rememberSaveable(key.value) { mutableStateOf<String?>(null) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TransferMediaSummaryRoute(key = key, originalName = originalName, summary = summary, artwork = {
+        TransferMediaSummaryRoute(key = key, originalName = originalName, summary = summary,
+            onEditArtwork = if (summary == null) null else ({ editing = ARTWORK }), artwork = {
             TransferRowArtwork(transferKey, originalName, modifier = Modifier.testTag("details-artwork"), fill = true)
         })
         identity?.invoke()

@@ -172,7 +172,8 @@ internal const val DETAIL_BANNER_RATIO = 3.2f
 @Composable
 fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modifier,
                          showArtwork: Boolean = true, onRequestBanner: (() -> Unit)? = null,
-                         summary: (@Composable () -> Unit)? = null, artwork: (@Composable () -> Unit)? = null) {
+                         summary: (@Composable () -> Unit)? = null, artwork: (@Composable () -> Unit)? = null,
+                         onEditArtwork: (() -> Unit)? = null) {
     val match = state.artMatch
     val real = showArtwork && state.mayShowRealArt
     // A match can gain a wide image later, so the request follows the images as well as the identity.
@@ -185,10 +186,19 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
     val more = match != null || facts != null || state.recognition.title != null || state.automaticMessage != null || state.assignment != null
     var open by rememberSaveable(state.key.value) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (banner != null) MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value)
+        // A tap on a real picture offers its editor. Category art stands for no choice, so it offers none.
+        if (banner != null) {
+            val picture: @Composable () -> Unit = { MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value) }
+            if (onEditArtwork == null) picture()
+            else ArtworkEditReveal(state.key.value to banner, onEditArtwork, labelled = true, picture = picture)
+        }
         if (summary != null) {
             if (banner == null && artwork != null) io.github.gamesbyian.chunks.ArtworkBesideSummary(
-                io.github.gamesbyian.chunks.model.TransferRowDensity.STANDARD, artwork, summary)
+                io.github.gamesbyian.chunks.model.TransferRowDensity.STANDARD, {
+                    val bitmap = state.artwork?.takeIf { real }
+                    if (onEditArtwork == null || bitmap == null) artwork()
+                    else ArtworkEditReveal(state.key.value to bitmap, onEditArtwork, labelled = false, picture = artwork)
+                }, summary)
             else summary()
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

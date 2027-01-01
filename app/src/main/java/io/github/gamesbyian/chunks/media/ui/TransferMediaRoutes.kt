@@ -219,11 +219,13 @@ private suspend fun videoFrameImage(file: MediaFileHint,
 @Composable
 fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
                               modifier: Modifier = Modifier, summary: (@Composable () -> Unit)? = null,
-                              artwork: (@Composable () -> Unit)? = null) {
+                              artwork: (@Composable () -> Unit)? = null,
+                              onEditArtwork: (() -> Unit)? = null) {
     val context = LocalContext.current
     val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    MediaMetadataSummary(state, modifier, onRequestBanner = { controller.requestBanner(key) }, summary = summary, artwork = artwork)
+    MediaMetadataSummary(state, modifier, onRequestBanner = { controller.requestBanner(key) }, summary = summary, artwork = artwork,
+        onEditArtwork = onEditArtwork)
 }
 
 /** Options → Media artwork & info, wired to [ChunksMedia]. */

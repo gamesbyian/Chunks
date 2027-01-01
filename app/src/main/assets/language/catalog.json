@@ -1,4 +1,4 @@
-{"catalog":"en-dfc5a4bce2b7","messages":{
+{"catalog":"en-3fe23a3c2e70","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -435,6 +435,8 @@
 "artwork.user_image_url_policy.not_a_valid_link":["Not a valid link","media/artwork/UserImageUrlPolicy",4],
 "artwork.user_image_url_policy.only_https_image_links_are_supported":["Only https:// image links are supported","media/artwork/UserImageUrlPolicy",4],
 "artwork.user_image_url_policy.only_the_standard_https_port_is_allowed":["Only the standard HTTPS port is allowed","media/artwork/UserImageUrlPolicy",4],
+"artwork_edit_reveal.edit_artwork":["Edit artwork","media/ui/ArtworkEditReveal",4],
+"artwork_edit_reveal.show_edit_artwork":["Show Edit artwork","media/ui/ArtworkEditReveal",4],
 "authenticated_transfers_footer.add_torrent_on":["Add torrent on {value}","AuthenticatedTransfersFooter",3,1],
 "authenticated_transfers_footer.options_on":["Options on {value}","AuthenticatedTransfersFooter",3,1],
 "authenticated_transfers_footer.show_transfers_on":["Show transfers on {value}","AuthenticatedTransfersFooter",3,1],
