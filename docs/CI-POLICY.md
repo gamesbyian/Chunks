@@ -82,6 +82,13 @@ GitHub may evaluate only the first 300 paths in some PR comparisons and treat hu
 4. Preserve full native Add shard coverage and final verifier; never reduce test counts or skip a failing test to force green. Respect the case-count/receipt rules in [CI-EVIDENCE-AND-RUNTIME-CONTRACT](CI-EVIDENCE-AND-RUNTIME-CONTRACT.md).
 5. Genuine BitTorrent acceptance requires actual verified pieces/peer evidence in disposable authorized servers and installed phone clients. Server RPC ACKs, mock peers, started flags and cached size are insufficient. Protected host tests require the existing explicit authorization and secrets policy.
 
+<a id="build-inputs"></a>
+## Gradle, libraries and Lint
+
+- **Gradle:** workflows keep the pinned `setup-gradle`. `./gradlew` is for people, and `tools/check_gradle_toolchain_pins.py` keeps both on the same version and checks the wrapper's own bytes.
+- **Changing a library or plugin:** the build stops at any download without a recorded checksum. Add them with `GRADLE_USER_HOME=<new empty folder> gradle --write-verification-metadata sha256 help :app:assembleDebug :app:assembleDebugAndroidTest` (a used folder hides some parent files, and a fresh runner then stops on them), remove the entries of the old version, and read the difference: only the intended components may change. For the Android Gradle plugin also add the `osx` and `windows` files of `aapt2`. Never turn verification off or widen its exemptions, which cover only sources and documentation.
+- **Lint:** `:app:lintDebug` runs in `dependency-assurance.yml`, weekly and when build files change. Correct a new error. Take corrected entries out of `app/lint-baseline.xml`; do not add entries to get a pass.
+
 ## Installed APK provenance must survive failed journeys
 
 For each disposable installed Android journey, establish the exact checked-out source SHA and Git tree, actual debug/preview application ID and version, built APK candidate bytes, pulled **installed** APK bytes, size and SHA-256. A byte-for-byte compare may prove equality but its silent successful exit is insufficient to **report a hash or byte count**. Add bounded source-bound safe provenance output to the actual installed gate and durable receipt, including runs where later network/Details/lifecycle steps fail. Never substitute a historic APK digest, a test APK digest, an artifact ZIP hash, an Android JUnit digest, or a later rebuilt APK for the installed candidate. Keep raw host/device paths, private endpoints, auth headers, passkeys and pulled binary out of public logs; delete the temporary pulled APK after comparison. Record a missing digest as an evidence gap, not success.

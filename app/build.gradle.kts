@@ -159,6 +159,14 @@ android {
         // Tests use non-ASCII file names, which the JVM can only create under a UTF-8 locale.
         unitTests.all { it.environment("LC_ALL", "C.UTF-8") }
     }
+    // Run weekly, not per change. An error that the baseline does not list fails it; warnings are in the report.
+    lint {
+        baseline = file("lint-baseline.xml")
+        ignoreTestSources = true
+        checkReleaseBuilds = false
+        // A matter of style, and two that the weekly dependency listing already answers.
+        disable += setOf("UseKtx", "GradleDependency", "NewerVersionAvailable")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

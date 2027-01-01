@@ -47,7 +47,7 @@ class DependencySbomTest(unittest.TestCase):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/dependency-assurance.yml"
         steps = workflow.read_text(encoding="utf-8").split("\n      - ")
         setups = [step for step in steps if step.startswith("uses: gradle/actions/setup-gradle@")]
-        self.assertEqual(2, len(setups))
+        self.assertEqual(3, len(setups))
         for setup in setups:
             self.assertIn("          cache-read-only: true", setup.splitlines())
             self.assertNotIn("cache-write-only:", setup)
