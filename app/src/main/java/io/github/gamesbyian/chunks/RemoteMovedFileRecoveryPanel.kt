@@ -110,6 +110,8 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
     val inProgress = active != null
     val activityId = tr("remote_moved_file_recovery_panel.recovery", "recovery {hash}", transfer.hash)
     LaunchedEffect(inProgress, applying, message) {
+        // This runs a frame late. A search that has ended since has already said how; don't cover that with its progress.
+        if (terminalPublished) return@LaunchedEffect
         if (inProgress) publish(StripItem(activityId,
             if (applying) tr("remote_moved_file_recovery_panel.restoring", "Restoring {transferName}", transfer.name.take(48)) else tr("remote_moved_file_recovery_panel.finding_files_for",
                 "Finding files for {transferName}",
@@ -118,7 +120,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             action = if (applying) null else StripAction(tr("common.cancel_search", "Cancel search"),
                 tr("remote_moved_file_recovery_panel.cancel_the_search_for", "Cancel the search for {transferName}", transfer.name),
                 tag = RECOVERY_STRIP_CANCEL) { active?.cancel() }))
-        else if (!terminalPublished) publish(null)
+        else publish(null)
     }
     DisposableEffect(binding, transfer.hash, privacy) { onDispose { if (!terminalPublished) publish(null) } }
 
@@ -145,6 +147,13 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             dismiss = if (problem) ({ publish(null) }) else null))
     }
 
+    /** Held as the active work before it can run, so its own ending is never overwritten by its start. */
+    fun begin(work: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY, block = work)
+        active = job
+        job.start()
+    }
+
     fun find() {
         if (active != null) return
         // A refused tap says why. Without authority the transfer is not named.
@@ -169,7 +178,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         message = tr("remote_moved_file_recovery_panel.checking_the_reported_location", "Checking the reported location…")
         val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         var missingAccess = false
-        active = scope.launch {
+        begin {
             val job = coroutineContext[Job]
             try {
                 val found = withTimeoutOrNull(budget.timeMillis) {
@@ -250,13 +259,14 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         val reviewedRoute = route ?: return
         if (!current || !authorized() || owner?.current() != true || active != null || plan !in plans || !acquire()) return
         plans = emptyList()
+        terminalPublished = false
         applying = true
         val retryDetail = plan.copy?.let { tr("remote_moved_file_recovery_panel.check_for_any_copies_before_trying_again",
             " Check {stagingRoot} for any copies before trying again.",
             it.stagingRoot) }.orEmpty()
         message = tr("remote_moved_file_recovery_panel.rechecking_the_reviewed_folder", "Rechecking the reviewed folder…")
         val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
-        active = scope.launch {
+        begin {
             try {
                 val result = withContext(Dispatchers.IO) {
                     fun admitted() = authorized() && reviewedRoute.current(store, files.clientId)
