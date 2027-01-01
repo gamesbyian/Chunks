@@ -17,13 +17,13 @@ import io.github.gamesbyian.chunks.model.RemoteBackendKind
  * never put in a field.
  */
 internal class ConnectionForm(
-    endpointState: MutableState<String>,
-    rpcPathState: MutableState<String>,
-    usernameState: MutableState<String>,
-    nameState: MutableState<String>,
-    editedState: MutableState<Boolean>,
-    signedOutState: MutableState<Boolean>,
-    backendState: MutableState<RemoteBackendKind>,
+    val endpointState: MutableState<String>,
+    val rpcPathState: MutableState<String>,
+    val usernameState: MutableState<String>,
+    val nameState: MutableState<String>,
+    val editedState: MutableState<Boolean>,
+    val signedOutState: MutableState<Boolean>,
+    val backendState: MutableState<RemoteBackendKind>,
     val secret: SecretDraft
 ) {
     var endpoint by endpointState

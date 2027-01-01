@@ -776,7 +776,7 @@ internal fun CombinedTransfersScreen(
         SavedServerReader(listingsHolder, { currentSavedScopes.value }, batchScope,
             onSettled = { now = System.currentTimeMillis() })
     }
-    val listings by savedReader::listings
+    val listings by listingsHolder
     LaunchedEffect(savedReader) { savedReader.retainAfterReturn() }
     // Privacy evidence is re-read asynchronously on every (re)entry. Until it
     // arrives nothing saved is shown (sources require activeSavedScopes), but a

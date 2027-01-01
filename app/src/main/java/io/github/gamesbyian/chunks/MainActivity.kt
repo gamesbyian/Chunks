@@ -497,14 +497,14 @@ internal fun ChunksApp(
     val connection = rememberRemoteConnection(savedConnections, credentialChanges, remoteSession, connectionUi,
         navigation, add, remoteList)
     val form = connection.form
-    val endpoint by form::endpoint
-    val rpcPath by form::rpcPath
-    val username by form::username
-    val connectionName by form::name
-    val chosenBackend by form::backend
+    val endpoint by form.endpointState
+    val rpcPath by form.rpcPathState
+    val username by form.usernameState
+    val connectionName by form.nameState
+    val chosenBackend by form.backendState
     val secret = form.secret
-    val loading by connection::loading
-    val error by connection::error
+    val loading by connection.loadingState
+    val error by connection.errorState
     val refresh: () -> Unit = connection::refresh
 
     // Intake is shared across destinations. A held source may proceed after a

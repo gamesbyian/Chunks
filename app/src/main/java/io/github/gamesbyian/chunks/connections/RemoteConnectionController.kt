@@ -77,9 +77,12 @@ internal class RemoteConnectionController(
     private val view: RemoteListViewState,
     private val scope: CoroutineScope
 ) {
-    var loading by mutableStateOf(false)
+    /** Screens delegate to the state itself: one stable object for their remembered lambdas to capture. */
+    val loadingState = mutableStateOf(false)
+    var loading by loadingState
         private set
-    var error by mutableStateOf<String?>(null)
+    val errorState = mutableStateOf<String?>(null)
+    var error by errorState
         private set
 
     private var endpoint by form::endpoint
