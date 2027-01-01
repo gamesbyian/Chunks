@@ -30,7 +30,7 @@ PACKAGE = "io.github.gamesbyian.chunks"
 PEER_PORT = 18792
 TRACKER_PORT = 18793
 PAYLOAD_NAME = "chunks-release-peer-fixture.bin"
-PLACE = "Saves to: Downloads/Chunks Downloads"
+PLACE = "Downloads/Chunks Downloads"
 ANDROID_FILE = f"/sdcard/Download/Chunks Downloads/{PAYLOAD_NAME}"
 UI_FILE = "/data/local/tmp/chunks-release-engine-window.xml"
 
@@ -97,7 +97,7 @@ def tap_add(source):
         root = window()
         return root if root is not None and locate(root, source) else None
 
-    until(35, source_window, "exact reviewed magnet is missing")
+    until(35, source_window, "reviewed magnet card is missing")
     print("CHUNKS_RELEASE_ENGINE: exact_source_visible", flush=True)
 
     place_seen = False
@@ -164,7 +164,8 @@ def witness(root):
         print("CHUNKS_RELEASE_ENGINE: seed_verified=true transport=emulator_host_alias", flush=True)
         shell("test", "!", "-e", ANDROID_FILE)
         shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", magnet, "-n", f"{PACKAGE}/.MainActivity")
-        tap_add(magnet)
+        # Add shows the reviewed magnet as a card named by its display name.
+        tap_add(PAYLOAD_NAME)
 
         def downloaded():
             try:
