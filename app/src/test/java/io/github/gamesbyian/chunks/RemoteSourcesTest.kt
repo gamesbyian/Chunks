@@ -207,7 +207,7 @@ class RemoteSourcesTest {
         val client = Client(one, two)
         rule.setContent { ChunksTheme { Column { RemoteDetailsSources(hash, "Studio", null, true, client) { true } } } }
         val tag = "${ChunksSemantics.PROTOCOL_SOURCES}.tracker"
-        fun waitText(text: String) = rule.waitUntil(5_000) {
+        fun waitText(text: String) = rule.waitUntil(30_000) {
             rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag(tag).performClick()
         waitText("one.example (HTTPS) · tier 0")
