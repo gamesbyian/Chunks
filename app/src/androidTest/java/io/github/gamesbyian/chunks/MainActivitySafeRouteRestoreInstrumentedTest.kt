@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -8,7 +9,6 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,9 +26,9 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     // Combined can have a spoken "Transfers" section heading while the
-    // footer also has a Transfers button. Require an actionable footer node
-    // rather than accidentally asserting on the heading during cold probing.
-    private fun footerTransfers() = rule.onNode(hasText("Transfers") and hasClickAction())
+    // footer also has a Transfers button. The footer has its own tag, so a
+    // heading or a row can never stand in for it.
+    private fun footerTransfers() = rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS)
 
     @Test fun disconnectedCanonicalTransfersAndConnectionsSurviveActivityRecreationWithoutCommands() {
         val before = LocalEngineHolder.current()?.completeIdentityInventory().orEmpty()
@@ -78,7 +78,7 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         // Recreating never retries file picker or submission.
         rule.activityRule.scenario.recreate()
         // The footer appears once the new activity has read its saved connections.
-        rule.waitUntil(20_000) { rule.onAllNodes(hasText("Transfers") and hasClickAction()).fetchSemanticsNodes().size == 1 }
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag(ChunksSemantics.FOOTER_TRANSFERS).fetchSemanticsNodes().size == 1 }
         footerTransfers().assertExists()
         rule.onNodeWithText("Make it shareable.").assertDoesNotExist()
         rule.onNodeWithContentDescription("Connections").performClick()
