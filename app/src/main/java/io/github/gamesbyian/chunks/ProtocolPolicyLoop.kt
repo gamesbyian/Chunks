@@ -1,8 +1,15 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import io.github.gamesbyian.chunks.media.CompletionHandoff
+import io.github.gamesbyian.chunks.media.InventoryReadClient
+import io.github.gamesbyian.chunks.rpc.ClientOperations
+import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
+import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
+import io.github.gamesbyian.chunks.model.RemoteBackendKind
+import io.github.gamesbyian.chunks.discovery.FeedAutoIntake
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
-import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
 import io.github.gamesbyian.chunks.seeding.RemoteSeeding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +48,7 @@ internal suspend fun runProtocolPolicyLoop(
     /** The tick period; tests shorten it. */
     tickMillis: Long = 30_000L
 ): Nothing {
-    val clients = mutableMapOf<String, io.github.gamesbyian.chunks.rpc.ClientOperations>()
+    val clients = mutableMapOf<String, ClientOperations>()
     val privacyStore = TransferPrivacyPolicyStore(context)
     var clientGeneration = RemoteCredentialLock.capture()
     val job = currentCoroutineContext()[Job]
@@ -49,7 +56,7 @@ internal suspend fun runProtocolPolicyLoop(
     // profile at a time; its client sessions are its own and are dropped with a credential change.
     val intake = CoroutineScope(currentCoroutineContext() + SupervisorJob(job) + Dispatchers.IO)
     val intakeJobs = mutableMapOf<String, Job>()
-    val intakeClients = java.util.concurrent.ConcurrentHashMap<String, io.github.gamesbyian.chunks.rpc.ClientOperations>()
+    val intakeClients = java.util.concurrent.ConcurrentHashMap<String, ClientOperations>()
     while (true) {
         delay(tickMillis)
         if (!host.mayRun() || profiles.isEmpty()) continue
@@ -65,85 +72,51 @@ internal suspend fun runProtocolPolicyLoop(
             val aria = profile.ariaCapAuthority
             // BiglyBT has no policies here yet, only its feed intake, timed limits, stall watches and completion handoffs.
             val bigly = expectedSaved[profile.id]?.takeIf {
-                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT && RemoteBackgroundMonitor.eligible(it) }
+                it.backend == RemoteBackendKind.BIGLYBT && RemoteBackgroundMonitor.eligible(it) }
             if (factory == null && aria == null && bigly == null) continue
             val privacyScope = CombinedReadOnlyProtocolAdmission.privacyScope(profile) ?: continue
-            val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-            val privacy = TransferPrivacyPolicyStore.revision
-            val privacySession = TransferPrivacyRuntime.session
-            if (!withContext(Dispatchers.IO) { privacyStore.loadInto(privacySession, privacyScope) }) continue
+            val authority = PolicyAuthority(privacyScope) { RemoteCredentialLock.current(generation) }
+            if (!withContext(Dispatchers.IO) { authority.load(privacyStore) }) continue
             val expected = expectedSaved[profile.id]
             val ownerCurrent: () -> Boolean = {
                 job?.isActive == true && host.mayRun() && !host.connectInFlight &&
-                    RemoteCredentialLock.current(generation) &&
-                    lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
-                    privacy == TransferPrivacyPolicyStore.revision &&
-                    privacySession.mayAct(privacyScope) &&
+                    authority.current() &&
                     RemoteProtocolCombinedProfiles.ownerCurrent(
                         profile, expected, host.savedProfile(profile.id), expectedTransient, host::transientProfile
                     )
             }
-            // O027/O093/O114: feed intake and completion handoff for a saved aria2 or BiglyBT client.
-            if ((aria != null || factory == null && bigly != null) && expected != null && intakeJobs[profile.id]?.isActive != true) {
-                intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
-                    val lease = AutomationGate.tryAcquire(profile.id) ?: return@launch
-                    try {
-                        try {
-                            AdditionalClientFeedIntake.tick(context, expected, ownerCurrent)
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (failure: Exception) {
-                            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
-                            // Unreachable or refused: the rule's next due time decides the retry.
-                        }
-                        try {
-                            AdditionalClientFeedIntake.copyTarget(expected, ownerCurrent)?.let { target ->
-                                LateRouteGrants.tick(context, target, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
-                                    localAllowed = {
-                                        privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
-                                            privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-                                    }, ownerCurrent = ownerCurrent)
-                            }
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (failure: Exception) {
-                            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ROUTES, failure)
-                            // A permission that was not claimed waits; a claimed one is never used again.
-                        }
-                        // O043: the end of a timed overall limit.
-                        try {
-                            TemporarySpeedMode.tick(context, profile.id, io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
-                                ownerCurrent) { requireNotNull(OverallRateClient.of(expected)) }
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (failure: Exception) {
-                            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_LIMITS, failure)
-                            // The limit stays for a later try.
-                        }
-                        io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
-                            io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                            if (bigly != null) RemoteBackgroundMonitor.reader(bigly)
-                            else io.github.gamesbyian.chunks.media.InventoryReadClient(io.github.gamesbyian.chunks.rpc.TorrentClientKind.ARIA2) {
-                                CombinedReadOnlyProtocolAdmission.accept(profile, profile.inspect(), System.currentTimeMillis()).transfers
-                            }
-                        }
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (failure: Exception) {
-                        BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
-                        // Unreachable client or receiver: the rule's next due time decides the retry.
-                    } finally {
-                        lease.close()
-                    }
+            // Beside the loop, for a saved client whose automation the person turned on. The same client checked in the
+            // background at this moment finishes first.
+            fun automate(steps: ClientAutomation) {
+                if (intakeJobs[profile.id]?.isActive == true) return
+                intakeJobs[profile.id] = intake.launch(RemoteWriteOwnerFence(ownerCurrent)) {
+                    AutomationGate.tryAcquire(profile.id)?.use { steps.run(context) }
                 }
             }
+            val binding = expected?.let(CompletionHandoff::clientBinding)
+            if ((aria != null || factory == null && bigly != null) && expected != null && binding != null) automate(ClientAutomation(
+                feeds = { AdditionalClientFeedIntake.tick(context, expected, ownerCurrent) },
+                limits = { TemporarySpeedMode.tick(context, profile.id, binding, ownerCurrent) { requireNotNull(OverallRateClient.of(expected)) } },
+                routes = {
+                    AdditionalClientFeedIntake.copyTarget(expected, ownerCurrent)?.let {
+                        LateRouteGrants.tick(context, it, binding, { authority.localAllowed(privacyStore) }, ownerCurrent)
+                    }
+                },
+                handoff = {
+                    CompletionHandoff.runner(context).tick(profile.id, binding, ownerCurrent) {
+                        if (bigly != null) RemoteBackgroundMonitor.reader(bigly)
+                        else InventoryReadClient(TorrentClientKind.ARIA2) {
+                            CombinedReadOnlyProtocolAdmission.accept(profile, profile.inspect(), System.currentTimeMillis()).transfers
+                        }
+                    }
+                }))
             // O035/O044: a consented Stop for a stalled download on this exact saved aria2 or BiglyBT client.
             if ((aria != null || factory == null && bigly != null) && expected != null) try {
                 RemoteStallRecovery.tick(context, profile.id,
-                    io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                    if (bigly != null) io.github.gamesbyian.chunks.rpc.ClientOperations(
-                        BiglyStallClient(io.github.gamesbyian.chunks.rpc.BiglyBtRpc(bigly.credentials)))
-                    else io.github.gamesbyian.chunks.rpc.ClientOperations(AriaStallClient {
+                    CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                    if (bigly != null) ClientOperations(
+                        BiglyStallClient(BiglyBtRpc(bigly.credentials)))
+                    else ClientOperations(AriaStallClient {
                         profile.inspect().also { CombinedReadOnlyProtocolAdmission.accept(profile, it, System.currentTimeMillis()) }
                             .ariaRegistration
                     })
@@ -173,81 +146,21 @@ internal suspend fun runProtocolPolicyLoop(
                     }
                     // O035/O044: consented recovery of a stalled download on this exact saved client.
                     if (expected != null) RemoteStallRecovery.tick(context, profile.id,
-                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
+                        CompletionHandoff.clientBinding(expected), ownerCurrent) {
                         clients.getOrPut(profile.id) { factory() }
                     }
-                    // O027: automatic feed intake for this exact saved client, only when separately enabled.
-                    if (expected != null && intakeJobs[profile.id]?.isActive != true) {
-                        intakeJobs[profile.id] = intake.launch(io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence(ownerCurrent)) {
-                            // A background check already running this client's automation finishes first.
-                            val lease = AutomationGate.tryAcquire(profile.id) ?: return@launch
-                            try {
-                                try {
-                                    io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, ownerCurrent) {
-                                        intakeClients.getOrPut(profile.id) { factory() }
-                                    }
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (failure: Exception) {
-                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
-                                    // Unreachable or refused: the rule's next due time decides the retry.
-                                }
-                                // O093: opt-in completion handoff to a media manager for this exact saved client.
-                                try {
-                                    io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
-                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                                        intakeClients.getOrPut(profile.id) { factory() }.client
-                                    }
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (failure: Exception) {
-                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
-                                    // Unreachable client or manager: the next check tries again.
-                                }
-                                // O116: opt-in copies of finished transfers from this exact saved client to a folder here.
-                                try {
-                                    RemoteStandingCopies.tick(context, profile.id,
-                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                                        intakeClients.getOrPut(profile.id) { factory() }.client
-                                    }
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (failure: Exception) {
-                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_COPIES, failure)
-                                    // Unreachable client or folder: a later check tries again.
-                                }
-                                // O043/O075: the end of timed limits and timed peer bans on this exact saved client.
-                                try {
-                                    TemporarySpeedMode.tick(context, profile.id,
-                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected), ownerCurrent) {
-                                        intakeClients.getOrPut(profile.id) { factory() }.client
-                                    }
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (failure: Exception) {
-                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_LIMITS, failure)
-                                    // The override stays for a later try.
-                                }
-                                // O153: one saved permission per magnet, for one stopped job copy to this exact saved client.
-                                try {
-                                    LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, profile.aliasScope,
-                                        connectionWitness = profile.identityWitness, ownerCurrent = ownerCurrent,
-                                        createOperations = { intakeClients.getOrPut(profile.id) { factory() } }),
-                                        io.github.gamesbyian.chunks.media.CompletionHandoff.clientBinding(expected),
-                                        localAllowed = {
-                                            privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
-                                                privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-                                        }, ownerCurrent = ownerCurrent)
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (failure: Exception) {
-                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ROUTES, failure)
-                                    // A permission that was not claimed waits; a claimed one is never used again.
-                                }
-                            } finally {
-                                lease.close()
-                            }
-                        }
+                    if (binding != null) {
+                        val operations = { intakeClients.getOrPut(profile.id) { factory() } }
+                        automate(ClientAutomation(
+                            feeds = { FeedAutoIntake.runner(context).tick(profile.id, ownerCurrent) { operations() } },
+                            limits = { TemporarySpeedMode.tick(context, profile.id, binding, ownerCurrent) { operations().client } },
+                            routes = {
+                                LateRouteGrants.tick(context, ProtocolMoveTarget(profile.id, profile.label, profile.aliasScope,
+                                    connectionWitness = profile.identityWitness, ownerCurrent = ownerCurrent,
+                                    createOperations = { operations() }), binding, { authority.localAllowed(privacyStore) }, ownerCurrent)
+                            },
+                            handoff = { CompletionHandoff.runner(context).tick(profile.id, binding, ownerCurrent) { operations().client } },
+                            copies = { RemoteStandingCopies.tick(context, profile.id, binding, ownerCurrent) { operations().client } }))
                     }
                 }
             } catch (cancel: CancellationException) {
@@ -265,5 +178,5 @@ internal suspend fun runProtocolPolicyLoop(
 
 
 internal val CombinedReadOnlyProtocolProfile.ariaCapAuthority: String?
-    get() = if (backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.ARIA2)
+    get() = if (backend == RemoteBackendKind.ARIA2)
         "aria2-rule-caps-v2:$identityWitness" else null
