@@ -119,7 +119,8 @@ class HttpsLocalAddJourneyInstrumentedTest {
             val manager = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             manager.hideSoftInputFromWindow(activity?.window?.decorView?.windowToken, 0)
         }
-        rule.onNodeWithText(label).performImeAction()
+        // A valid link collapses into its summary at once, and takes the field with it.
+        if (rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithText(label).performImeAction()
     }
 
     /** A subsequent read-only observation of the original public fixture host,

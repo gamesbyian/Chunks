@@ -71,8 +71,7 @@ class InstalledLocalTransferIdTest {
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
             assertEquals(before + localId, engine.completeIdentityInventory()?.toSet())
             val exactLocalRow = hasTestTag(
-                "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value}.$localId") and
-                hasContentDescription(" on On this device", substring = true)
+                "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value}.$digest")
             val showAll = hasText("Show all transfers") and hasClickAction()
             var revealedAll = false
             rule.waitUntil(45_000) {

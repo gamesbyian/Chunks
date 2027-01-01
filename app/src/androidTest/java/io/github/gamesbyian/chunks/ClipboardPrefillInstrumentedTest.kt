@@ -110,7 +110,7 @@ class ClipboardPrefillInstrumentedTest {
         // The canonical app launches Transfers-first and always exposes the
         // four-destination footer. The old local-pane gateway is no longer
         // part of the user journey; opening Add must work from Transfers itself.
-        val transfersDestination = hasText("Transfers") and hasClickAction()
+        val transfersDestination = hasTestTag(ChunksSemantics.FOOTER_TRANSFERS)
         waitOrExplain("persistent Transfers destination", 30_000) {
             rule.onAllNodes(transfersDestination).fetchSemanticsNodes().isNotEmpty()
         }

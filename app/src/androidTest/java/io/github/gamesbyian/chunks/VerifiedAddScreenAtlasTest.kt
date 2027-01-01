@@ -225,12 +225,10 @@ class VerifiedAddScreenAtlasTest {
                 }
             }
 
-                // LazyColumn composition does not guarantee its child button is
-            // inside the touch viewport. Scroll the actual single Add control
-            // and verify it is enabled before the one permitted mutation tap.
+            // The single Add control stays below the scrolling form, so it is always on screen.
+            // Verify it is enabled before the one permitted mutation tap.
             // Do not retry the click even if the RPC reply is lost.
-            rule.onNodeWithText("Add transfer")
-                .performScrollTo().assertIsEnabled().performClick()
+            rule.onNodeWithText("Add transfer").assertIsEnabled().performClick()
             rule.waitUntil(timeoutMillis = 15_000) { settled == 1 }
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(
                 hasText("Check remote state (read only)"))

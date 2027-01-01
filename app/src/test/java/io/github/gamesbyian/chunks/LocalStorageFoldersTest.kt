@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import io.github.gamesbyian.chunks.model.DeviceSpaceSnapshot
+import io.github.gamesbyian.chunks.model.LocalFolderInventory
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.*
@@ -84,6 +85,25 @@ class LocalStorageFoldersTest {
         assertEquals(newer, first.folderLimit(root))
         assertTrue(first.replaceFolderLimit(root, newer, newer.copy(bytes = 11_000)))
         assertEquals(LocalCapPreferenceStore.Limit(11_000, 82), other.folderLimit(root))
+    }
+
+    @Test fun refreshKeepsTheOpenSectionAndATypedLimit() {
+        val surveys = java.util.concurrent.atomic.AtomicInteger()
+        rule.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) {
+            LocalStoragePanel(readSpace = { DeviceSpaceSnapshot(20_000, 10_000, false) },
+                readFolder = { LocalFolderInventory(8192, 2, true) },
+                readAllocated = { LocalAllocatedInventory(4096, 8192, 2, 1, surveys.getAndIncrement() == 0, true) })
+        } } }
+        fun await(text: String) = rule.waitUntil(10_000) {
+            rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        await("Advanced local device storage")
+        rule.onNodeWithText("Advanced local device storage").performScrollTo().performClick()
+        await("of filesystem blocks across")
+        rule.onNodeWithTag("local-advisory-cap-input").performScrollTo().performTextInput("7")
+        rule.onNodeWithText("Refresh local space").performScrollTo().performClick()
+        await("Allocated usage unavailable")
+        rule.onNodeWithTag("local-advisory-cap-input").assert(hasText("7"))
     }
 
     @Test fun noProbesOrCreationAndNoLinkedFolderCap() {
