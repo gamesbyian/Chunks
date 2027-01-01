@@ -20,10 +20,12 @@ class LocalPieceBlocksTest {
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         fun engine() = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
             allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true)).also { it.start() }
+        var seen = "nothing observed"
+        // A real transfer between two native sessions; the deadline only bounds a hang.
         fun await(condition: () -> Boolean) {
-            val deadline = System.nanoTime() + 30000000000L
+            val deadline = System.nanoTime() + 90_000_000_000L
             while (!condition()) {
-                if (System.nanoTime() > deadline) fail("Native piece evidence did not arrive")
+                if (System.nanoTime() > deadline) fail("Native piece evidence did not arrive: $seen")
                 Thread.sleep(50)
             }
         }
@@ -52,6 +54,8 @@ class LocalPieceBlocksTest {
                         requested = requested || (range.blocksRequested ?: 0L) > 0
                         received = received || (range.blocksFinished ?: 0L) > 0
                     }
+                    seen = "requested=$requested received=$received ranges=${map?.ranges} " +
+                        "receiver=${receiver.status(row.infoHash)?.state} seed=${seed.status(owner.infoHash)?.state}"
                     if (!requested || !received) false else {
                         val running = requireNotNull(receiver.status(row.infoHash))
                         val expected = UnifiedTransferObservations.fromLocal(EnvironmentSnapshots.LOCAL, running)

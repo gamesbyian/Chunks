@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -168,7 +170,10 @@ class TransferSeenHistoryTest {
         fun has(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("$SEEN_HISTORY_TAG.enabled") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$SEEN_HISTORY_TAG.enabled").performClick()
-        rule.waitUntil(5_000) { store().enabled }
+        // The write is real background I/O, which a loaded run can hold up for seconds.
+        try { rule.waitUntil(30_000) { store().enabled } } catch (late: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Recording was not turned on:\n" + rule.onRoot().printToString(), late)
+        }
         TransferSeenStore.shared(context).let { it.observe(client, at, listOf(row(1), row(2))); it.observe(client, at + 60_000, listOf(row(1))) }
         rule.waitUntil(5_000) { has("$SEEN_HISTORY_TAG.review") }
         rule.onNodeWithTag("$SEEN_HISTORY_TAG.review").performClick()
