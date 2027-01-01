@@ -571,13 +571,15 @@ internal fun VerifiedAddScreen(
         bodyTag = ChunksSemantics.ADD_BODY_RTORRENT, lazy = true,
         displayName = addAliasState.takeIf { !alreadyAttempted },
         statusKey = if (submitting || outcome != null) submitting to outcome else null,
+        sourceOpen = selectedTorrent != null && sourceText.isNotBlank(),
         chosen = run {
             val canChange = !submitting && !choosing && !linkFetching && !alreadyAttempted
             val file = selectedTorrent
             when {
                 file != null && useFile && sourceText.isBlank() ->
                     UniversalAddChosen.torrent(file, file.name, file.sizeBytes, file.fileCount, canChange)
-                file == null && !linkNeedsFetch && magnetCheck is MagnetDraftCheck.Valid ->
+                // Text typed after a file was read is what Add would use; the file stays one tap away.
+                !useFile && !linkNeedsFetch && magnetCheck is MagnetDraftCheck.Valid ->
                     UniversalAddChosen.magnet(sourceText, magnetCheck.displayName, canChange)
                 else -> null
             }

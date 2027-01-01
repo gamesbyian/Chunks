@@ -137,6 +137,9 @@ class RemoteAddSessionContinuityTest {
         reveal("EditedOnLocal")
         assertFalse("New shared text selects the new source instead of an old file", session.useFile)
         assertArrayEquals(document, session.selectedBytes)
+        // The magnet is what Add would use, so its folder and options are offered like any other source's.
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ADD_CHANGE_PLACE))
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(ADD_MORE_OPTIONS))
         // The old file is still an available explicit alternative, not default.
         reveal(".torrent file")
         rule.onNodeWithText(".torrent file").performClick()

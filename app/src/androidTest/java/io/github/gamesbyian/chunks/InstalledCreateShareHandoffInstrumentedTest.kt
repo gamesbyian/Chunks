@@ -280,14 +280,17 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 activate("More sharing options")
                 // The review answers once from what is true at the tap, and refuses without Wi-Fi or an open port.
                 val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+                // Separate waits, so a failure names the missing condition by its line.
                 compose.waitUntil(30_000) {
                     val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                    val transport = engine.transportStatus()
                     network != null && (network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
-                        network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) &&
-                        transport?.verified == true && !transport.proxied && transport.effective.acceptTcp &&
-                        engine.listenPortIfBound() != null
+                        network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
                 }
+                compose.waitUntil(30_000) { engine.transportStatus()?.verified == true }
+                compose.waitUntil(30_000) { engine.listenPortIfBound() != null }
+                val transport = requireNotNull(engine.transportStatus())
+                assertTrue("The device must accept TCP peers without a proxy",
+                    !transport.proxied && transport.effective.acceptTcp)
                 activate("Review local tracker")
                 activate("Copy announce URL")
                 var endpoint: URI? = null

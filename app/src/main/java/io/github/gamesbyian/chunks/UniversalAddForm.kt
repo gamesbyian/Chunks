@@ -107,7 +107,9 @@ internal fun UniversalAddForm(
     onBack: (() -> Unit)? = null,
     backEnabled: Boolean = true,
     /** Set by a screen that scrolls this form itself and shows [UniversalAddFooter] outside that scrolling. */
-    footer: UniversalAddFooterHost? = null
+    footer: UniversalAddFooterHost? = null,
+    /** Another source is still at hand, so the controls that switch back to it stay in view. */
+    sourceOpen: Boolean = false
 ) {
     val artworkOffered = capabilities.artworkChoice && rememberAddArtworkChoiceOffered()
     // Owned outside all LazyColumn items. A temporary change of Add status
@@ -138,10 +140,10 @@ internal fun UniversalAddForm(
         section("title") { UniversalAddHeader(onBack, backEnabled) },
         section("status", status),
         section("source") {
-            if (chosen != null && !changingSource && !typing.value) UniversalAddChosenSource(chosen) { changingSource = true }
+            if (chosen != null && !changingSource && !typing.value && !sourceOpen) UniversalAddChosenSource(chosen) { changingSource = true }
             else {
                 CompositionLocalProvider(LocalAddSourceTyping provides typing) { source() }
-                if (chosen != null) OutlinedButton(onClick = { changingSource = false; typing.value = false },
+                if (chosen != null && !sourceOpen) OutlinedButton(onClick = { changingSource = false; typing.value = false },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(ADD_KEEP_SOURCE)) {
                     Text(if (typing.value) tr("universal_add_form.use_this_source", "Use this source") else tr("universal_add_form.keep_current_source", "Keep current source"))
                 }
