@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -113,6 +115,10 @@ class RemoteFinishInOrderPanelInstrumentedTest {
                         scope, files, stale = false, onMutationStarted = { started++; true }, onSettled = { settled.incrementAndGet() })
                 }
             }
+        }
+        // Disabled until the saved order has been read: an earlier tap does nothing.
+        rule.waitUntil(20_000) {
+            rule.onAllNodes(hasText("Finish in Order…") and isEnabled()).fetchSemanticsNodes().size == 1
         }
         rule.onNodeWithText("Finish in Order…").performClick()
         // The saved order is read off the main thread before the list appears.

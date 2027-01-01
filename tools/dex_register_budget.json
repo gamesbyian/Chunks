@@ -2,7 +2,6 @@
   "note": "Known oversized methods from #2163 follow-through. Values are measured advisory growth reference points, not caps or ratchets. Unlisted methods above 255 still fail. Preserve actual fail-closed null-check scanning and affected installed runtime proof when a changed listed method grows beyond its reference; do not add exceptions or adjust references just to make CI green.",
   "budgets": {
     "io.github.gamesbyian.chunks.LocalEngineScreenKt.LocalEngineScreen": 385,
-    "io.github.gamesbyian.chunks.MainActivityKt.ChunksApp": 365,
-    "io.github.gamesbyian.chunks.CombinedTransfersScreenKt.CombinedTransfersScreen": 287
+    "io.github.gamesbyian.chunks.MainActivityKt.ChunksApp": 365
   }
 }

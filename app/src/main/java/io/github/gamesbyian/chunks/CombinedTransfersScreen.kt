@@ -1,5 +1,11 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.combined.CombinedAccess
+import io.github.gamesbyian.chunks.combined.CombinedBatchIdentity
+import io.github.gamesbyian.chunks.combined.CombinedCommandGate
+import io.github.gamesbyian.chunks.combined.CombinedLocalRead
+import io.github.gamesbyian.chunks.combined.CombinedViewState
+import io.github.gamesbyian.chunks.combined.QuickStartStop
 import io.github.gamesbyian.chunks.combined.SavedServerReader
 import io.github.gamesbyian.chunks.combined.rememberCombinedPrivacy
 import androidx.activity.compose.LocalActivity
@@ -17,10 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,12 +31,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,20 +48,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
-import io.github.gamesbyian.chunks.model.EnvironmentCapabilities
-import io.github.gamesbyian.chunks.model.EnvironmentOperation
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.EnvironmentViewScope
@@ -73,41 +68,25 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferFilter
 import io.github.gamesbyian.chunks.model.UnifiedTransferCatalog
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.model.UnifiedTransferQuery
-import io.github.gamesbyian.chunks.model.Units
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
-import io.github.gamesbyian.chunks.privacy.TransferPrivacyVisibility
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime
-import io.github.gamesbyian.chunks.privacy.TransferDeviceAuthenticator
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
 import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
-import io.github.gamesbyian.chunks.rpc.permitsSelection
-import io.github.gamesbyian.chunks.rpc.permitsRunControl
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
 import io.github.gamesbyian.chunks.rpc.RemoteStallEvidence
-import io.github.gamesbyian.chunks.model.LifecycleReply
-import io.github.gamesbyian.chunks.model.UnifiedBatchLifecycle
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
-import io.github.gamesbyian.chunks.model.UnifiedTransferDetails
-import io.github.gamesbyian.chunks.model.TransferDetailReadState
-import io.github.gamesbyian.chunks.model.describe
-import io.github.gamesbyian.chunks.model.toLifecycleReply
 import io.github.gamesbyian.chunks.rpc.LifecycleOutcome
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import io.github.gamesbyian.chunks.model.EnvironmentHue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.l10n.localized
 import io.github.gamesbyian.chunks.l10n.tr
@@ -125,21 +104,7 @@ internal fun connectedServerFriendlyLabel(
     ?.let { remoteLabel(it.label) }
     ?: serverEnvironmentLabel(aliasScope)
 
-/** The connected server's latest accepted list, as the server screen holds it. */
-/** Ephemeral selection owner. Never save credentials, sessions or selections to instance state. */
-
-private data class CombinedBatchViewIdentity(
-    val signedInServer: EnvironmentId?,
-    val authenticatedScope: String?,
-    val authenticatedSession: Any?,
-    val savedScopes: List<Pair<String, String?>>,
-    val privacyEpoch: String,
-    val localVisible: Boolean,
-    val serverVisible: Boolean?,
-    val savedVisibility: List<Pair<String, Boolean>>
-)
-
-private class CombinedBrowseDisclosures(view: Boolean = false, tool: TransferTool = TransferTool.NONE, source: Boolean = false) {
+internal class CombinedBrowseDisclosures(view: Boolean = false, tool: TransferTool = TransferTool.NONE, source: Boolean = false) {
     var showingViewOptions by mutableStateOf(view)
     var tool by mutableStateOf(tool)
     var showingSourceStatus by mutableStateOf(source)
@@ -152,6 +117,7 @@ private class CombinedBrowseDisclosures(view: Boolean = false, tool: TransferToo
     }
 }
 
+/** The connected server's latest accepted list, as the server screen holds it. */
 internal data class CombinedServerSource(
     val aliasScope: String,
     val transfers: List<RemoteTransfer>,
@@ -443,7 +409,7 @@ internal fun combinedRowFreshnessLabel(source: EnvironmentTransferSnapshot?): St
     else -> tr("combined_transfers_screen.list_not_verified_complete_last_known_facts", "List not verified complete; last known facts only")
 }
 
-private data class CombinedEnvironmentPresentation(
+internal data class CombinedEnvironmentPresentation(
     val labels: Map<EnvironmentId, String>,
     val rowLabels: Map<EnvironmentId, String>,
     val hueFor: (EnvironmentId) -> EnvironmentHue?
@@ -561,44 +527,21 @@ internal fun CombinedTransfersScreen(
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
-    // Persistent preference reads run off the composition thread. A saved
-    // snapshot cannot replace a scope/filter/search chosen while it loads.
-    var query by remember {
-        mutableStateOf(UnifiedTransferQuery(search = initialAddSearch ?: searchState?.value.orEmpty()))
-    }
     var fileMode by rememberSaveable { mutableStateOf(false) }
     var fileQuery by remember { mutableStateOf("") }
     val fileListState = rememberLazyListState()
-    var queryTouched by remember { mutableStateOf(false) }
     // A chosen collection narrows this session's view only; it is never saved with the view.
     val sessionView = rememberSaveable(saver = CombinedSessionView.Saver) { CombinedSessionView() }
-    // Read the mutable query state inside each callback. A remembered updated
-    // value only refreshes on recomposition, so two rapid clicks (sort key,
-    // then reverse) can otherwise invert the *previous* key's direction.
-    val viewPreferences = remember(context) { CombinedViewPreferences(context) }
-    var viewLoaded by remember(viewPreferences) { mutableStateOf(false) }
-    LaunchedEffect(viewPreferences) {
-        try {
-            val saved = withContext(Dispatchers.IO) { viewPreferences.load() }
-            query = CombinedViewPreferences.reconcileLoadedView(query, saved, queryTouched)
-                .copy(search = query.search)
-            viewLoaded = true
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Unknown or unreadable persisted view cannot replace user input.
-        }
+    val view = remember(context) {
+        val preferences = CombinedViewPreferences(context)
+        CombinedViewState(initialAddSearch ?: searchState?.value.orEmpty(), preferences::load, preferences::save)
     }
-    fun update(next: UnifiedTransferQuery, saveView: Boolean = true) {
-        queryTouched = true
-        val viewChanged = saveView && (!viewLoaded || next.copy(search = query.search) != query)
-        if (next.search != query.search) {
-            searchState?.value = next.search
-            onManualSearchEdited()
-        }
-        query = next
-        // SharedPreferences publishes each navigation choice to memory in event order.
-        if (viewChanged) viewPreferences.save(next)
+    // Read again at each use: two quick taps (a sort key, then reverse) must build on each other.
+    val query by view::query
+    LaunchedEffect(view) { view.restore { load -> withContext(Dispatchers.IO) { load() } } }
+    fun update(next: UnifiedTransferQuery, saveView: Boolean = true) = view.update(next, saveView) { search ->
+        searchState?.value = search
+        onManualSearchEdited()
     }
     fun showAllTransfers() {
         sessionView.showAll()
@@ -702,7 +645,6 @@ internal fun CombinedTransfersScreen(
     ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTarget.state, localDetailDemand)
     val refreshMode = rememberRemoteInventoryRefresh()
     val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now, refreshMode)
-    val latestProtocolListings = androidx.compose.runtime.rememberUpdatedState(protocolSources.listings)
     // A typed client's own view owns its route exit (EVERY_ENTRY): leaving that view relocks it.
     // Its gate row inside the list may be disposed by scrolling or Details without leaving.
     val ownProtocolViewScope = CombinedProtocolGate.forView(query.scope, protocolProfiles, protocolPrivacyScopes)
@@ -713,25 +655,14 @@ internal fun CombinedTransfersScreen(
                 TransferPrivacyRuntime.session.onExit(ownProtocolViewScope)
         }
     }
-    val serverId = remember(server?.aliasScope) {
-        server?.aliasScope?.let(EnvironmentSnapshots::serverIdOfAliasScope)
+    val access = remember(server?.aliasScope, savedProfiles, protocolProfiles, localPrivacy, serverPrivacy, savedPrivacy,
+        protocolAllowed, verifiedSavedScopes) {
+        CombinedAccess(server?.aliasScope, savedProfiles, protocolProfiles, localPrivacy.mayShow, serverPrivacy?.mayShow,
+            savedPrivacy.mapValues { it.value.mayShow }, protocolAllowed, verifiedSavedScopes)
     }
-    // Only a verified saved account with a visible policy may publish a read.
-    val activeSavedScopes = remember(savedProfiles, verifiedSavedScopes, serverId, savedPrivacy) {
-        savedProfiles.mapNotNull { profile ->
-            val id = EnvironmentId(profile.id)
-            verifiedSavedScopes[id]?.takeIf {
-                id != serverId && it == profile.aliasScope && profile.listOnly != null && savedPrivacy[id]?.mayShow == true
-            }?.let { id to it }
-        }.toMap()
-    }
-    val invalidSavedProfiles = remember(savedProfiles, verifiedSavedScopes, serverId) {
-        savedProfiles.asSequence()
-            .mapNotNull { profile ->
-                val id = EnvironmentId(profile.id)
-                id.takeIf { it != serverId && profile.aliasScope != null && verifiedSavedScopes[it] != profile.aliasScope }
-            }.toSet()
-    }
+    val serverId = access.serverId
+    val activeSavedScopes = access.activeSaved
+    val loadable = access.loadable
     val currentSavedScopes = rememberUpdatedState(activeSavedScopes)
     val savedReader = remember(listingsHolder) {
         SavedServerReader(listingsHolder, { currentSavedScopes.value }, batchScope,
@@ -745,13 +676,6 @@ internal fun CombinedTransfersScreen(
     LaunchedEffect(activeSavedScopes, privacyEvidence == null) {
         savedReader.retire(evidencePending = privacyEvidence == null, verifiedSavedScopes)
     }
-    val loadable = remember(savedProfiles, activeSavedScopes) {
-        savedProfiles.filter { profile ->
-            profile.listOnly != null && profile.aliasScope != null &&
-                activeSavedScopes[EnvironmentId(profile.id)] == profile.aliasScope
-        }
-    }
-
     // An explicit refresh reads every client this view may show, at once and in place of any older read.
     // The device list is already read every second. Filters, sorting and position are not touched.
     val listRefresh = rememberListRefresh(
@@ -807,21 +731,7 @@ internal fun CombinedTransfersScreen(
     // session, saved-profile roster and privacy state, not merely to a hash.
     // Preserve independent browse/sort state when a session changes, but never
     // carry an armed cross-environment Start/Stop confirmation into the next.
-    val batchIdentity = CombinedBatchViewIdentity(
-        signedInServer = serverId,
-        authenticatedScope = server?.aliasScope,
-        authenticatedSession = server?.authenticatedSession,
-        savedScopes = (savedProfiles.map { it.id to it.aliasScope } +
-            protocolProfiles.map { it.id to it.identityWitness }).sortedBy { it.first },
-        // Selections outlast a visit to another app. Losing a grant ends them, and an armed
-        // confirmation ends with every departure on its own (CombinedBatchSection).
-        privacyEpoch = privacyVisibilityRevision.toString(),
-        localVisible = localPrivacy.mayShow,
-        serverVisible = serverPrivacy?.mayShow,
-        savedVisibility = (savedPrivacy.map { (id, decision) -> id.value to decision.mayShow } +
-            protocolProfiles.map { it.id to (it.environment in protocolAllowed) })
-            .sortedBy { it.first }
-    )
+    val batchIdentity = access.batchIdentity(server?.authenticatedSession, privacyVisibilityRevision)
     val latestBatchIdentity = rememberUpdatedState(batchIdentity)
     val capacityDialog = remember(batchIdentity) { LocalCapacityDialog() }
     capacityDialog.Host()
@@ -831,8 +741,8 @@ internal fun CombinedTransfersScreen(
     // Rows are compact by default; one tap expands a row in place for quick controls.
     // Exact env|hash keys, so a recycled lazy row never expands a different transfer.
     var expandedRows by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val (labels, rowLabels, hueFor) =
-        rememberCombinedEnvironmentPresentation(server?.aliasScope, serverId, savedProfiles, protocolProfiles)
+    val presentation = rememberCombinedEnvironmentPresentation(server?.aliasScope, serverId, savedProfiles, protocolProfiles)
+    val (labels, rowLabels, hueFor) = presentation
     val disclosures = rememberSaveable(saver = CombinedBrowseDisclosures.Saver) { CombinedBrowseDisclosures() }
     // Only environments with a live list here can open a row there.
     fun openFor(key: UnifiedTransferKey): (() -> Unit)? =
@@ -847,41 +757,10 @@ internal fun CombinedTransfersScreen(
         server?.aliasScope, server?.transfers, server?.stale, server?.fullView, server?.observedAtEpochMillis,
         serverPrivacy, savedPrivacy, activeSavedScopes, listings,
         protocolSources.sources, now, batchControls.batchRunning, batchControls.quickRunning,
-        LocalMutationFence.revision.blocksMutations()) { buildList {
-        // A quick row command is fenced exactly like a batch run: its pre-command rows are stale.
-        val commandInFlight = batchControls.batchRunning || batchControls.quickRunning != null
-        // The ticker invalidates old reads; use the actual clock when a newer
-        // observation arrives between ticks so it is not mistaken for a future read.
-        val snapshotNow = System.currentTimeMillis()
-        val localStale = inventory.localFrame.stale || LocalMutationFence.revision.blocksMutations() || commandInFlight
-        val local = if (inventory.localRunning || inventory.localConfirmed) EnvironmentSnapshots.local(
-            inventory.localFrame.copy(stale = localStale), inventory.localConfirmed,
-            locked = !localPrivacy.mayShow, observedAtEpochMillis = inventory.localObservedAt)
-        else EnvironmentTransferSnapshot(EnvironmentSnapshots.LOCAL,
-            if (localPrivacy.mayShow) EnvironmentAvailability.OFFLINE else EnvironmentAvailability.LOCKED,
-            false, null, emptyList())
-        add(local)
-        if (server != null && serverId != null) {
-            add(EnvironmentSnapshots.server(serverId, server.transfers, connected = true,
-                stale = server.stale || commandInFlight,
-                locked = serverPrivacy?.mayShow != true, fullView = server.fullView,
-                observedAtEpochMillis = server.observedAtEpochMillis, nowEpochMillis = snapshotNow)
-            )
-        }
-        savedProfiles.filter { EnvironmentId(it.id) != serverId }.forEach { profile ->
-            val id = EnvironmentId(profile.id)
-            val listing = activeSavedScopes[id]?.let { witness ->
-                listings[id]?.takeIf { it.sourceAliasScope == witness }
-            }
-            val observed = listing?.observedAtEpochMillis
-            val locked = savedPrivacy[id]?.mayShow == false
-            add(EnvironmentSnapshots.server(id, listing?.transfers.orEmpty(), connected = observed != null,
-                stale = listing?.let { savedListingIsStale(it, snapshotNow) } == true,
-                locked = locked, fullView = true, observedAtEpochMillis = observed, nowEpochMillis = snapshotNow)
-            )
-        }
-        addAll(protocolSources.sources)
-    }
+        LocalMutationFence.revision.blocksMutations()) {
+        access.sources(inventory.read(), server, listings, commandInFlight = !batchControls.idle,
+            localFenced = LocalMutationFence.revision.blocksMutations(), now = System.currentTimeMillis()) +
+            protocolSources.sources
     }
     val liveReaders = liveProgressReaders(server?.takeIf { serverPrivacy?.mayShow == true }, serverId,
         savedProfiles.filter { activeSavedScopes[EnvironmentId(it.id)] == it.aliasScope && it.aliasScope != null },
@@ -891,28 +770,7 @@ internal fun CombinedTransfersScreen(
         else if (protocolSources.listings.containsKey(id)) protocolSources.reload(id)
         else savedReader.load(loadable.filter { it.id == id.value })
     })
-    // Resolve labels only from explicitly authorized owner scopes. An account
-    // or privacy change makes a previous alias map unusable immediately, even
-    // before the new asynchronous read has finished.
-    val aliasScopes = buildMap<EnvironmentId, String> {
-        if (localPrivacy.mayShow) put(EnvironmentSnapshots.LOCAL, TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-        if (serverId != null && server != null && serverPrivacy?.mayShow == true) {
-            put(serverId, server.aliasScope)
-        }
-        // Transmission/qBittorrent/Deluge: only while this exact profile's privacy gate allows it.
-        protocolProfiles.forEach { profile ->
-            if (profile.environment in protocolAllowed) put(profile.environment, profile.aliasScope)
-        }
-        savedProfiles.forEach { profile ->
-            val scope = profile.aliasScope ?: return@forEach
-            val id = EnvironmentId(profile.id)
-            if (id != serverId && savedPrivacy[id]?.mayShow == true &&
-                activeSavedScopes[id] == scope &&
-                EnvironmentSnapshots.serverIdOfAliasScope(scope) == id) {
-                put(id, scope)
-            }
-        }
-    }
+    val aliasScopes = access.aliasScopes
     val availableViewEnvironments = rawSources.asSequence().filter {
         it.environment in aliasScopes && (it.environment == EnvironmentSnapshots.LOCAL ||
             it.availability == EnvironmentAvailability.LIVE || it.availability == EnvironmentAvailability.STALE)
@@ -941,21 +799,9 @@ internal fun CombinedTransfersScreen(
     }
     val fileInventory = remember(batchIdentity, policyRevision, privacyVisibilityRevision) { TransferFileInventory() }
     val sourcesByEnvironment = result.sources.associateBy { it.environment }
-    // ONE eligibility rule for Details' Start/Stop review and a row's quick Start/Stop.
-    fun lifecycleEligible(key: UnifiedTransferKey, readCurrent: Boolean): Boolean {
-        val isServer = key.environment == serverId
-        return CombinedLifecycleEligibility.eligible(CombinedLifecycleEligibility.Facts(
-            readCurrent = readCurrent,
-            completeLiveInventory = sourcesByEnvironment[key.environment]?.canClaimCompleteLiveInventory == true,
-            isLocal = key.environment == EnvironmentSnapshots.LOCAL,
-            localPrivacyMayShow = localPrivacy.mayShow,
-            localRunning = inventory.localRunning,
-            isAuthenticatedServer = isServer,
-            serverLifecyclePresent = server?.lifecycle != null,
-            verifiedServerOwner = isServer && verifiedCombinedLifecycleOwner(server, serverId) != null,
-            serverPrivacyMayShow = serverPrivacy?.mayShow == true,
-            serverStale = server?.stale,
-            infoHash = key.infoHash))
+    val commands = CombinedCommandGate(access, inventory.localRunning, server, sourcesByEnvironment) { environment ->
+        typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(environment), protocolSources.registration)
+            .singleOrNull()?.let(protocolOwnerCurrent) == true
     }
     val firstRun = if (enableFirstRunWelcome) canonicalFirstRunWelcome(
         noPersistedJobs = noPersistedLocalJobs,
@@ -1053,800 +899,51 @@ internal fun CombinedTransfersScreen(
         aliasScopes.keys, labels, rowLabels, listRefresh, sources, sourcesByEnvironment, batchControls,
         localPrivacy.mayShow, listOfNotNull(naming.report, recoveryActivity, batchRecoveryActivity, protocolActionActivity))
 
-
-    // Quick Start/Stop for one expanded row uses the SAME canonical command path as batch
-    // tools (exact key, per-environment gate, readback, no blind retry) and reports truthfully.
-    fun typedCommandsReady(key: UnifiedTransferKey): Boolean {
-        val source = sourcesByEnvironment[key.environment]
-        return source?.availability == EnvironmentAvailability.LIVE && source.canClaimCompleteLiveInventory &&
-            typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
-                protocolSources.registration).singleOrNull()?.let(protocolOwnerCurrent) == true
-    }
-    // Tile colour only: whether this row's own client can currently take a command.
-    fun commandsReady(key: UnifiedTransferKey): Boolean = typedCommandsReady(key) ||
-        lifecycleEligible(key, sourcesByEnvironment[key.environment]?.availability == EnvironmentAvailability.LIVE)
-    fun quickBlock(row: UnifiedTransferObservation): String? {
-        val key = row.key
-        val live = sourcesByEnvironment[key.environment]?.availability == EnvironmentAvailability.LIVE
-        return when {
-            row.started == null -> tr("combined_transfers_screen.this_transfers_running_state_is_not_known",
-                "This transfer's running state is not known yet. Refresh before changing it.")
-            lifecycleEligible(key, live) || typedCommandsReady(key) -> null
-            key.environment != EnvironmentSnapshots.LOCAL && key.environment != serverId ->
-                tr("combined_transfers_screen.connect_to_this_remote_client_in_connections",
-                    "Connect to this remote client in Connections to control its transfers.")
-            key.environment == EnvironmentSnapshots.LOCAL && !inventory.localRunning ->
-                tr("combined_transfers_screen.open_transfers_on_this_device_to_start",
-                    "Open transfers on this device to start the local client.")
-            else -> tr("combined_transfers_screen.this_transfer_list_is_out_of_date",
-                "This transfer list is out of date. Refresh or reconnect before making changes.")
-        }
-    }
-    // One exact transfer's Start or Stop, the same in its list row and in Details.
-    val quickStartStop: @Composable (UnifiedTransferObservation, Modifier, Boolean) -> Unit = { row, cell, compact ->
-        val key = row.key
-        val known = row.started
+    // Uses the SAME canonical command path as batch tools (exact key, per-environment gate, readback, no blind
+    // retry) and reports truthfully.
+    fun quickCommand(key: UnifiedTransferKey, start: Boolean) {
         val typed = typedLifecycleProfiles(protocolProfiles, protocolAllowed, setOf(key.environment),
             protocolSources.registration)
-        val running = batchControls.quickRunning == key && !batchControls.quickRecheck
-        val label = if (known == true) tr("common.stop", "Stop") else tr("common.start", "Start")
-        ActionTile(if (running) (if (known == true) tr("common.stopping", "Stopping…") else tr("combined_transfers_screen.starting", "Starting…")) else label,
-            if (known == true) ChunksColors.Purple else ChunksColors.Green, onClick = {
-            val start = known != true
-            batchControls.quickRunning = key
-            batchControls.quickResults = batchControls.quickResults - key
-            val snapshot = sources
-            val owner = batchIdentity
-            val lifecycle = server?.lifecycle
-            val capturedServer = server
-            val targetServer = serverId
-            ProtocolOperationReceipts.install(context)
-            val typedReceipts = ProtocolOperationReceipts.owner
-            batchScope.launch {
-                if (latestBatchIdentity.value != owner) return@launch
-                try {
-                    val queueResults = mutableListOf<String>()
-                    val report = describeCombinedBatchSafely({ rowLabels[it] ?: labels[it] ?: it.value }) {
-                        runCombinedLifecycle(setOf(key), start, snapshot, lifecycle, targetServer,
-                            serverSource = capturedServer,
-                            localStart = capacityDialog.startHandler(context, setOf(key), queueResults) {
-                                latestBatchIdentity.value == owner
-                            },
-                            reviewStillCurrent = { latestBatchIdentity.value == owner },
-                            typed = combinedTypedLifecycle(typed, snapshot, typedReceipts, {
-                                latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
-                            }, protocolSources.registration))
-                    }
-                    if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
-                } finally {
-                    if (latestBatchIdentity.value == owner) typed.forEach { protocolSources.reload(it.environment) }
-                    if (latestBatchIdentity.value == owner) batchControls.quickRunning = null
+        batchControls.quickRunning = key
+        batchControls.quickResults = batchControls.quickResults - key
+        val snapshot = sources
+        val owner = batchIdentity
+        val lifecycle = server?.lifecycle
+        val capturedServer = server
+        val targetServer = serverId
+        ProtocolOperationReceipts.install(context)
+        val typedReceipts = ProtocolOperationReceipts.owner
+        batchScope.launch {
+            if (latestBatchIdentity.value != owner) return@launch
+            try {
+                val queueResults = mutableListOf<String>()
+                val report = describeCombinedBatchSafely({ rowLabels[it] ?: labels[it] ?: it.value }) {
+                    runCombinedLifecycle(setOf(key), start, snapshot, lifecycle, targetServer,
+                        serverSource = capturedServer,
+                        localStart = capacityDialog.startHandler(context, setOf(key), queueResults) {
+                            latestBatchIdentity.value == owner
+                        },
+                        reviewStillCurrent = { latestBatchIdentity.value == owner },
+                        typed = combinedTypedLifecycle(typed, snapshot, typedReceipts, {
+                            latestBatchIdentity.value == owner && protocolOwnerCurrent(it)
+                        }, protocolSources.registration))
                 }
+                if (latestBatchIdentity.value == owner) batchControls.quickResults = batchControls.quickResults + (key to (report + queueResults))
+            } finally {
+                if (latestBatchIdentity.value == owner) typed.forEach { protocolSources.reload(it.environment) }
+                if (latestBatchIdentity.value == owner) batchControls.quickRunning = null
             }
-        }, enabled = quickBlock(row) == null && batchControls.quickRunning == null && !batchControls.batchRunning &&
-            TransferRemovals.run(key)?.phase != RemovalPhase.RUNNING,
-            modifier = cell.semantics {
-                contentDescription = "$label ${row.displayName}"
-            }, icon = if (known == true) R.drawable.chunks_glyph_stop else R.drawable.chunks_glyph_play,
-            stacked = compact, compact = compact, identity = tr("common.start_stop", "Start/Stop"))
+        }
+    }
+    val quickStartStop: @Composable (UnifiedTransferObservation, Modifier, Boolean) -> Unit = { row, cell, compact ->
+        QuickStartStop(row, cell, compact, commands, batchControls, ::quickCommand)
     }
     if (focusedKey != null) {
-        // The same observed source collection is the only detail authority.
-        // Saved servers remain read-only here, even when credentials enabled a
-        // manual listing. Never switch sign-in context or reuse a matching hash.
-        val details = UnifiedTransferDetails.resolve(
-            focusedKey, sources,
-            if (focusedKey.environment == EnvironmentSnapshots.LOCAL)
-                EnvironmentCapabilities.local() else detailProbes.capabilitySnapshot,
-            System.currentTimeMillis()
-        )
-        val verifiedOwner = verifiedCombinedLifecycleOwner(server, serverId)
-        // An Android picker temporarily backgrounds this Activity. The privacy
-        // read deliberately hides Details controls while its new epoch loads.
-        // Keep the in-flight chooser at the exact route above those controls.
-        val mappingProfile = protocolProfiles.singleOrNull {
-            it.environment == focusedKey.environment && it.operations != null &&
-                it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT
-        }
-        val mappingOwner: Any? = mappingProfile?.identityWitness
-            ?: verifiedOwner.takeIf { focusedKey.environment == serverId }
-        val mappingFolderPicker = mappingOwner?.let { owner ->
-            val admitted = privacyEvidence?.let {
-                if (mappingProfile != null) focusedKey.environment in protocolAllowed else serverPrivacy?.mayShow == true
-            }
-            key(focusedKey, owner, policyRevision) { rememberRemotePathFolderPicker(admitted) }
-        }
-        val runDocumentPicker = if (mappingProfile != null && focusedKey.identity.v2 != null)
-            key(focusedKey, mappingProfile.identityWitness, policyRevision) {
-                rememberRunDocumentPicker(privacyEvidence?.let { focusedKey.environment in protocolAllowed })
-            } else null
-        val readOnlyProbe = server?.lifecycle?.probe?.takeIf {
-            focusedKey.environment == serverId &&
-                verifiedOwner != null &&
-                serverPrivacy?.mayShow == true &&
-                details.readState == TransferDetailReadState.CURRENT
-        }
-        val stallProbe = server?.lifecycle?.inspectStall?.takeIf {
-            focusedKey.environment == serverId &&
-                verifiedOwner != null &&
-                serverPrivacy?.mayShow == true && !server.stale &&
-                details.readState == TransferDetailReadState.CURRENT
-        }
-        // Reuse the existing exact-account rTorrent Remove control inside
-        // canonical Details. It owns separate destructive approval, session
-        // readback, uncertain-write latch and non-force ruTorrent data cleanup.
-        // This only moves presentation: no new mutation/executor/RPC authority.
-        val activeRemoteForRemoval = server?.authenticatedSession as? RTorrentRemote
-        val exactRemoteRow = authenticatedExactRemovalRow(focusedKey, server, serverId)
-        val canShowExactRemoval = exactRemoteRow != null &&
-            serverPrivacy?.mayShow == true && verifiedOwner != null
-        val localSource = remember(inventory.localRunning) { LocalEngineHolder.current() }
-        val localMoveSession = localSource != null && localPrivacy.mayShow
-        val localMoveReadable = localMoveSession &&
-            sourcesByEnvironment[EnvironmentSnapshots.LOCAL]?.canClaimCompleteLiveInventory == true
-        val localQueueRegistration = if (localMoveSession && focusedKey.environment == EnvironmentSnapshots.LOCAL) {
-            inventory.localFrame.entries.singleOrNull {
-                it.infoHash.equals(focusedKey.identity.legacyLocator(), ignoreCase = true) &&
-                    it.verifiedV2Identity == focusedKey.identity.takeIf { id -> id.v2 != null }
-            }
-                ?.takeIf { it.metadataKnown && !it.identityUnresolved && it.nativeReviewToken.isNotBlank() }?.nativeReviewToken
-        } else null
-        val serverMoveSession = focusedKey.environment == serverId && verifiedOwner != null && serverPrivacy?.mayShow == true
-        val serverMoveReadable = serverMoveSession &&
-            sourcesByEnvironment[focusedKey.environment]?.canClaimCompleteLiveInventory == true
-        val moveReceipt = if (focusedKey.infoHash.matches(V1_TRANSFER_HASH))
-            ProtocolOperationReceipts.owner.receipt(
-                ProtocolOperationReceiptOwner.Key(focusedKey.environment.value, focusedKey.infoHash.lowercase(java.util.Locale.ROOT))
-            ) else null
-        val renameScope = aliasScopes[focusedKey.environment]?.takeUnless { details.observation?.localIdentityUnresolved == true }
-        // Copy/Move uses the shared job-only port, including the device's own
-        // engine. The explicit Copy action checks the destination independently.
-        val localClientOperations: () -> io.github.gamesbyian.chunks.rpc.ClientOperations = remember(context) {
-            { io.github.gamesbyian.chunks.rpc.ClientOperations(LocalTorrentClient.forApp(context)) }
-        }
-        // As a Move TARGET the device may start its engine: tapping "Copy job to
-        // This device" is as explicit as Add. A running engine's list must be live.
-        val localTargetOperations: () -> io.github.gamesbyian.chunks.rpc.ClientOperations = remember(context) {
-            { io.github.gamesbyian.chunks.rpc.ClientOperations(
-                LocalTorrentClient.forApp(context, startForExplicitUse = true)) }
-        }
-        val localMoveConnection = if (localPrivacy.mayShow)
-            ProtocolMoveTarget(EnvironmentSnapshots.LOCAL.value, tr("common.this_device_2", "This device"),
-                aliasScopes[EnvironmentSnapshots.LOCAL], ownerCurrent = { latestDetailScope.value.localMayShow },
-                createOperations = localTargetOperations) else null
-        val localMoveTarget = localMoveConnection?.takeUnless { inventory.localRunning && inventory.localFrame.stale }
-        val rtorrentMoveConnection = (server?.authenticatedSession as? RTorrentRemote)?.takeIf {
-            serverId != null && serverPrivacy?.mayShow == true && it.addAccountScope() == server?.aliasScope
-        }?.let { remote ->
-            ProtocolMoveTarget(requireNotNull(serverId).value,
-                labels[serverId]?.withoutRemotePrefix() ?: "rTorrent", aliasScopes[serverId],
-                connectionWitness = remote, ownerCurrent = {
-                    latestDetailScope.value.server?.authenticatedSession === remote &&
-                        latestDetailScope.value.serverId == serverId && latestDetailScope.value.serverMayShow
-                }) {
-                io.github.gamesbyian.chunks.rpc.ClientOperations(
-                    io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(remote))
-            }
-        }
-        val rtorrentMoveTarget = rtorrentMoveConnection?.takeIf { server?.stale == false }
-        // Metadata-late Smart Routing Ask: an advisory Move suggestion once the
-        // job's real name is known. Read-only; never moves anything by itself.
-        val routingPolicy by androidx.compose.runtime.produceState<
-            io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Policy?>(null, context) {
-            value = withContext(Dispatchers.IO) {
-                (runCatching { io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore(context).read() }.getOrNull()
-                    as? io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Read.Ready)?.policy
-            }
-        }
-        // A Transfers filter does not change which destination was authenticated.
-        val routingSnapshots = sources.associateBy { it.environment }
-        fun moveSuggestionFor(targets: List<ProtocolMoveTarget>, fileNames: List<String> = emptyList()): Pair<String, String>? =
-            io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.moveSuggestion(
-                routingPolicy, details.observation?.originalName, details.observation?.metadataPending,
-                focusedKey.environment.value,
-                targets.map { target ->
-                    // Catalog snapshots already fence old reads by exact profile,
-                    // authenticated identity, privacy and freshness.
-                    io.github.gamesbyian.chunks.model.SmartRoutingPreview.Destination(
-                        target.id, label = target.label,
-                        live = routingSnapshots[EnvironmentId(target.id)]
-                            ?.canClaimCompleteLiveInventory == true,
-                        acceptsAdd = true, placeKnown = true
-                    )
-                },
-                fileNames, sizeBytes = details.observation?.sizeBytes
-            )?.let { it.environmentId to it.basis }
-        val protocolMoveTargets = availableMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
-        val addOnlyTargets = addOnlyMoveTargets(protocolProfiles, protocolAllowed, aliasScopes, protocolOwnerCurrent)
-        val moveConnections = (protocolMoveTargets + addOnlyTargets + listOfNotNull(localMoveConnection, rtorrentMoveConnection))
-            .associate { it.id to it.connectionWitness }
-        // Transmission / qBittorrent / Deluge: the exact typed profile's own
-        // write-capable session, through the ONE shared operation workflow.
-        val focusedProtocol = protocolProfiles.firstOrNull { it.environment == focusedKey.environment }
-            ?.takeIf { it.operations != null && it.environment in protocolAllowed }
-        val copyOwner = combinedDetailCopyOwner(details, latestDetailScope, localSource,
-            verifiedOwner.takeIf { focusedKey.environment == serverId }, focusedProtocol,
-            focusedProtocol?.let { protocolPrivacyScopes[it.environment] }
-                ?: serverPrivacyScope.takeIf { focusedKey.environment == serverId },
-            protocolOwnerCurrent)
-        val focusedProtocolListing = focusedProtocol?.let { profile ->
-            protocolSources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }
-        }
-        val biglyRead = protocolProfiles.singleOrNull { it.environment == focusedKey.environment &&
-            it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.BIGLYBT &&
-            it.environment in protocolAllowed && protocolOwnerCurrent(it) }
-        val protocolOperations: (@Composable () -> Unit)? = if (biglyRead != null) ({
-            val listing = protocolSources.listings[biglyRead.environment]
-            val reports = listing?.biglyReports
-            val biglyTargets = (protocolMoveTargets + addOnlyTargets).filter { it.id != biglyRead.id } +
-                listOfNotNull(rtorrentMoveTarget, localMoveTarget)
-            if (reports != null && listing.witness == biglyRead.identityWitness) {
-                val fresh = !listing.loading && !listing.failed && details.readState == TransferDetailReadState.CURRENT
-                val job = reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == focusedKey.infoHash }
-                if (job?.reportedDirectory != null && fresh) InSection(DetailsSection.DIAGNOSTICS) { BiglyRegistrationReports(reports, job, biglyRead.aliasScope) {
-                    protocolOwnerCurrent(biglyRead)
-                } }
-                if (job?.catalogIdentity?.v1 != null && job.reportedDirectory != null && reports.snapshot.instance != null) InSection(DetailsSection.COPY) {
-                    BiglyToLocalCopyControl(focusedKey.infoHash, biglyRead, details, { BiglyBtLifecycleClient(reports, job) }) {
-                        protocolOwnerCurrent(biglyRead)
-                    }
-                }
-                if (job != null && (reports.snapshot.permitsRunControl(job) || reports.snapshot.permitsSelection(job))) {
-                    var reviewed by remember(biglyRead.identityWitness, reports.snapshot.instance, job.nativeId,
-                        job.registeredAt, focusedKey, job.reportedDirectory, TransferPrivacyPolicyStore.revision,
-                        TransferPrivacyRuntime.lifecycleRevision) { mutableStateOf(false) }
-                    if (!reviewed) OnDetailsDashboard {
-                        Text(tr("combined_transfers_screen.biglybt_read_only_transfer_start_can_allocate",
-                            "BiglyBT · Read-only transfer. Start can allocate files and contact peers. Stop can leave partial files."))
-                        OutlinedButton(onClick = { reviewed = true }, enabled = fresh,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("combined_transfers_screen.review_biglybt_controls",
-                                "Review BiglyBT controls")) }
-                    } else {
-                        OnDetailsDashboard {
-                            Text(tr("combined_transfers_screen.where_available_files_offers_priority_changes_and",
-                                "Where available, Files offers priority changes and Skip for files without reported bytes while " +
-                                "stopped. Start may allocate files and contact peers. A complete seed can upload to peers. BiglyBT " +
-                                "may keep a started job waiting, and can start a waiting one when this one stops."))
-                        }
-                        val factory = remember(reports, job) {
-                            { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
-                        }
-                        ProtocolClientOperationsPanel(hash = focusedKey.infoHash, clientLabel = biglyRead.label,
-                            sourceClientId = biglyRead.id, sourceGeneration = biglyRead.identityWitness,
-                            observedStarted = details.observation?.started, current = fresh,
-                            createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
-                            moveTargets = biglyTargets, moveConnections = moveConnections,
-                            sourceAliasScope = aliasScopes[focusedKey.environment],
-                            isOwnerCurrent = { protocolOwnerCurrent(biglyRead) }, removeHosted = true,
-                            onRefreshList = { protocolSources.reload(biglyRead.environment) },
-                            listRefreshing = listing.loading, listRefreshFailed = listing.failed)
-                    }
-                } else if (job?.catalogIdentity?.v1 != null && job.reportedDirectory != null && reports.snapshot.instance != null) {
-                    // Restart, file checks, trackers and stall watches do not depend on the rest of the queue.
-                    OnDetailsDashboard { Text(tr("combined_transfers_screen.biglybt_start_stop_and_file_changes_are",
-                        "BiglyBT · Start, Stop and file changes are not available for this job while BiglyBT forces, checks or does " +
-                        "not fully report it.")) }
-                    val factory = remember(reports, job) {
-                        { io.github.gamesbyian.chunks.rpc.ClientOperations(BiglyBtLifecycleClient(reports, job)) }
-                    }
-                    ProtocolClientOperationsPanel(hash = focusedKey.infoHash, clientLabel = biglyRead.label,
-                        sourceClientId = biglyRead.id, sourceGeneration = biglyRead.identityWitness,
-                        observedStarted = details.observation?.started, current = fresh,
-                        createOperations = factory, onChanged = { protocolSources.reload(biglyRead.environment) },
-                        moveTargets = biglyTargets, moveConnections = moveConnections,
-                        sourceAliasScope = aliasScopes[focusedKey.environment],
-                        isOwnerCurrent = { protocolOwnerCurrent(biglyRead) }, removeHosted = true,
-                        onRefreshList = { protocolSources.reload(biglyRead.environment) },
-                        listRefreshing = listing.loading, listRefreshFailed = listing.failed)
-                } else OnDetailsDashboard { Text(tr("combined_transfers_screen.biglybt_read_only_transfer_biglybt_did_not",
-                    "BiglyBT · Read-only transfer. BiglyBT did not fully report this job.")) }
-            }
-        }) else ariaDetailsControls(focusedKey,
-            protocolProfiles, protocolAllowed, protocolSources, protocolOwnerCurrent,
-            details.observation?.started, details.readState == TransferDetailReadState.CURRENT) ?: focusedProtocol?.let { profile ->
-            controls@{
-                val registration = details.observation?.qbittorrentRegistration
-                if (focusedKey.identity.v2 != null && profile.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT) {
-                    if (registration != null && registration.identity == focusedKey.identity &&
-                        details.readState == TransferDetailReadState.CURRENT &&
-                        focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true) {
-                        QBittorrentRegistrationPanel(profile, registration, details.observation?.started,
-                            waiting = details.observation?.let { it.waitingToDownload || it.waitingToSeed } == true,
-                            metadataPending = details.observation?.metadataPending == true,
-                            documentPicker = runDocumentPicker,
-                            lookupActive = details.observation?.qbittorrentLookupActive == true,
-                            refresh = { protocolSources.reload(profile.environment) },
-                            copyOwner = copyOwner, folderPicker = mappingFolderPicker,
-                            others = protocolMoveTargets.filter { it.id != profile.id } + listOfNotNull(rtorrentMoveTarget)) {
-                            latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
-                                latestProtocolListings.value[profile.environment]?.let {
-                                    val snapshot = it.snapshot
-                                    it.witness == profile.identityWitness && !it.loading && !it.failed &&
-                                        snapshot?.canClaimCompleteLiveInventory == true &&
-                                        snapshot.transfers.singleOrNull { row -> row.key == focusedKey }
-                                            ?.qbittorrentRegistration == registration
-                                } == true
-                        }
-                        InSection(DetailsSection.COPY) {
-                            FullIdentityJobMove(profile.id, profile.label, aliasScopes[profile.environment], registration.identity,
-                                { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
-                                protocolMoveTargets + listOfNotNull(localMoveTarget), current = true,
-                                onChanged = { protocolSources.reload(profile.environment) }) {
-                                protocolOwnerCurrent(profile)
-                            }
-                        }
-                        InSection(DetailsSection.SPEED) {
-                            ProtocolSeedingExplanation(registration.identity.storedIdentity(), profile.label, profile.id) {
-                                val client = profile.operations?.invoke()?.client
-                                    as? io.github.gamesbyian.chunks.rpc.QBittorrentClient ?: return@ProtocolSeedingExplanation null
-                                loadReportedSeedingFacts(context, profile.id, registration, client)
-                            }
-                        }
-                        InSection(DetailsSection.FILES) {
-                            FullIdentityFinishInOrder(profile.id, profile.label, registration,
-                                { profile.operations?.invoke()?.client
-                                    as? io.github.gamesbyian.chunks.rpc.QBittorrentClient },
-                                details.readState == TransferDetailReadState.CURRENT,
-                                { protocolSources.reload(profile.environment) }) { protocolOwnerCurrent(profile) }
-                        }
-                        FullIdentityJobRemove(profile.id, profile.label, registration.identity,
-                            { profile.operations?.invoke()?.client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
-                            current = true, onChanged = { protocolSources.reload(profile.environment) }, removeHosted = true) {
-                            protocolOwnerCurrent(profile)
-                        }
-                    }
-                    return@controls
-                }
-                // Read progress regardless of identity witness, so a read in
-                // flight is never shown as an idle refresh control.
-                val rawProtocolListing = protocolSources.listings[profile.environment]
-                val protocolTargets = protocolMoveTargets.filter { it.id != profile.id } +
-                    listOfNotNull(rtorrentMoveTarget, localMoveTarget)
-                ProtocolClientOperationsPanel(
-                    hash = focusedKey.infoHash,
-                    clientLabel = profile.label,
-                    removeHosted = true,
-                    sourceClientId = profile.id,
-                    transferName = details.observation?.originalName,
-                    observedStarted = details.observation?.started,
-                    waitingForDownload = details.observation?.waitingToDownload == true,
-                    waitingToSeed = details.observation?.waitingToSeed == true,
-                    unfinished = details.observation?.progressPpm?.let { it < 1_000_000 } == true,
-                    current = details.readState == TransferDetailReadState.CURRENT &&
-                        focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true &&
-                        focusedKey.infoHash.matches(V1_TRANSFER_HASH),
-                    createOperations = requireNotNull(profile.operations),
-                    onChanged = { protocolSources.reload(profile.environment) },
-                    // Only where a fresh list can make these controls current again:
-                    // an out-of-date, offline, failed or still-loading read. Never for
-                    // a job that a complete list no longer shows, a locked client or
-                    // an inventory the client cannot report completely.
-                    onRefreshList = if (focusedKey.infoHash.matches(V1_TRANSFER_HASH) &&
-                        (details.readState == TransferDetailReadState.STALE ||
-                            details.readState == TransferDetailReadState.OFFLINE ||
-                            rawProtocolListing?.failed == true || rawProtocolListing?.loading == true))
-                        ({ protocolSources.reload(profile.environment) }) else null,
-                    listRefreshing = rawProtocolListing?.loading == true,
-                    listRefreshFailed = rawProtocolListing?.failed == true,
-                    reviewedQueueReadPending = {
-                        latestDetailScope.value.focus == focusedKey && protocolOwnerCurrent(profile) &&
-                            CombinedProtocolRefreshPolicy.hasPendingReadOf(latestProtocolListings.value[profile.environment],
-                                profile.identityWitness, focusedKey, System.currentTimeMillis())
-                    },
-                    moveTargets = protocolTargets + addOnlyTargets,
-                    moveConnections = moveConnections,
-                    suggestedTarget = moveSuggestionFor(protocolTargets),
-                    routingMetadataPending = details.observation?.metadataPending,
-                    suggestForFiles = { names -> moveSuggestionFor(protocolTargets, names) },
-                    sourceAliasScope = aliasScopes[focusedKey.environment],
-                    sourceGeneration = profile.identityWitness,
-                    canReconcile = focusedProtocolListing?.snapshot?.canClaimCompleteLiveInventory == true,
-                    observedDownloadDirectory = details.observation?.reportedSaveFolder,
-                    isOwnerCurrent = { protocolOwnerCurrent(profile) },
-                    remoteFolderPicker = mappingFolderPicker,
-                    copyOwner = copyOwner,
-                    recoveryActivity = { recoveryActivity = it },
-                    operationActivity = { protocolActionActivity = it }
-                )
-                if (focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
-                    val createOperations = requireNotNull(profile.operations)
-                    InSection(DetailsSection.COPY) {
-                        ClientToLocalCopyControl(focusedKey.infoHash, profile, details, { createOperations().client }) {
-                            protocolOwnerCurrent(profile)
-                        }
-                        LocalToClientFillControl(focusedKey.infoHash, profile, details, { createOperations().client }) {
-                            protocolOwnerCurrent(profile)
-                        }
-                        ServerToServerFillControl(focusedKey.identity, profile.label, profile.host, profile.identityWitness,
-                            current = details.readState == TransferDetailReadState.CURRENT,
-                            complete = details.observation?.progressPpm == 1_000_000,
-                            others = protocolTargets.filter { it.id != EnvironmentSnapshots.LOCAL.value },
-                            createClient = { createOperations().client }) { protocolOwnerCurrent(profile) }
-                    }
-                    InSection(DetailsSection.SPEED) {
-                        ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
-                            loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
-                        }
-                    }
-                }
-            }
-        }
-        Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-        UnifiedTransferDetailPanel(
-            detail = details,
-            connection = (protocolMoveTargets + listOfNotNull(rtorrentMoveConnection)).firstOrNull { it.id == focusedKey.environment.value }
-                ?: biglyRead?.let { profile -> biglyReadConnection(profile, protocolSources, focusedKey.infoHash) { protocolOwnerCurrent(profile) } },
-            privateOwnerScope = renameScope,
-            naming = if (renameScope == null || details.observation?.aliasOwner != focusedKey) null else ({ transfer ->
-                val media by io.github.gamesbyian.chunks.media.rememberTransferMedia(
-                    io.github.gamesbyian.chunks.media.MediaTransferKey.of(transfer.key), transfer.originalName)
-                TransferNaming(
-                    originalName = transfer.originalName, hash = rowKeyText(transfer.key),
-                    alias = transfer.displayName.takeIf { it != transfer.originalName },
-                    onSave = { value ->
-                        // Chunks display alias for this exact owner scope + hash only.
-                        runCatching { TransferAliasStore(context).save(renameScope, transfer.key.storedIdentity(), value) }
-                            .getOrDefault(false)
-                    },
-                    identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment, transfer.originalName))
-            }),
-            environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) tr("common.local", "Local")
-                else savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel
-                    ?: rowLabels[focusedKey.environment]?.withoutRemotePrefix() ?: tr("common.remote_client", "Remote client"),
-            environmentHue = hueFor(focusedKey.environment),
-            exactEnvironmentLabel = labels[focusedKey.environment]?.withoutRemotePrefix(),
-            onBack = { detailTarget.close() },
-            removal = { transfer, cell -> HostedRemoveControl(removalHost, transfer, cell, compact = true) },
-            removing = removalChoosing(focusedKey, removalHost.asking(focusedKey)),
-            // Local and rTorrent use the list's own command. Other clients bring theirs, with their queue review.
-            startStop = if (focusedKey.environment == EnvironmentSnapshots.LOCAL || focusedKey.environment == serverId)
-                ({ transfer, cell -> quickStartStop(transfer, cell, true) }) else null,
-            startStopResult = listOfNotNull(details.observation?.takeIf { details.readState == TransferDetailReadState.CURRENT &&
-                (focusedKey.environment == EnvironmentSnapshots.LOCAL || focusedKey.environment == serverId) }?.let(::quickBlock)) +
-                batchControls.quickResults[focusedKey].orEmpty(),
-            // A Remove's outcome is retained after its job leaves the list (incomplete or
-            // uncertain deletions must stay visible), so Details keeps showing it.
-            localOperations = if (focusedKey.environment == EnvironmentSnapshots.LOCAL &&
-                localPrivacy?.mayShow != false &&
-                (details.readState == TransferDetailReadState.CURRENT || (moveReceipt != null && localMoveSession) ||
-                    localQueueRegistration != null ||
-                    LocalDetailsRuns.outcomes[focusedKey.storedIdentity()] != null)) ({
-                val current = details.readState == TransferDetailReadState.CURRENT
-                DetailsColumn {
-                    if (focusedKey.identity.v2 != null && localSource != null && localQueueRegistration != null) {
-                        InSection(DetailsSection.PRIORITY) {
-                            LocalVerifiedQueueOrder(focusedKey, localQueueRegistration, localSource,
-                                details.observation, copyOwner, current && !inventory.localFrame.stale && localMoveReadable)
-                        }
-                    }
-                    if (localSource != null && copyOwner != null) {
-                        LocalStartReceiptReview(focusedKey, details.observation?.localRegistration, localSource,
-                            copyOwner, current && !inventory.localFrame.stale)
-                    }
-                    if (current && details.observation?.started == true && details.observation.metadataPending == false)
-                        LocalRunningRecheck()
-                    if (current && !inventory.localFrame.stale && details.observation?.started == false && localSource != null) {
-                        val row = requireNotNull(details.observation)
-                        val token = row.localRegistration
-                        val place = row.reportedSaveFolder
-                        if (!token.isNullOrBlank() && !place.isNullOrBlank() && row.key == focusedKey) {
-                            localRecheckOwner(row)?.let { recheckOwner ->
-                                LocalStoppedRecheckControl(recheckOwner) {
-                                    if (LocalEngineHolder.current() !== localSource) null else localSource.recheckDetail(row)
-                                }
-                            }
-                            val owner = io.github.gamesbyian.chunks.engine.LocalFolderOwner(focusedKey.identity, token, place)
-                            val locator = focusedKey.identity.legacyLocator()
-                            androidx.compose.runtime.key(localSource, focusedKey, token) {
-                                val history = remember(context) {
-                                    io.github.gamesbyian.chunks.engine.LocalFolderHistory { context.noBackupFilesDir }
-                                }
-                                InSection(DetailsSection.STORAGE) {
-                                    SettingsCard {
-                                    LocalFolderHistoryReview(history, owner, localSource)
-                                    LocalPendingReattachmentRecovery(owner) {
-                                        if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
-                                    }
-                                    LocalRenamedFileReview(locator, copyOwner, owner) {
-                                        if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
-                                    }
-                                    LocalFileRename(locator, owner) {
-                                        if (LocalEngineHolder.current() === localSource) EngineLocalDetailsPort(localSource) else null
-                                    }
-                                    LocalMovedFolderRecovery(locator, find = { roots, cancelled ->
-                                        if (LocalEngineHolder.current() !== localSource) null
-                                        else localSource.findFolder(locator, roots, cancelled, owner,
-                                            localRecoveryClues(context.applicationContext, focusedKey, row.displayName, roots))
-                                    }, rebind = { candidate ->
-                                        if (LocalEngineHolder.current() !== localSource) null
-                                        else history.switch(candidate, copied = false) {
-                                            localSource.rebindMovedFolder(locator, candidate)
-                                        }
-                                    })
-                                    LocalPayloadRelocation(locator, copy = { to, cancelled, progress ->
-                                        if (LocalEngineHolder.current() !== localSource) null
-                                        else history.copy(owner, to) {
-                                            localSource.copyReviewedPayload(locator, to, cancelled, progress, owner)
-                                        }
-                                    }, switch = { made ->
-                                        if (LocalEngineHolder.current() !== localSource) null
-                                        else history.switch(made.candidate, copied = true) { localSource.switchToCopy(made) }
-                                    }, removeOriginals = { made ->
-                                        if (LocalEngineHolder.current() !== localSource) null
-                                        else history.remove(made) { localSource.removeOriginalFiles(made) }
-                                    })
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (current && !inventory.localFrame.stale && details.observation?.started == false) {
-                        InSection(DetailsSection.STORAGE) {
-                            LocalForeignPartialStartRecovery(focusedKey.identity.legacyLocator(), copyOwner, details.observation)
-                        }
-                    }
-                    // Full Details parity with server jobs: files & priorities and Remove.
-                    LocalDetailsOperations(focusedKey.infoHash, current = current, stale = inventory.localFrame.stale,
-                        outcomeKey = focusedKey.storedIdentity(), removeHosted = true,
-                        copyOwner = copyOwner, reviewedRegistration = details.observation)
-                    // Job-only Copy/Move to another connected client through the same
-                    // shared receipt; Local lifecycle/files/Remove above stay authoritative.
-                    val outbound = protocolMoveTargets + listOfNotNull(rtorrentMoveTarget)
-                    // A queue command temporarily invalidates inventory. Keep its exact-session
-                    // host and registration-scoped result across that refresh, even after settlement.
-                    if (focusedKey.identity.v2 != null && localMoveSession) InSection(DetailsSection.COPY) { FullIdentityJobMove(
-                        EnvironmentSnapshots.LOCAL.value, tr("common.this_device", "this device"),
-                        aliasScopes[EnvironmentSnapshots.LOCAL], focusedKey.identity,
-                        { localClientOperations().client as? io.github.gamesbyian.chunks.rpc.FullIdentityJobPort },
-                        outbound, current = current && localMoveReadable, onChanged = {}) {
-                        latestDetailScope.value.focus == focusedKey && latestDetailScope.value.localMayShow &&
-                            LocalEngineHolder.current() === localSource
-                    } }
-                    val unfinishedMove = rememberUnfinishedClientMove(EnvironmentSnapshots.LOCAL.value, focusedKey.infoHash)
-                    val legacyQueueRegistration = localQueueRegistration.takeIf { focusedKey.identity.v2 == null }
-                    if (legacyQueueRegistration != null || (localMoveSession && moveReceipt != null) ||
-                        (localMoveReadable && current && ((outbound + addOnlyTargets).isNotEmpty() || unfinishedMove))) {
-                        ProtocolClientOperationsPanel(
-                            hash = focusedKey.infoHash,
-                            clientLabel = tr("common.this_device", "this device"),
-                            sourceClientId = EnvironmentSnapshots.LOCAL.value,
-                            observedStarted = details.observation?.started,
-                            current = current && localMoveReadable && focusedKey.infoHash.matches(V1_TRANSFER_HASH),
-                            createOperations = localClientOperations,
-                            onChanged = {},
-                            moveTargets = outbound + addOnlyTargets,
-                            moveConnections = moveConnections,
-                            moveOnly = true,
-                            operationActivity = { protocolActionActivity = it },
-                            localQueueGeneration = legacyQueueRegistration,
-                            routingRegistration = details.observation?.let { row ->
-                                val token = row.localRegistration
-                                val place = row.reportedSaveFolder
-                                if (token != null && place != null && row.key == focusedKey && focusedKey.identity.v2 == null)
-                                    io.github.gamesbyian.chunks.rpc.LocalJobRegistration(token, place) else null
-                            },
-                            suggestedTarget = moveSuggestionFor(outbound),
-                            routingMetadataPending = details.observation?.metadataPending,
-                            suggestForFiles = { names -> moveSuggestionFor(outbound, names) },
-                            sourceAliasScope = aliasScopes[focusedKey.environment],
-                            sourceGeneration = EnvironmentSnapshots.LOCAL.value,
-                            canReconcile = localMoveReadable,
-                            isOwnerCurrent = {
-                                latestDetailScope.value.focus == focusedKey && latestDetailScope.value.localMayShow &&
-                                    LocalEngineHolder.current() === localSource
-                            }
-                        )
-                    }
-                }
-            }) else null,
-            exactServerOperations = if (canShowExactRemoval ||
-                (serverMoveSession && moveReceipt != null)) ({
-                val owner = requireNotNull(server)
-                val mutation = requireNotNull(owner.lifecycle)
-                val boundRemote = requireNotNull(activeRemoteForRemoval)
-                val boundRow = exactRemoteRow
-                val operationsStale = owner.stale ||
-                    details.readState != TransferDetailReadState.CURRENT ||
-                    sourcesByEnvironment[focusedKey.environment]
-                        ?.canClaimCompleteLiveInventory != true
-                DetailsColumn {
-                    if (canShowExactRemoval && boundRow != null) {
-                        RemoteHashRecheckControl(
-                            remote = boundRemote, transfer = boundRow,
-                            aliasScope = owner.aliasScope,
-                            snapshotStale = operationsStale, mainView = owner.fullView,
-                            onMutationStarted = mutation.begin, onSettled = mutation.settled
-                        )
-                        // The SAME exact authenticated adapter and lease. File
-                        // reads are explicit, bounded and privacy-gated; the
-                        // already-reviewed existing priority/ordering components
-                        // independently verify every consequential write.
-                        CanonicalRemoteFilesControls(
-                            remote = boundRemote, transfer = boundRow,
-                            aliasScope = owner.aliasScope,
-                            snapshotStale = operationsStale,
-                            mainView = owner.fullView,
-                            snapshotRevision = owner.snapshotRevision,
-                            onMutationStarted = mutation.begin,
-                            onSettled = mutation.settled,
-                            recoveryActivity = { recoveryActivity = it },
-                            recoveryOwnerCurrent = {
-                                val live = latestDetailScope.value
-                                live.focus == focusedKey && live.serverMayShow && live.serverId == focusedKey.environment &&
-                                    verifiedCombinedLifecycleOwner(live.server, live.serverId) === boundRemote
-                            },
-                            retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
-                                details.readState == TransferDetailReadState.STALE,
-                            files = serverId?.let { RemoteFilesOwner(it.value,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent", copyOwner,
-                                details.observation?.displayName) }
-                        )
-                        // F08.07: the same exact adapter and lease, one read-only peer read on request.
-                        val peerClient = remember(boundRemote) {
-                            io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote)
-                        }
-                        InSection(DetailsSection.PEERS) {
-                            RemotePeerChecks(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                current = !operationsStale, client = peerClient, copyOwner = copyOwner)
-                            RemoteDetailsPeers(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                current = !operationsStale, client = peerClient)
-                        }
-                        InSection(DetailsSection.COPY) {
-                            LocalToClientFillControl(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                generation = boundRemote, current = !operationsStale,
-                                complete = boundRow.completedBytes == boundRow.sizeBytes, createClient = { peerClient },
-                                isOwnerCurrent = { copyOwner?.current() == true }) { boundRemote.peerSource(boundRow.hash) }
-                            ServerToServerFillControl(focusedKey.identity,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent", host = null,
-                                generation = boundRemote, current = !operationsStale,
-                                complete = boundRow.completedBytes == boundRow.sizeBytes, others = protocolMoveTargets,
-                                createClient = { peerClient }) { copyOwner?.current() == true }
-                        }
-                        InSection(DetailsSection.PEERS) {
-                            // F08.12: the same adapter, one read-only tracker read on request.
-                            RemoteTrackerStatusCheck(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                current = !operationsStale, client = peerClient, copyOwner = copyOwner)
-                        }
-                        RemoteDetailsSources(boundRow.hash,
-                            labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                            serverId?.value, current = !operationsStale, client = peerClient,
-                            ownerCurrent = { copyOwner?.current() == true })
-                        InSection(DetailsSection.PEERS) {
-                            RemoteAnnounceControl(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                focusedKey.environment.value, current = !operationsStale, client = peerClient,
-                                ownerCurrent = { copyOwner?.current() == true })
-                        }
-                        InSection(DetailsSection.DIAGNOSTICS) {
-                            RemoteStallControl(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                focusedKey.environment.value, running = boundRow.started && boundRow.completedBytes < boundRow.sizeBytes,
-                                current = !operationsStale, client = peerClient,
-                                ownerCurrent = { copyOwner?.current() == true },
-                                saved = { RTorrentStallClient.saved(it, focusedKey.environment.value) })
-                        }
-                        InSection(DetailsSection.PEERS) {
-                            // F08.11: rTorrent's list read has no swarm counts; one read-only read on request.
-                            RemoteSwarmHealthCheck(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                current = !operationsStale, client = peerClient, copyOwner = copyOwner)
-                        }
-                        if (!operationsStale && copyOwner != null) {
-                            RTorrentPieceMapPanel(boundRemote, boundRow.hash, boundRow.started) { copyOwner.current() }
-                        }
-                        InSection(DetailsSection.STORAGE) {
-                            // F03.24: the same adapter; the original torrent only through the read-only ruTorrent source export.
-                            RemoteFilesOnThisDevice(boundRow.hash,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent",
-                                clientId = requireNotNull(serverId).value, current = !operationsStale, client = peerClient,
-                                metainfo = { boundRemote.readOriginalMetainfo(it) },
-                                copyOwner = copyOwner, folderPicker = requireNotNull(mappingFolderPicker))
-                        }
-                        InSection(DetailsSection.SHARE) {
-                            if (!operationsStale) key(serverId, boundRemote, boundRow.hash) {
-                                MetainfoReviewSection(
-                                    infoHash = boundRow.hash, read = { boundRemote.readOriginalMetainfo(boundRow.hash) },
-                                    enabled = true, reviewTag = ChunksSemantics.DETAILS_RTORRENT_METAINFO_REVIEW,
-                                    shareTag = null, explainFailure = null, copyOwner = copyOwner,
-                                    unavailableMessage = tr("combined_transfers_screen.the_connected_rutorrent_source_plugin_did_not",
-                                        "The connected ruTorrent Source plugin did not provide a complete .torrent definition for " +
-                                        "this transfer.")
-                                )
-                            }
-                            TransferMagnetShareSection(boundRow.hash, boundRow.name, isPrivate = null,
-                                enabled = !operationsStale, tag = "chunks.details.rtorrent.share")
-                        }
-                    }
-                    // Use the exact same Copy/Move receipt controller as the
-                    // other protocols. Existing rTorrent lifecycle/Remove/Files
-                    // controls remain authoritative and are never duplicated.
-                    val unfinishedMove = rememberUnfinishedClientMove(requireNotNull(serverId).value, focusedKey.infoHash)
-                    val connectedTargets = protocolMoveTargets.filter { it.id != requireNotNull(serverId).value } +
-                        listOfNotNull(localMoveTarget)
-                    if ((((connectedTargets + addOnlyTargets).isNotEmpty() || unfinishedMove) && !operationsStale) ||
-                        (moveReceipt != null && serverMoveSession)) {
-                        ProtocolClientOperationsPanel(
-                            hash = focusedKey.infoHash,
-                            clientLabel = labels[requireNotNull(serverId)]?.withoutRemotePrefix() ?: "rTorrent",
-                            sourceClientId = serverId.value,
-                            observedStarted = details.observation?.started,
-                            current = details.readState == TransferDetailReadState.CURRENT &&
-                                !operationsStale && focusedKey.infoHash.matches(V1_TRANSFER_HASH),
-                            // Stable per bound session: a new adapter per recomposition
-                            // would re-read the server session on every list refresh.
-                            createOperations = remember(boundRemote) {
-                                {
-                                    io.github.gamesbyian.chunks.rpc.ClientOperations(
-                                        io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote))
-                                }
-                            },
-                            onChanged = owner.refresh,
-                            moveTargets = connectedTargets + addOnlyTargets,
-                            moveConnections = moveConnections,
-                            moveOnly = true,
-                            operationActivity = { protocolActionActivity = it },
-                            suggestedTarget = moveSuggestionFor(connectedTargets),
-                            routingMetadataPending = details.observation?.metadataPending,
-                            suggestForFiles = { names -> moveSuggestionFor(connectedTargets, names) },
-                            sourceAliasScope = aliasScopes[focusedKey.environment],
-                            sourceGeneration = boundRemote.commandGeneration,
-                            canReconcile = serverMoveReadable,
-                            isOwnerCurrent = {
-                                latestDetailScope.value.focus == focusedKey && latestDetailScope.value.serverId == serverId &&
-                                    latestDetailScope.value.serverMayShow &&
-                                    verifiedCombinedLifecycleOwner(latestDetailScope.value.server, serverId) === boundRemote
-                            }
-                        )
-                    }
-                    // rTorrent has no native seeding limits; its global throttles still cap uploads.
-                    val seedingEnvironment = io.github.gamesbyian.chunks.seeding.RemoteSeeding.environmentOf(boundRemote)
-                    if (seedingEnvironment != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
-                        InSection(DetailsSection.SPEED) {
-                            ProtocolSeedingExplanation(focusedKey.infoHash,
-                                labels[requireNotNull(serverId)]?.withoutRemotePrefix() ?: "rTorrent", seedingEnvironment) {
-                                loadSeedingFacts(context, seedingEnvironment, focusedKey.infoHash,
-                                    io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote), limitsSupported = false)
-                            }
-                        }
-                    }
-                }
-            }) else protocolOperations,
-            onOpenOwningList = openFor(focusedKey),
-            copyOwner = copyOwner,
-            onCheckCapabilities = readOnlyProbe?.let { probe ->
-                { detailProbes.requestCapabilities(probeBinding, probe) }
-            },
-            capabilityCheckInProgress = detailProbes.capabilityInProgress,
-            capabilityCheckError = detailProbes.capabilityError,
-            onInspectStall = stallProbe?.let { inspect ->
-                { detailProbes.requestStall(probeBinding, inspect) }
-            },
-            stallCheckInProgress = detailProbes.stallInProgress,
-            stallReport = detailProbes.stallReport,
-            stallCheckError = detailProbes.stallError,
-            similar = { transfer ->
-                SimilarTransfersHost(transfer.key, { sources },
-                    environmentLabel = { labels[it] },
-                    environmentColor = { id -> hueFor(id)?.let { it.displayColor } ?: ChunksColors.Outline },
-                    onOpen = { key -> detailTarget.open(key) })
-            }
-        )
-        }
-        ActivityStrip(activityItems)
-        if (showNavigationFooter) AuthenticatedTransfersFooter(
-            optionsOpen = null,
-            onTransfers = { detailTarget.close() },
-            onAdd = onAddToLocal ?: onOpenLocal,
-            onOptions = { detailTarget.close(); disclosures.showingViewOptions = true },
-            onConnections = onConnections,
-            activeDestination = FooterDestination.TRANSFERS
-        )
-        }
+        CombinedDetailsFrame(server, savedProfiles, protocolProfiles, protocolOwnerCurrent, access, privacy, protocolSources,
+            sources, sourcesByEnvironment, commands, presentation, inventory, batchControls, disclosures, removalHost,
+            detailProbes, probeBinding, latestDetailScope, activityItems, ::openFor, quickStartStop)
+            .CombinedDetailsPane(focusedKey, detailTarget, onOpenLocal, onAddToLocal, onConnections, showNavigationFooter,
+                onRecovery = { recoveryActivity = it }, onOperation = { protocolActionActivity = it })
     } else {
     // The same measured Transfers / Add / Options footer as the local device and
     // rTorrent lists. Each action only moves within this view: Add leads to
@@ -1874,7 +971,7 @@ internal fun CombinedTransfersScreen(
                     })
             } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
                 enabled = !batchControls.selecting && !batchControls.findingFiles,
-                available = commandsReady(row.key), removal = SwipeRemoval(removalHost, row),
+                available = commands.ready(row.key), removal = SwipeRemoval(removalHost, row),
                 onReview = { openRowReview(row, it) }) {
                 CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
                     visibleEnvironmentLabel = rowLabels[row.key.environment],
@@ -1896,8 +993,8 @@ internal fun CombinedTransfersScreen(
                     actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles) { openRowReview(row, it) },
                     controls = if (batchControls.selecting || batchControls.findingFiles) null else ({ expanded ->
                         TransferRowControls(row, expanded, fresh = source?.canClaimCompleteLiveInventory == true,
-                            connected = commandsReady(row.key),
-                            recheck = rowRecheck(row, commandsReady(row.key),
+                            connected = commands.ready(row.key),
+                            recheck = rowRecheck(row, commands.ready(row.key),
                                 running = batchControls.quickRunning == row.key && batchControls.quickRecheck,
                                 busy = batchControls.quickRunning != null || batchControls.batchRunning ||
                                     TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING),
@@ -1910,7 +1007,7 @@ internal fun CombinedTransfersScreen(
                                         TransferPrivacyRuntime.lifecycleRevision == privacyRevision
                                 }
                             },
-                            notes = listOfNotNull(quickBlock(row)) + batchControls.quickResults[row.key].orEmpty(),
+                            notes = listOfNotNull(commands.blocked(row)) + batchControls.quickResults[row.key].orEmpty(),
                             open = { section ->
                                 DetailsShortcut.open(row.key, section)
                                 detailTarget.open(row.key)
@@ -2351,7 +1448,7 @@ internal fun CombinedTransfersScreen(
                             ?.takeIf { it.witness == profile.identityWitness }
                     }
                     val status = when {
-                        source.environment in invalidSavedProfiles ->
+                        source.environment in access.invalidSaved ->
                             tr("combined_transfers_screen.saved_account_identity_could_not_be_verified",
                                 "Saved account identity could not be verified; reconnect this profile")
                         privacyEvidence == null ->
@@ -2691,7 +1788,7 @@ private fun rememberCombinedObservedInventory(
     context: Context,
     rawSources: List<EnvironmentTransferSnapshot>,
     aliasScopes: Map<EnvironmentId, String>,
-    batchIdentity: CombinedBatchViewIdentity,
+    batchIdentity: CombinedBatchIdentity,
     mediaPrivacyEpoch: String,
     batchScope: kotlinx.coroutines.CoroutineScope,
     now: Long
@@ -2767,7 +1864,7 @@ private fun rememberCombinedObservedInventory(
     return sources
 }
 
-private fun availableMoveTargets(
+internal fun availableMoveTargets(
     protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
     aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
 ) =
@@ -2780,7 +1877,7 @@ private fun availableMoveTargets(
     }
 
 /** aria2 and BiglyBT take a copied job through their own Add, always stopped. They are no connection to an existing job. */
-private fun addOnlyMoveTargets(
+internal fun addOnlyMoveTargets(
     protocolProfiles: List<CombinedReadOnlyProtocolProfile>, protocolAllowed: Set<EnvironmentId>,
     aliasScopes: Map<EnvironmentId, String>, protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean
 ) = protocolProfiles.filter { it.operations == null && it.addOnly != null && it.environment in protocolAllowed }
@@ -2798,7 +1895,7 @@ private fun addOnlyMoveTargets(
     }
 
 /** Read-only facts of one listed BiglyBT job. Its reports are bound to the read that listed it. */
-private fun biglyReadConnection(profile: CombinedReadOnlyProtocolProfile, sources: CombinedProtocolSources, hash: String,
+internal fun biglyReadConnection(profile: CombinedReadOnlyProtocolProfile, sources: CombinedProtocolSources, hash: String,
                                 ownerCurrent: () -> Boolean): ProtocolMoveTarget? {
     val reports = sources.listings[profile.environment]?.takeIf { it.witness == profile.identityWitness }?.biglyReports ?: return null
     val job = reports.snapshot.jobs.singleOrNull { it.catalogIdentity?.v1 == hash } ?: return null
@@ -2997,7 +2094,7 @@ private fun rtorrentReceiptSource(
 }
 
 /** This transient registration is never an Add, Move or automation destination. */
-private fun ariaDetailsControls(
+internal fun ariaDetailsControls(
     key: UnifiedTransferKey,
     profiles: List<CombinedReadOnlyProtocolProfile>,
     allowed: Set<EnvironmentId>,
@@ -3060,7 +2157,7 @@ private fun ariaDetailsControls(
     }
 }
 
-private class CombinedLocalInventory {
+internal class CombinedLocalInventory {
     var localFrame by mutableStateOf(LocalInventoryFrame<LocalTransferStatus>(emptyList(), stale = false))
     var localConfirmed by mutableStateOf(false)
     var localRunning by mutableStateOf(LocalEngineHolder.current() != null)
@@ -3068,6 +2165,7 @@ private class CombinedLocalInventory {
     var detailsRequested by mutableStateOf(LocalInventoryDetailDemand())
         private set
     val untouched get() = !localRunning && !localConfirmed
+    fun read() = CombinedLocalRead(localFrame, localConfirmed, localRunning, localObservedAt)
 
     fun accept(
         update: LocalInventoryUpdate,

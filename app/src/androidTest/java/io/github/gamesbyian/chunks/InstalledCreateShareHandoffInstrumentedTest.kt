@@ -281,11 +281,18 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 // The review answers once from what is true at the tap, and refuses without Wi-Fi or an open port.
                 val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
                 // Separate waits, so a failure names the missing condition by its line.
-                compose.waitUntil(30_000) {
+                fun onLocalNetwork(): Boolean {
                     val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                    network != null && (network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                    return network != null && (network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
                         network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
                 }
+                // An emulator can stay on mobile data (#2118). Join its own Wi-Fi, as a person would, only if it has.
+                if (!onLocalNetwork() && Build.HARDWARE in setOf("ranchu", "goldfish")) {
+                    for (command in listOf("cmd wifi set-wifi-enabled enabled", "cmd wifi connect-network AndroidWifi open"))
+                        android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                            instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+                }
+                compose.waitUntil(30_000) { onLocalNetwork() }
                 compose.waitUntil(30_000) { engine.transportStatus()?.verified == true }
                 compose.waitUntil(30_000) { engine.listenPortIfBound() != null }
                 val transport = requireNotNull(engine.transportStatus())

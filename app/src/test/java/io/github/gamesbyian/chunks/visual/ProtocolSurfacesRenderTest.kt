@@ -8,6 +8,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -200,7 +202,7 @@ class ProtocolSurfacesRenderTest {
             }
         }
         rule.onNodeWithText("Files").performScrollTo().performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Finish in Order…").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Finish in Order…") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Finish in Order…").performScrollTo().performClick()
         rule.waitForIdle()
         assertTouchTargetsAndWidth(320)

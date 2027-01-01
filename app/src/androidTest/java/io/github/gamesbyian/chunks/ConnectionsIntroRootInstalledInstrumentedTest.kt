@@ -102,6 +102,8 @@ class ConnectionsIntroRootInstalledInstrumentedTest {
             enter(passwordField, "unsaved-secret")
 
             rule.activityRule.scenario.recreate()
+            // A new Activity first reads what is saved, as at launch; the form is there after that.
+            rule.waitUntil(30_000) { rule.onAllNodes(hasScrollToIndexAction()).fetchSemanticsNodes().isNotEmpty() }
 
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Connection name (optional)"))
             rule.onNodeWithTag(ChunksSemantics.CONNECTION_NAME).assert(SemanticsMatcher.expectValue(
