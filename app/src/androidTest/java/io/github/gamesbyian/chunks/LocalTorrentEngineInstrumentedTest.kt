@@ -338,7 +338,8 @@ class LocalTorrentEngineInstrumentedTest {
         val source = File(work, "piece-map/Map fixture").apply { mkdirs() }
         val bytes = ByteArray(4 * size).also { Random(55).nextBytes(it) }
         File(source, "payload.bin").writeBytes(bytes)
-        val torrent = TorrentBuilder().path(source).pieceSize(size).generate().entry().bencode()
+        // v1 only: a BEP 52 map needs a saved full identity, which this engine without saved state has not got.
+        val torrent = TorrentBuilder().path(source).pieceSize(size).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val destination = File(work, "piece-map-target").apply { mkdirs() }
         val folder = File(destination, source.name).apply { mkdir() }
         val corrupt = bytes.copyOf().also {
@@ -376,7 +377,7 @@ class LocalTorrentEngineInstrumentedTest {
         val source = File(work, "piece-peer/Peer map fixture").apply { mkdirs() }
         val bytes = ByteArray(4 * pieceSize).also { Random(77).nextBytes(it) }
         val original = File(source, "payload.bin").apply { writeBytes(bytes) }
-        val torrent = TorrentBuilder().path(source).pieceSize(pieceSize).generate().entry().bencode()
+        val torrent = TorrentBuilder().path(source).pieceSize(pieceSize).flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
         val seeder = engine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",
             allowMultipleConnectionsPerIp = true, rateLimitLocalPeers = true))
         assertEquals(32 * 1024, seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 32 * 1024)).uploadBytesPerSecond)
