@@ -2,6 +2,7 @@
 """Black-box Local Add and independently hashed peer bytes on the installed R8 release APK."""
 import argparse
 import hashlib
+import json
 import secrets
 import re
 import shlex
@@ -29,7 +30,7 @@ PACKAGE = "io.github.gamesbyian.chunks"
 PEER_PORT = 18792
 TRACKER_PORT = 18793
 PAYLOAD_NAME = "chunks-release-peer-fixture.bin"
-PLACE = "Saves to: Downloads/Chunks Downloads"
+PLACE = "Downloads/Chunks Downloads"
 ANDROID_FILE = f"/sdcard/Download/Chunks Downloads/{PAYLOAD_NAME}"
 UI_FILE = "/data/local/tmp/chunks-release-engine-window.xml"
 
@@ -96,7 +97,7 @@ def tap_add(source):
         root = window()
         return root if root is not None and locate(root, source) else None
 
-    until(35, source_window, "exact reviewed magnet is missing")
+    until(35, source_window, "reviewed magnet card is missing")
     print("CHUNKS_RELEASE_ENGINE: exact_source_visible", flush=True)
 
     place_seen = False
@@ -163,7 +164,8 @@ def witness(root):
         print("CHUNKS_RELEASE_ENGINE: seed_verified=true transport=emulator_host_alias", flush=True)
         shell("test", "!", "-e", ANDROID_FILE)
         shell("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", magnet, "-n", f"{PACKAGE}/.MainActivity")
-        tap_add(magnet)
+        # Add shows the reviewed magnet as a card named by its display name.
+        tap_add(PAYLOAD_NAME)
 
         def downloaded():
             try:
@@ -199,6 +201,11 @@ def witness(root):
                 Path("app/build/outputs/release-engine-final-ui.xml").write_bytes(
                     ET.tostring(final_window, encoding="utf-8"))
                 print("CHUNKS_RELEASE_ENGINE_DIAG: final_ui_captured=true", flush=True)
+                # A failed run must be readable from the log alone. The screen holds only this
+                # run's synthetic fixture on a fresh throwaway install.
+                seen = [f"{n.get('package')}:{' / '.join(x for x in labels(n) if x)[:120]}"
+                        for n in final_window.iter("node") if any(labels(n))]
+                print("CHUNKS_RELEASE_ENGINE_DIAG: ui=" + json.dumps(seen[:60]), flush=True)
                 # Read-only navigation to the actual job list. No second Add
                 # or Start, even if the original action's outcome is unclear.
                 transfers = [n for n in locate(final_window, "Transfers")

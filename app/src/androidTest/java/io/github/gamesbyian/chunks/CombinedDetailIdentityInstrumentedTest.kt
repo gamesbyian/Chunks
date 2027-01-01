@@ -114,14 +114,16 @@ class CombinedDetailIdentityInstrumentedTest {
         val matching = colourPixels()
         assertTrue("The chosen client colour must survive opening details", matching >= 32)
         save("combined-detail-identity-$width-200pct", rule.onNodeWithTag("combined-detail-viewport").captureToImage().asAndroidBitmap())
+        // Where the client says the files are is a fact of the Storage section, closed until asked for.
+        rule.onNodeWithText("Storage & delivery").performScrollTo().performClick()
         val place = rule.onNodeWithText("Save folder: $path").performScrollTo()
         place.assertExists()
         val layouts = mutableListOf<TextLayoutResult>()
         place.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.isNotEmpty())
         assertFalse("Long save folder must wrap without losing text", layouts.single().hasVisualOverflow)
-        rule.onNodeWithText("Download rate: not reported").performScrollTo().assertExists()
-        rule.onNodeWithText("Upload rate: 0 B/s").performScrollTo().assertExists()
+        rule.onNodeWithText("Download rate: not reported", useUnmergedTree = true).performScrollTo().assertExists()
+        rule.onNodeWithText("Upload rate: 0 B/s", useUnmergedTree = true).performScrollTo().assertExists()
         save("combined-detail-place-$width-200pct", rule.onNodeWithTag("combined-detail-viewport").captureToImage().asAndroidBitmap())
         rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).assertHeightIsAtLeast(48.dp).performClick()
     }

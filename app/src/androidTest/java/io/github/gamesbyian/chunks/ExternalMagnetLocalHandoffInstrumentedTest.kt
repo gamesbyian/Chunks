@@ -28,7 +28,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ExternalMagnetLocalHandoffInstrumentedTest {
     @get:Rule val rule = createEmptyComposeRule()
-    private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
+    // The reviewed source is a card naming the magnet, not a text field holding the link.
+    private val name = "First share"
+    private val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40) + "&dn=First%20share"
 
     @Test fun consumedExternalShareIsNotReplayedAfterActivityRecreation() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -39,19 +41,18 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
         }
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             rule.waitUntil(15_000) {
-                rule.onAllNodesWithText(magnet).fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
             }
             // The incoming external source was consumed into the initial local
             // review. Android retains the old Activity Intent across recreate,
             // but it is no longer authority to initiate ANOTHER review.
             scenario.recreate()
             rule.waitUntil(15_000) {
-                rule.onAllNodesWithText("Torrent source")
-                    .fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
             }
             // The private Add draft survives configuration recreation in ViewModel RAM;
             // Android's old Intent is not processed again and no Add is sent.
-            rule.onNodeWithText(magnet).assertExists()
+            rule.onNodeWithText(name).assertExists()
         }
     }
 
@@ -64,14 +65,13 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
         }
         ActivityScenario.launch<MainActivity>(intent).use {
             rule.waitUntil(15_000) {
-                rule.onAllNodesWithText("Torrent source")
-                    .fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
             }
             // Reaching the native Add form is required, but merely opening
             // this external link must not execute any native Add or Start.
             rule.onNodeWithText("Start when added").assertExists()
-            rule.onNodeWithText(magnet).assertExists()
-            assertTrue(rule.onAllNodesWithText(magnet).fetchSemanticsNodes().isNotEmpty())
+            rule.onNodeWithText(name).assertExists()
+            assertTrue(rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty())
         }
     }
 
@@ -94,12 +94,12 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
                     addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
                 activity.startActivity(share(magnet))
-                activity.startActivity(share("magnet:?xt=urn:btih:" + "b".repeat(40)).apply {
+                activity.startActivity(share("magnet:?xt=urn:btih:" + "b".repeat(40) + "&dn=Second%20share").apply {
                     putExtra(Intent.EXTRA_STREAM, 42) // malformed, not a granted document
                 })
             }
             rule.waitUntil(20_000) {
-                rule.onAllNodesWithText(magnet).fetchSemanticsNodes().isNotEmpty() ||
+                rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() ||
                     rule.onAllNodesWithText("Review on this device").fetchSemanticsNodes().isNotEmpty()
             }
             // A connected server requires choosing an exact Add destination.
@@ -108,9 +108,9 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
                 rule.onNodeWithText("Review on this device").performClick()
             }
             rule.waitUntil(20_000) {
-                rule.onAllNodesWithText(magnet).fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithText(magnet).assertExists()
+            rule.onNodeWithText(name).assertExists()
             org.junit.Assert.assertEquals("Android Share intake cannot issue a local Add",
                 before, LocalEngineHolder.current()?.completeIdentityInventory().orEmpty())
             // ActivityScenario tracks its original launch identity; a genuine

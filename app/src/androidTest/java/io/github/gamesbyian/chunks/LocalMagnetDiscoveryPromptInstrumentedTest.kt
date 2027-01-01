@@ -34,8 +34,7 @@ class LocalMagnetDiscoveryPromptInstrumentedTest {
         rule.onNodeWithText("Enable DHT to help this magnet find peers").performClick()
         assertEquals(1, enabledCalls)
         rule.onNodeWithText(
-            "Opt-in: DHT shares this device's IP address with public DHT nodes. " +
-                "This does not guarantee peers, metadata or download progress."
+            "DHT shares this device's IP address with public DHT nodes."
         ).assertExists()
     }
 

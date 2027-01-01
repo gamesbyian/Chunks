@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,7 +52,9 @@ class ServerHandoffReviewInstrumentedTest {
         }
         rule.waitForIdle()
         rule.onNodeWithText("local-file.txt", substring = true).assertExists()
-        rule.onNodeWithText("Original .torrent prepared on this device", substring = true).assertExists()
+        // The private-tracker disclosure sits with the other details of the reviewed document.
+        rule.onNodeWithText("Additional options").performScrollTo().performClick()
+        rule.onNodeWithText("This .torrent was prepared on this device", substring = true).assertExists()
         rule.onNodeWithText("may contain private passkeys", substring = true).assertExists()
         assertEquals(1, consumed)
         assertEquals("Prefilling the review must not start any server mutation", 0, mutations)
