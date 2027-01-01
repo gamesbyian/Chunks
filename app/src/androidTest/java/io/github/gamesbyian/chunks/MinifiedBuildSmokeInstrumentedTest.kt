@@ -55,6 +55,7 @@ class MinifiedBuildSmokeInstrumentedTest {
     @Test fun nativeEngineMovesExactBytesAndComposeRenders() {
         // The persistent Connections tab enters the same real server setup.
         // This UI assertion must pass before the exact native peer-byte test.
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").assertExists().performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         // The Connect list composes lazily; at large text the field starts below the fold.

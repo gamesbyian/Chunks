@@ -13,7 +13,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
@@ -85,8 +84,7 @@ class ConnectionsIntroRootInstalledInstrumentedTest {
         val vault = RememberedRemoteLogin(context)
         val roster = RememberedRemoteProfileRoster(context)
         val originalRemember = vault.rememberingEnabled()
-        // The footer arrives after a short startup read; a slow emulator has not drawn it yet.
-        rule.waitUntil(30_000) { rule.onAllNodesWithTag(ChunksSemantics.FOOTER_CONNECTIONS).fetchSemanticsNodes().size == 1 }
+        rule.awaitFooter()
         try {
             // Test only: an encrypted remembered account differs from the unsent new draft.
             // No network call or real server identity is claimed by this restore negative.

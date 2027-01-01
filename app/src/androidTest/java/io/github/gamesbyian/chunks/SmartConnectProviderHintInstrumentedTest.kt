@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -27,8 +26,7 @@ class SmartConnectProviderHintInstrumentedTest {
 
     @Test fun cataloguedHostShowsDocumentedHintAndUnknownHostShowsNone() {
         val field = "Seedbox hostname, ruTorrent URL or RPC address"
-        // The footer arrives after a short startup read; a slow emulator has not drawn it yet.
-        rule.waitUntil(30_000) { rule.onAllNodesWithTag(ChunksSemantics.FOOTER_CONNECTIONS).fetchSemanticsNodes().size == 1 }
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").assertExists().performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(field))

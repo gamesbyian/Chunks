@@ -150,6 +150,7 @@ class ClipboardPrefillInstrumentedTest {
             }
         }
 
+        rule.awaitFooter()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         // The connected-server chooser is a separate screen; make the
         // device choice explicit, and retain the original clipboard proof.

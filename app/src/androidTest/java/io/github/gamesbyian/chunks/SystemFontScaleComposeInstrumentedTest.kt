@@ -226,6 +226,7 @@ class SystemFontScaleComposeInstrumentedTest {
         assertTrue("Android app must run with real system font scale at least 190%, got $actual",
             actual >= 1.9f)
         rule.waitForIdle()
+        rule.awaitFooter()
         // The normal screen now uses the compact wordmark, without the
         // superseded onboarding slogan. The heading must remain exposed.
         rule.onNodeWithText("Chunks").assertExists()

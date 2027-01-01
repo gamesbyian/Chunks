@@ -59,6 +59,7 @@ class LocalAddHiddenInCombinedInstrumentedTest {
         // intentionally adds a stopped (metadata-only) local torrent.
         // Merely tapping All environments never resets the transfer filter.
         CombinedViewPreferences(rule.activity).save(UnifiedTransferQuery())
+        rule.awaitFooter()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         rule.waitForIdle()
         rule.onNodeWithTag(ChunksSemantics.ADD_TARGET_DEVICE).assertIsSelected()

@@ -34,20 +34,21 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         val before = LocalEngineHolder.current()?.completeIdentityInventory().orEmpty()
         // No remote profile is required: root Transfers now uses one canonical
         // browser, whose genuine fresh welcome appears after durable probing.
-        // The footer arrives after a short startup read; a slow emulator has not drawn it yet.
-        rule.waitUntil(20_000) { rule.onAllNodesWithTag(ChunksSemantics.FOOTER_TRANSFERS).fetchSemanticsNodes().size == 1 }
+        rule.awaitFooter()
         footerTransfers().assertIsSelected()
         // Purple Add remains visually prominent but must not claim selected
         // semantics unless the actual Add screen is active.
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         rule.onNodeWithContentDescription("Connections").assertIsNotSelected()
         rule.activityRule.scenario.recreate()
+        rule.awaitFooter()
         footerTransfers().assertExists()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.onNodeWithContentDescription("Connections").assertIsSelected()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         rule.onNodeWithText("Connect to a remote client").assertExists()
         rule.activityRule.scenario.recreate()
+        rule.awaitFooter()
         // Connections is a restorable non-mutating root, never a legacy local
         // list or an implicitly authenticated new server.
         rule.onNodeWithText("Connect to a remote client").assertExists()
@@ -60,6 +61,7 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         footerTransfers().assertIsNotSelected()
         rule.onNodeWithText("Add a transfer").assertExists()
         rule.activityRule.scenario.recreate()
+        rule.awaitFooter()
         // The existing Add destination remains source-empty after restoration.
         // Only the Add implementer may replace this destination with its single
         // source-first form; rotation itself never grants an approval.
@@ -71,6 +73,7 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
     }
 
     @Test fun createCommandRouteRestoresOnlyCanonicalTransfersAndKeepsOfflineToolsReachable() {
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More offline tools"))
         rule.onNodeWithText("More offline tools").performClick()

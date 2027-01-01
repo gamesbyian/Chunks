@@ -285,6 +285,7 @@ class ChunksMainActivityAtlasTest {
         receivedMethods.clear() // Record the real installed-app calls separately.
         // A fresh installation now opens the useful local Transfers inventory.
         // Server connection is still one deliberate Back/Connect route away.
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").assertExists().performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         // The Connect list composes lazily; at large text the field starts below the fold.

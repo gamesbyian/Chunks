@@ -195,6 +195,7 @@ class InstalledMediaArtworkInstrumentedTest {
 
     @Test fun installedRemoteRowShowsUserArtworkAndOptionsSettingTurnsItOff() {
         val endpoint = startLoopback()
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.openConnectionFormIfNeeded()
