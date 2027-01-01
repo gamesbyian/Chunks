@@ -34,6 +34,8 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         val before = LocalEngineHolder.current()?.completeIdentityInventory().orEmpty()
         // No remote profile is required: root Transfers now uses one canonical
         // browser, whose genuine fresh welcome appears after durable probing.
+        // The footer arrives after a short startup read; a slow emulator has not drawn it yet.
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag(ChunksSemantics.FOOTER_TRANSFERS).fetchSemanticsNodes().size == 1 }
         footerTransfers().assertIsSelected()
         // Purple Add remains visually prominent but must not claim selected
         // semantics unless the actual Add screen is active.

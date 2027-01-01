@@ -440,9 +440,9 @@ class ShardedNativeAddTests(unittest.TestCase):
             "if: always() && needs.select.outputs.native == 'true'",
             source,
         )
-        # Keep the same two emulators, JUnit receipts, screenshot evidence and
+        # Keep the same three emulators, JUnit receipts, screenshot evidence and
         # failed-shard handling once a PR is actually ready for review.
-        self.assertIn("shard: [0, 1]", source)
+        self.assertIn("shard: [0, 1, 2]", source)
         self.assertIn("verify_native_add_shards.py", source)
         self.assertIn("if-no-files-found: error", source)
         self.assertNotIn("continue-on-error: true", source)
@@ -479,15 +479,15 @@ class ShardedNativeAddTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertIn(expected, runner)
 
-    def test_workflow_has_real_two_shards_and_always_uploads_receipts(self):
+    def test_workflow_has_real_three_shards_and_always_uploads_receipts(self):
         workflow = (ROOT / ".github/workflows/native-add-instrumentation.yml").read_text()
         shell = (ROOT / "tools/native_add_review.sh").read_text()
-        self.assertIn("shard: [0, 1]", workflow)
-        self.assertIn('CHUNKS_NATIVE_ADD_SHARD_COUNT: "2"', workflow)
+        self.assertIn("shard: [0, 1, 2]", workflow)
+        self.assertIn('CHUNKS_NATIVE_ADD_SHARD_COUNT: "3"', workflow)
         self.assertIn('CHUNKS_NATIVE_ADD_SHARD_INDEX: ${{ matrix.shard }}', workflow)
         self.assertIn('if: always()', workflow)
         self.assertIn('if-no-files-found: error', workflow)
-        self.assertIn('--shards 2 --sha "$GITHUB_SHA"', workflow)
+        self.assertIn('--shards 3 --sha "$GITHUB_SHA"', workflow)
         self.assertIn('testInstrumentationRunnerArguments.numShards', shell)
         self.assertIn('testInstrumentationRunnerArguments.shardIndex', shell)
         self.assertIn('testInstrumentationRunnerArguments.notClass', shell)
@@ -577,7 +577,7 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
             result = subprocess.run(
                 ["bash", str(ROOT / "tools/native_add_prebuilt.sh")], cwd=root,
                 env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_TEMP": directory,
-                     "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "2", "REAL_PYTHON": sys.executable,
+                     "GITHUB_SHA": source, "CHUNKS_NATIVE_ADD_SHARD_COUNT": "3", "REAL_PYTHON": sys.executable,
                      "CHUNKS_NATIVE_ADD_SHARD_INDEX": str(index), "TRACE": str(trace),
                      "REBOOT_EXIT": str(reboot_exit), "STALE_BOOT": str(int(stale_boot)),
                      "CLIPBOARD_EXIT": str(clipboard_exit), "MEDIA_EXIT": str(media_exit),
