@@ -12,9 +12,9 @@
 
 **Owner-approved AYA workflows (2026-12-31):** [Optional AYA-assisted workflows](AYA-ASSISTED-WORKFLOWS.md) is the binding configuration questionnaire, module reuse, help, artwork, rule authoring and manual return/import contract, with AY1–AY7 acceptance. Implemented in source with focused automated evidence; [what is outstanding](AYA-ASSISTED-WORKFLOWS.md#implementation-and-evidence-2026-12-31) includes real recipient trials and the handset pass.
 
-**Owner-approved follow-up (2026-12-31):** [Independent engineering review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-31.md) findings are explicitly dispatched through the [active work queue](WORK-QUEUE.md#owner-approved-independent-review-follow-up-2026-12-31) and [issue #687](https://github.com/gamesbyian/Chunks/issues/687#issuecomment-8246236240), not a new campaign.
+**Owner-approved follow-up (2026-12-31):** [Independent engineering review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-31.md) findings informed the delivered bounded foundational work (#4852) and remain tracked in [issue #687](https://github.com/gamesbyian/Chunks/issues/687) and the [ordered engineering roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01). Further work is separately dispatched.
 
-**Active phase (owner 2026-12-29):** [V1 engineering consolidation and code quality review](V1-ENGINEERING-CONSOLIDATION.md) is dispatched; structural engineering, maintainability, appropriate implementation techniques, efficiency and organization of working production code are the primary outcomes. Defect fixes and CI repair continue concurrently as secondary work before final qualification.
+**Current phase (owner 2027-01-01):** [Batch 11](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01) closeout and private signed owner APK; the [engineering roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01) governs subsequent bounded assignments. The earlier consolidation review is historical evidence, not an active unlimited dispatch.
 
 **Independent engineering review (2026-12-29):** [findings, priorities and roadmap](audits/ENGINEERING-REVIEW-2026-12-29.md). Advisory input to the consolidation phase; not an assignment.
 
@@ -22,7 +22,7 @@
 
 **Current shared implementation direction:** [Existing-owner convergence](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) maps the affected gate IDs to concrete existing production owners. No separate refactor campaign or scope change.
 
-**Current outcome status:** [work queue](WORK-QUEUE.md) and [December 22 exact-variant register reconciliation](audits/V1-COMPLETION-REGISTER.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). Older dated status descriptions are historical; product contracts remain binding.
+**Current outcome status:** [work queue](WORK-QUEUE.md) and [December 22 exact-variant register reconciliation](audits/V1-COMPLETION-REGISTER.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). The register currently records 213.75/214 functional/decision credit (99.9%; O100 partial), plus ten assurance gates outside the score. Later Batch 10/11, LP and AY obligations and their evidence are linked from [SPEC-COVERAGE](SPEC-COVERAGE.md). Older dated status descriptions are historical; product contracts remain binding.
 
 > **Settings architecture (2026-11-15):** [Declarative settings registry and page composition](SETTINGS-REGISTRY.md) defines stable reusable setting IDs, canonical owning stores, typed bindings and page assembly. Real per-field editors, typed settings and search/recovery paths exist. Remaining canonical descriptors/bindings, reciprocal placement and aggregate nonsecret portability are O087/O096/O098/O121/O150; see the [December 22 reconciliation](audits/V1-COMPLETION-REGISTER.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals).
 
