@@ -208,17 +208,17 @@
   "reason": "LegacyFileOperationJournals.unresolvedCount reads directory entries synchronously."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/connections/RemoteConnectionController.kt",
   "kind": "broad-catch",
-  "fingerprint": "7565651528bc818008b8c8a3",
+  "fingerprint": "a595d6821af03494f76e79e0",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "vault is RememberedRemoteLogin; load() is a synchronized plain fun."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/add/AddRoutingAdvice.kt",
   "kind": "runCatching",
-  "fingerprint": "2b50aedf385d4bfad386ecc5",
+  "fingerprint": "35f0c6a0144d4d06bb79581a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "SmartRoutingPolicyStore.read() is a plain fun."
@@ -726,5 +726,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Context.startActivity only; no suspension point. A failure revokes the just issued grant and is shown."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/add/AddWorkflow.kt",
+  "kind": "broad-catch",
+  "fingerprint": "4750cd3cea6b4764fce463f1",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The preceding clause rethrows CancellationException and keeps the incoming document for the next composition. The broad catch only reports a failed read."
  }
 ]
