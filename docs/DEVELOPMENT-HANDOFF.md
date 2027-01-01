@@ -35,7 +35,7 @@ The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrate
 | Installed magnets, controlled peer 53127168907 | `7490e25` | passed |
 | Installed HTTPS sources 53134932817 | `bc1c106` | passed |
 | Native device shards 53134930974 | `bc1c106` | 721 passed, 1 failed (`ChunksMainActivityAtlasTest`, tapped the footer before it was drawn), 94 skipped |
-| Native device shards 53137967388, with that wait fixed | `51cab51` | running when this was written |
+| Native device shards 53137967388, with that wait fixed | `51cab51` | shard tests all passed; the separate second-Add media check in shard 0 failed (see Open) |
 
 **Diagnostics:** `BackgroundFaults` is the one owner for failures background loops used to drop. It is bounded, redacted, rethrows cancellation and appears only in the diagnostic summary the person reviews.
 
@@ -43,7 +43,8 @@ The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrate
 
 **Open**
 - `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once on a hosted runner (`1470050`) and never locally or since. Cause unknown.
-- Android's LAN tracker test and `ClearableTransferSearchFieldInstrumentedTest` each failed once in four native runs. The tracker test now names the missing condition by line.
+- Android's LAN tracker test and `ClearableTransferSearchFieldInstrumentedTest` each failed once in the native runs of this assignment. The tracker test now names the missing condition by line.
+- The second-Add media check (`InstalledSecondAddMediaConsentInstrumentedTest`) failed once, in 53137967388: the write probe of public Downloads stopped at `EXCLUSIVE_PUBLICATION`, so Chunks refused the Add and created no job. It passed on the same app code in 53134930974. The probe drops the underlying error, so the failing step is unknown. If it recurs, record the step and errno category first.
 - Magnet metadata from public peers was not received on the runner, whose rTorrent has DHT off. Only controlled peers prove that journey.
 - The reported recovery flicker was never reproduced. Two causes that fit were fixed; only the handset can confirm it.
 - SFTP setup is proven against real OpenSSH, not against a commercial provider.
