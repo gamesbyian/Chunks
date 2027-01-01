@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -55,11 +56,11 @@ class ReturnToTopControlInstrumentedTest {
                 }
             }
         }
-        rule.onNodeWithText("Back to top").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Back to top").assertDoesNotExist()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Torrent 70"))
-        rule.onNodeWithText("Back to top").assertExists().performClick()
+        rule.onNodeWithContentDescription("Back to top").assertExists().performClick()
         rule.waitUntil(5_000) { firstVisible == 0 }
-        rule.onNodeWithText("Back to top").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Back to top").assertDoesNotExist()
         rule.onNodeWithText("Torrent 0").assertExists()
         assertEquals("Only started", filter)
     }
@@ -71,7 +72,7 @@ class ReturnToTopControlInstrumentedTest {
                 ReturnToTopControl(visible = rememberUpdatedState(true), onClick = { taps++ })
             }
         }
-        rule.onNodeWithText("Back to top").assertExists().performClick()
+        rule.onNodeWithContentDescription("Back to top").assertExists().performClick()
         assertEquals(1, taps)
     }
 }

@@ -396,7 +396,6 @@ internal fun LocalEngineScreen(
     var message by actions.messageState
     var problemOutcome by actions.problemOutcomeState
     var busy by actions.busyState
-    val noteProblem: (String) -> Unit = remember(actions) { actions::noteProblem }
     val originalAddDocument = localAddAttemptSession?.originalDocument ?: remember { OriginalAddDocumentState() }
     // Parent-owned private source is available to all intake callbacks, including
     // the asynchronous picker. Keep it in RAM rather than Android SavedState.
@@ -406,9 +405,6 @@ internal fun LocalEngineScreen(
     val sourceRead = remember { LocalSourceRead() }
     val sourceReading = sourceRead.job != null || externalSourceReading
     val reviews = remember(localReviewHolder) { LocalSnapshotReviews(actions, sourceRead, localReviewHolder) }
-    val snapshotRestoreDraft = reviews.restore
-    val snapshotBatchDraft = reviews.batch
-    val snapshotBatchRecoveryDraft = reviews.batchRecovery
     suspend fun reviewDocument(uri: Uri, shared: Boolean): Boolean? {
         val read = sourceRead.begin()
         message = if (shared) tr("local_engine_screen.opening_shared_torrent_for_review_no_download",
@@ -437,7 +433,7 @@ internal fun LocalEngineScreen(
                     "The shared file was unavailable, invalid or not supported .torrent metadata. No torrent was added.")
             else tr("local_engine_screen.this_document_is_not_a_supported_torrent",
                 "This document is not a supported .torrent file, was inaccessible or exceeds 10 MiB.")
-            noteProblem(error + if (pending != null) tr("local_engine_screen.your_previous_torrent_remains_selected",
+            actions.noteProblem(error + if (pending != null) tr("local_engine_screen.your_previous_torrent_remains_selected",
                 " Your previous .torrent remains selected.") else "")
             return false
         } finally {
@@ -497,8 +493,6 @@ internal fun LocalEngineScreen(
     // Foreground clipboard prefill: read once each time the Add form opens.
     val deviceSettings = remember { LocalDeviceSettings(context, { latestScope }) }
     LaunchedEffect(deviceSettings) { deviceSettings.followDeviceSettings() }
-    val dht = deviceSettings.dht
-    val dhtSaving = deviceSettings.dhtSaving
     var clipboardPrefillOn by deviceSettings.clipboardPrefillOnState
     var clipboardFilled by remember { mutableStateOf<String?>(null) }
     var linkFetching by remember { mutableStateOf(false) }
@@ -601,18 +595,18 @@ internal fun LocalEngineScreen(
                         ?: ticket.intent.source.expectedInfoHash, message, session.noticeFor(ticket), session.coordinator.receiptIdentity)
             }
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.SESSION_CONFIRMED ->
-                noteProblem(tr("local_engine_screen.this_torrent_exists_on_the_local_device",
+                actions.noteProblem(tr("local_engine_screen.this_torrent_exists_on_the_local_device",
                     "This torrent exists on the local device at the reviewed location, but its Add origin is uncertain. No retry " +
                     "occurred."))
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.JOB_CONFIRMED_START_UNVERIFIED ->
-                noteProblem(if (ticket.intent.source.proposedHybrid != null)
+                actions.noteProblem(if (ticket.intent.source.proposedHybrid != null)
                     tr("local_engine_screen.the_magnet_is_registered_at_the_reviewed",
                         "The magnet is registered at the reviewed location. Full metadata and payload status are not yet confirmed. " +
                         "No retry occurred.")
                 else tr("local_engine_screen.the_local_job_exists_at_the_reviewed",
                     "The local job exists at the reviewed location, but the requested payload Start is unverified. No retry occurred."))
             io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.OBSERVED_UNCERTAIN ->
-                noteProblem(tr("local_engine_screen.a_matching_local_torrent_was_observed_but",
+                actions.noteProblem(tr("local_engine_screen.a_matching_local_torrent_was_observed_but",
                     "A matching local torrent was observed, but its Place, Start or new-Add identity is unverified. No retry " +
                     "occurred."))
             else -> Unit
@@ -654,7 +648,7 @@ internal fun LocalEngineScreen(
         io.github.gamesbyian.chunks.model.EnvironmentAvailability.LIVE
         else io.github.gamesbyian.chunks.model.EnvironmentAvailability.STALE
     fun noteLocalAdmissionRefused(decision: io.github.gamesbyian.chunks.model.UniversalAddAdmission.Decision) =
-        noteProblem(tr("local_engine_screen.this_local_add_cannot_be_authorized",
+        actions.noteProblem(tr("local_engine_screen.this_local_add_cannot_be_authorized",
             "This local Add cannot be authorized: {removeSuffix}{nothingSENT}",
             decision.explanation.removeSuffix(NOTHING_SENT), NOTHING_SENT))
     val addFolderNameInvalid = remember(addFolderDraft) {
@@ -687,10 +681,10 @@ internal fun LocalEngineScreen(
                 if (reviewed.preview.identity.legacyLocator() != selectedRepair.infoHash ||
                     reviewed.preview.identity.takeIf { it.v2 != null } != selectedRepair.verifiedV2Identity ||
                     reviewed.preview.v2InfoHash != null && reviewed.preview.isPrivate) {
-                    noteProblem(tr("local_engine_screen.this_torrent_has_a_different_infohash_the",
+                    actions.noteProblem(tr("local_engine_screen.this_torrent_has_a_different_infohash_the",
                         "This .torrent has a different infohash. The existing local transfer was untouched."))
                 } else if (reviewed.preview.trackerCount < 1) {
-                    noteProblem(tr("local_engine_screen.that_torrent_contains_no_usable_tracker_announce",
+                    actions.noteProblem(tr("local_engine_screen.that_torrent_contains_no_usable_tracker_announce",
                         "That .torrent contains no usable tracker announce endpoints. Nothing changed."))
                 } else {
                     repairReview = selectedRepair to reviewed
@@ -700,7 +694,7 @@ internal fun LocalEngineScreen(
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                noteProblem(tr("local_engine_screen.this_torrent_was_unavailable_invalid_or_unsupported",
+                actions.noteProblem(tr("local_engine_screen.this_torrent_was_unavailable_invalid_or_unsupported",
                     "This .torrent was unavailable, invalid or unsupported. No tracker change occurred."))
             } finally {
                 repairSelectionBusy = false
@@ -846,13 +840,13 @@ internal fun LocalEngineScreen(
                 val frozenAlias = runCatching {
                     normalizedUniversalAddAlias(addAliasState?.value.orEmpty())
                 }.getOrElse {
-                    noteProblem(tr("local_engine_screen.that_display_name_contains_unsupported_characters_or",
+                    actions.noteProblem(tr("local_engine_screen.that_display_name_contains_unsupported_characters_or",
                         "That display name contains unsupported characters or exceeds 160 characters. Nothing was added."))
                     return@addMagnet
                 }
                 if (LocalUniversalAddAdapter.alreadyPresentInFreshInventory(
                         checkedMagnet.infoHash, transfers, inventory.confirmed && !inventoryStale)) {
-                    noteProblem(tr("local_engine_screen.this_exact_torrent_already_exists_on_this",
+                    actions.noteProblem(tr("local_engine_screen.this_exact_torrent_already_exists_on_this",
                         "This exact torrent already exists on this device. No second Add was sent. Open its transfer card instead."))
                     return@addMagnet
                 }
@@ -866,7 +860,7 @@ internal fun LocalEngineScreen(
                 val inventoryReadyAtClick = addInventoryReady
                 actions.mutate(retainAddAfterNavigation = true) localMagnet@{
                     val selected = selectedPlace ?: run {
-                        noteProblem(tr("local_engine_screen.choose_a_verified_local_download_location_before",
+                        actions.noteProblem(tr("local_engine_screen.choose_a_verified_local_download_location_before",
                             "Choose a verified local download location before Add. Nothing was sent."))
                         return@localMagnet
                     }
@@ -875,7 +869,7 @@ internal fun LocalEngineScreen(
                         LocalUniversalAddAdapter.magnetIntent(checkedMagnet, selected,
                             selectedDraft, autoStart, allowArtwork)
                     } catch (_: IllegalArgumentException) {
-                        noteProblem(tr("local_engine_screen.this_local_add_source_or_subfolder_is",
+                        actions.noteProblem(tr("local_engine_screen.this_local_add_source_or_subfolder_is",
                             "This local Add source or subfolder is invalid. Nothing was sent."))
                         return@localMagnet
                     }
@@ -938,7 +932,7 @@ internal fun LocalEngineScreen(
                                     noteLocalAdmissionRefused(submitted.decision); return@localMagnet
                                 }
                                 is UniversalAddSubmission.RunResult.ClientBusy -> {
-                                    noteProblem(tr("local_engine_screen.another_local_add_is_still_settling_nothing",
+                                    actions.noteProblem(tr("local_engine_screen.another_local_add_is_still_settling_nothing",
                                         "Another local Add is still settling. Nothing was sent."))
                                     return@localMagnet
                                 }
@@ -950,7 +944,7 @@ internal fun LocalEngineScreen(
                                 }
                                 is io.github.gamesbyian.chunks.model.UniversalAddRun.Failed -> {
                                     inventory.markStale()
-                                    noteProblem(if (run.writeMayHaveHappened)
+                                    actions.noteProblem(if (run.writeMayHaveHappened)
                                         tr("local_engine_screen.magnet_add_may_have_reached_the_native",
                                             "Magnet Add may have reached the native engine. Wait for a fresh exact transfer list; no " +
                                             "retry occurred.")
@@ -1027,7 +1021,7 @@ internal fun LocalEngineScreen(
                             automaticArtwork = true
                             if (autoStart) {
                                 try { LocalEngineService.start(context) } catch (_: Exception) {
-                                    noteProblem(tr("local_engine_screen.magnet_admitted_but_android_did_not_start",
+                                    actions.noteProblem(tr("local_engine_screen.magnet_admitted_but_android_did_not_start",
                                         "Magnet admitted, but Android did not start the background service. Keep Chunks open."))
                                 }
                             }
@@ -1042,7 +1036,7 @@ internal fun LocalEngineScreen(
                         // Only post-Add bookkeeping can fail here: the lifecycle already
                         // settled the ticket from what the native engine returned.
                         inventory.markStale()
-                        noteProblem(tr("local_engine_screen.magnet_add_may_have_reached_the_native",
+                        actions.noteProblem(tr("local_engine_screen.magnet_add_may_have_reached_the_native",
                             "Magnet Add may have reached the native engine. Wait for a fresh exact transfer list; no retry occurred."))
                     }
                 }
@@ -1061,14 +1055,14 @@ internal fun LocalEngineScreen(
                     normalizedUniversalAddAlias(addAliasState?.value.orEmpty())
                 }.getOrElse {
                     localTorrentAddWitness("alias-invalid")
-                    noteProblem(tr("local_engine_screen.that_display_name_contains_unsupported_characters_or",
+                    actions.noteProblem(tr("local_engine_screen.that_display_name_contains_unsupported_characters_or",
                         "That display name contains unsupported characters or exceeds 160 characters. Nothing was added."))
                     return@confirm
                 }
                 if (LocalUniversalAddAdapter.alreadyPresentInFreshInventory(
                         add.preview.identity.legacyLocator(), transfers, inventory.confirmed && !inventoryStale)) {
                     localTorrentAddWitness("duplicate")
-                    noteProblem(if (add.preview.v2InfoHash != null)
+                    actions.noteProblem(if (add.preview.v2InfoHash != null)
                         tr("local_engine_screen.a_local_job_already_uses_this_transfer",
                             "A Local job already uses this transfer ID. Check its full hashes in Details. Nothing was added.")
                     else tr("local_engine_screen.this_exact_torrent_already_exists_on_this",
@@ -1093,7 +1087,7 @@ internal fun LocalEngineScreen(
                 var seedingNote: String? = null
                 val reviewedRecovery = addRecovery?.takeIf { useRecovery && it.first == add.preview.identity.encode() }?.second
                 if (useRecovery && (reviewedRecovery == null || reviewedRecovery.definition != add.preview.identity)) {
-                    noteProblem(tr("local_engine_screen.review_the_partial_files_again_the_torrent",
+                    actions.noteProblem(tr("local_engine_screen.review_the_partial_files_again_the_torrent",
                         "Review the partial files again. The torrent definition changed."))
                     return@confirm
                 }
@@ -1107,7 +1101,7 @@ internal fun LocalEngineScreen(
                 var skipConfirmed = true
                 if (addFiles != null && frozenSkips.size >= addFiles.orEmpty().size && frozenSkips.isNotEmpty()) {
                     localTorrentAddWitness("no-wanted-files")
-                    noteProblem(tr("local_engine_screen.choose_at_least_one_file_to_download",
+                    actions.noteProblem(tr("local_engine_screen.choose_at_least_one_file_to_download",
                         "Choose at least one file to download. Nothing was added."))
                     return@confirm
                 }
@@ -1123,7 +1117,7 @@ internal fun LocalEngineScreen(
                     localTorrentAddWitness("operation-started")
                     val selected = selectedPlace ?: run {
                         localTorrentAddWitness("place-missing")
-                        noteProblem(tr("local_engine_screen.choose_a_verified_local_download_location_before",
+                        actions.noteProblem(tr("local_engine_screen.choose_a_verified_local_download_location_before",
                             "Choose a verified local download location before Add. Nothing was sent."))
                         return@localDocument
                     }
@@ -1138,7 +1132,7 @@ internal fun LocalEngineScreen(
                         }
                     } catch (_: IllegalArgumentException) {
                         localTorrentAddWitness("intent-refused")
-                        noteProblem(tr("local_engine_screen.this_torrent_source_or_subfolder_is_invalid",
+                        actions.noteProblem(tr("local_engine_screen.this_torrent_source_or_subfolder_is_invalid",
                             "This .torrent source or subfolder is invalid. Nothing was sent."))
                         return@localDocument
                     }
@@ -1291,7 +1285,7 @@ internal fun LocalEngineScreen(
                                 }
                                 is UniversalAddSubmission.RunResult.ClientBusy -> {
                                     localTorrentAddWitness("admission-client-busy")
-                                    noteProblem(tr("local_engine_screen.another_local_add_is_still_settling_nothing",
+                                    actions.noteProblem(tr("local_engine_screen.another_local_add_is_still_settling_nothing",
                                         "Another local Add is still settling. Nothing was sent."))
                                     return@localDocument
                                 }
@@ -1304,7 +1298,7 @@ internal fun LocalEngineScreen(
                                 is io.github.gamesbyian.chunks.model.UniversalAddRun.Failed -> {
                                     localTorrentAddWitness(if (run.writeMayHaveHappened) "unverified-native-result" else "prewrite-failure")
                                     inventory.markStale()
-                                    noteProblem(if (run.writeMayHaveHappened)
+                                    actions.noteProblem(if (run.writeMayHaveHappened)
                                         tr("local_engine_screen.torrent_add_may_have_reached_the_native",
                                             "Torrent Add may have reached the native engine. Check the next fresh exact transfer " +
                                             "list; no retry occurred.")
@@ -1415,7 +1409,7 @@ internal fun LocalEngineScreen(
                         // The owner still reconciles from a fresh exact inventory after an
                         // exception outside the lifecycle result.
                         inventory.markStale()
-                        noteProblem(tr("local_engine_screen.torrent_add_may_have_reached_the_native",
+                        actions.noteProblem(tr("local_engine_screen.torrent_add_may_have_reached_the_native",
                             "Torrent Add may have reached the native engine. Check the next fresh exact transfer list; no retry " +
                             "occurred."))
                     }
@@ -1425,7 +1419,7 @@ internal fun LocalEngineScreen(
             // Expose the actual admission prerequisite, not raw source, path or engine detail.
             val magnetUnavailable = LocalAddAvailability.magnetUnavailableReason(
                 busy = busy, sourceReading = sourceReading, inventoryReady = addInventoryReady,
-                settingsSaving = dhtSaving || placeSaving, hasVerifiedPlace = proposedAddDestination != null,
+                settingsSaving = deviceSettings.dhtSaving || placeSaving, hasVerifiedPlace = proposedAddDestination != null,
                 draft = magnetCheck,
                 aliasValid = validUniversalAddAlias(addAliasState?.value.orEmpty()),
                 previousAttemptUnresolved = localAddAttemptSession?.attemptedTicket != null)
@@ -1445,7 +1439,7 @@ internal fun LocalEngineScreen(
             val peerReview: @Composable () -> Unit = {
                 if (peerSource != null) {
                     val candidate = magnet
-                    LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !dhtSaving, dht,
+                    LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !deviceSettings.dhtSaving, deviceSettings.dht,
                         begin = {
                             initialTorrentUri?.let(onTorrentConsumed)
                             sourceRead.begin()
@@ -1454,7 +1448,7 @@ internal fun LocalEngineScreen(
                     ) { read, reviewed ->
                         if (sourceRead.current(read) && magnet == candidate && !busy &&
                             localAddAttemptSession?.attemptedTicket == null) {
-                            if (reviewed == null) noteProblem(tr("local_engine_screen.no_complete_public_definition_could_be_verified",
+                            if (reviewed == null) actions.noteProblem(tr("local_engine_screen.no_complete_public_definition_could_be_verified",
                                 "No complete public definition could be verified. Check discovery, Local conditions and existing " +
                                 "transfers, or open the .torrent file."))
                             else {
@@ -1547,7 +1541,7 @@ internal fun LocalEngineScreen(
                                                 "Torrent from {resultDisplay} is ready to review below. Nothing has been added.",
                                                 result.display)
                                         }
-                                        is TorrentLinkResult.Refused -> noteProblem(result.message)
+                                        is TorrentLinkResult.Refused -> actions.noteProblem(result.message)
                                     }
                                 } finally {
                                     sourceRead.finished(read)
@@ -1586,8 +1580,8 @@ internal fun LocalEngineScreen(
                             enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null)
                     if (magnet.isNotEmpty() && !isLink) LocalMagnetDiscoveryPrompt(
                         magnet = magnet,
-                        dhtEnabled = dht,
-                        applying = dhtSaving,
+                        dhtEnabled = deviceSettings.dht,
+                        applying = deviceSettings.dhtSaving,
                         blocked = busy || inventoryStale,
                         onEnable = {
                             if (onOpenOptions != null) {
@@ -1651,7 +1645,7 @@ internal fun LocalEngineScreen(
                                     placeCheck++
                                     message = tr("local_engine_screen.local_default_saved_for_future_adds_existing",
                                         "Local default saved for future Adds. Existing transfers keep their files where they are.")
-                                } else noteProblem(tr("local_engine_screen.that_download_location_could_not_be_saved",
+                                } else actions.noteProblem(tr("local_engine_screen.that_download_location_could_not_be_saved",
                                     "That download location could not be saved. Check local download locations before trying again."))
                                 placeSaving = false
                             }
@@ -1667,7 +1661,7 @@ internal fun LocalEngineScreen(
                                     message = tr("local_engine_screen.new_local_downloads_use_the_automatic_location",
                                         "New local downloads use the automatic location. Existing transfers keep their files where " +
                                         "they are.")
-                                } else noteProblem(tr("local_engine_screen.the_saved_download_location_could_not_be",
+                                } else actions.noteProblem(tr("local_engine_screen.the_saved_download_location_could_not_be",
                                     "The saved download location could not be cleared. Check local download locations before trying " +
                                     "again."))
                                 placeSaving = false
@@ -1863,11 +1857,11 @@ internal fun LocalEngineScreen(
                             OutlinedButton(onClick = {
                                 localAttemptController.recheck(localAddAttemptSession.coordinator,
                                     LocalNativeAddObserver(localAddAttemptSession)) { readback ->
-                                    if (readback == null) noteProblem(
+                                    if (readback == null) actions.noteProblem(
                                         tr("local_engine_screen.the_local_transfer_list_could_not_be",
                                             "The local transfer list could not be read. Nothing was sent; check again later."))
                                     else if (readback == io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Readback.NOT_OBSERVED)
-                                        noteProblem(tr("local_engine_screen.local_does_not_list_this_transfer_yet",
+                                        actions.noteProblem(tr("local_engine_screen.local_does_not_list_this_transfer_yet",
                                             "Local does not list this transfer yet. Nothing was resent."))
                                 }
                             }, enabled = !checkingNow,
@@ -2018,7 +2012,7 @@ internal fun LocalEngineScreen(
                                             throw cancel
                                         } catch (_: Exception) {
                                             inventory.markStale()
-                                            noteProblem(tr("local_engine_screen.tracker_repair_was_not_confirmed_check_a",
+                                            actions.noteProblem(tr("local_engine_screen.tracker_repair_was_not_confirmed_check_a",
                                                 "Tracker repair was not confirmed. Check a fresh local status before any other " +
                                                 "change."))
                                         }
@@ -2036,7 +2030,7 @@ internal fun LocalEngineScreen(
                 }
             }
 
-        snapshotRestoreDraft?.let { draft ->
+        reviews.restore?.let { draft ->
             val eligible = inventory.confirmed && !inventoryStale && !busy && !sourceReading &&
                 pending == null && place != null &&
                 draft.frozenHashes == transfers.map { it.infoHash } &&
@@ -2050,7 +2044,7 @@ internal fun LocalEngineScreen(
                 onConfirm = {
                     val selected = place
                     if (selected == null || !eligible || sourceRead.job != null || reviews.restore !== draft) {
-                        noteProblem(tr("local_engine_screen.the_destination_or_transfer_list_changed_reopen",
+                        actions.noteProblem(tr("local_engine_screen.the_destination_or_transfer_list_changed_reopen",
                             "The destination or transfer list changed. Reopen the snapshot."))
                     } else {
                         reviews.clearRestore()
@@ -2145,7 +2139,7 @@ internal fun LocalEngineScreen(
             )
         }
 
-        snapshotBatchDraft?.let { draft ->
+        reviews.batch?.let { draft ->
             val eligible = inventory.confirmed && !inventoryStale && !busy &&
                 !sourceReading && sourceRead.job == null && pending == null &&
                 place != null && draft.frozenHashes == transfers.map { it.infoHash } &&
@@ -2162,7 +2156,7 @@ internal fun LocalEngineScreen(
                     val selected = place
                     if (selected == null || !eligible ||
                         reviews.batch !== draft || sourceRead.job != null) {
-                        noteProblem(tr("local_engine_screen.the_local_destination_or_transfer_list_changed",
+                        actions.noteProblem(tr("local_engine_screen.the_local_destination_or_transfer_list_changed",
                             "The local destination or transfer list changed. Reopen the snapshot and review the batch again."))
                     } else {
                         reviews.clearBatch()
@@ -2244,7 +2238,7 @@ internal fun LocalEngineScreen(
             )
         }
 
-        snapshotBatchRecoveryDraft?.let { draft ->
+        reviews.batchRecovery?.let { draft ->
             val eligible = inventory.confirmed && !inventoryStale && !busy &&
                 !sourceReading && pending == null && place != null &&
                 draft.frozenHashes == transfers.map { it.infoHash } &&
@@ -2261,7 +2255,7 @@ internal fun LocalEngineScreen(
                     val selected = place
                     if (!eligible || selected == null ||
                         sourceRead.job != null || reviews.batchRecovery !== draft) {
-                        noteProblem(tr("local_engine_screen.the_local_inventory_or_selected_destination_changed",
+                        actions.noteProblem(tr("local_engine_screen.the_local_inventory_or_selected_destination_changed",
                             "The Local inventory or selected destination changed. Refresh the snapshot comparison before checking " +
                             "again."))
                     } else {
@@ -2342,7 +2336,7 @@ internal fun LocalEngineScreen(
                                 throw cancel
                             } catch (_: Exception) {
                                 if (sourceRead.current(read))
-                                    noteProblem(tr("local_engine_screen.the_previous_batch_check_could_not_complete",
+                                    actions.noteProblem(tr("local_engine_screen.the_previous_batch_check_could_not_complete",
                                         "The previous batch check could not complete. Nothing was added or retried."))
                             } finally {
                                 sourceRead.finished(read)
@@ -2552,7 +2546,7 @@ internal fun LocalEngineScreen(
                         engine.runReviewedBatch(reviewed, ids, start)
                     }
                     if (results == null) {
-                        noteProblem(tr("common.the_local_speed_limits_could_not_be",
+                        actions.noteProblem(tr("common.the_local_speed_limits_could_not_be",
                             "The Local speed limits could not be verified. Review Speed limits before starting."))
                         return@mutate
                     }
@@ -2717,7 +2711,7 @@ internal fun LocalEngineScreen(
                     }
                 }
             }
-            LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = dht,
+            LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = deviceSettings.dht,
                 requestTrackers = { inventory.RequestTrackers(transfer) },
                 definitionReview = {
                     if (!busy && !inventoryStale && LocalDefinitionBinding.eligible(transfer)) {
@@ -2787,7 +2781,7 @@ internal fun LocalEngineScreen(
                                 result to saved
                             }
                             if (result == null) {
-                                noteProblem(tr("common.the_local_speed_limits_could_not_be",
+                                actions.noteProblem(tr("common.the_local_speed_limits_could_not_be",
                                     "The Local speed limits could not be verified. Review Speed limits before starting."))
                                 return@mutate
                             }
@@ -2826,7 +2820,7 @@ internal fun LocalEngineScreen(
                             // The command may have reached libtorrent before the read or JNI call failed.
                             // Do not invite another write until a successful inventory read.
                             inventory.markStale()
-                            noteProblem(tr("local_engine_screen.start_stop_was_not_confirmed_wait_for",
+                            actions.noteProblem(tr("local_engine_screen.start_stop_was_not_confirmed_wait_for",
                                 "Start/Stop was not confirmed. Wait for fresh local torrent status before trying again."))
                         }
                     }
@@ -2854,7 +2848,7 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             inventory.markStale()
                             inventory.files = null
-                            noteProblem(tr("local_engine_screen.file_selection_or_readback_failed_wait_for",
+                            actions.noteProblem(tr("local_engine_screen.file_selection_or_readback_failed_wait_for",
                                 "File selection or readback failed. Wait for fresh status before trying again."))
                         }
                     }
@@ -2898,7 +2892,7 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             inventory.markStale()
                             inventory.files = null
-                            noteProblem(tr("local_engine_screen.episode_priority_change_is_uncertain_refresh_first",
+                            actions.noteProblem(tr("local_engine_screen.episode_priority_change_is_uncertain_refresh_first",
                                 "Episode-priority change is uncertain. Refresh first."))
                         }
                     }
@@ -2924,7 +2918,7 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             inventory.markStale()
                             inventory.files = null
-                            noteProblem(tr("local_engine_screen.file_priority_outcome_is_uncertain_refresh_before",
+                            actions.noteProblem(tr("local_engine_screen.file_priority_outcome_is_uncertain_refresh_before",
                                 "File priority outcome is uncertain. Refresh before another change."))
                         }
                     }
@@ -2950,7 +2944,7 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             inventory.markStale()
                             inventory.files = null
-                            noteProblem(tr("local_engine_screen.native_batch_file_selection_was_not_confirmed",
+                            actions.noteProblem(tr("local_engine_screen.native_batch_file_selection_was_not_confirmed",
                                 "Native batch file selection was not confirmed. Wait for fresh status before trying again."))
                         }
                     }
@@ -3046,7 +3040,7 @@ internal fun LocalEngineScreen(
                         } catch (_: Exception) {
                             // Session removal may have succeeded before the exception.
                             inventory.markStale()
-                            noteProblem(tr("local_engine_screen.session_removal_was_not_confirmed_wait_for",
+                            actions.noteProblem(tr("local_engine_screen.session_removal_was_not_confirmed_wait_for",
                                 "Session removal was not confirmed. Wait for fresh status before trying again. Downloaded files were " +
                                 "not requested for deletion."))
                         }
