@@ -151,6 +151,9 @@ case "$1" in
             if [[ "${MOCK_PAYLOAD_TIMEOUT:-0}" == 1 ]]; then exit 124; fi
             emit_completed_cases 5 "$MOCK_PAYLOAD_SKIP"
             ;;
+          *LocalArchiveOutputStageInstrumentedTest*LocalSevenZipWorkerInstrumentedTest*)
+            emit_completed_cases 4 "$MOCK_ARCHIVE_SKIP"
+            ;;
           *) exit 1 ;;
         esac
         ;;
@@ -162,7 +165,7 @@ esac
 MOCK
 chmod +x "$temp/bin/adb"
 export PATH="$temp/bin:$PATH" MOCK_DIR="$temp/device"
-export MOCK_UNINSTALL_STICKY=0 MOCK_INSTALL_FAIL=0 MOCK_GETPROP_FAIL=0 MOCK_PM_LIST_FAIL=0 MOCK_SKIP=0 MOCK_RESUME_SKIP=0 MOCK_JOURNAL_SKIP=0 MOCK_EVENT_SKIP=0 MOCK_BOUNDED_SKIP=0 MOCK_PAYLOAD_SKIP=0
+export MOCK_UNINSTALL_STICKY=0 MOCK_INSTALL_FAIL=0 MOCK_GETPROP_FAIL=0 MOCK_PM_LIST_FAIL=0 MOCK_SKIP=0 MOCK_RESUME_SKIP=0 MOCK_JOURNAL_SKIP=0 MOCK_EVENT_SKIP=0 MOCK_BOUNDED_SKIP=0 MOCK_PAYLOAD_SKIP=0 MOCK_ARCHIVE_SKIP=0
 export RUNNER_TEMP="$temp/runner"
 export TMPDIR="$temp/scratch"
 export MOCK_APP_APK=app/build/outputs/apk/debug/app-debug.apk
@@ -183,7 +186,7 @@ bash -n "$root/test_android10_downloads_instrumentation_mock.sh"
 
 output="$(bash "$root/android10_downloads_instrumentation.sh")"
 [[ "$output" == *'CHUNKS_ANDROID10_DOWNLOADS: API 29'* ]]
-[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 8 ]]
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 9 ]]
 grep -Fxq "CHUNKS_ANDROID10_SOURCE: api=29 commit=$GITHUB_SHA tree=$(git rev-parse HEAD^{tree}) package=io.github.gamesbyian.chunks version=0.1.0-dev+${GITHUB_SHA:0:12}" "$receipt"
 grep -Fxq "CHUNKS_INSTALLED_APK: matched size_bytes=$(wc -c < "$MOCK_APP_APK") sha256=$(sha256sum -- "$MOCK_APP_APK" | cut -d ' ' -f1)" "$receipt"
 
@@ -362,4 +365,10 @@ fi
 [[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 8 ]]
 grep -Fxq 'CHUNKS_API29_PAYLOAD_STAGE external-read-granted' "$temp/timeout-payload.log"
 ! grep -Fq 'secret-fixture-sentinel' "$temp/timeout-payload.log"
-echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+4+2+2+13+2+5 cases passed; stale install, service count or resume count, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access cases refused'
+: > "$MOCK_DIR/instruments"
+if MOCK_ARCHIVE_SKIP=1 bash "$root/android10_downloads_instrumentation.sh" > "$temp/skip-archive.log" 2>&1; then
+  echo 'Skipped archive unpacking API29 instrumentation was accepted' >&2
+  exit 1
+fi
+[[ "$(wc -l < "$MOCK_DIR/instruments")" -eq 9 ]]
+echo 'CHUNKS_ANDROID10_HARNESS_TEST: valid 1+19+4+2+2+13+2+5+4 cases passed; stale install, service count or resume count, failed readbacks and skipped storage/resume/private-journal/event/bounded-read/payload-access/archive cases refused'

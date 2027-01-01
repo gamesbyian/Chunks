@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.Semaphore
 import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.storage.OpenFileAccess
 
 /** Owns one private, independently re-read roster of anonymous read-only files. */
 internal class LocalArchiveDiskStage private constructor(
@@ -44,10 +45,10 @@ internal class LocalArchiveDiskStage private constructor(
             try {
                 val fd = view.fileDescriptor
                 val observed = Os.fstat(fd)
-                val flags = Os.fcntlInt(fd, OsConstants.F_GETFL, 0)
+                val mode = OpenFileAccess.of(fd)
                 accepted = observed.st_dev == retained.st_dev && observed.st_ino == retained.st_ino &&
                     OsConstants.S_ISREG(observed.st_mode) && observed.st_nlink == 0L &&
-                    observed.st_size == volume.size && flags and OsConstants.O_ACCMODE == OsConstants.O_RDONLY
+                    observed.st_size == volume.size && mode == OsConstants.O_RDONLY
                 if (accepted) view else null
             } finally {
                 if (!accepted) view.close()
@@ -112,10 +113,10 @@ internal class LocalArchiveDiskStage private constructor(
                         OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
                     try {
                         val observed = Os.fstat(raw)
-                        val flags = Os.fcntlInt(raw, OsConstants.F_GETFL, 0)
+                        val mode = OpenFileAccess.of(raw)
                         if (observed.st_dev != stat.st_dev || observed.st_ino != stat.st_ino ||
                             observed.st_nlink != 0L || observed.st_size != file.sizeBytes ||
-                            flags and OsConstants.O_ACCMODE != OsConstants.O_RDONLY) return null
+                            mode != OsConstants.O_RDONLY) return null
                         readers += Volume(ParcelFileDescriptor.dup(raw), file.sizeBytes)
                     } finally { Os.close(raw) }
                 }

@@ -277,4 +277,14 @@ status=$?
 set -e
 grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
 fail_if_skipped_or_failed "$status" 5 "Android 10 exact local payload and media access" payload
+# 9. Archive members are unpacked between unnamed files whose access mode is read
+#    back; Os.fcntlInt is API 30-only, so Android 10 has its own way to ask.
+set +e
+timeout --signal=TERM --kill-after=15s 5m adb shell am instrument -w -r \
+ -e class io.github.gamesbyian.chunks.LocalArchiveOutputStageInstrumentedTest,io.github.gamesbyian.chunks.LocalSevenZipWorkerInstrumentedTest \
+ io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner >"$log" 2>&1
+status=$?
+set -e
+grep -E '^INSTRUMENTATION_STATUS: test=|^INSTRUMENTATION_STATUS_CODE:|^OK |^FAILURES' "$log" || true
+fail_if_skipped_or_failed "$status" 4 "Android 10 archive unpacking"
 echo "CHUNKS_ANDROID10_DOWNLOADS: API 29 user tapped Allow storage access then Android's own Allow, and new Adds switched to Downloads/Chunks Downloads; legacy storage + grant let the native engine write, resume and seed there; the foreground service ran, showed its notification and Stop all paused transfers"
