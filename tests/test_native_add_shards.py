@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify_native_add_shards import (
     verify, BASELINE_JUNIT_TESTS, BASELINE_EXECUTED_TESTS,
-    HTTPS_LOCAL_ID, INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS, DEDICATED_WORKFLOW_OPT_IN_IDS,
-    REQUIRED_NATIVE_WITNESS_IDS,
+    REQUIRED_NATIVE_WITNESS_IDS, PACKAGE, SKIPS, case_id, name_cases, reviewed_skips,
 )
+from installed_skip_gates import installed_tests
 
 
 class ShardedNativeAddTests(unittest.TestCase):
@@ -144,7 +144,7 @@ class ShardedNativeAddTests(unittest.TestCase):
             d["junit"]["executed"] -= 1
             d["junit"]["skipped"] += 1
         self.change(1, skip)
-        with self.assertRaisesRegex(ValueError, "required native witness"):
+        with self.assertRaisesRegex(ValueError, "unreviewed skips"):
             self.check()
 
     def test_reject_missing_shard(self):
@@ -173,93 +173,66 @@ class ShardedNativeAddTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "coverage"):
             self.check()
 
-    def test_accept_one_additional_opt_in_native_research_skip(self):
-        # The dedicated native-delete probe is intentionally skipped by the
-        # normal installed Add suite. Keep this one-slot allowance explicit.
-        def skip_twenty_nine(d):
-            for case in d["test_cases"][:29]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 152
-            d["junit"]["skipped"] = 29
-        self.change(0, skip_twenty_nine)
-        self.assertEqual(29, self.check()["junit"]["skipped"])
+    def skip(self, identities):
+        def edit(d):
+            for case, identity in zip(d["test_cases"], identities):
+                case.update(id_sha256=identity, outcome="skipped")
+            d["junit"]["executed"] -= len(identities)
+            d["junit"]["skipped"] += len(identities)
+        self.change(0, edit)
 
-    def test_accepts_reviewed_two_server_combined_skip(self):
-        # CombinedTwoRealServersInstrumentedTest runs only in its own
-        # two-disposable-server workflow and is skipped in native Add.
-        def skip_thirty(d):
-            for case in d["test_cases"][:30]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 151
-            d["junit"]["skipped"] = 30
-        self.change(0, skip_thirty)
-        self.assertEqual(30, self.check()["junit"]["skipped"])
+    def test_every_reviewed_skip_is_accepted_by_exact_identity(self):
+        # Shard 0 alone would fall under the executed baseline, so the receipt is extended.
+        reviewed = sorted(reviewed_skips())
+        def extend(d):
+            d["test_cases"].extend({"id_sha256": i, "outcome": "skipped"} for i in reviewed)
+            d["junit"]["tests"] += len(reviewed)
+            d["junit"]["skipped"] += len(reviewed)
+        self.change(0, extend)
+        self.assertEqual(len(reviewed), self.check()["junit"]["skipped"])
 
-    def test_accepts_reviewed_protected_combined_skip(self):
-        # CombinedThreeSeedhostReadOnlyInstrumentedTest runs only on a
-        # protected trusted-main manual dispatch.
-        def skip_thirty_one(d):
-            for case in d["test_cases"][:31]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 150
-            d["junit"]["skipped"] = 31
-        self.change(0, skip_thirty_one)
-        self.assertEqual(31, self.check()["junit"]["skipped"])
-
-    def test_accepts_reviewed_local_delete_phase_skip(self):
-        # LocalIntakeJourney phaseDelete runs only from its own intake script.
-        def skip_thirty_two(d):
-            for case in d["test_cases"][:32]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 149
-            d["junit"]["skipped"] = 32
-        self.change(0, skip_thirty_two)
-        self.assertEqual(32, self.check()["junit"]["skipped"])
-
-    def test_accepts_reviewed_process_death_phase_skip(self):
-        def skip_thirty_three(d):
-            for case in d["test_cases"][:33]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 148
-            d["junit"]["skipped"] = 33
-        self.change(0, skip_thirty_three)
-        self.assertEqual(33, self.check()["junit"]["skipped"])
-
-    def test_accepts_reviewed_remote_delete_skip(self):
-        def skip_thirty_four(d):
-            for case in d["test_cases"][:34]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 147
-            d["junit"]["skipped"] = 34
-        self.change(0, skip_thirty_four)
-        self.assertEqual(34, self.check()["junit"]["skipped"])
-
-    def test_reject_unreviewed_increase_in_skipped_cases(self):
-        def skip_thirty_five(d):
-            for case in d["test_cases"][:35]:
-                case["outcome"] = "skipped"
-            d["junit"]["executed"] = 146
-            d["junit"]["skipped"] = 35
-        self.change(0, skip_thirty_five)
-        with self.assertRaisesRegex(ValueError, "excessive skips"):
+    def test_one_unreviewed_skip_is_refused_and_no_allowance_can_be_borrowed(self):
+        self.skip(["f" * 64])
+        with self.assertRaisesRegex(ValueError, "unreviewed skips"):
             self.check()
 
-    def test_only_exact_dedicated_https_case_has_an_extra_opt_in_skip(self):
-        # This case requires the real public-piece fixture host and executes in
-        # the installed HTTPS campaign. Ordinary native Add has no such host.
-        identity = ("io.github.gamesbyian.chunks.HttpsLocalAddJourneyInstrumentedTest" +
-                    "\\0" + "fetchedHttpsTorrentUsesOneTimePlaceThenNextAddUsesUnchangedDefault")
-        def skip_with_dedicated_case(d):
-            for case in d["test_cases"][:35]:
-                case["outcome"] = "skipped"
-            d["test_cases"][34]["id_sha256"] = hashlib.sha256(identity.encode()).hexdigest()
-            d["junit"]["executed"] = 146
-            d["junit"]["skipped"] = 35
-        self.change(0, skip_with_dedicated_case)
-        self.assertEqual(35, self.check()["junit"]["skipped"])
-        self.change(0, lambda d: d["test_cases"][34].update(id_sha256="f" * 64))
-        with self.assertRaisesRegex(ValueError, "excessive skips"):
+    def test_an_unreviewed_skip_is_named_from_the_public_source(self):
+        name = "FooterImeInstalledInstrumentedTest#footerRemainsAvailableThroughSoftKeyboardAndAfterSearchKey"
+        self.assertNotIn(case_id(name), reviewed_skips())
+        self.assertEqual([name, "unknown:" + "f" * 64], name_cases({case_id(name), "f" * 64}))
+
+    def test_a_reviewed_skip_cannot_appear_in_two_shards(self):
+        identity = sorted(reviewed_skips())[0]
+        self.skip([identity])
+        self.change(1, lambda d: d["test_cases"][0].update(id_sha256=identity))
+        with self.assertRaisesRegex(ValueError, "overlapping shard identity"):
             self.check()
+
+    def test_reviewed_skips_match_the_source_and_name_a_lane_that_runs_them(self):
+        listed = json.loads(SKIPS.read_text())
+        names = set(reviewed_skips().values())
+        gated = {name.removeprefix(PACKAGE) for name, skips in
+                 installed_tests(ROOT / "app/src/androidTest/java").items() if skips}
+        self.assertEqual(set(), names - gated, "listed, but gone or no longer able to skip")
+        runner = (ROOT / "tools/native_add_prebuilt.sh").read_text()
+        excluded = re.search(r'-e notClass "([^"]+)"', runner).group(1).split(",")
+        excluded = {(re.search(rf"^{item[1:]}='([^']+)'", runner, re.M).group(1) if item[0] == "$" else item)
+                    .removeprefix(PACKAGE) for item in excluded}
+        # These can skip elsewhere and must run on this image, so a skip here is a failure.
+        must_run = {"FooterImeInstalledInstrumentedTest", "LocalPublicDownloadsPlaceInstrumentedTest"}
+        unlisted = {name for name in gated - names - excluded
+                    if name.split("#")[0] not in excluded | must_run}
+        self.assertEqual(set(), unlisted, "can skip, but no lane is named for it")
+        for lane, cases in listed["runs_in"].items():
+            source = (ROOT / lane).read_text()
+            for name in cases:
+                with self.subTest(lane=lane, name=name):
+                    self.assertRegex(source, r"\b" + name.split("#")[0].split(".")[-1] + r"\b")
+        for name, cover in listed["covered_by"].items():
+            with self.subTest(name=name):
+                self.assertTrue((ROOT / cover["by"]).is_file())
+                self.assertTrue(cover["why"])
+        self.assertEqual(set(), REQUIRED_NATIVE_WITNESS_IDS & set(reviewed_skips()))
 
     def test_isolated_picker_journeys_run_on_one_shard_each(self):
         root = Path(__file__).resolve().parents[1]
@@ -274,47 +247,6 @@ class ShardedNativeAddTests(unittest.TestCase):
         self.assertEqual(2, len(set(journeys)), chosen)
         self.assertIn('if [[ -n "$picker_method" ]]; then', script)
 
-    def test_only_exact_public_media_phases_can_extend_existing_skip_ceiling(self):
-        # Real TVmaze/CDN verification is a separate *explicitly opted-in*,
-        # three-phase emulator campaign. Ordinary native Add must
-        # never report these gated phases as executed.
-        expected = {
-            hashlib.sha256(("io.github.gamesbyian.chunks."
-                "InstalledAutomaticPublicMediaInstrumentedTest" + "\\0" + name).encode()).hexdigest()
-            for name in ("phaseA_liveAutomaticArtworkWithoutIdentify",
-                         "phaseB_offlineColdProcessRestoresRealArtwork",
-                         "phaseC_liveSecondAddOptOutStaysSilent")
-        }
-        self.assertEqual(expected, INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS)
-        self.assertEqual(3, len(INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS))
-        media_ids = sorted(INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS)
-
-        def reviewed_skips(d):
-            for case in d["test_cases"][:38]:
-                case["outcome"] = "skipped"
-            # The 34 existing authorized skips plus one exact public HTTPS
-            # local fixture and three exact installed-media phases are permitted.
-            d["test_cases"][34]["id_sha256"] = HTTPS_LOCAL_ID
-            d["test_cases"][35]["id_sha256"] = media_ids[0]
-            d["test_cases"][36]["id_sha256"] = media_ids[1]
-            d["test_cases"][37]["id_sha256"] = media_ids[2]
-            d["junit"]["executed"] = 143
-            d["junit"]["skipped"] = 38
-
-        self.change(0, reviewed_skips)
-        self.assertEqual(38, self.check()["junit"]["skipped"])
-
-        # A different test cannot borrow even one of the three exemptions.
-        self.change(0, lambda d: d["test_cases"][36].update(id_sha256="f" * 64))
-        with self.assertRaisesRegex(ValueError, "excessive skips"):
-            self.check()
-
-        # Even an exact approved identity cannot appear in both shards.
-        self.change(0, lambda d: d["test_cases"][36].update(id_sha256=media_ids[1]))
-        self.change(1, lambda d: d["test_cases"][0].update(id_sha256=media_ids[1]))
-        with self.assertRaisesRegex(ValueError, "overlapping shard identity"):
-            self.check()
-
     def test_controlled_https_positive_runs_first_without_contaminating_native_shard(self):
         runner = (ROOT / "tools/native_add_prebuilt.sh").read_text()
         self.assertEqual(1, runner.count("bash tools/installed_second_add_media_consent.sh"))
@@ -322,106 +254,6 @@ class ShardedNativeAddTests(unittest.TestCase):
                         runner.index("timeout 900 adb shell am instrument"))
         self.assertIn("adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success",
                       runner)
-
-    def test_only_exact_dedicated_workflow_cases_can_extend_existing_skip_ceiling(self):
-        # Both phases need a real process kill between them, so they execute only
-        # in installed-partial-resume-death.yml; native Add reports them skipped.
-        expected = {
-            hashlib.sha256(("io.github.gamesbyian.chunks.engine."
-                "LocalPartialResumeProcessDeathInstrumentedTest" + "\\0" + name).encode()).hexdigest()
-            for name in ("downloadThenDie", "restoreKeepsCheckpointedPieces")
-        }
-        expected.add(hashlib.sha256(("io.github.gamesbyian.chunks."
-            "RemoteOriginalTorrentHandlingInstalledInstrumentedTest" + "\\0" +
-            "archiveThenSeparatelyRemoveOriginalAfterVerifiedNewRemoteAdd").encode()).hexdigest())
-        # Both exact rTorrent and public TVmaze phases run only in the
-        # explicitly authorized disposable server workflow.
-        expected.update(hashlib.sha256(("io.github.gamesbyian.chunks."
-            "InstalledRemotePublicMediaInstrumentedTest" + "\\0" + name).encode()).hexdigest()
-            for name in ("remoteInventoryGetsAutomaticArtworkWithoutIdentify",
-                         "coldReconnectKeepsRemoteOptOutWhileAnotherLookupWorks"))
-        # Protected manual existing-transfer Stop/Start on the primary Seedhost.
-        expected.add(hashlib.sha256(("io.github.gamesbyian.chunks."
-            "SeedhostExistingTransferStopStartInstrumentedTest" + "\\0" +
-            "existingSeedingTransferStopsAndStartsFromTheInstalledApp").encode()).hexdigest())
-        # Protected manual read-only real-inventory artwork on the primary Seedhost.
-        expected.add(hashlib.sha256(("io.github.gamesbyian.chunks."
-            "SeedhostInventoryMediaReadOnlyInstrumentedTest" + "\\0" +
-            "realInventoryGetsAutomaticArtworkWithoutIdentifyOrMutation").encode()).hexdigest())
-        # Disposable runner Transmission; installed-protocol-client.yml only.
-        expected.add(hashlib.sha256(("io.github.gamesbyian.chunks."
-            "ProtocolClientInstalledJourneyTest" + "\\0" +
-            "protocolClientConnectTransfersDetailsAddAndRemove").encode()).hexdigest())
-        installed_fault_ids = {
-            hashlib.sha256(("io.github.gamesbyian.chunks." + test_class + "\\0" + test).encode()).hexdigest()
-            for test_class, test in (
-                ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
-                ("InstalledPinnedTransferViewsTest", "mainTransfersPinsAndReopensTheExactViewAtLargeText"),
-                ("ProtocolClientInstalledJourneyTest", "installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster"),
-                ("ProtocolClientInstalledJourneyTest", "qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport"),
-                ("ProtocolClientInstalledJourneyTest", "transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece"),
-                ("ProtocolClientInstalledJourneyTest", "delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport"),
-                ("InstalledRTorrentPieceMapTest", "canonicalDetailsCopiesTheCheckedStoppedRTorrentPieceMap"),
-                ("RTorrentInstalledAddResponseFaultTest", "stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost"),
-                ("RTorrentInstalledAddResponseFaultTest", "submitThenKillTheAppProcess"),
-                ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),
-                ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
-                ("InstalledLocalSpeedHistoryTest", "savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation"),
-                ("InstalledLocalPayloadTrafficTest", "payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues"),
-                ("InstalledLocalSpeedCalendarTest", "nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary"),
-                ("InstalledLocalActivityWindowTest", "canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses"),
-                ("InstalledNativeControlsTest", "reviewsTrackerPolicyAndVerifiesAnonymousUploadOnlyAndSuperSeeding"),
-                ("InstalledDeviceStorageReadingTest", "localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope"),
-                ("InstalledLocalMeteredBaselineTest", "foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage"),
-                ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
-                ("InstalledMediaManagerImportTest", "sendsOneCopyOnlyScanFollowsItAndNeverResends"),
-                # Require the BitComet vendor fixture in reviewed-additional-client-queues and the
-                # Transmission admission fixture in the installed transmission-rtorrent lane.
-                ("AdditionalClientInspectionInstalledTest", "inspectsBitCometXmlWithoutSavingOrGrantingCommands"),
-                ("ProtocolClientInstalledJourneyTest", "transmissionDetailsReviewsMixedDownloadAdmission"),
-                ("ProtocolClientInstalledJourneyTest", "delugeAdmissionConfirmsWaitingAndMixedActions"),
-                ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
-                ("InstalledBiglyBtQueueTest", "reviewsAndMovesOnlyTheExactStoppedJob"),
-                ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
-                ("InstalledAria2QueueTest", "reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent"),
-                ("LocalInstalledAddProcessDeathTest", "killAfterRealLocalRegistrationWhileStartIsUnverified"),
-                ("LocalInstalledAddProcessDeathTest", "freshProcessCanReviewOriginalMagnetWithoutReplayingIt"),
-                ("ExternalDocumentProcessLossInstrumentedTest", "externalReviewTaskSurvivesProcessLossWithoutReplayingTheDocument"),
-                ("CredentialUpgradeSeedInstrumentedTest", "seedRecordsWithPreviousRelease"),
-                ("CredentialUpgradeVerifyInstrumentedTest", "recordsSealedByPreviousReleaseOpenAfterUpgrade"),
-                ("ProtocolClientInstalledJourneyTest", "typedStopAckHeldThenKillTheAppProcess"),
-                ("ProtocolClientInstalledJourneyTest", "freshProcessKeepsStopUnknownUntilReadOnlyCheck"),
-                ("ProtocolClientInstalledJourneyTest", "typedRemoveAckHeldThenKillTheAppProcess"),
-                ("ProtocolClientInstalledJourneyTest", "freshProcessReachesTheRemovedJobsReceiptFromTransfers"),
-            )
-        }
-        expected.update(installed_fault_ids)
-        self.assertEqual(expected, DEDICATED_WORKFLOW_OPT_IN_IDS)
-
-        def reviewed_skips(d):
-            skipped = 34 + len(installed_fault_ids)
-            for case in d["test_cases"][:34]:
-                case["outcome"] = "skipped"
-            d["test_cases"].extend(
-                {"id_sha256": identity, "outcome": "skipped"} for identity in sorted(installed_fault_ids)
-            )
-            d["junit"]["tests"] = len(d["test_cases"])
-            d["junit"]["executed"] = len(d["test_cases"]) - skipped
-            d["junit"]["skipped"] = skipped
-
-        self.change(0, reviewed_skips)
-        self.assertEqual(34 + len(installed_fault_ids), self.check()["junit"]["skipped"])
-        # No other test can borrow one of the dedicated exemptions.
-        def replace_dedicated_skip(d):
-            deluge_id = hashlib.sha256((
-                "io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest" + "\\0" +
-                "delugeAdmissionConfirmsWaitingAndMixedActions").encode()).hexdigest()
-            case = next(case for case in d["test_cases"] if case["id_sha256"] == deluge_id)
-            case["id_sha256"] = "e" * 64
-
-        self.change(0, replace_dedicated_skip)
-        with self.assertRaisesRegex(ValueError, "excessive skips"):
-            self.check()
 
     def test_reject_shard_without_executed_evidence(self):
         self.change(0, lambda d: d.update(evidence_executed=False))
@@ -573,6 +405,8 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
                         echo clipboard >> "$TRACE";;
                     "shell am instrument"*" -e class "*LocalPeerListeningPortInstrumentedTest*)
                         echo fixed-port >> "$TRACE";;
+                    "shell am instrument"*" -e class "*LocalArchiveInventoryInstrumentedTest*" -e chunksArchiveSevenZip true "*)
+                        echo seven-zip >> "$TRACE";;
                     "shell am instrument"*" -e class "*)
                         echo picker >> "$TRACE";;
                     "shell am instrument"*" -e numShards "*)
@@ -716,6 +550,15 @@ class NativeAddRunnerIsolationTest(unittest.TestCase):
         self.assertNotIn("broad", stages)
         self.assertIn("boundary=before-picker", result.stdout)
         self.assertNotIn("boundary=before-broad", result.stdout)
+
+    def test_shard_two_runs_the_large_archive_journey_alone_and_keeps_its_failure(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                result, stages = self.run_shard(index=2, picker_exit=status)
+                reboot = ["diagnostic", "emulator", "reboot", "reconnected", "emulator"]
+                self.assertEqual(["emulator", "resize", *reboot, "seven-zip", "clear", *reboot, "broad"], stages,
+                                 result.stdout + result.stderr)
+                self.assertEqual(status, result.returncode)
 
     def test_physical_or_unverified_device_is_refused_before_any_mutation(self):
         for emulator, emulator_exit in (("0", 0), ("", 0), ("1", 1)):

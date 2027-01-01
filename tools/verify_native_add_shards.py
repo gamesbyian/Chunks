@@ -20,123 +20,34 @@ REPO = Path(__file__).resolve().parent.parent
 # 28 deliberately skipped. Android console's '362 tests' is NOT 362 executed.
 BASELINE_JUNIT_TESTS = 334
 BASELINE_EXECUTED_TESTS = 306
-MAX_BASELINE_SKIPPED = 34  # 28 accepted skips + 1 opt-in native delete research
-#   + 1 CombinedTwoRealServersInstrumentedTest (runs only in its two-server workflow)
-#   + 1 CombinedThreeSeedhostReadOnlyInstrumentedTest (protected manual dispatch only)
-#   + 1 LocalIntakeJourney phaseDelete (runs only from tools/local_intake_journey.sh)
-#   + 1 CombinedTwoRealServers process-death phase 2 (two-server workflow only)
-#   + 1 RemoteDeleteDataInstalledInstrumentedTest (disposable ruTorrent workflow only)
-# The new HTTPS local case executes with its public-piece host in the installed
-# source campaign. Permit only that exact additional opt-in identity here;
-# preserve the existing ceiling for every other skipped case.
-HTTPS_LOCAL_ID = hashlib.sha256((
-    "io.github.gamesbyian.chunks.HttpsLocalAddJourneyInstrumentedTest" + "\\0" +
-    "fetchedHttpsTorrentUsesOneTimePlaceThenNextAddUsesUnchangedDefault").encode()).hexdigest()
+PACKAGE = "io.github.gamesbyian.chunks."
+SKIPS = REPO / "tools/native_add_skips.json"
 
-# Only these two exact public-TVmaze installed-media cases are eligible to skip
-# outside their explicitly authorized one-shot emulator workflow. The normal
-# native Add suite must still execute every unrelated case and retain the
-# original baseline. Never relax MAX_BASELINE_SKIPPED globally.
-INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS = frozenset(
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.InstalledAutomaticPublicMediaInstrumentedTest" +
-        "\\0" + name).encode()).hexdigest()
-    for name in (
-        "phaseA_liveAutomaticArtworkWithoutIdentify",
-        "phaseB_offlineColdProcessRestoresRealArtwork",
-        "phaseC_liveSecondAddOptOutStaysSilent",
-    )
-)
 
-# Both phases of the installed process-death witness execute only from
-# tools/installed_partial_resume_death.sh (installed-partial-resume-death.yml),
-# where a real kill separates them. Exactly these identities may skip here.
-DEDICATED_WORKFLOW_OPT_IN_IDS = frozenset(
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.engine.LocalPartialResumeProcessDeathInstrumentedTest" +
-        "\\0" + name).encode()).hexdigest()
-    for name in ("downloadThenDie", "restoreKeepsCheckpointedPieces")
-) | frozenset(
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.InstalledRemotePublicMediaInstrumentedTest" +
-        "\\0" + name).encode()).hexdigest()
-    for name in ("remoteInventoryGetsAutomaticArtworkWithoutIdentify",
-                 "coldReconnectKeepsRemoteOptOutWhileAnotherLookupWorks")
-) | frozenset({
-    # Needs the disposable ruTorrent server; executes in installed-remote-delete-data.yml.
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.RemoteOriginalTorrentHandlingInstalledInstrumentedTest" +
-        "\\0" + "archiveThenSeparatelyRemoveOriginalAfterVerifiedNewRemoteAdd").encode()).hexdigest(),
-    # Needs the runner's disposable Transmission daemon; executes only in
-    # installed-protocol-client.yml.
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest" +
-        "\\0" + "protocolClientConnectTransfersDetailsAddAndRemove").encode()).hexdigest(),
-    # Owner-authorized protected Seedhost Stop/Start of an existing transfer;
-    # executes only in the manual seedhost-existing-stop-start-once.yml workflow.
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.SeedhostExistingTransferStopStartInstrumentedTest" +
-        "\\0" + "existingSeedingTransferStopsAndStartsFromTheInstalledApp").encode()).hexdigest(),
-    # Protected read-only real-inventory automatic artwork on the primary Seedhost;
-    # executes only in the manual seedhost-inventory-media-readonly.yml workflow.
-    hashlib.sha256((
-        "io.github.gamesbyian.chunks.SeedhostInventoryMediaReadOnlyInstrumentedTest" +
-        "\\0" + "realInventoryGetsAutomaticArtworkWithoutIdentifyOrMutation").encode()).hexdigest(),
-}) | frozenset(
-    # These cases require the fault relay or a process kill. The dedicated
-    # installed workflow checks each phase independently of the native suite.
-    hashlib.sha256(("io.github.gamesbyian.chunks." + test_class + "\\0" + test).encode()).hexdigest()
-    for test_class, test in (
-        # Run only with the two pinned manager fixtures in the paired Android scope.
-        ("InstalledMediaManagerHealthTest", "authenticatesSelectedNativeManagerAndCopiesAggregateHealth"),
-        ("InstalledLocalSpeedHistoryTest", "savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation"),
-        ("InstalledLocalPayloadTrafficTest", "payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues"),
-        ("InstalledLocalSpeedCalendarTest", "nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary"),
-        ("InstalledLocalActivityWindowTest", "canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses"),
-        ("InstalledNativeControlsTest", "reviewsTrackerPolicyAndVerifiesAnonymousUploadOnlyAndSuperSeeding"),
-        ("InstalledDeviceStorageReadingTest", "localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope"),
-        ("InstalledLocalMeteredBaselineTest", "foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage"),
-        ("InstalledMediaManagerFoldersTest", "readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts"),
-        # Needs the relay to real Sonarr/Radarr; executes in the media-manager-import scope.
-        ("InstalledMediaManagerImportTest", "sendsOneCopyOnlyScanFollowsItAndNeverResends"),
-        # Require the BitComet vendor fixture in reviewed-additional-client-queues and the
-        # Transmission admission fixture in the installed transmission-rtorrent lane.
-        ("AdditionalClientInspectionInstalledTest", "inspectsBitCometXmlWithoutSavingOrGrantingCommands"),
-        ("ProtocolClientInstalledJourneyTest", "transmissionDetailsReviewsMixedDownloadAdmission"),
-        # The exact Deluge admission journey runs in reviewed-deluge-queue on both runtimes.
-        ("ProtocolClientInstalledJourneyTest", "delugeAdmissionConfirmsWaitingAndMixedActions"),
-        ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"),
-        ("InstalledBiglyBtQueueTest", "reviewsAndMovesOnlyTheExactStoppedJob"),
-        ("AdditionalClientInspectionInstalledTest", "connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"),
-        ("InstalledAria2QueueTest", "reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent"),
-        ("ProtocolClientInstalledJourneyTest", "installedAddAfterTheDaemonResponseIsWithheld"),
-        # Enlarged system text is configured by the dedicated paired saved-views scope.
-        ("InstalledPinnedTransferViewsTest", "mainTransfersPinsAndReopensTheExactViewAtLargeText"),
-        # The stopped roster mutation is authorized only in the pinned paired qBittorrent scope.
-        ("ProtocolClientInstalledJourneyTest", "installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster"),
-        # Require these cases in the paired scope with pinned native daemons.
-        ("ProtocolClientInstalledJourneyTest", "qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport"),
-        ("ProtocolClientInstalledJourneyTest", "transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece"),
-        ("ProtocolClientInstalledJourneyTest", "delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport"),
-        ("InstalledRTorrentPieceMapTest", "canonicalDetailsCopiesTheCheckedStoppedRTorrentPieceMap"),
-        ("RTorrentInstalledAddResponseFaultTest", "stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost"),
-        ("RTorrentInstalledAddResponseFaultTest", "submitThenKillTheAppProcess"),
-        ("RTorrentInstalledAddResponseFaultTest", "freshProcessDoesNotReplayTheHeldAdd"),
-        ("LocalInstalledAddProcessDeathTest", "killAfterRealLocalRegistrationWhileStartIsUnverified"),
-        ("LocalInstalledAddProcessDeathTest", "freshProcessCanReviewOriginalMagnetWithoutReplayingIt"),
-        ("ExternalDocumentProcessLossInstrumentedTest", "externalReviewTaskSurvivesProcessLossWithoutReplayingTheDocument"),
-        # Seed (base APK) and verify (after in-place upgrade) phases execute only
-        # in credential-upgrade-witness.yml, which requires each to pass once.
-        ("CredentialUpgradeSeedInstrumentedTest", "seedRecordsWithPreviousRelease"),
-        ("CredentialUpgradeVerifyInstrumentedTest", "recordsSealedByPreviousReleaseOpenAfterUpgrade"),
-        # #2026 typed-Stop process-death phases need the Transmission relay and a
-        # process kill; they execute only in installed-protocol-client.yml.
-        ("ProtocolClientInstalledJourneyTest", "typedStopAckHeldThenKillTheAppProcess"),
-        ("ProtocolClientInstalledJourneyTest", "freshProcessKeepsStopUnknownUntilReadOnlyCheck"),
-        ("ProtocolClientInstalledJourneyTest", "typedRemoveAckHeldThenKillTheAppProcess"),
-        ("ProtocolClientInstalledJourneyTest", "freshProcessReachesTheRemovedJobsReceiptFromTransfers"),
-    )
-)
+def case_id(name):
+    """The receipt identity of 'Class#method', relative to the app's package."""
+    cls, method = (PACKAGE + name).split("#")
+    return hashlib.sha256((cls + "\\0" + method).encode()).hexdigest()
+
+
+def reviewed_skips(path=SKIPS):
+    """Every test that may skip here. Each one names what runs it, or covers it, instead.
+
+    There is no numeric allowance: one skip outside this list fails the suite.
+    """
+    data = json.loads(path.read_text(encoding="utf-8"))
+    names = [name for cases in data["runs_in"].values() for name in cases] + list(data["covered_by"])
+    if len(names) != len(set(names)):
+        raise ValueError("a reviewed skip is listed twice")
+    return {case_id(name): name for name in names}
+
+
+def name_cases(identities):
+    """Public test names for receipt identities, from this checkout's own source."""
+    from installed_skip_gates import installed_tests
+    known = {case_id(name.removeprefix(PACKAGE)): name.removeprefix(PACKAGE)
+             for name in installed_tests(REPO / "app/src/androidTest/java")}
+    return sorted(known.get(identity, "unknown:" + identity) for identity in identities)
 
 
 # Critical newly accepted native journeys must actually execute. Aggregate
@@ -176,9 +87,8 @@ def verify(root, count, sha, screenshot_manifest=None):
     summaries = []
     known_test_ids = set()
     passed_required_ids = set()
-    https_local_skipped = 0
-    installed_media_opt_in_skipped = 0
-    dedicated_workflow_opt_in_skipped = 0
+    allowed = reviewed_skips()
+    unexpected_skips = set()
     for index in range(count):
         path = root / f"chunks-native-add-receipt-shard-{index}" / "digest.json"
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -206,12 +116,8 @@ def verify(root, count, sha, screenshot_manifest=None):
                 raise ValueError("failed test in accepted shard")
             if ident in REQUIRED_NATIVE_WITNESS_IDS and case["outcome"] == "passed":
                 passed_required_ids.add(ident)
-            if ident == HTTPS_LOCAL_ID and case["outcome"] == "skipped":
-                https_local_skipped += 1
-            if ident in INSTALLED_PUBLIC_MEDIA_OPT_IN_IDS and case["outcome"] == "skipped":
-                installed_media_opt_in_skipped += 1
-            if ident in DEDICATED_WORKFLOW_OPT_IN_IDS and case["outcome"] == "skipped":
-                dedicated_workflow_opt_in_skipped += 1
+            if case["outcome"] == "skipped" and ident not in allowed:
+                unexpected_skips.add(ident)
         if int(j.get("tests", -1)) != int(j["executed"]) + int(j["skipped"]):
             raise ValueError("shard inconsistent JUnit skip/execute counts")
         if sum(case["outcome"] == "skipped" for case in cases) != int(j["skipped"]):
@@ -230,15 +136,14 @@ def verify(root, count, sha, screenshot_manifest=None):
         })
     if len(known_test_ids) != totals['executed'] + totals['skipped']:
         raise NativeShardRejection("test_identity_coverage", "missing test-case identities")
-    unexpected_skips = (totals['skipped'] - https_local_skipped -
-                        installed_media_opt_in_skipped - dedicated_workflow_opt_in_skipped)
-    print("CHUNKS_NATIVE_SHARDS_COUNTS: unexpected_skips=" + str(unexpected_skips) +
-          " skip_limit=" + str(MAX_BASELINE_SKIPPED) +
+    print("CHUNKS_NATIVE_SHARDS_COUNTS: unexpected_skips=" + str(len(unexpected_skips)) +
           " missing_required=" + str(len(REQUIRED_NATIVE_WITNESS_IDS - passed_required_ids)))
     if totals['tests'] < BASELINE_JUNIT_TESTS or totals['executed'] < BASELINE_EXECUTED_TESTS:
         raise NativeShardRejection("test_count", "below accepted complete JUnit coverage")
-    if unexpected_skips > MAX_BASELINE_SKIPPED:
-        raise NativeShardRejection("skip_budget", "excessive skips")
+    if unexpected_skips:
+        for name in name_cases(unexpected_skips):
+            print("CHUNKS_NATIVE_SHARDS_UNREVIEWED_SKIP: " + name)
+        raise NativeShardRejection("unreviewed_skip", "unreviewed skips")
     if passed_required_ids != REQUIRED_NATIVE_WITNESS_IDS:
         raise NativeShardRejection("required_witness", "missing or skipped required native witness")
     screenshots = {}
