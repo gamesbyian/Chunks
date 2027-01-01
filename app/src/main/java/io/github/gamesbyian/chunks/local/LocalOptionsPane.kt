@@ -241,8 +241,8 @@ internal fun ColumnScope.LocalOptionsPane(
     var showLocalTools by showLocalToolsState
     var aliasRevision by aliasRevisionState
     var registeredNames by registeredNamesState
-    var message by actions::message
-    val busy by actions::busy
+    var message by actions.messageState
+    val busy by actions.busyState
     val noteProblem: (String) -> Unit = actions::noteProblem
     var pending by pendingState
     val transfers = inventory.frame.entries

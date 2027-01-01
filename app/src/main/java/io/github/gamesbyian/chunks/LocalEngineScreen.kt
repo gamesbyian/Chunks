@@ -393,10 +393,10 @@ internal fun LocalEngineScreen(
     val latestAddScope by rememberUpdatedState(addAttemptScope)
     val latestAttempt by rememberUpdatedState(localAddAttemptSession)
     val actions = remember { LocalActionState(inventory, { latestScope }, { latestAddScope }, { latestAttempt }) }
-    var message by actions::message
-    var problemOutcome by actions::problemOutcome
-    var busy by actions::busy
-    val noteProblem: (String) -> Unit = actions::noteProblem
+    var message by actions.messageState
+    var problemOutcome by actions.problemOutcomeState
+    var busy by actions.busyState
+    val noteProblem: (String) -> Unit = remember(actions) { actions::noteProblem }
     val originalAddDocument = localAddAttemptSession?.originalDocument ?: remember { OriginalAddDocumentState() }
     // Parent-owned private source is available to all intake callbacks, including
     // the asynchronous picker. Keep it in RAM rather than Android SavedState.
@@ -499,7 +499,7 @@ internal fun LocalEngineScreen(
     LaunchedEffect(deviceSettings) { deviceSettings.followDeviceSettings() }
     val dht = deviceSettings.dht
     val dhtSaving = deviceSettings.dhtSaving
-    var clipboardPrefillOn by deviceSettings::clipboardPrefillOn
+    var clipboardPrefillOn by deviceSettings.clipboardPrefillOnState
     var clipboardFilled by remember { mutableStateOf<String?>(null) }
     var linkFetching by remember { mutableStateOf(false) }
     val offeredClips = remember { HashSet<String>() }

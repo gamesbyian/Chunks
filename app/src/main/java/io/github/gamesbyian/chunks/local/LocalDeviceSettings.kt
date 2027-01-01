@@ -24,7 +24,8 @@ internal class LocalDeviceSettings(private val context: Context, private val sco
     var dhtError by mutableStateOf<String?>(null)
         private set
     /** Null until read; the form offers nothing until then. */
-    var clipboardPrefillOn by mutableStateOf<Boolean?>(null)
+    val clipboardPrefillOnState = mutableStateOf<Boolean?>(null)
+    var clipboardPrefillOn by clipboardPrefillOnState
     var clipboardPrefillSaving by mutableStateOf(false)
         private set
     var clipboardPrefillError by mutableStateOf<String?>(null)

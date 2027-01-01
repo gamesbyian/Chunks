@@ -23,11 +23,15 @@ internal class LocalActionState(
     private val addScope: () -> CoroutineScope?,
     private val addAttempt: () -> LocalAddAttemptSession?
 ) {
-    var message by mutableStateOf<String?>(null)
+    // Screens delegate to these state objects, which stay the same across compositions.
+    val messageState = mutableStateOf<String?>(null)
+    var message by messageState
     /** The latest outcome that needs attention. Chosen where the outcome is known, never guessed from text. */
-    var problemOutcome by mutableStateOf<String?>(null)
+    val problemOutcomeState = mutableStateOf<String?>(null)
+    var problemOutcome by problemOutcomeState
 
-    var busy by mutableStateOf(false)
+    val busyState = mutableStateOf(false)
+    var busy by busyState
 
     fun noteProblem(text: String) {
         message = text
