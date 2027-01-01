@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import io.github.gamesbyian.chunks.l10n.Message
 import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -129,8 +130,9 @@ internal object ClientConnectionSteps {
     private fun families(addresses: List<InetAddress>): String {
         val six = addresses.count { it is Inet6Address }
         val four = addresses.size - six
-        return listOfNotNull("$four IPv4".takeIf { four > 0 }, "$six IPv6".takeIf { six > 0 }).joinToString(" and ") +
-            if (addresses.size == 1) " address" else " addresses"
+        val counts = joinedWithAnd(listOfNotNull("$four IPv4".takeIf { four > 0 }, "$six IPv6".takeIf { six > 0 }))
+        return tr("rpc.client_connection_steps.addresses", "{counts} {number, plural, one {address} other {addresses}}",
+            counts, addresses.size)
     }
 
     /** One request without a login. A redirect is reported, never followed. */

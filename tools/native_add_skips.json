@@ -1,0 +1,181 @@
+{
+  "runs_in": {
+    "tools/android10_downloads_instrumentation.sh": [
+      "Android10StoragePermissionDialogInstrumentedTest#allowingTheSystemDialogSwitchesNewAddsToSharedDownloads"
+    ],
+    "tools/android10_downloads_revocation.sh": [
+      "Android10DownloadsRevocationInstrumentedTest#phaseA_completeNativeSeedInSharedDownloadsThenStop",
+      "Android10DownloadsRevocationInstrumentedTest#phaseB_storageRevokedRechecksOwnedFileOrSafelyRefuses",
+      "Android10DownloadsRevocationInstrumentedTest#phaseC_grantRestoredRechecksSeedsAndRemovesWithoutDeletingFiles"
+    ],
+    "tools/android_native_low_storage_repro.sh": [
+      "AndroidNativeLowStorageRecoveryInstrumentedTest#realDiskPressureKeepsNativeProgressHonestThenRecoversPeerPayload"
+    ],
+    "tools/android_public_swarm.sh": [
+      "AndroidPublicSwarmInstrumentedTest#nativeEngineDownloadsAVerifiedBudgetFromOrdinaryPublicPeers"
+    ],
+    "tools/android_public_swarm_doze.sh": [
+      "AndroidPublicSwarmDozeInstrumentedTest#foregroundDownloadUnderForcedDeepDoze"
+    ],
+    "tools/android_public_swarm_interrupt.sh": [
+      "AndroidPublicSwarmInterruptInstrumentedTest#phaseA_downloadPartThenDieMidTransfer",
+      "AndroidPublicSwarmInterruptInstrumentedTest#phaseB_restoredStoppedRechecksAndContinues"
+    ],
+    "tools/android_public_swarm_netflap.sh": [
+      "AndroidPublicSwarmNetworkFlapInstrumentedTest#downloadSurvivesNetworkLossAndResumes"
+    ],
+    "tools/android_runtime_compatibility.sh": [
+      "InstalledDeviceStorageReadingTest#localOptionsCopiesTheDeviceAndFolderReadingsWithinTheirVisibleScope",
+      "InstalledLocalActivityWindowTest#canonicalDetailsReportsTheNextBoundaryAfterTheExactJobPauses",
+      "InstalledLocalMeteredBaselineTest#foregroundBudgetKeepsAlreadyObservedUnmeteredBytesOutOfLaterMeteredUsage",
+      "InstalledLocalPayloadTrafficTest#payloadCountersMatchBothNativePeersAndCopyOnlyExactObservedValues",
+      "InstalledLocalSpeedCalendarTest#nativeLimitsFollowTheReviewedWindowAndReturnToNormalAtItsBoundary",
+      "InstalledLocalSpeedHistoryTest#savedSpeedSamplesStayExactAndKeepAVisibleGapAcrossRecreation",
+      "InstalledNativeControlsTest#reviewsTrackerPolicyAndVerifiesAnonymousUploadOnlyAndSuperSeeding",
+      "InstalledPinnedTransferViewsTest#mainTransfersPinsAndReopensTheExactViewAtLargeText",
+      "InstalledSftpDeliveryTest#aFinishedFolderIsDeliveredAfterARestartWithItsKeptPassword",
+      "InstalledSftpDeliveryTest#aLargeFileIsContinuedCopiedOnAndRetrieved",
+      "InstalledSftpDeliveryTest#dieWithExclusiveHandleBeforeAcknowledgingCreate",
+      "InstalledSftpDeliveryTest#interruptAfterTheLocalCreateReceipt",
+      "InstalledSftpDeliveryTest#recoverAnInterruptedCopyWithoutRewritingThePartial",
+      "InstalledSftpDeliveryTest#recoverTwoPendingFolderMembersWithoutReplayingEitherUpload",
+      "InstalledSftpDeliveryTest#resumeFromTheLocalJournalAndVerifiedHybridSource",
+      "ProtocolClientInstalledJourneyTest#delugeAdmissionConfirmsWaitingAndMixedActions",
+      "ProtocolClientInstalledJourneyTest#delugeDetailsReviewsAndCopiesTheExactStoppedPieceReport",
+      "ProtocolClientInstalledJourneyTest#installedQueueReviewMovesOnlyAfterConfirmationAndVerifiesTheStoppedRoster",
+      "ProtocolClientInstalledJourneyTest#qbittorrentDetailsReadsTheExactMissingPieceAndCopiesTheVisibleReport",
+      "ProtocolClientInstalledJourneyTest#transmissionDetailsCorroboratesTheExactShortTailAndMissingPiece"
+    ],
+    "tools/batch_cold_restore_probe.sh": [
+      "LocalZipBatchColdRestoreInstrumentedTest#phaseA_publishOneThenPersistStoppedBatchBeforeForceStop",
+      "LocalZipBatchColdRestoreInstrumentedTest#phaseB_coldProcessRecoveryShowsWarningWithoutCreatingAnotherRow"
+    ],
+    "tools/credential_upgrade_witness.sh": [
+      "CredentialUpgradeSeedInstrumentedTest#seedRecordsWithPreviousRelease",
+      "CredentialUpgradeVerifyInstrumentedTest#recordsSealedByPreviousReleaseOpenAfterUpgrade"
+    ],
+    "tools/fgs_timeout_repro.sh": [
+      "LocalEngineServiceTimeoutInstrumentedTest#coldRestoreAfterTimeoutRechecksSeedsAndKeepsPayload",
+      "LocalEngineServiceTimeoutInstrumentedTest#shortenedDataSyncLimitPausesWithNoticeAndKeepsBytes"
+    ],
+    "tools/installed_additional_client_inspection.sh": [
+      "AdditionalClientInspectionInstalledTest#connectsToTheDisposableAria2InventoryAndCopiesOnlyItsReportedHash"
+    ],
+    "tools/installed_aria2_queue_case.sh": [
+      "InstalledAria2QueueTest#reviewsTheFullWaitingListAndMovesOnlyTheSelectedPausedTorrent"
+    ],
+    "tools/installed_biglybt_inspection_case.sh": [
+      "AdditionalClientInspectionInstalledTest#connectsToTheDisposableBiglyBtInventoryAndCopiesOnlyItsReportedHash"
+    ],
+    "tools/installed_biglybt_queue_case.sh": [
+      "InstalledBiglyBtQueueTest#reviewsAndMovesOnlyTheExactStoppedJob"
+    ],
+    "tools/installed_bitcomet_inspection_case.sh": [
+      "AdditionalClientInspectionInstalledTest#inspectsBitCometXmlWithoutSavingOrGrantingCommands"
+    ],
+    "tools/installed_combined_two_servers.sh": [
+      "CombinedTwoRealServersInstrumentedTest#afterProcessDeathRememberedServerReconnects",
+      "CombinedTwoRealServersInstrumentedTest#combinedShowsSameHashOnTwoRealServersWithDistinctOriginsAndReconnects"
+    ],
+    "tools/installed_cross_seed.sh": [
+      "LocalStoppedSwarmInstrumentedTest#activeHybridDeath",
+      "LocalStoppedSwarmInstrumentedTest#activeProductionDeath",
+      "LocalStoppedSwarmInstrumentedTest#activeV1Death",
+      "LocalStoppedSwarmInstrumentedTest#activeV2Death"
+    ],
+    "tools/installed_media_manager_case.sh": [
+      "InstalledMediaManagerFoldersTest#readsOnlyTheExactNativeLibraryFolderAndCopiesItsReportedFacts",
+      "InstalledMediaManagerHealthTest#authenticatesSelectedNativeManagerAndCopiesAggregateHealth",
+      "InstalledMediaManagerImportTest#sendsOneCopyOnlyScanFollowsItAndNeverResends"
+    ],
+    "tools/installed_partial_resume_death.sh": [
+      "engine.LocalPartialResumeProcessDeathInstrumentedTest#downloadThenDie",
+      "engine.LocalPartialResumeProcessDeathInstrumentedTest#restoreKeepsCheckpointedPieces"
+    ],
+    "tools/installed_protocol_client.sh": [
+      "LocalInstalledAddProcessDeathTest#freshProcessCanReviewOriginalMagnetWithoutReplayingIt",
+      "LocalInstalledAddProcessDeathTest#killAfterRealLocalRegistrationWhileStartIsUnverified",
+      "ProtocolClientInstalledJourneyTest#freshProcessKeepsStopUnknownUntilReadOnlyCheck",
+      "ProtocolClientInstalledJourneyTest#freshProcessReachesTheRemovedJobsReceiptFromTransfers",
+      "ProtocolClientInstalledJourneyTest#installedAddAfterTheDaemonResponseIsWithheld",
+      "ProtocolClientInstalledJourneyTest#protocolClientConnectTransfersDetailsAddAndRemove",
+      "ProtocolClientInstalledJourneyTest#transmissionDetailsReviewsMixedDownloadAdmission",
+      "ProtocolClientInstalledJourneyTest#typedRemoveAckHeldThenKillTheAppProcess",
+      "ProtocolClientInstalledJourneyTest#typedStopAckHeldThenKillTheAppProcess",
+      "RTorrentInstalledAddResponseFaultTest#freshProcessDoesNotReplayTheHeldAdd",
+      "RTorrentInstalledAddResponseFaultTest#stoppedDocumentAddRemainsUnattributedAfterTheRealServerReplyIsLost",
+      "RTorrentInstalledAddResponseFaultTest#submitThenKillTheAppProcess"
+    ],
+    "tools/installed_public_auto_media.sh": [
+      "InstalledAutomaticPublicMediaInstrumentedTest#phaseA_liveAutomaticArtworkWithoutIdentify",
+      "InstalledAutomaticPublicMediaInstrumentedTest#phaseB_offlineColdProcessRestoresRealArtwork",
+      "InstalledAutomaticPublicMediaInstrumentedTest#phaseC_liveSecondAddOptOutStaysSilent"
+    ],
+    "tools/installed_remote_delete_data.sh": [
+      "RemoteDeleteDataInstalledInstrumentedTest#installedRemoveTransferAndDataQueuesExactErasedataWithoutClaimingFilesGone",
+      "RemoteOriginalTorrentHandlingInstalledInstrumentedTest#archiveThenSeparatelyRemoveOriginalAfterVerifiedNewRemoteAdd"
+    ],
+    "tools/installed_remote_public_media.sh": [
+      "InstalledRemotePublicMediaInstrumentedTest#coldReconnectKeepsRemoteOptOutWhileAnotherLookupWorks",
+      "InstalledRemotePublicMediaInstrumentedTest#remoteInventoryGetsAutomaticArtworkWithoutIdentify"
+    ],
+    "tools/installed_rtorrent_magnets.sh": [
+      "HttpsLocalAddJourneyInstrumentedTest#fetchedHttpsTorrentUsesOneTimePlaceThenNextAddUsesUnchangedDefault"
+    ],
+    "tools/installed_rtorrent_piece_case.sh": [
+      "InstalledRTorrentPieceMapTest#canonicalDetailsCopiesTheCheckedStoppedRTorrentPieceMap"
+    ],
+    "tools/local_intake_journey.sh": [
+      "LocalIntakeJourneyInstrumentedTest#phaseA_externalReviewDownloadsThroughUiStopsThenProcessDies",
+      "LocalIntakeJourneyInstrumentedTest#phaseB_coldUiRestoreStartsSeedsToFreshPeerAndRemovesKeepingBytes",
+      "LocalIntakeJourneyInstrumentedTest#phaseDelete_realUiRemoveTransferAndDataDeletesOnlyExactPayload"
+    ],
+    "tools/native_delete_android_probe.sh": [
+      "NativeDeleteFilesBoundaryInstrumentedTest#nativeDeleteAlertAndIndependentAbsenceDoNotTouchForeignBytes"
+    ],
+    "tools/process_death_repro.sh": [
+      "LocalEngineProcessDeathInstrumentedTest#phaseA_seedUnderServiceThenDieWithoutWarning",
+      "LocalEngineProcessDeathInstrumentedTest#phaseB_restoredStoppedWithBytesIntactAndRechecks"
+    ],
+    "tools/reboot_repro.sh": [
+      "LocalEngineRebootInstrumentedTest#phaseA_seedUnderServiceBeforeReboot",
+      "LocalEngineRebootInstrumentedTest#phaseB_nothingStartsAfterBootAndRestoreIsStopped"
+    ],
+    "tools/run_native_font_acceptance.sh": [
+      "ExperimentalTypefaceNativeInstrumentedTest#allFiveCandidateFacesRenderWithCompleteUnellipsizedTextAtNormalAndDoubleScale"
+    ],
+    "tools/seedhost_android_add_ui_once.sh": [
+      "SeedhostAndroidAddUiInstrumentedTest#installedAppAddsOneSyntheticMagnetAtAVerifiedServerPlace"
+    ],
+    "tools/seedhost_android_mutation_once.sh": [
+      "SeedhostAndroidScopedMutationInstrumentedTest#installedAndroidEngineCanMutateOnlyItsSyntheticHostFixture"
+    ],
+    "tools/seedhost_android_readonly.sh": [
+      "SeedhostAndroidReadOnlyInstrumentedTest#authenticHttpsSeedhostInventoryRendersInTheInstalledApp"
+    ],
+    "tools/seedhost_android_real_transfer_add_once.sh": [
+      "SeedhostAndroidRealTransferAddInstrumentedTest#installedAlternateMagnetResolvesMetadataAndReceivesVerifiedPeerBytes",
+      "SeedhostAndroidRealTransferAddInstrumentedTest#installedMagnetAddResolvesMetadataAndReceivesVerifiedPeerBytes",
+      "SeedhostAndroidRealTransferAddInstrumentedTest#installedTorrentFileAddReceivesVerifiedPeerBytes"
+    ],
+    "tools/seedhost_combined_three_readonly.sh": [
+      "CombinedThreeSeedhostReadOnlyInstrumentedTest#combinedUnionOfPrimaryAndNumberedInstancesIsReadOnly"
+    ],
+    "tools/seedhost_existing_stop_start_once.sh": [
+      "SeedhostExistingTransferStopStartInstrumentedTest#existingSeedingTransferStopsAndStartsFromTheInstalledApp"
+    ],
+    "tools/seedhost_inventory_media_readonly.sh": [
+      "SeedhostInventoryMediaReadOnlyInstrumentedTest#realInventoryGetsAutomaticArtworkWithoutIdentifyOrMutation"
+    ]
+  },
+  "covered_by": {
+    "ExternalDocumentProcessLossInstrumentedTest#externalReviewTaskSurvivesProcessLossWithoutReplayingTheDocument": {
+      "by": "tools/installed_external_document_process_loss.sh",
+      "why": "Needs a process kill between two phases. The host drives the same journey."
+    },
+    "LocalAllocatedFolderProbeInstrumentedTest#hardlinkedFilesCountAllocationOnceAndExposeOutsideReferences": {
+      "by": "app/src/test/java/io/github/gamesbyian/chunks/LocalInodeAccountingTest.kt",
+      "why": "Android refuses hardlinks to an app, even in its own folder."
+    }
+  }
+}

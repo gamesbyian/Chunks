@@ -1,4 +1,4 @@
-{"catalog":"en-622924108de3","messages":{
+{"catalog":"en-7203dc650576","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -5010,6 +5010,8 @@
 "inventory_search.searching_transfers":["Searching transfers…","InventorySearch",3],
 "keystore_sealed_blob.sealed_record_too_short":["Sealed record too short","KeystoreSealedBlob",3],
 "keystore_sealed_blob.unexpected_aes_gcm_iv_length":["Unexpected AES-GCM IV length","KeystoreSealedBlob",3],
+"l10n.both":["{first} and {second}","l10n/JoinedPhrases",0,1],
+"l10n.either":["{first} or {second}","l10n/JoinedPhrases",0,1],
 "l10n.pack.bad_id":["not a message id","l10n/LanguagePack",0],
 "l10n.pack.bad_language":["The language name, tag, id or direction in this file is not valid","l10n/LanguagePack",0],
 "l10n.pack.bad_messages":["Some messages in this file cannot be used. Correct them, or leave them out to show English","l10n/LanguagePack",0],
@@ -6876,6 +6878,7 @@
 "local_files_on_disk_check.some_files_have_other_hardlinks_outside_this":["Some files have other hardlinks outside this list.","LocalFilesOnDiskCheck",1],
 "local_files_on_disk_check.these_wanted_files_are_longer_than_the":["These wanted files are longer than the engine reports downloaded. They may contain gaps or preallocated space. Recheck the transfer to verify the contents.","LocalFilesOnDiskCheck",1],
 "local_folder_delivery.an_unmetered_network":["an unmetered network","LocalFolderDelivery",1],
+"local_folder_delivery.charging":["charging","LocalFolderDelivery",1],
 "local_folder_delivery.delivery_ended":["Delivery ended","LocalFolderDelivery",1],
 "local_folder_delivery.files_bytes":["{membersCount} files, {sumOf} bytes.","LocalFolderDelivery",1,1],
 "local_folder_delivery.it_failed_times_without_finishing_another_file":["It failed {attempts} times without finishing another file. {chosen, select, yes {Check that the storage is connected, has free space and can hold files this large.} other {Check the server's address, fingerprint and free space.}}","LocalFolderDelivery",1,1],
@@ -13821,6 +13824,7 @@
 "rpc.client_connection_preset.fewer_connections_and_upload_slots_less_load":["Fewer connections and upload slots: less load on the client's CPU, memory and network. Large swarms are usually slower.","rpc/ClientConnectionPreset",3],
 "rpc.client_connection_preset.more_connections_and_upload_slots_can_help":["More connections and upload slots: can help large swarms on a fast connection, and uses more of the client's CPU, memory and network.","rpc/ClientConnectionPreset",3],
 "rpc.client_connection_steps.a_web_server_answers_but_the_client":["A web server answers, but the client behind it does not ({status}). Check that the client is running.","rpc/ClientConnectionSteps",3,1],
+"rpc.client_connection_steps.addresses":["{counts} {number, plural, one {address} other {addresses}}","rpc/ClientConnectionSteps",3,1],
 "rpc.client_connection_steps.connection_probe_timed_out":["Connection probe timed out","rpc/ClientConnectionSteps",3],
 "rpc.client_connection_steps.find_the_address":["Find the address","rpc/ClientConnectionSteps",3],
 "rpc.client_connection_steps.it_answers":["It answers ({status}).","rpc/ClientConnectionSteps",3,1],

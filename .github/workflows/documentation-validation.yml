@@ -114,6 +114,8 @@ on:
       - 'tools/parse_real_magnet_peer_receipt.py'
       - 'tests/test_real_magnet_peer_receipt.py'
       - 'tools/verify_native_add_shards.py'
+      - 'tools/native_add_skips.json'
+      - 'tools/installed_skip_gates.py'
       - 'tests/test_native_add_shards.py'
       - 'tools/parse_installed_magnet_add_receipt.py'
       - 'tests/test_installed_magnet_add_receipt.py'

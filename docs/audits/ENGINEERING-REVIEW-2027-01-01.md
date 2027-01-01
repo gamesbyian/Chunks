@@ -54,10 +54,10 @@ F13 and F14 were not looked at again.
 - **A1. `CombinedTransfersScreen`.** The largest function in the app and one of two over the register budget. Move batch and read state into a holder that can be tested without drawing. Medium effort and risk.
 - **A2. `LocalTorrentEngine`.** Next useful cuts: file layout, then recovery. Each needs its own native tests. Do not split it into extension files.
 - **A3. Client capabilities.** `ProtocolClientOperationsPanel` is the best first consumer. aria2 and BiglyBT still have part-clients for each feature.
-- **A4. List reads at scale.** Upload-only choices are looked up on disk for every row, now the largest cost outside the engine (about 15%). Worth caching only if a phone with many hundreds of transfers shows a delay.
+- **A4. List reads at scale. Done.** Upload-only choices were looked up on disk for every row, now the largest cost outside the engine (about 15%). One look at the folder now answers for the whole list: 0.004 ms instead of 10.4 ms at 1,000 transfers on the build machine. Nothing is cached, so nothing can go stale.
 - **A5. Gradle wrapper, Android Lint with a baseline, and dependency verification,** before a public release.
-- **A7. Skip limit of the device suite.** With every executed test passing (727 executed, 94 skipped, run 53165521386), the final check counts 46 skips that its lists do not explain and allows 34. Identify each one, then list it with the lane that runs it or make it run. Do not only raise the number.
-- **A6. Joined phrases.** Six places join words with a fixed English "and" or "or", so translations read oddly there. Cosmetic.
+- **A7. Skip limit of the device suite. Done.** The 46 unexplained skips are identified. `tools/native_add_skips.json` names each one with the lane that runs it, and the final check refuses any skip outside that list instead of counting. One case, the large split 7-Zip archive, had no lane at all; shard 2 now runs it.
+- **A6. Joined phrases. Done.** Places that joined words with a fixed English "and" or "or" now use one translatable phrase each (`l10n.both`, `l10n.either`).
 
 ## Read for this review
 

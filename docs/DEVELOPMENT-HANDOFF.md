@@ -14,7 +14,7 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 - **Batch 12:** both items are in source: search from what is already known (#4863) and reuse of what earlier searches proved ([result](TRANSFER-FILE-RECOVERY.md#batch-12-follow-on-result)).
 - **Roadmap item 3:** one order for client automation and one owner for the engine's per-transfer state ([slices and what is left](V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap)).
-- **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), four defects corrected, seven ranked follow-ups. The device suite's tests all pass, but its final check is still red on a skip limit (A7).
+- **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), four defects corrected, seven ranked follow-ups. A4, A6 and A7 are done: one disk look per list for upload-only choices, translatable joined phrases, and a named list of device-test skips in place of a count.
 - **Next:** the owner's handset check of recovery on a commercial provider; then A1 to A3 of the review as separate slices when wanted. Release qualification and any further signed APK need the owner's word. Alpha.8 holds all of these changes.
 
 <a id="regression-feedback-2027-01-01"></a>

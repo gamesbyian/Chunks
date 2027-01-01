@@ -269,6 +269,9 @@ class LocalUploadOnlyEngineTest {
         val third = engine(state)
         waitFor { third.status(hash) != null }
         assertEquals(true to true, third.uploadOnlyFlags(hash))
+        // A list reads the choices in one look and must agree with the single row.
+        assertEquals(listOf(true), third.list().map { it.uploadOnlyChosen })
+        assertEquals(listOf(true), requireNotNull(third.completePolicyInventory()).map { it.uploadOnlyChosen })
         assertEquals(LocalCommandOutcome.VERIFIED, third.resume(hash).outcome)
         val restartedSeed = engine()
         assertEquals(hash, seed(restartedSeed, shared))

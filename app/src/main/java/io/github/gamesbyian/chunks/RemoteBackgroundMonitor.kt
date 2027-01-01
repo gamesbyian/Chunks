@@ -22,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -440,7 +441,7 @@ internal object RemoteBackgroundMonitor {
                 val notifying = willNotify(current.alerts)
                 val previousCompleted = if (unread) current.shownCompleted else 0
                 val previousErrors = if (unread) current.shownErrors else 0
-                attempt.copy(waitingFor = waiting.takeIf { it.isNotEmpty() }?.joinToString(" and "),
+                attempt.copy(waitingFor = joinedWithAnd(waiting).ifEmpty { null },
                     complete = complete, errors = errors, lastSuccessMillis = attempt.lastAttemptMillis,
                     summary = summary, problem = null, failures = 0, unreachableNotified = false,
                     shownCompleted = when {

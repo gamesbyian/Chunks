@@ -46,6 +46,19 @@ internal class LocalUploadOnlyIntents(
 
     fun present(key: String): Boolean = read(key) != null
 
+    /**
+     * The locators that have a record now, read in one look, so that a whole list does not open a file for every row.
+     * Null when the folder cannot be listed. A listed locator still needs [chosen] to prove whose record it is.
+     */
+    fun recorded(): Set<String>? {
+        val dir = directory ?: return memory.keys.toSet()
+        return try {
+            if (Files.notExists(dir.toPath(), NOFOLLOW_LINKS)) emptySet()
+            else if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) null
+            else dir.list()?.mapTo(HashSet()) { it.removeSuffix(SUFFIX) }
+        } catch (_: Exception) { null }
+    }
+
     private fun value(identity: TorrentIdentity) =
         if (identity.v2 == null) VERSION else "chunks-upload-only-v2 " + identity.encode() + "\n"
 
@@ -104,9 +117,10 @@ internal class LocalUploadOnlyIntents(
         } catch (_: Exception) { false }
     }
 
-    private fun file(dir: File, key: String) = File(dir, "$key.upload-only")
+    private fun file(dir: File, key: String) = File(dir, key + SUFFIX)
 
     private companion object {
+        const val SUFFIX = ".upload-only"
         const val MAX_BYTES = 160L
         const val VERSION = "chunks-upload-only-v1\n"
         val KEY = Regex("[0-9a-f]{40}")

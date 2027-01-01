@@ -217,11 +217,32 @@ if (( index == 1 )); then
   # Keep the original fresh-boot boundary before shard 1's broad suite.
   fresh_android_boot before-broad
 fi
+# The large split 7-Zip journey needs its own instrument call and deadline.
+# No other lane runs it, so it runs here alone on the shard with no other isolated case.
+seven_zip_case='io.github.gamesbyian.chunks.LocalArchiveInventoryInstrumentedTest#largeSplitSevenZipIsSavedAutomatedAndCleanedUpExactly'
+if (( index == 2 )); then
+  seven_zip_raw="$RUNNER_TEMP/chunks-native-seven-zip.txt"
+  seven_zip_junit="app/build/outputs/androidTest-results/connected/prebuilt-shard-$index/TEST-native-seven-zip.xml"
+  seven_zip_adb_status=0
+  timeout --kill-after=10s 300s adb shell am instrument -w -r -e class "$seven_zip_case" \
+    -e chunksArchiveSevenZip true \
+    io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$seven_zip_raw" 2>&1 ||
+    seven_zip_adb_status=$?
+  seven_zip_receipt_status=0
+  python3 tools/parse_instrumentation_stream.py --raw "$seven_zip_raw" --junit "$seven_zip_junit" \
+    --require-case "$seven_zip_case" || seven_zip_receipt_status=$?
+  if (( seven_zip_adb_status != 0 || seven_zip_receipt_status != 0 )); then
+    isolated_failed=1
+    echo "CHUNKS_PREBUILT_INSTRUMENT: seven-zip adb_exit=$seven_zip_adb_status receipt_exit=$seven_zip_receipt_status"
+  fi
+  adb shell pm clear --user 0 io.github.gamesbyian.chunks | grep -Fx Success
+  fresh_android_boot before-broad
+fi
 # The exact disposable-daemon mapping method is required by its own protocol lane.
 qb_mapping='io.github.gamesbyian.chunks.ProtocolClientInstalledJourneyTest#qbittorrentDetailsVerifiesReadOnlyFolderAndRefusesChangedBytesAndRevokedGrant'
 set +e
 timeout 900 adb shell am instrument -w -r \
-  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$clipboard_case,$clipboard_toolbar,$fixed_port_case" \
+  -e notClass "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest,io.github.gamesbyian.chunks.SystemFontScaleComposeInstrumentedTest,io.github.gamesbyian.chunks.InstalledRealMediaInstrumentedTest,io.github.gamesbyian.chunks.InstalledSecondAddMediaConsentInstrumentedTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotRestoreInstalledTest,io.github.gamesbyian.chunks.snapshots.RemoteSnapshotSelectedPlaceInstalledTest,io.github.gamesbyian.chunks.LocalSpaceHoldServiceInstrumentedTest,$qb_mapping,$hardlink_case,$seven_zip_case,$clipboard_case,$clipboard_toolbar,$fixed_port_case" \
   -e numShards "$count" -e shardIndex "$index" \
   io.github.gamesbyian.chunks.test/androidx.test.runner.AndroidJUnitRunner > "$raw" 2>&1
 adb_status=$?

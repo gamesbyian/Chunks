@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks.model
 
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
 import io.github.gamesbyian.chunks.l10n.tr
 
 /** One exact definition whose tracker and web seed addresses the person may choose to share. */
@@ -23,10 +24,10 @@ internal fun addressDisclosure(addresses: TorrentMetainfoReader.ShareAddresses):
             "{itemsCount} {label}{itemsCount, plural, one {} other {es}} on {hosts}",
             items.size, label, hosts.joinToString())
     }
-    return buildList {
+    return joinedWithAnd(buildList {
         if (addresses.trackers.isNotEmpty()) add(describe(addresses.trackers, tr("model.metainfo_review.tracker_address", "tracker address")))
         if (addresses.seeds.isNotEmpty()) add(describe(addresses.seeds, tr("model.metainfo_review.web_seed_address", "web seed address")))
-    }.joinToString(" and ").ifEmpty { null }
+    }).ifEmpty { null }
 }
 
 /** [identity] is the magnet with its topics and name; the reviewed addresses follow it. */

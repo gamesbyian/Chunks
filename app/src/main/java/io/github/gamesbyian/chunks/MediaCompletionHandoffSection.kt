@@ -46,6 +46,7 @@ import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
 import io.github.gamesbyian.chunks.l10n.tr
 
 private class HandoffView(val rules: List<CompletionHandoff.Rule>, val journal: List<CompletionHandoff.Record>,
@@ -188,10 +189,10 @@ private fun CompletionHandoff.Rule.hereText() = if (here == CompletionHandoff.He
     "Add to Collection “{label}”",
     label)
 
-private fun CompletionHandoff.Match.text() = listOfNotNull(words?.let { tr("media_completion_handoff_section.the_name_has",
+private fun CompletionHandoff.Match.text() = joinedWithAnd(listOfNotNull(words?.let { tr("media_completion_handoff_section.the_name_has",
     "the name has “{value}”",
     it) },
-    label?.let { tr("media_completion_handoff_section.its_category_tag_or_label_is", "its category, tag or label is “{value}”", it) }).joinToString(" and ")
+    label?.let { tr("media_completion_handoff_section.its_category_tag_or_label_is", "its category, tag or label is “{value}”", it) }))
 
 /** One choice: a media manager, Plex, something on this device ([here]), or a webhook receiver when it is none of these. */
 private class HandoffAction(val kind: MediaManagerKind?, val plex: Boolean = false, val here: CompletionHandoff.Here? = null) {
