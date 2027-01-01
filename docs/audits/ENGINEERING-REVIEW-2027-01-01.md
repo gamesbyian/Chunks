@@ -34,7 +34,7 @@ Measured on the build machine, not a phone, with stopped one-file transfers, no 
 |---|---|---|---|
 | F1 Regression suite red | 53 failures | The full suite passed at #4862. No scheduled run has happened since; the last, on 2026-12-31, were red | Look at the next scheduled runs |
 | F2 Giant composables | 3,662 / 2,698 / 2,205 lines | `LocalEngineScreen` 1,438, `ChunksApp` 1,563, `CombinedTransfersScreen` 2,109, then 1,240 | A1 |
-| F3 Engine state | about 37 maps | 21 have declared endings in `LocalRegistrationStates` | File size is unchanged: A2 |
+| F3 Engine state | about 37 maps | 21 have declared endings in `LocalRegistrationStates` | File layout has one owner: A2 |
 | F4 Client type checks outside `rpc/` | 116 in 34 files | 116 in 36 files | Open: A3 |
 | F5 Change lock left held | reproduced | Every site that takes the local lock was read. The screen sites take and release it in one coroutine, or through a launcher that settles it on cancellation | Closed |
 | F6 Vanishing failures | 1,564 discarding catches | 1,301; the unattended loops are recorded | R2 closed the two found |
@@ -52,7 +52,7 @@ F13 and F14 were not looked at again.
 ## Remaining, by value
 
 - **A1. `CombinedTransfersScreen`. Done.** Who may be shown, which lists may be read and when a selection ends are in `CombinedAccess`; the one rule for offering Start and Stop is `CombinedCommandGate`; the search, filter and sort are `CombinedViewState`. All three are tested without drawing. The open transfer is its own composable, `CombinedDetailsPane`. The screen function went from 2,109 to 1,240 lines. It needs 233 registers, so its exception from the 255 limit is gone. The list and its selection bar are still in it.
-- **A2. `LocalTorrentEngine`.** Next useful cuts: file layout, then recovery. Each needs its own native tests. Do not split it into extension files.
+- **A2. `LocalTorrentEngine`. First cut done.** `LocalFileLayouts` decides every step of a reattached, renamed or moved file layout, and what each failure leaves behind; four maps that the engine changed by hand in some 120 places are private to it. Its rules are tested without native code. The engine still does the native work, so the file is only slightly shorter (10,269 lines). Next: recovery, when that code changes for another reason. Do not split the engine into extension files.
 - **A3. Client capabilities.** `ProtocolClientOperationsPanel` is the best first consumer. aria2 and BiglyBT still have part-clients for each feature.
 - **A4. List reads at scale. Done.** Upload-only choices were looked up on disk for every row, now the largest cost outside the engine (about 15%). One look at the folder now answers for the whole list: 0.004 ms instead of 10.4 ms at 1,000 transfers on the build machine. Nothing is cached, so nothing can go stale.
 - **A5. Gradle wrapper, Android Lint with a baseline, and dependency verification,** before a public release.
