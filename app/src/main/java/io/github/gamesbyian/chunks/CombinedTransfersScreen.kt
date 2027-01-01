@@ -1905,64 +1905,66 @@ internal fun CombinedTransfersScreen(
         savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
     }
     val showTransferRow: @Composable (UnifiedTransferObservation) -> Unit = { row ->
-        val source = sourcesByEnvironment[row.key.environment]
-        if (textSelection.value) {
-            val reviewedQuery = query
-            val profile = protocolProfiles.singleOrNull { it.environment == row.key.environment }
-            CombinedInventoryTextRow(row, rowLabels[row.key.environment].orEmpty(), source,
-                session = latestDetailScope, protocol = profile, protocolCurrent = protocolOwnerCurrent,
-                selectionCurrent = {
-                    textSelection.value && query == reviewedQuery &&
-                        latestBatchIdentity.value == batchIdentity &&
-                        TransferPrivacyPolicyStore.revision == policyRevision &&
-                        TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
-                        TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
-                })
-        } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
-            enabled = !batchControls.selecting && !batchControls.findingFiles,
-            available = commandsReady(row.key), removal = SwipeRemoval(removalHost, row),
-            onReview = { openRowReview(row, it) }) {
-            CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
-                visibleEnvironmentLabel = rowLabels[row.key.environment],
-                source = source,
-                selection = if (batchControls.findingFiles) row.key in batchControls.fileSelection else if (batchControls.selecting) row.key in batchControls.selected else null,
-                onSelect = { on ->
-                    if (batchControls.findingFiles) batchControls.fileSelection = if (on) batchControls.fileSelection + row.key else batchControls.fileSelection - row.key
-                    else if (batchControls.selecting) batchControls.selected = if (on) batchControls.selected + row.key else batchControls.selected - row.key
-                },
-                onDetails = {
-                    DetailsShortcut.forget()
-                    savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
-                },
-                expanded = rowKeyText(row.key) in expandedRows,
-                onToggleExpanded = if (batchControls.selecting || batchControls.findingFiles) null else ({
-                    val id = rowKeyText(row.key)
-                    expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
-                }),
-                actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles) { openRowReview(row, it) },
-                controls = if (batchControls.selecting || batchControls.findingFiles) null else ({ expanded ->
-                    TransferRowControls(row, expanded, fresh = source?.canClaimCompleteLiveInventory == true,
-                        connected = commandsReady(row.key),
-                        recheck = rowRecheck(row, commandsReady(row.key),
-                            running = batchControls.quickRunning == row.key && batchControls.quickRecheck,
-                            busy = batchControls.quickRunning != null || batchControls.batchRunning ||
-                                TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING),
-                        onRecheck = {
-                            val owner = batchIdentity
-                            ProtocolOperationReceipts.install(context)
-                            startRowRecheck(row, batchControls, batchScope, protocolProfiles, protocolAllowed, aliasScopes,
-                                protocolOwnerCurrent, server, serverId, protocolSources) {
-                                latestBatchIdentity.value == owner && TransferPrivacyPolicyStore.revision == policyRevision &&
-                                    TransferPrivacyRuntime.lifecycleRevision == privacyRevision
-                            }
-                        },
-                        notes = listOfNotNull(quickBlock(row)) + batchControls.quickResults[row.key].orEmpty(),
-                        open = { section ->
-                            DetailsShortcut.open(row.key, section)
-                            savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
-                        }) { cell -> quickStartStop(row, cell, true) }
-                }),
-                presentation = query.rowPresentation)
+        Box(Modifier.transferCardSpacing(10.dp)) {
+            val source = sourcesByEnvironment[row.key.environment]
+            if (textSelection.value) {
+                val reviewedQuery = query
+                val profile = protocolProfiles.singleOrNull { it.environment == row.key.environment }
+                CombinedInventoryTextRow(row, rowLabels[row.key.environment].orEmpty(), source,
+                    session = latestDetailScope, protocol = profile, protocolCurrent = protocolOwnerCurrent,
+                    selectionCurrent = {
+                        textSelection.value && query == reviewedQuery &&
+                            latestBatchIdentity.value == batchIdentity &&
+                            TransferPrivacyPolicyStore.revision == policyRevision &&
+                            TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
+                            TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
+                    })
+            } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
+                enabled = !batchControls.selecting && !batchControls.findingFiles,
+                available = commandsReady(row.key), removal = SwipeRemoval(removalHost, row),
+                onReview = { openRowReview(row, it) }) {
+                CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
+                    visibleEnvironmentLabel = rowLabels[row.key.environment],
+                    source = source,
+                    selection = if (batchControls.findingFiles) row.key in batchControls.fileSelection else if (batchControls.selecting) row.key in batchControls.selected else null,
+                    onSelect = { on ->
+                        if (batchControls.findingFiles) batchControls.fileSelection = if (on) batchControls.fileSelection + row.key else batchControls.fileSelection - row.key
+                        else if (batchControls.selecting) batchControls.selected = if (on) batchControls.selected + row.key else batchControls.selected - row.key
+                    },
+                    onDetails = {
+                        DetailsShortcut.forget()
+                        savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+                    },
+                    expanded = rowKeyText(row.key) in expandedRows,
+                    onToggleExpanded = if (batchControls.selecting || batchControls.findingFiles) null else ({
+                        val id = rowKeyText(row.key)
+                        expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
+                    }),
+                    actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles) { openRowReview(row, it) },
+                    controls = if (batchControls.selecting || batchControls.findingFiles) null else ({ expanded ->
+                        TransferRowControls(row, expanded, fresh = source?.canClaimCompleteLiveInventory == true,
+                            connected = commandsReady(row.key),
+                            recheck = rowRecheck(row, commandsReady(row.key),
+                                running = batchControls.quickRunning == row.key && batchControls.quickRecheck,
+                                busy = batchControls.quickRunning != null || batchControls.batchRunning ||
+                                    TransferRemovals.run(row.key)?.phase == RemovalPhase.RUNNING),
+                            onRecheck = {
+                                val owner = batchIdentity
+                                ProtocolOperationReceipts.install(context)
+                                startRowRecheck(row, batchControls, batchScope, protocolProfiles, protocolAllowed, aliasScopes,
+                                    protocolOwnerCurrent, server, serverId, protocolSources) {
+                                    latestBatchIdentity.value == owner && TransferPrivacyPolicyStore.revision == policyRevision &&
+                                        TransferPrivacyRuntime.lifecycleRevision == privacyRevision
+                                }
+                            },
+                            notes = listOfNotNull(quickBlock(row)) + batchControls.quickResults[row.key].orEmpty(),
+                            open = { section ->
+                                DetailsShortcut.open(row.key, section)
+                                savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+                            }) { cell -> quickStartStop(row, cell, true) }
+                    }),
+                    presentation = query.rowPresentation)
+            }
         }
     }
     val highlight = remember { RevealHighlight() }
@@ -1985,9 +1987,9 @@ internal fun CombinedTransfersScreen(
     )
     ListRefreshBox(listRefresh, Modifier.weight(1f).chunkCanvas()) {
         LazyColumn(Modifier.fillMaxSize().testTag(ChunksSemantics.TRANSFERS_SCREEN).semantics { paneTitle = tr("common.transfers",
-            "Transfers") }.padding(horizontal = ScreenInset)
+            "Transfers") }
                 .onSizeChanged { viewportHeightPx.intValue = it.height },
-            state = activeListState, contentPadding = PaddingValues(top = 8.dp, bottom = if (!highlight.room) LIST_END
+            state = activeListState, contentPadding = PaddingValues(start = ScreenInset, end = ScreenInset, top = 8.dp, bottom = if (!highlight.room) LIST_END
                 else with(androidx.compose.ui.platform.LocalDensity.current) { viewportHeightPx.intValue.toDp() }.coerceAtLeast(LIST_END)),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // The global wordmark and footer already supply location and navigation.

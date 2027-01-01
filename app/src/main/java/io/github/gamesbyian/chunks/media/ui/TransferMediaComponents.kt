@@ -49,6 +49,9 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import io.github.gamesbyian.chunks.flushAbove
+import io.github.gamesbyian.chunks.joined
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asImageBitmap
@@ -168,7 +171,9 @@ internal const val DETAIL_BANNER_RATIO = 3.2f
  */
 @Composable
 fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modifier,
-                         showArtwork: Boolean = true, onRequestBanner: (() -> Unit)? = null) {
+                         showArtwork: Boolean = true, onRequestBanner: (() -> Unit)? = null,
+                         summary: (@Composable () -> Unit)? = null, artwork: (@Composable () -> Unit)? = null,
+                         onEditArtwork: (() -> Unit)? = null) {
     val match = state.artMatch
     val real = showArtwork && state.mayShowRealArt
     // A match can gain a wide image later, so the request follows the images as well as the identity.
@@ -181,17 +186,64 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
     val more = match != null || facts != null || state.recognition.title != null || state.automaticMessage != null || state.assignment != null
     var open by rememberSaveable(state.key.value) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (banner != null) MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (banner == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
-            MediaTitleLine(state, Modifier.weight(1f), disclosure = if (more) ({ MediaDetailsToggle(open) { open = !open } }) else null)
+        // A tap on a real picture offers its editor. Category art stands for no choice, so it offers none.
+        if (banner != null) {
+            val picture: @Composable () -> Unit = { MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value) }
+            if (onEditArtwork == null) picture()
+            else ArtworkEditReveal(state.key.value to banner, onEditArtwork, labelled = true, picture = picture)
         }
-        if (open && more) MediaDetailsBody(state, match, facts)
+        if (summary != null) {
+            if (banner == null && artwork != null) io.github.gamesbyian.chunks.ArtworkBesideSummary(
+                io.github.gamesbyian.chunks.model.TransferRowDensity.STANDARD, {
+                    val bitmap = state.artwork?.takeIf { real }
+                    if (onEditArtwork == null || bitmap == null) artwork()
+                    else ArtworkEditReveal(state.key.value to bitmap, onEditArtwork, labelled = false, picture = artwork)
+                }, summary)
+            else summary()
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (banner == null && summary == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
+            // The title line and the panel under it are one column, so the disclosure meets its panel without a gap.
+            MediaDisclosure(state, match, facts, open && more, Modifier.weight(1f), if (more) ({ open = !open }) else null)
+        }
     }
 }
 
+/**
+ * The title line with its Media details chunk. Open, the chunk is the tab of the panel below it: one filled object that
+ * the same tab closes again.
+ */
 @Composable
-private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier, disclosure: (@Composable () -> Unit)?) {
+private fun MediaDisclosure(state: TransferMediaUiState, match: MediaCandidate?, facts: String?, open: Boolean,
+                            modifier: Modifier, toggle: (() -> Unit)?) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val motion = io.github.gamesbyian.chunks.ReturnToTopPolicy.animationsEnabled(context)
+    val panel = remember(state.key) { androidx.compose.animation.core.MutableTransitionState(open) }
+    panel.targetState = open
+    val joined = open || panel.currentState
+    var tabAtEnd by remember { mutableStateOf(true) }
+    Column(modifier) {
+        MediaTitleLine(state, Modifier.fillMaxWidth(), disclosure = if (toggle == null) null else ({ atEnd ->
+            tabAtEnd = atEnd
+            MediaDetailsToggle(open, joined, toggle)
+        }))
+        androidx.compose.animation.AnimatedVisibility(panel,
+            enter = if (motion) androidx.compose.animation.expandVertically() else androidx.compose.animation.EnterTransition.None,
+            exit = if (motion) androidx.compose.animation.shrinkVertically() else androidx.compose.animation.ExitTransition.None) {
+            Box(Modifier.fillMaxWidth().background(ChunksColors.SurfaceRaised,
+                remember(state.key, tabAtEnd) { mediaDetailsMould(state).joined(topStart = !tabAtEnd, topEnd = tabAtEnd) })
+                .testTag("media-details-panel").padding(12.dp)) {
+                MediaDetailsBody(state, match, facts)
+            }
+        }
+    }
+}
+
+private fun mediaDetailsMould(state: TransferMediaUiState) =
+    io.github.gamesbyian.chunks.MouldedShape("media-details\u0000" + state.key.value, io.github.gamesbyian.chunks.ChunksMoulds.Button)
+
+@Composable
+private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier, disclosure: (@Composable (atEnd: Boolean) -> Unit)?) {
     val match = state.artMatch
     val r = state.recognition
     // Unidentified, the only title is a guess from the name that stands just below.
@@ -228,27 +280,33 @@ private fun candidateFacts(c: MediaCandidate): String = listOfNotNull(c.kind.lab
         it) },
     c.episodeTitle?.let { "“$it”" }).joinToString(" · ")
 
-/** [facts] at the left and the disclosure at the right, or below them where one line has no room for both. */
+/** [facts] at the left and the disclosure at the right (told so as atEnd), or below them where one line has no room for both. */
 @Composable
-private fun MediaFactsRow(disclosure: (@Composable () -> Unit)?, facts: @Composable () -> Unit) {
+private fun MediaFactsRow(disclosure: (@Composable (atEnd: Boolean) -> Unit)?, facts: @Composable () -> Unit) {
     if (disclosure == null) return facts()
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 220.dp) Column { facts(); disclosure() }
+        if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 220.dp) Column { facts(); disclosure(false) }
         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) { facts() }
-            disclosure()
+            disclosure(true)
         }
     }
 }
 
 /** Synopsis, credits, genres, source and links of the match, collapsed until asked for. */
 @Composable
-private fun MediaDetailsToggle(open: Boolean, toggle: () -> Unit) =
+private fun MediaDetailsToggle(open: Boolean, joined: Boolean, toggle: () -> Unit) =
     // Not part of the title and facts that can be selected and copied.
     androidx.compose.foundation.text.selection.DisableSelection {
-        Row(Modifier.heightIn(min = 48.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = toggle)
-            .testTag(io.github.gamesbyian.chunks.ChunksSemantics.DETAILS_MEDIA)
-            .semantics(mergeDescendants = true) { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") },
+        val key = io.github.gamesbyian.chunks.ChunksSemantics.DETAILS_MEDIA
+        val shape = remember(joined) {
+            val mould = io.github.gamesbyian.chunks.MouldedShape("media-details-tab", io.github.gamesbyian.chunks.ChunksMoulds.Button)
+            if (joined) mould.joined(bottom = true) else mould
+        }
+        Row(Modifier.heightIn(min = 48.dp).clip(shape).background(ChunksColors.SurfaceRaised)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = toggle).testTag(key)
+            .semantics(mergeDescendants = true) { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
+            .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(if (open) "▾" else "▸", Modifier.clearAndSetSemantics {}, color = ChunksColors.Cyan, style = MaterialTheme.typography.titleMedium)
             Text(tr("common.media_details", "Media details"), color = ChunksColors.Text, style = MaterialTheme.typography.labelLarge)
@@ -415,11 +473,27 @@ private fun MediaMatchFacts(m: MediaCandidate) {
     }
 }
 
+/** How far Details' content stands in from its panel, which a wide banner crosses to reach the top and sides. */
+internal val LocalDetailsBannerBleed = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
+
+/** Widens by [bleed] on each side and moves up by it. */
+private fun Modifier.bleedToPanel(bleed: Dp): Modifier = if (bleed <= 0.dp) this else layout { measurable, constraints ->
+    val out = bleed.roundToPx()
+    val placeable = measurable.measure(if (!constraints.hasBoundedWidth) constraints else constraints.copy(
+        minWidth = constraints.maxWidth + out * 2, maxWidth = constraints.maxWidth + out * 2))
+    val width = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width
+    layout(width, (placeable.height - out).coerceAtLeast(0)) { placeable.place((width - placeable.width) / 2, -out) }
+}
+
 @Composable
 private fun MediaDetailBanner(banner: android.graphics.Bitmap, focus: Int?, transfer: String?) {
-    val shape = remember(transfer) { io.github.gamesbyian.chunks.TransferShapes.banner(transfer) }
+    val bleed = LocalDetailsBannerBleed.current
+    val shape: androidx.compose.ui.graphics.Shape = remember(transfer, bleed) {
+        val own = io.github.gamesbyian.chunks.TransferShapes.banner(transfer)
+        if (bleed > 0.dp) own.flushAbove() else own
+    }
     val image = remember(banner) { banner.asImageBitmap() }
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.bleedToPanel(bleed).fillMaxWidth()) {
         // Low on a phone, and capped so a wide window does not push the transfer's own name down.
         val height = minOf(maxWidth / DETAIL_BANNER_RATIO, 150.dp)
         Image(image, contentDescription = null, contentScale = ContentScale.Crop,

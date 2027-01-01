@@ -38,11 +38,15 @@ internal fun TransferMediaDetailSection(
     transfer: UnifiedTransferObservation,
     modifier: Modifier = Modifier,
     naming: TransferNaming? = null,
-    identity: (@Composable () -> Unit)? = null
+    identity: (@Composable () -> Unit)? = null,
+    /** The transfer's card summary; it stands under a wide banner, or beside the picture when there is none. */
+    summary: (@Composable () -> Unit)? = null
 ) {
     val key = transfer.privateRecordKey
-    if (key != null) TransferMediaDetailSection(key, transfer.originalName, modifier, naming = naming, identity = identity)
+    if (key != null) TransferMediaDetailSection(key, transfer.originalName, modifier, naming = naming, summary = summary,
+        identity = identity)
     else {
+        summary?.invoke()
         identity?.invoke()
         if (naming != null) TransferNameRow(naming)
         Text(tr("transfer_media_detail_section.saved_labels_artwork_and_history_are_unavailable",
@@ -64,12 +68,16 @@ internal fun TransferMediaDetailSection(
     localFiles: LocalCompletedMediaFiles? = null,
     /** The name an authorized owner may edit here; null leaves the Name button out. */
     naming: TransferNaming? = null,
-    identity: (@Composable () -> Unit)? = null
+    identity: (@Composable () -> Unit)? = null,
+    summary: (@Composable () -> Unit)? = null
 ) {
     val key = MediaTransferKey.of(transferKey)
     var editing by rememberSaveable(key.value) { mutableStateOf<String?>(null) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TransferMediaSummaryRoute(key = key, originalName = originalName)
+        TransferMediaSummaryRoute(key = key, originalName = originalName, summary = summary,
+            onEditArtwork = if (summary == null) null else ({ editing = ARTWORK }), artwork = {
+            TransferRowArtwork(transferKey, originalName, modifier = Modifier.testTag("details-artwork"), fill = true)
+        })
         identity?.invoke()
         TransferEditRow(naming, key) { editing = it }
     }

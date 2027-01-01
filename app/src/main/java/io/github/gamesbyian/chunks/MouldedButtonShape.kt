@@ -48,7 +48,7 @@ internal object ChunksMoulds {
     val Panel = FrameMould(13.dp, .75f, 1.6f, .12f, 1.2.dp, .8.dp)
     val Check = FrameMould(5.dp, .8f, 1.35f, .12f, .9.dp, .9.dp)
     /** The scrolling ground of a whole screen: sides on the bounds, top and bottom slightly angled. */
-    val Canvas = FrameMould(22.dp, .7f, 1.35f, .12f, 0.dp, 5.dp)
+    val Canvas = FrameMould(11.dp, .65f, 1.5f, .24f, 0.dp, 5.dp)
     /** Low and short, so its corners and leans stay small beside the words. */
     val Badge = FrameMould(8.dp, .7f, 1.3f, .14f, 1.2.dp, 1.1.dp)
 }
@@ -97,4 +97,37 @@ internal object TransferShapes {
 
     private fun of(key: UnifiedTransferKey?, part: String, mould: FrameMould) =
         MouldedShape(part + "\u0000" + key?.let { it.environment.value + "\u0000" + it.storedIdentity() }.orEmpty(), mould)
+}
+
+/** The same shape with square top corners on the bounds and upright sides, keeping its uneven lower corners. */
+internal fun MouldedShape.flushAbove(): Shape {
+    val moulded = this
+    return object : Shape {
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+            val (_, _, right, left) = moulded.corners(size, density)
+            return Outline.Generic(MouldedShapes.outline(listOf(MouldedShapes.Corner(0f, 0f, 0f, 0f),
+                MouldedShapes.Corner(size.width, 0f, 0f, 0f),
+                MouldedShapes.Corner(size.width, right.y, right.before, right.after),
+                MouldedShapes.Corner(0f, left.y, left.before, left.after))))
+        }
+    }
+}
+
+/**
+ * The same shape with some corners squared onto the bounds, where another piece of one filled object joins it. [start]
+ * and [end] name sides in reading order.
+ */
+internal fun MouldedShape.joined(topStart: Boolean = false, topEnd: Boolean = false, bottom: Boolean = false): Shape {
+    val moulded = this
+    return object : Shape {
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+            val corners = moulded.corners(size, density)
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            val square = booleanArrayOf(if (rtl) topEnd else topStart, if (rtl) topStart else topEnd, bottom, bottom)
+            return Outline.Generic(MouldedShapes.outline(corners.mapIndexed { index, corner ->
+                if (!square[index]) corner else MouldedShapes.Corner(if (index == 1 || index == 2) size.width else 0f,
+                    if (index >= 2) size.height else 0f, 0f, 0f)
+            }))
+        }
+    }
 }

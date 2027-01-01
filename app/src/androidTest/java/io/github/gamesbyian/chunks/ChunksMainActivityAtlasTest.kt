@@ -449,15 +449,10 @@ class ChunksMainActivityAtlasTest {
         save("app-alias-before-save-diagnostic-real-compose")
         rule.onNodeWithText("Save name").performClick()
         rule.waitForIdle()
-        // Preserve the observed post-save state even if the original-caption assertion
-        // fails. This distinguishes a real persistence/recomposition problem from a
-        // semantics scroll issue on the actual installed MainActivity.
+        // Preserve the observed post-save state even if the title assertion fails. This distinguishes a real
+        // persistence/recomposition problem from a semantics scroll issue on the actual installed MainActivity.
         save("app-alias-post-save-diagnostic-real-compose")
-        val originalCaption = "Original torrent name: Public.Example.Long.Named.Archive.S01E01.mkv"
-        rule.waitUntil(15_000) {
-            rule.onAllNodesWithText(originalCaption).fetchSemanticsNodes().isNotEmpty()
-        }
-        rule.onNodeWithText(originalCaption).performScrollTo().assertExists()
+        rule.waitUntil(15_000) { rule.onAllNodesWithText(recommended).fetchSemanticsNodes().isNotEmpty() }
         save("app-alias-saved-populated-real-compose")
         rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
         // The unchanged original name still finds the newly named exact job.

@@ -119,7 +119,9 @@ internal fun TransferNameDialog(naming: TransferNaming, editor: TransferAliasEdi
                     Text(suggestion.name, maxLines = Int.MAX_VALUE)
                 }
             }
-            Text(tr("transfer_alias_editor.original", "Original: {original}", original), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(tr("transfer_alias_editor.original", "Original: {original}", original), style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
+            }
             // Also offered while the original shows, because choosing it is what keeps automatic naming away.
             OutlinedButton(onClick = { save(null) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .testTag("transfer-name-restore")) { Text(tr("transfer_alias_editor.restore_original_name", "Restore original name")) }
