@@ -5,3 +5,5 @@ This file is a non-executable, explicit owner-authorized request marker for the 
 Request: 2026-12-31, third build — community language packs, assistant handoffs and optional sign-ins in settings files (#4844), with all current integrated fixes. Artifact only. Owner-approved signing trigger and build.
 
 Request: 2027-01-01, fourth build — all ten Batch 11 items including SFTP setup from the moved-file search (#4855, #4856), with all current integrated fixes. Artifact only. Owner-requested build.
+
+Request: 2027-01-01, fifth build — both Batch 12 recovery items (#4863, #4866), with all current integrated fixes. Artifact only. Owner-requested build.
