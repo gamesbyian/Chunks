@@ -72,9 +72,9 @@
   "reason": "LocalDetailsPort.files is a non-suspend interface method (EngineLocalDetailsPort delegates to LocalTorrentEngine.files); withContext is outside runCatching."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalDeviceSettings.kt",
   "kind": "broad-catch",
-  "fingerprint": "17f190a8d0169f21395faf32",
+  "fingerprint": "887636c1bd9bc30c4e76e557",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalEngineHolder.setDhtPreferred is a plain fun returning Boolean."
@@ -96,25 +96,25 @@
   "reason": "LocalDownloadPlaces.choice and remember, and LocalAddPlacePolicy.identity are synchronous operations."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsPane.kt",
   "kind": "runCatching",
-  "fingerprint": "123f15a18bab646bc414da20",
+  "fingerprint": "01c1a539ea900f521fc04164",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Only target.applyStoppedFilePriorities (non-suspend internal fun) is inside runCatching; the suspending FinishInOrderController.exclusive lock is outside it."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalDeviceSettings.kt",
   "kind": "runCatching",
-  "fingerprint": "be2d1badbf5b6bf7996a0d86",
+  "fingerprint": "ae4f4feb6489157e370ec499",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "ClipboardMagnetPrefill.setEnabled is a plain fun."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsPane.kt",
   "kind": "runCatching",
-  "fingerprint": "f79470c280ad2773322dba98",
+  "fingerprint": "c08746bc93be01c761739995",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalEngineHolder.current()?.status(...) is non-suspend."
