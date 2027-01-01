@@ -1979,7 +1979,7 @@ class ProtocolClientInstalledJourneyTest {
             assertEquals(SmartRoutingPolicyStore.Save.SAVED, routing.save(currentRouting.revision, originalRouting.policy))
             DetailsActions.section(rule, DetailsSection.FILES)
             waitFor("Finish in Order entry", 60_000) {
-                runCatching { scrollToNode(hasText("Finish in Order…")); true }.getOrDefault(false)
+                runCatching { scrollToNode(hasText("Finish in Order…") and isEnabled()); true }.getOrDefault(false)
             }
             rule.onNodeWithText("Finish in Order…").performSemanticsAction(SemanticsActions.OnClick)
             waitFor("detected episode order", 30_000) {

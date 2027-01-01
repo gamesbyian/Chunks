@@ -168,6 +168,9 @@ class InstalledArchiveSourceCleanupTest {
                 device.close()
                 opened = null
                 val resumed = engine().also { reopened = it }
+                // With a volume gone the engine checks the files again on opening, and answers for none of them until then.
+                wait(30_000) { resumed.status(hash)?.state in
+                    setOf(LocalTransferState.DOWNLOADING, LocalTransferState.FINISHED, LocalTransferState.SEEDING) }
                 val origin = LocalArchiveCleanupIntents.interrupted(LocalArchiveCleanupIntents.root(context), resumed, hash).single()
                 assertEquals(intent, origin.record)
                 val rest = expectEligible(LocalArchiveSourceCleanup.checkInterrupted(context, resumed, origin))

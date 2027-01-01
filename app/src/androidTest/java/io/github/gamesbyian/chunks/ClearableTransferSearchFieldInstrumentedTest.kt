@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,12 +39,16 @@ class ClearableTransferSearchFieldInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 MaterialTheme {
-                    Box(Modifier.width(320.dp)) {
-                        ClearableTransferSearchField(
-                            value = query,
-                            onValueChange = { query = it },
-                            label = "Search transfers"
-                        )
+                    // In a whole window and clear of the status bar, as on a real screen. Behind the bar, Android slides the
+                    // window down for the keyboard, and the display check then looks for the button where it was before.
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        Box(Modifier.width(320.dp)) {
+                            ClearableTransferSearchField(
+                                value = query,
+                                onValueChange = { query = it },
+                                label = "Search transfers"
+                            )
+                        }
                     }
                 }
             }

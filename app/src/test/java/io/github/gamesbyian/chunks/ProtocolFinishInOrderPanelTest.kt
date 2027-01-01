@@ -163,7 +163,7 @@ class ProtocolFinishInOrderPanelTest {
         }
         rule.waitForIdle()
         rule.onNodeWithText("Files").performScrollTo().performClick()
-        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Finish in Order…").assertExists(); true }.getOrDefault(false) }
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Finish in Order…").assertIsEnabled(); true }.getOrDefault(false) }
         rule.onNodeWithText("Finish in Order…").performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithText("the current file gets High and the rest stay Normal", substring = true).assertExists()
