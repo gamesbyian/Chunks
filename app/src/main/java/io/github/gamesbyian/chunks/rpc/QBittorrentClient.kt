@@ -29,9 +29,12 @@ import io.github.gamesbyian.chunks.l10n.tr
 internal class QBittorrentClient(
     credentials: RemoteCredentials,
     private val wire: QBittorrentReadOnlyRpc.Wire = QBittorrentReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient,
-    FullIdentityJobPort, FullIdentitySeedPort, AssignedClientLabels {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PieceMapClient, PeerFilterClient, PeerBindingClient,
+    AdvancedSettingsClient, FullIdentityJobPort, FullIdentitySeedPort, AssignedClientLabels {
     override val kind = TorrentClientKind.QBITTORRENT
+    override fun reviewsStarts(version: String?) = version in admissionVersions
+    override fun ordersQueue(version: String?) = version in queueOrderVersions
+    override fun reportsPieces(version: String?) = version in reportVersions
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT, credentials) }
     private val webRoot: URI = QBittorrentReadOnlyRpc.validateRoot(credentials.endpoint)
@@ -1107,8 +1110,9 @@ internal class QBittorrentClient(
     }
 
     /** The reviewed builds use the v2 prefix even for hybrids. Re-prove both digests around the piece-state read. */
+    override suspend fun readPieceMap(hash: String, sessionVersion: String) = readPieceMap(hash, sessionVersion, null)
     suspend fun readPieceMap(
-        hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity? = null
+        hash: String, sessionVersion: String, expected: QBittorrentReportedIdentity?
     ): ReportedPieceMap? = optionalRead {
         if (sessionVersion !in reportVersions) return@optionalRead null
         val v1Only = sessionVersion != PIECE_MAP_VERSION && expected == null

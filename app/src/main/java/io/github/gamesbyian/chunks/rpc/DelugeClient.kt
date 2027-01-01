@@ -57,11 +57,16 @@ internal class DelugeClient(
     wire: DelugeReadOnlyRpc.Wire = DelugeReadOnlyRpc.HttpWire,
     private val routing: DelugeRoutingOwner = DelugeRoutingOwner.forEndpoint(
         DelugeReadOnlyRpc.validateEndpoint(credentials.endpoint))
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
+) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PieceMapClient, TransferSettingsClient, PeerFilterClient,
+    PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
     private val core = DelugeClientCore(credentials, daemonHostId, wire, routing)
     private val host = daemonHostId
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE, credentials, daemonHostId) }
     override val kind = TorrentClientKind.DELUGE
+    override fun reviewsStarts(version: String?) = version in delugeAdmissionVersions
+    override fun ordersQueue(version: String?) = version in delugeQueueOrderVersions
+    override fun reportsPieces(version: String?) = version in DelugePieceStates.versions
+    override fun changesTransferSettings(version: String?) = version in delugeTransferSettingsVersions
 
     private suspend fun <T> routed(block: suspend () -> T): T = routing.bracket(host, block)
 
@@ -110,7 +115,7 @@ internal class DelugeClient(
             send = { id, stop, remove, boundary -> core.admissionWrite(this, review, id, stop, remove, boundary) })
     }
 
-    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = routed {
+    override suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? = routed {
         if (sessionVersion in DelugePieceStates.versions) core.readPieceMap(hash, sessionVersion) else null
     }
 
@@ -193,8 +198,8 @@ internal class DelugeClient(
     override suspend fun renameProblem() = routed { core.renameProblem() }
     override suspend fun showsOnlyFirst(existing: String, absent: String) = routed { core.showsOnlyFirst(existing, absent) }
     override suspend fun rename(hash: String, change: ClientRename) = routed { core.rename(hash, change) }
-    suspend fun transferLimits(hash: String) = routed { core.transferLimits(hash) }
-    suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
+    override suspend fun transferLimits(hash: String) = routed { core.transferLimits(hash) }
+    override suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
         routed { core.changeTransferLimit(before, field, target) }
 
     override suspend fun uploadCapStepBytes() = routed { core.uploadCapStepBytes() }

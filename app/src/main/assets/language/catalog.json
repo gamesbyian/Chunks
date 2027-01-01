@@ -1,4 +1,4 @@
-{"catalog":"en-7203dc650576","messages":{
+{"catalog":"en-31123b927ccc","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -777,7 +777,6 @@
 "client_transfer_limits_panel.cancel_saved_change":["Cancel saved change","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.cancel_session_limit_change":["Cancel session limit change","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.checking_transfer_settings":["Checking transfer settings…","ClientTransferLimitsPanel",3],
-"client_transfer_limits_panel.client_changed":["Client changed","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.close_bandwidth_priority":["Close bandwidth priority","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.close_transfer_settings":["Close transfer settings","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.copy_or_compare_transfer_settings":["Copy or compare transfer settings","ClientTransferLimitsPanel",3],
@@ -817,7 +816,6 @@
 "client_transfer_limits_panel.turn_on_first_and_last_piece_priority":["Turn on first and last piece priority","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.turn_on_sequential_download":["Turn on sequential download","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.turn_sequential_download_on":["Turn sequential download {target, plural, one {on} other {off}}","ClientTransferLimitsPanel",3,1],
-"client_transfer_limits_panel.unavailable_client":["Unavailable client","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.unsupported_bandwidth_priority":["Unsupported bandwidth priority","ClientTransferLimitsPanel",3],
 "client_transfer_limits_panel.upload_slot_limit":["upload slot limit","ClientTransferLimitsPanel",3],
 "clipboard_magnet_prefill.fill_in_a_copied_magnet_or_torrent":["Fill in a copied magnet or torrent link when Add opens","ClipboardMagnetPrefill",3],

@@ -8,6 +8,8 @@ import io.github.gamesbyian.chunks.l10n.tr
 internal class UnqualifiedAdmissionVersion : IOException()
 
 internal interface ReviewedAdmissionClient {
+    /** Whether a Start on this [version] can be reviewed against the client's queue first. */
+    fun reviewsStarts(version: String?): Boolean
     suspend fun reviewAdmission(hash: String): RemoteAdmission?
     suspend fun applyAdmissionStep(review: RemoteAdmission, mode: RemoteAdmission.Mode,
         selected: Set<String>, stopped: Set<String>, removals: Set<String> = emptySet()): ClientOperationOutcome

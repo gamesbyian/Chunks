@@ -21,13 +21,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.DelugeClient
-import io.github.gamesbyian.chunks.rpc.DelugePieceStates
+import io.github.gamesbyian.chunks.rpc.PieceMapClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.ReportedPieceMap
 import io.github.gamesbyian.chunks.rpc.TorrentClient
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -175,10 +174,11 @@ internal fun ProtocolPieceMapPanel(
     client: TorrentClient, sessionVersion: String, exactHash: String,
     generation: String, ownerCurrent: () -> Boolean
 ) {
-    val source = when {
-        client is QBittorrentClient && sessionVersion in QBittorrentClient.reportVersions -> PieceSource.QBITTORRENT
-        client is TransmissionClient && sessionVersion in TransmissionClient.pieceMapVersions -> PieceSource.TRANSMISSION
-        client is DelugeClient && sessionVersion in DelugePieceStates.versions -> PieceSource.DELUGE
+    val reporter = (client as? PieceMapClient)?.takeIf { it.reportsPieces(sessionVersion) }
+    val source = when (client.kind.takeIf { reporter != null }) {
+        TorrentClientKind.QBITTORRENT -> PieceSource.QBITTORRENT
+        TorrentClientKind.TRANSMISSION -> PieceSource.TRANSMISSION
+        TorrentClientKind.DELUGE -> PieceSource.DELUGE
         else -> {
             if (LocalDetailsNav.current != null) InSection(DetailsSection.PIECES) {
                 Text(tr("protocol_piece_map_panel.this_client_or_its_version_doesnt_tell",
@@ -189,14 +189,7 @@ internal fun ProtocolPieceMapPanel(
         }
     }
     key(client, sessionVersion, exactHash, generation) {
-        RemotePieceMapReport(source, exactHash, ownerCurrent) {
-            when (client) {
-                is QBittorrentClient -> client.readPieceMap(exactHash, sessionVersion)
-                is TransmissionClient -> client.readPieceMap(exactHash, sessionVersion)
-                is DelugeClient -> client.readPieceMap(exactHash, sessionVersion)
-                else -> null
-            }
-        }
+        RemotePieceMapReport(source, exactHash, ownerCurrent) { reporter?.readPieceMap(exactHash, sessionVersion) }
     }
 }
 

@@ -16,9 +16,18 @@ internal enum class QueueOrderMove : QueueOrderTarget { FRONT, EARLIER, LATER, B
 
 internal interface ReviewedQueueClient {
     val queueReviewLimit: Int get() = ReviewedQueueRoster.MAX_ROWS
+    /** Whether the order of this [version]'s queue can be changed. */
+    fun ordersQueue(version: String?): Boolean
     suspend fun queueRoster(): ReviewedQueueRoster
     suspend fun moveInStoppedQueue(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
+    ): ClientOperationOutcome
+}
+
+/** A queue that also takes an exact place, not only one step or an end. */
+internal interface NumberedQueueClient : ReviewedQueueClient {
+    suspend fun moveToStoppedPosition(
+        hash: String, reviewed: ReviewedQueueRoster, target: QueuePositionTarget
     ): ClientOperationOutcome
 }
 

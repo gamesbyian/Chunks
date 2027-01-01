@@ -72,6 +72,7 @@ class ReviewedQueueOrderCopyTest {
         val sibling = "a".repeat(40)
         var reads = 0
         val client = object : ReviewedQueueClient {
+            override fun ordersQueue(version: String?) = true
             override suspend fun queueRoster(): ReviewedQueueRoster {
                 val state = if (reads++ == 0) 4 else 0
                 return ReviewedQueueRoster.transmission(this, JSONArray("""
@@ -115,6 +116,7 @@ class ReviewedQueueOrderCopyTest {
             ]
         """.trimIndent()))
         val client = object : ReviewedQueueClient {
+            override fun ordersQueue(version: String?) = true
             override suspend fun queueRoster() = roster
             override suspend fun moveInStoppedQueue(hash: String, reviewed: ReviewedQueueRoster,
                                                      direction: QueueOrderMove): ClientOperationOutcome =

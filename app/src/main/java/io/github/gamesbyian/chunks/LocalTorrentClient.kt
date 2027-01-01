@@ -45,7 +45,7 @@ import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
 import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.RemoteWriteOwnerFence
-import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
+import io.github.gamesbyian.chunks.rpc.NumberedQueueClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.TorrentClient
 import io.github.gamesbyian.chunks.rpc.moveReviewedStoppedQueue
@@ -89,7 +89,7 @@ internal class LocalTorrentClient(
     private val speedConfirmedForStart: (LocalTorrentEngine) -> Boolean = { true },
     /** The one exact v2 or hybrid job whose file priorities this instance may change; null allows v1 jobs only. */
     private val verified: io.github.gamesbyian.chunks.model.TorrentIdentity? = null
-) : TorrentClient, ReviewedQueueClient, io.github.gamesbyian.chunks.rpc.ReviewedLocalLifecycle,
+) : TorrentClient, NumberedQueueClient, io.github.gamesbyian.chunks.rpc.ReviewedLocalLifecycle,
     io.github.gamesbyian.chunks.rpc.FullIdentityJobPort {
     override val kind = TorrentClientKind.LOCAL
     // removeChecked returns normally only after the native exact-file readback reports ABSENT.
@@ -161,7 +161,9 @@ internal class LocalTorrentClient(
         hash: String, reviewed: ReviewedQueueRoster, direction: QueueOrderMove
     ): ClientOperationOutcome = moveStopped(hash, reviewed, direction)
 
-    suspend fun moveToStoppedPosition(
+    override fun ordersQueue(version: String?) = true
+
+    override suspend fun moveToStoppedPosition(
         hash: String, reviewed: ReviewedQueueRoster, target: QueuePositionTarget
     ): ClientOperationOutcome = moveStopped(hash, reviewed, target)
 

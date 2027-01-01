@@ -12,12 +12,9 @@ import io.github.gamesbyian.chunks.rpc.BiglyBtLifecycleClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
 import io.github.gamesbyian.chunks.rpc.ClientOperations
-import io.github.gamesbyian.chunks.rpc.DelugeClient
-import io.github.gamesbyian.chunks.rpc.delugeAdmissionVersions
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.ReviewedAdmissionClient
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -120,13 +117,7 @@ internal suspend fun <T : Any> readOrNull(read: suspend () -> T?): T? = readClie
 private suspend fun needsQueueChoice(operations: ClientOperations, hash: String): Boolean = try {
     val client = operations.client as? ReviewedAdmissionClient
     val version = operations.session().version
-    val reviewed = when (operations.client) {
-        is DelugeClient -> version in delugeAdmissionVersions
-        is TransmissionClient -> version in TransmissionClient.admissionVersions
-        is QBittorrentClient -> version in QBittorrentClient.admissionVersions
-        else -> false
-    }
-    client != null && reviewed && client.reviewAdmission(hash) != null
+    client != null && client.reviewsStarts(version) && client.reviewAdmission(hash) != null
 } catch (cancel: CancellationException) { throw cancel }
   catch (_: Exception) { true }
 

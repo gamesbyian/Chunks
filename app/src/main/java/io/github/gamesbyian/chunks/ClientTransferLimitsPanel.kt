@@ -25,14 +25,13 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
     priorityOnly: Boolean = false,
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
-    val format = when {
-        client is TransmissionClient && version in TransmissionClient.transferLimitVersions ->
-            PortableNativeSettings.Client.TRANSMISSION_TRANSFER
-        client is DelugeClient && version in delugeTransferSettingsVersions ->
-            PortableNativeSettings.Client.DELUGE_TRANSFER
+    val settings = (client as? TransferSettingsClient)?.takeIf { it.changesTransferSettings(version) } ?: return
+    val format = when (client.kind) {
+        TorrentClientKind.TRANSMISSION -> PortableNativeSettings.Client.TRANSMISSION_TRANSFER
+        TorrentClientKind.DELUGE -> PortableNativeSettings.Client.DELUGE_TRANSFER
         else -> return
     }
-    if (priorityOnly && client !is TransmissionClient) return
+    if (priorityOnly && client.kind != TorrentClientKind.TRANSMISSION) return
     val credentials = RemoteCredentialLock.capture()
     val policy = TransferPrivacyPolicyStore.revision
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
@@ -53,11 +52,7 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
                 scope.launch {
                     try {
                         val result = withContext(RemoteWriteOwnerFence(::current)) {
-                            when (client) {
-                                is TransmissionClient -> client.transferLimits(hash)
-                                is DelugeClient -> client.transferLimits(hash)
-                                else -> error(tr("client_transfer_limits_panel.unavailable_client", "Unavailable client"))
-                            }.also { require(it.settingsVersion == version) }
+                            settings.transferLimits(hash).also { require(it.settingsVersion == version) }
                         }
                         if (current()) review = result
                     } catch (cancel: CancellationException) {
@@ -72,7 +67,7 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
             if (failed) Text(tr("client_transfer_limits_panel.couldnt_verify_both_limits_check_this_v1",
                 "Couldn’t verify both limits. Check this v1 transfer on {label}.{value, select, yes { Deluge needs a dedicated Web UI " +
                 "and whole KiB/s rates.} other {}}",
-                label, client is DelugeClient))
+                label, client.kind == TorrentClientKind.DELUGE))
         } else {
             TransferSettingsReview(priorityOnly, shown, format, label, { current() && review === shown }, {
                 comparison.value = null
@@ -99,13 +94,7 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
                             bandwidthPriorityName(target))
                         else -> tr("client_transfer_limits_panel.transfer_limit", "Transfer limit · {replace}", field.replace('-', ' '))
                     }
-                    run(action, kind) {
-                        when (client) {
-                            is TransmissionClient -> client.changeTransferLimit(shown, field, target)
-                            is DelugeClient -> client.changeTransferLimit(shown, field, target)
-                            else -> ClientOperationOutcome.Refused(hash, tr("client_transfer_limits_panel.client_changed", "Client changed"))
-                        }
-                    }
+                    run(action, kind) { settings.changeTransferLimit(shown, field, target) }
                 }
             }
         }

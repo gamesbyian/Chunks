@@ -27,8 +27,12 @@ import io.github.gamesbyian.chunks.l10n.tr
 internal class TransmissionClient(
     credentials: RemoteCredentials,
     private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
-) : TorrentClient, ReviewedQueueClient, ReviewedAdmissionClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
+) : TorrentClient, NumberedQueueClient, ReviewedAdmissionClient, PieceMapClient, TransferSettingsClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
     override val kind = TorrentClientKind.TRANSMISSION
+    override fun reviewsStarts(version: String?) = version in admissionVersions
+    override fun ordersQueue(version: String?) = true
+    override fun reportsPieces(version: String?) = version in pieceMapVersions
+    override fun changesTransferSettings(version: String?) = version in transferLimitVersions
     private val auth = credentials
     override val actionEnvironment by lazy { actionEnvironment(io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION, credentials) }
     private val endpoint: URI = TransmissionReadOnlyRpc.validateEndpoint(credentials.endpoint)
@@ -657,7 +661,7 @@ internal class TransmissionClient(
     }
 
     /** Read only. The native ID corroborates the exact hash across both reports. */
-    suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
+    override suspend fun readPieceMap(hash: String, sessionVersion: String): ReportedPieceMap? {
         if (sessionVersion !in pieceMapVersions) return null
         return try {
             val exact = ClientHashes.requireHash(hash)
@@ -703,7 +707,7 @@ internal class TransmissionClient(
     }
 
     /** One native zero-based move after the same stopped-roster and journal checks as an edge move. */
-    suspend fun moveToStoppedPosition(
+    override suspend fun moveToStoppedPosition(
         hash: String, reviewed: ReviewedQueueRoster, target: QueuePositionTarget
     ): ClientOperationOutcome = moveReviewedStoppedQueue(hash, reviewed, target) { exact, beforeWrite ->
         call("torrent-set", ids(exact).put("queuePosition", target.position - 1),
@@ -1038,7 +1042,8 @@ internal class TransmissionClient(
     private fun ids(hash: String) = JSONObject().put("ids", JSONArray().put(ClientHashes.requireHash(hash)))
 
     /** The own limits of one v1 transfer. [review] is the one being changed: a running one stays readable when its run state moves. */
-    suspend fun transferLimits(hash: String, review: ClientTransferLimits? = null): ClientTransferLimits {
+    override suspend fun transferLimits(hash: String) = transferLimits(hash, null)
+    private suspend fun transferLimits(hash: String, review: ClientTransferLimits?): ClientTransferLimits {
         val exact = ClientHashes.requireHash(hash)
         val session = call("session-get", JSONObject().put("fields", JSONArray(listOf("units", "version"))),
             mutating = false, exactResponse = true)
@@ -1081,7 +1086,7 @@ internal class TransmissionClient(
             })
     }
 
-    suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
+    override suspend fun changeTransferLimit(before: ClientTransferLimits, field: String, target: Long) =
         before.change(field, target, { transferLimits(before.hash, before) }) { dispatch ->
             val args = ids(before.hash)
             if (field == "sequential") args.put("sequential_download", target == 1L)

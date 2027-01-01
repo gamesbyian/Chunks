@@ -33,9 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.rpc.delugeAdmissionVersions
-import io.github.gamesbyian.chunks.rpc.delugeQueueOrderVersions
-import io.github.gamesbyian.chunks.rpc.DelugeClient
+import io.github.gamesbyian.chunks.rpc.NumberedQueueClient
 import io.github.gamesbyian.chunks.rpc.ClientCapability
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -549,10 +547,8 @@ internal fun ProtocolClientOperationsPanel(
             TransmissionQueuePosition(transmission, hash, sourceGeneration, isOwnerCurrent)
         }
         val queueClient = operations.client as? ReviewedQueueClient
-        val queueSupported = if (queueOnDevice) operations.client is LocalTorrentClient else
-            !moveOnly && activeSession != null && (transmission != null ||
-                (operations.client is QBittorrentClient && activeSession.version in QBittorrentClient.queueOrderVersions) ||
-                (operations.client is DelugeClient && activeSession.version in delugeQueueOrderVersions))
+        val queueSupported = queueClient != null && if (queueOnDevice) queueClient is LocalTorrentClient else
+            queueClient !is LocalTorrentClient && !moveOnly && activeSession != null && queueClient.ordersQueue(activeSession.version)
         if (current && queueClient != null && queueSupported) InSection(DetailsSection.PRIORITY) {
             if (queueOnDevice) Text(tr("protocol_client_operations_panel.review_the_current_sessions_native_download_order",
                 "Review the current session’s native download order."),
@@ -565,19 +561,12 @@ internal fun ProtocolClientOperationsPanel(
                 run(tr("common.change_queue_order", "Change queue order"), ProtocolOperationKind.QUEUE_ORDER) {
                     when (edge) {
                         is QueueOrderMove -> queueClient.moveInStoppedQueue(hash, reviewed, edge)
-                        is QueuePositionTarget -> if (queueClient is LocalTorrentClient)
-                            queueClient.moveToStoppedPosition(hash, reviewed, edge)
-                        else requireNotNull(transmission).moveToStoppedPosition(hash, reviewed, edge)
+                        is QueuePositionTarget -> (queueClient as NumberedQueueClient).moveToStoppedPosition(hash, reviewed, edge)
                     }
                 }
             }
         }
-        val reviewedStart = admission?.takeIf { !moveOnly && when (capacityClient) {
-            is DelugeClient -> session?.version in delugeAdmissionVersions
-            is TransmissionClient -> session?.version in TransmissionClient.admissionVersions
-            is QBittorrentClient -> session?.version in QBittorrentClient.admissionVersions
-            else -> false
-        } }
+        val reviewedStart = admission?.takeIf { !moveOnly && capacityClient?.reviewsStarts(session?.version) == true }
         reviewedStart?.Host(clientLabel, current || busy && queueReadPending())
         val pieceMapVersion = session?.version
         if (!moveOnly && current && pieceMapVersion != null) {
