@@ -34,6 +34,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import net.schmizz.sshj.userauth.UserAuthException
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -391,8 +392,8 @@ internal object LocalFolderDeliveryRunner {
                     val permits = FolderRequirements(rule.unmetered, rule.charging).guard(app).permits()
                     LocalFolderDeliveries.hold(rule.owner, !permits)
                     if (!permits) {
-                        val wants = listOfNotNull(tr("local_folder_delivery.an_unmetered_network", "an unmetered network").takeIf { rule.unmetered }, "charging".takeIf { rule.charging })
-                        val note = tr("local_folder_delivery.ready_waiting_for", "Ready. Waiting for {wants}.", wants.joinToString(" and "))
+                        val wants = listOfNotNull(tr("local_folder_delivery.an_unmetered_network", "an unmetered network").takeIf { rule.unmetered }, tr("local_folder_delivery.charging", "charging").takeIf { rule.charging })
+                        val note = tr("local_folder_delivery.ready_waiting_for", "Ready. Waiting for {wants}.", joinedWithAnd(wants))
                         if (rule.note != note) LocalFolderDeliveries.update(app, rule.copy(phase = Phase.WAITING, note = note))
                         continue
                     }

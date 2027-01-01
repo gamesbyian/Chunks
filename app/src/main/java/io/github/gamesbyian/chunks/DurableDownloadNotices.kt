@@ -12,6 +12,8 @@ import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.gamesbyian.chunks.l10n.Message
 import io.github.gamesbyian.chunks.l10n.message
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
+import io.github.gamesbyian.chunks.l10n.joinedWithOr
 import io.github.gamesbyian.chunks.l10n.tr
 
 /** Separately approved, one-shot count-only notices. No external action or recipient is restorable. */
@@ -63,7 +65,7 @@ internal object DurableDownloadNotices {
             if (goals.isEmpty()) return null
             return tr("durable_download_notices.verified_completion_with",
                 "Verified completion with {goals}",
-                goals.joinToString(if (either) " or " else " and "))
+                if (either) joinedWithOr(goals) else joinedWithAnd(goals))
         }
         val displayName get() = nickname ?: suggestion(rule.onError, fileCount)
         init { require(nickname == null || validLabel(nickname)) }

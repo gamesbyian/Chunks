@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.gamesbyian.chunks.l10n.joinedWithOr
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -193,7 +194,7 @@ internal object PrivateCertificate {
                 it.subjectX500Principal.name.take(200)) }
             ?: (tr("private_certificate.accepts_only_sha_256",
                 "Accepts only {pins} (SHA-256).",
-                found.trust.pins.joinToString(" or ") { it.chunked(2).take(8).joinToString(":") + "…" }))
+                joinedWithOr(found.trust.pins.map { it.chunked(2).take(8).joinToString(":") + "…" })))
     }
 
     suspend fun readFile(context: Context, uri: Uri): ClientTrust {

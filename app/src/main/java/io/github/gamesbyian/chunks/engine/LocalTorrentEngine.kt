@@ -8789,13 +8789,15 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun baseInventory(): List<LocalTransferStatus> = readInventory(LocalInventoryDetailDemand())
 
     @Synchronized
-    private fun readInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> =
-        synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) ->
+    private fun readInventory(details: LocalInventoryDetailDemand): List<LocalTransferStatus> {
+        val uploadChoices = uploadOnlyIntents.recorded()
+        return synchronized(handles) { handles.toList() }.mapNotNull { (hash, handle) ->
             val trackers = details.allTrackers ||
                 (details.trackerRegistrations.isNotEmpty() &&
                     (hash to nativeReviewTokens[hash].orEmpty()) in details.trackerRegistrations)
-            snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators)
+            snapshot(hash, handle, trackers, details.allAvailability || hash in details.availabilityLocators, uploadChoices)
         }
+    }
 
     /** Sample only the running payload rates. Connection tuning needs no display rows or path lookups. */
     @Synchronized
@@ -8874,8 +8876,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun completeSavePathInventory(): List<String>? = completeRegistry { _, handle -> handle.savePath() }
 
     /** The complete inventory for whole-device decisions, with optional tracker facts for display. */
-    internal fun completePolicyInventory(readTrackers: Boolean = false): List<LocalTransferStatus>? =
-        completeRegistry { key, handle -> snapshot(key, handle, readTrackers, readAvailability = false) }
+    internal fun completePolicyInventory(readTrackers: Boolean = false): List<LocalTransferStatus>? {
+        val uploadChoices = uploadOnlyIntents.recorded()
+        return completeRegistry { key, handle ->
+            snapshot(key, handle, readTrackers, readAvailability = false, uploadChoices = uploadChoices) }
+    }
 
     internal data class StoragePaths(val status: LocalTransferStatus, val paths: List<String>, val complete: Boolean)
 
@@ -10060,7 +10065,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         hash: String,
         handle: TorrentHandle,
         readTrackers: Boolean = true,
-        readAvailability: Boolean = true
+        readAvailability: Boolean = true,
+        uploadChoices: Set<String>? = null
     ): LocalTransferStatus? {
         if (!handle.isValid) return null
         // TorrentHandle.savePath() is another whole status query, so the list asks for the path with the rest.
@@ -10069,7 +10075,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             val fields = if (readAvailability) row.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES) else row
             try {
                 handle.withOwnedStatus(fields) {
-                    projectTransferStatus(hash, handle, it, readTrackers, readAvailability, savePath = it.swig().save_path)
+                    projectTransferStatus(hash, handle, it, readTrackers, readAvailability, savePath = it.swig().save_path,
+                        uploadChoices = uploadChoices)
                 }
             } finally {
                 if (fields !== row) fields.delete()
@@ -10105,7 +10112,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         readTrackers: Boolean,
         readAvailability: Boolean,
         flags: NativeObservedRunFlags = status.runFlags(),
-        savePath: String = handle.savePath()
+        savePath: String = handle.savePath(),
+        uploadChoices: Set<String>? = null
     ): LocalTransferStatus {
         val error = nativeStatusError(status)
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
@@ -10135,7 +10143,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             error = transferError(hash, handle, status, error, completionHold),
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),
-            uploadOnlyChosen = observed != null && uploadOnlyIntents.chosen(observed) == true,
+            uploadOnlyChosen = observed != null && (uploadChoices == null || hash in uploadChoices) &&
+                uploadOnlyIntents.chosen(observed) == true,
             trackers = if (readTrackers) trackerSummary(handle) else null,
             swarm = try {
                 io.github.gamesbyian.chunks.model.SwarmHealthFacts.libtorrent(status.numPeers(), status.numSeeds(),

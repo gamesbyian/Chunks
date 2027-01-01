@@ -4,6 +4,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.net.URI
 import java.util.Locale
+import io.github.gamesbyian.chunks.l10n.joinedWithAnd
+import io.github.gamesbyian.chunks.l10n.joinedWithOr
 import io.github.gamesbyian.chunks.l10n.tr
 
 /**
@@ -125,10 +127,10 @@ data class SeedingPolicy(
             stops.size == 1 -> tr("seeding.seeding_rules.stops_seeding_at", "Stops seeding at {stops}", stops[0])
             combine == Combine.ANY -> tr("seeding.seeding_rules.stops_seeding_at_whichever_comes_first",
                 "Stops seeding at {stops}, whichever comes first",
-                stops.joinToString(" or "))
+                joinedWithOr(stops))
             else -> tr("seeding.seeding_rules.stops_seeding_once_both_are_reached",
                 "Stops seeding once both {stops} are reached",
-                stops.joinToString(" and "))
+                joinedWithAnd(stops))
         }
         val minimum = minSeedSeconds?.let { tr("seeding.seeding_rules.after_at_least", " after at least {value}", duration(it)) }.orEmpty()
         val cap = uploadLimit?.let { tr("seeding.seeding_rules.uploads_at_most_per_transfer",
