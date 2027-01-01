@@ -114,7 +114,7 @@ internal fun ConfigureWithAgent(screen: String, goal: String? = null, label: Str
 
 @Composable
 internal fun AskYourAgent(screen: String, question: String? = null, modifier: Modifier = Modifier) =
-    AgentButton(tr("common.ask_your_agent", "Ask your agent"), modifier, tag = "agent.ask") { AgentHelp.ask(it, screen, question) }
+    AgentButton(tr("common.ask_your_agent", "Ask Your Agent"), modifier, tag = "agent.ask") { AgentHelp.ask(it, screen, question) }
 
 /** Only the type of client goes along: never its name, address, sign-in or the message on the screen, which can hold an address. */
 @Composable

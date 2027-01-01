@@ -183,7 +183,7 @@ internal fun TransferArtworkDialog(key: MediaTransferKey, originalName: String, 
             controller.addImageToPicker(open, tr("ui.transfer_media_routes.this_transfers_files", "This transfer's files")) { withContext(Dispatchers.IO) { readLocalFile(cover) } } })
         if (video != null && openLocalFile != null) add(OwnImageSource(tr("ui.transfer_media_routes.video_frame", "Video frame")) {
             controller.addImageToPicker(open, tr("ui.transfer_media_routes.video_frame", "Video frame")) { withContext(Dispatchers.IO) { videoFrameImage(video, openLocalFile) { !open.closed } } } })
-        if (activity != null) add(OwnImageSource(tr("agent.artwork", "Ask your agent for a cover")) {
+        if (activity != null) add(OwnImageSource(tr("agent.artwork", "Ask Your Agent for a cover")) {
             io.github.gamesbyian.chunks.AgentHelp.problem(io.github.gamesbyian.chunks.AgentHelp.artwork(activity))?.let(open::say) })
     }
     ArtworkPickerDialog(shown, state.assignment, open::choose, own, onImageLink = { controller.addLinkToPicker(open, it) },

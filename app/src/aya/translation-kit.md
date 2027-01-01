@@ -43,7 +43,7 @@ Each entry is `"id": ["English text", "where it is used"]`. "(spoken)" marks tex
 
 ## Rosetta and glossary
 
-- Do not translate product and protocol names: Chunks, qBittorrent, Transmission, Deluge, rTorrent, ruTorrent, aria2, BiglyBT, Sonarr, Radarr, Prowlarr, Plex, DHT, PEX, uTP, SFTP, FTPS, WebDAV, RPC.
+- Do not translate product and protocol names: AYA and Ask Your Agent (with exactly that capitalization), Chunks, qBittorrent, Transmission, Deluge, rTorrent, ruTorrent, aria2, BiglyBT, Sonarr, Radarr, Prowlarr, Plex, DHT, PEX, uTP, SFTP, FTPS, WebDAV, RPC.
 - Keep units (KiB/s, MiB, GiB), file names, extensions, addresses, setting names of other programs and codes as they are.
 - Transfer: a torrent in a client. Client: a program that downloads torrents. Remote client: such a program on another computer.
 - Seeding or sharing: uploading to others. Seed: someone who has all files. Peer: someone in the same torrent. Ratio: uploaded divided by downloaded.

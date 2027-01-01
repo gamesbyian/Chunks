@@ -1,4 +1,4 @@
-{"catalog":"en-faf0541da09b","messages":{
+{"catalog":"en-e00db0780417","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -192,7 +192,7 @@
 "additional_client_inspection.wanted":["Wanted{priority}","AdditionalClientInspection",0,1],
 "additional_client_inspection.webui_root_tested_with_2_23_1":["WebUI root, tested with 2.23.1. Read-only XML. Use WebUI credentials, never a mobile token.","AdditionalClientInspection",0],
 "additional_client_inspection.xmwebui":["XMWebUI","AdditionalClientInspection",0],
-"agent.artwork":["Ask your agent for a cover","media/ui/TransferMediaRoutes",4],
+"agent.artwork":["Ask Your Agent for a cover","media/ui/TransferMediaRoutes",4],
 "agent.configure":["Configure with your agent","AgentHelp",3],
 "agent.language":["Language, and a style if you like","LanguageOptions",3],
 "agent.piece":["{part}, {number} of {count}","AgentHelp",3,1],
@@ -1285,7 +1285,7 @@
 "common.artwork_media_info":["Artwork & media info","MediaSettingsScreen, OptionsSettingIndex",0],
 "common.artwork_metadata":["Artwork & metadata","AddArtworkChoice, OptionsCategories",0],
 "common.ask_trackers_for_peers":["Ask trackers for peers","LocalStallRecovery, RemoteAnnounce, RemoteStallRecovery and 1 more",0],
-"common.ask_your_agent":["Ask your agent","AgentHelp",0],
+"common.ask_your_agent":["Ask Your Agent","AgentHelp",0],
 "common.audio":["Audio","FinishOrderCategory, media/MediaModel, media/ui/MediaTechnicalDetails",0],
 "common.audiobook":["Audiobook","media/MediaModel, model/SmartRoutingAddSuggestion",0],
 "common.automatic":["Automatic","DevicePreferences, EnvironmentColourPreference, media/MediaModel and 1 more",0],
