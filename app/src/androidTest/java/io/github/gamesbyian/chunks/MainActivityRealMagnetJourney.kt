@@ -692,9 +692,9 @@ internal class MainActivityRealMagnetJourney(
                     hash)
                 openRemoteAdd()
             }
-            assertTrue("Returning to Add must retain the submitted latch, even outside the viewport",
-                runCatching {
-                }.isFailure)
+            // The one submit control is always on screen while an Add is possible, and absent once attempted.
+            assertEquals("Returning to Add must retain the submitted latch", 0,
+                rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_SUBMIT)).fetchSemanticsNodes().size)
             assertNotNull("Navigation must retain the independently registered exact job", row(hash))
             if (disposable && !publicDiscovery) {
                 // The HTTPS preview above must NOT leak its public trackers
