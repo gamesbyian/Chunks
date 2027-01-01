@@ -463,8 +463,8 @@
       "id": "indeterminate-relink-commit-releases-target",
       "invariant": "A relink commit that throws keeps both layout claims until the durable record is reopened",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "admits whichever layout it holds.\n                indeterminateLayouts += key\n",
-      "new": "admits whichever layout it holds.\n                indeterminateLayouts += key; checkedPayloadReservations.abandonRebind(key)\n",
+      "old": "admits whichever layout it holds.\n                layouts.saveFailed(key)\n",
+      "new": "admits whichever layout it holds.\n                layouts.saveFailed(key); checkedPayloadReservations.abandonRebind(key)\n",
       "tests": ["*LocalFileRelinkEngineTest.aCommitThatThrowsKeepsBothLayoutsFencedUntilTheRecordIsReopened"]
     },
     {
@@ -479,8 +479,8 @@
       "id": "pending-layout-promotes-replaced-backing",
       "invariant": "A complete stopped check promotes a pending layout only while its files are still the reviewed ones",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "                if (!backingMatches(root, record)) {\n                    unresolvedBacking += key",
-      "new": "                if (false) {\n                    unresolvedBacking += key",
+      "old": "                if (!backingMatches(root, record)) {\n                    layouts.unresolve(key)",
+      "new": "                if (false) {\n                    layouts.unresolve(key)",
       "tests": ["*LocalFileRelinkEngineTest.aReplacementBetweenAdmissionAndCheckIsNeverPromoted"]
     },
     {
@@ -2701,8 +2701,8 @@
       "id": "promoting-registration-can-be-removed",
       "invariant": "A registration whose promoted record is not yet durable cannot be removed or retired",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "        if (indeterminateLayouts.contains(key) || promotingMaps.containsKey(key)) return LocalDeleteDataDispatch.REFUSED",
-      "new": "        if (indeterminateLayouts.contains(key)) return LocalDeleteDataDispatch.REFUSED",
+      "old": "        if (layouts.isUnsettled(key)) return LocalDeleteDataDispatch.REFUSED",
+      "new": "        if (layouts.isIndeterminate(key)) return LocalDeleteDataDispatch.REFUSED",
       "tests": ["*LocalFileRelinkEngineTest.aConfirmedCheckIsNotReportedVerifiedUntilItsPromotedRecordIsDurable"]
     },
     {
