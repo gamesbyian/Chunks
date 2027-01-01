@@ -17,7 +17,7 @@ No further campaign is recommended. The open items below fit ordinary maintenanc
 | R1 | Each row of this device's transfer list asked the engine for a complete status twice, the second time only for its folder. The list is read every second while a transfer screen is open and every two seconds by the service, under the engine lock. | One query. 1,000 stopped transfers, median: 91 ms before, 48 ms after. |
 | R2 | Automatic extraction and folder delivery catch failures on their own threads, outside the service's fault record, so a repeated failure left no trace. Extraction also caught only unchecked exceptions; any other would have ended the app. | Both are in the diagnostic summary, extraction as a new step `device.archives`. |
 | R3 | Two messages about saved transfers that could not be restored were always English. | In the language catalogue. |
-| R4 | The device suite's final check could not pass since #4862 went from two to three shards: two shards ran the same isolated test, and the check refuses a test counted twice. | Each isolated test runs on one shard; a unit test covers any shard count. |
+| R4 | The device suite's final check could not pass since #4862 went from two to three shards: two shards ran the same isolated test, and the check refuses a test counted twice. | Each isolated test runs on one shard; a unit test covers any shard count. The check still ends red, now on its skip limit: A7. |
 
 Measured on the build machine, not a phone, with stopped one-file transfers, no peers and the real engine. Treat the ratio as the result, not the milliseconds.
 
@@ -56,6 +56,7 @@ F13 and F14 were not looked at again.
 - **A3. Client capabilities.** `ProtocolClientOperationsPanel` is the best first consumer. aria2 and BiglyBT still have part-clients for each feature.
 - **A4. List reads at scale.** Upload-only choices are looked up on disk for every row, now the largest cost outside the engine (about 15%). Worth caching only if a phone with many hundreds of transfers shows a delay.
 - **A5. Gradle wrapper, Android Lint with a baseline, and dependency verification,** before a public release.
+- **A7. Skip limit of the device suite.** With every executed test passing (727 executed, 94 skipped, run 53165521386), the final check counts 46 skips that its lists do not explain and allows 34. Identify each one, then list it with the lane that runs it or make it run. Do not only raise the number.
 - **A6. Joined phrases.** Six places join words with a fixed English "and" or "or", so translations read oddly there. Cosmetic.
 
 ## Read for this review

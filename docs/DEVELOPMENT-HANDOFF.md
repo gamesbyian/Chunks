@@ -14,7 +14,7 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 - **Batch 12:** both items are in source: search from what is already known (#4863) and reuse of what earlier searches proved ([result](TRANSFER-FILE-RECOVERY.md#batch-12-follow-on-result)).
 - **Roadmap item 3:** one order for client automation and one owner for the engine's per-transfer state ([slices and what is left](V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap)).
-- **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), four defects corrected, six ranked follow-ups.
+- **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), four defects corrected, seven ranked follow-ups. The device suite's tests all pass, but its final check is still red on a skip limit (A7).
 - **Next:** the owner's handset check of recovery on a commercial provider; then A1 to A3 of the review as separate slices when wanted. Release qualification and any new signed APK need the owner's word. No owner APK newer than alpha.7 holds these changes.
 
 <a id="regression-feedback-2027-01-01"></a>
