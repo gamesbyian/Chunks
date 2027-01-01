@@ -115,7 +115,7 @@ class RemoteFinishInOrderPanelInstrumentedTest {
             }
         }
         rule.onNodeWithText("Finish in Order…").performClick()
-        rule.onNodeWithText("1. Show S01E01.mkv").assertExists()
+        rule.onNodeWithText("1. Show/Show S01E01.mkv").assertExists()
         assertEquals(0, writes.size)
         rule.onNodeWithText("Start Finish in Order").performScrollTo().performClick()
         // The RPC write can be visible before the Compose coroutine finishes
@@ -149,9 +149,9 @@ class RemoteFinishInOrderPanelInstrumentedTest {
             }
         }
         rule.waitUntil(10_000) {
-            rule.onAllNodesWithContentDescription("Finish Show S01E03.mkv next").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithContentDescription("Finish Show/Show S01E03.mkv next").fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithContentDescription("Finish Show S01E03.mkv next").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Finish Show/Show S01E03.mkv next").performScrollTo().performClick()
         // Wait for the full panel mutation, not merely the first network write.
         // Otherwise activity disposal can race a pending Compose state update.
         rule.waitUntil(30_000) { settled.get() == 1 }
