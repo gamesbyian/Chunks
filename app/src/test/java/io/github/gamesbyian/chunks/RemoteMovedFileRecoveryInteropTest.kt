@@ -34,6 +34,10 @@ class RemoteMovedFileRecoveryInteropTest {
 
     @Test fun copiesScatteredMembersAndResumesSeeding() = recoverAndObserve(start = true, renamed = true, scattered = true)
 
+    /** Same names and sizes but other bytes, far more often than whole combinations could be tried. */
+    @Test fun findsScatteredMembersAmongManySameSizedDecoys() =
+        recoverAndObserve(start = false, renamed = true, scattered = true, decoys = true)
+
     @Test fun ambiguousVerifiedCopiesAreNotRestored() = recoverAndObserve(start = false, renamed = true, ambiguous = true)
 
     @Test fun partialRecoveryVerifiesSurvivingPiecesWithoutStarting() = recoverAndObserve(start = false, renamed = true, partial = true)
@@ -61,7 +65,7 @@ class RemoteMovedFileRecoveryInteropTest {
             Files.move(old.toPath(), File(season, name).toPath())
             val layout = listOf(listOf("e1.mkv") to 11L, listOf("e2.mkv") to 13L)
             val job = RecoveryRegistration(old.path, true, "review")
-            suspend fun search(hints: RecoveryHints): Pair<List<String>, List<MappedTree.Node>> {
+            suspend fun search(hints: RecoveryHints, shared: RecoveryListings.View? = null): Pair<List<String>, List<MappedTree.Node>> {
                 val listed = mutableListOf<String>()
                 val seen = mutableListOf<MappedTree.Node>()
                 SftpReadTree(place, SftpDelivery.Route { _, _, _ -> null }, { true },
@@ -72,7 +76,8 @@ class RemoteMovedFileRecoveryInteropTest {
                         override fun open(file: MappedTree.Node, offset: Long, length: Long) = error("Ranking must not read files")
                     }
                     val scan = RecoveryDirectoryScan(counted, root.path, { true }, RecoveryRanking(hints.copy(original = old.path,
-                        files = layout.map { (parts, size) -> parts.joinToString("/") to size })))
+                        files = layout.map { (parts, size) -> parts.joinToString("/") to size })), shared)
+                    assertEquals(layout.size, scan.missingOriginalCount(old.path, layout))
                     assertEquals(listOf(File(season, name).path), scan.candidates(job, name, layout))
                 }
                 return listed to seen
@@ -83,6 +88,13 @@ class RemoteMovedFileRecoveryInteropTest {
             println("ORDER sftp before=${before.indexOf(target)} after=${after.indexOf(target)} lists=${before.size}/${after.size}")
             assertTrue(after.indexOf(target) in 0..8 && before.indexOf(target) > 40)
             assertEquals(before.toSet(), after.toSet())
+            // Two transfers chosen in one review: the second asks the server only about the folder it last used.
+            val listings = RecoveryListings()
+            val (one, _) = search(RecoveryHints(names = listOf(name)), listings.view(place, "one") { true })
+            val (two, _) = search(RecoveryHints(names = listOf(name)), listings.view(place, "two") { true })
+            println("REUSE sftp first=${one.size} second=${two.size}")
+            assertEquals(after.size, one.size)
+            assertEquals(listOf(root.path, "${root.path}/complete"), two)
             assertEquals("the listing already said when it was written", written, seen.single { it.id == "$target/e1.mkv" }.modified)
         } finally {
             root.deleteRecursively()
@@ -110,7 +122,7 @@ class RemoteMovedFileRecoveryInteropTest {
 
     private fun recoverAndObserve(start: Boolean, renamed: Boolean = false, scattered: Boolean = false,
                                   ambiguous: Boolean = false, partial: Boolean = false, competing: Boolean = false,
-                                  revokeAtRecheck: Boolean = false, corruptCopy: Boolean = false) = runBlocking {
+                                  revokeAtRecheck: Boolean = false, corruptCopy: Boolean = false, decoys: Boolean = false) = runBlocking {
         assumeTrue(env("URL").startsWith("http://127.0.0.1:") && env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
         val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "recovery-").toFile()
         val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
@@ -157,6 +169,8 @@ class RemoteMovedFileRecoveryInteropTest {
                 val b = if (scattered) File(new, "different-b").also {
                     Files.move(File(old, "$name/dir/b.bin").toPath(), it.toPath())
                 } else File(old, "$name/dir/b.bin")
+                if (decoys) for (at in 1..12) for ((path, bytes) in files)
+                    File(root, "decoy$at/${path.substringAfterLast('/')}").apply { parentFile!!.mkdirs(); writeBytes(Random(100 + at).nextBytes(bytes.size)) }
                 if (ambiguous) File(new, "same-a").writeBytes(requireNotNull(files["a.bin"]))
                 mapOf("a.bin" to a, "dir/b.bin" to b)
             }
@@ -175,6 +189,7 @@ class RemoteMovedFileRecoveryInteropTest {
                 assertTrue(root.listFiles().orEmpty().none { it.name.startsWith(".chunks-recovery-") })
                 return@runBlocking
             }
+            assertEquals(search.message.orEmpty(), 1, search.plans.size)
             val plan = search.plans.single()
             if (partial) {
                 assertEquals(listOf("dir/b.bin"), plan.missingFiles)

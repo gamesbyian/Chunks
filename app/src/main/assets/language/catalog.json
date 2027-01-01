@@ -1,4 +1,4 @@
-{"catalog":"en-dfaaa01193f3","messages":{
+{"catalog":"en-622924108de3","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -7681,6 +7681,8 @@
 "local_returned_magnet_recovery.restore_unconfirmed_check_transfers_before_another_actio":["Restore unconfirmed. Check Transfers before another action. Nothing was retried.","LocalReturnedMagnetRecovery",1],
 "local_returned_magnet_recovery.restore_withheld_check_the_saved_request_and":["Restore withheld. Check the saved request and its original folder.","LocalReturnedMagnetRecovery",1],
 "local_returned_magnet_recovery.some_saved_transfers_could_not_be_restored":["Some saved transfers could not be restored. If a pending magnet's folder was offline, reconnect it and check again.","LocalReturnedMagnetRecovery",1],
+"local_screen_inventory_producer.saved_transfer_records_could_not_be_restored":["{count} saved transfer record(s) could not be restored and were left untouched.","LocalScreenInventoryProducer",1,1],
+"local_screen_inventory_producer.saved_transfers_could_not_be_restored":["Saved transfers could not be restored.","LocalScreenInventoryProducer",1],
 "local_selected_file_search.checked_file_combinations_matches_in_this_folder":["Checked {checked} file combinations. Matches in this folder · {matchesCount}. Matches elsewhere that can be copied in · {matchesCount2}.","LocalSelectedFileSearch",1,1],
 "local_selected_file_search.choose_up_to_8_local_documents_for":["Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. The files can be in different folders. Up to 32 file combinations are checked, and large files take a while. Review unique matches together or confirm individual files.","LocalSelectedFileSearch",1],
 "local_selected_file_search.could_not_complete_the_search_check_the":["Could not complete the search. Check the transfer and choose fewer distinct files.","LocalSelectedFileSearch",1],
@@ -12582,7 +12584,9 @@
 "remote_moved_file_recovery.copying_verified_file_of_on_the_server":["Copying verified file {index} of {membersCount} on the server","RemoteMovedFileRecovery",3,1],
 "remote_moved_file_recovery.could_not_verify_a_complete_copied_layout":["Could not verify a complete copied layout. The transfer stayed in its original location. Check {stagingRoot} for any copies.","RemoteMovedFileRecovery",3,1],
 "remote_moved_file_recovery.files_still_exist_at_the_reported_location":["Files still exist at the reported location. Use Recheck to diagnose them.","RemoteMovedFileRecovery",3],
+"remote_moved_file_recovery.folder_lists_were_reused":["{folders, plural, one {1 folder list was} other {{folders} folder lists were}} reused from the transfer before. Search again to read everything afresh.","RemoteMovedFileRecovery",3,1],
 "remote_moved_file_recovery.looking_through_folders":["Looking through folders · folders read: {folders}, entries seen: {entries}","RemoteMovedFileRecovery",3,1],
+"remote_moved_file_recovery.looking_through_folders_reused":["Looking through folders · folders read: {folders}, lists reused: {reused}, entries seen: {entries}","RemoteMovedFileRecovery",3,1],
 "remote_moved_file_recovery.more_than_one_complete_layout_passed_verification":["More than one complete layout passed verification. Narrow the search folder before restoring.","RemoteMovedFileRecovery",3],
 "remote_moved_file_recovery.no_complete_file_combination_matched_the_torrent":["No complete file combination matched the torrent. The size matches could not prove a restore.","RemoteMovedFileRecovery",3],
 "remote_moved_file_recovery.no_independently_verified_file_can_be_restored":["No independently verified file can be restored. Missing size matches: {missing}.","RemoteMovedFileRecovery",3,1],
@@ -12594,6 +12598,7 @@
 "remote_moved_file_recovery.recovery_preparation_timed_out_check_the_transfer":["Recovery preparation timed out. Check the transfer and any staging files before retrying.","RemoteMovedFileRecovery",3],
 "remote_moved_file_recovery.renamed_or_scattered_files_require_a_pinned":["Renamed or scattered files require a pinned OpenSSH connection with server-side copy support.{missingNotice}","RemoteMovedFileRecovery",3,1],
 "remote_moved_file_recovery.screening_file_combination":["Screening file combination {attempt}","RemoteMovedFileRecovery",3,1],
+"remote_moved_file_recovery.screening_files":["Checking which same-size files belong to this transfer","RemoteMovedFileRecovery",3],
 "remote_moved_file_recovery.screening_folder_of":["Screening folder {at} of {candidatesCount}","RemoteMovedFileRecovery",3,1],
 "remote_moved_file_recovery.the_client_could_not_confirm_the_exact":["The client could not confirm the exact stopped transfer and its file layout in this authorized folder.","RemoteMovedFileRecovery",3],
 "remote_moved_file_recovery.the_copy_did_not_finish_original_files":["The copy did not finish. Original files were kept. Check {stagingRoot} for any copies before trying again.","RemoteMovedFileRecovery",3,1],

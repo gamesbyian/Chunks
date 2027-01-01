@@ -190,7 +190,8 @@ internal object LocalArchiveAutomaticRunner {
                         if (outcome != null) return@pass
                     }
                 }
-            } catch (_: RuntimeException) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(app, BackgroundFaults.Step.LOCAL_ARCHIVES, failure)
                 // The next accepted Local observation may try again.
             } finally { active.set(false) }
         } }

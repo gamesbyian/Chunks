@@ -52,7 +52,7 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
                                      ranking: RecoveryRanking = RecoveryRanking(RecoveryHints())) {
     /** Files of one expected length. An exact path or name still comes first; [score] orders the rest, then the path. */
     private class Candidates(val nodes: List<MappedTree.Node>, private val score: (String, MappedTree.Node) -> Int) {
-        private val rest = HashMap<String, List<MappedTree.Node>>()
+        val rest = HashMap<String, List<MappedTree.Node>>()
 
         private val ordered by lazy(LazyThreadSafetyMode.NONE) { nodes.sortedBy { it.id } }
         private val byPathName by lazy(LazyThreadSafetyMode.NONE) { ordered.groupBy { it.id.substringAfterLast('/') } }
@@ -76,10 +76,12 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
 
     private data class Choice(val path: List<String>, val candidates: Candidates)
 
+    private val fitting = layout.mapTo(HashSet()) { it.second }.let { lengths -> nodes.distinctBy { it.id }.filter { it.size in lengths } }
+    private val files = ranking.Files(fitting.map(::file))
+    /** Expected path and found file whose own bytes contradict each other. */
+    private val disproved = HashSet<Pair<List<String>, String>>()
+
     private val choices: List<Choice> = run {
-        val lengths = layout.mapTo(HashSet()) { it.second }
-        val fitting = nodes.distinctBy { it.id }.filter { it.size in lengths }
-        val files = ranking.Files(fitting.map(::file))
         val score = { wanted: String, node: MappedTree.Node -> files.score(wanted, file(node)) }
         val bySize = fitting.groupBy { it.size }.mapValues { Candidates(it.value, score) }
         val empty = Candidates(emptyList(), score)
@@ -97,11 +99,39 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
         return single.filter { counts[it.source.id] == 1 }
     }
 
+    private fun left(choice: Choice) = choice.candidates.nodes.count { (choice.path to it.id) !in disproved }
+
+    /**
+     * Before whole combinations: ask of single files whether their own bytes belong, so that one wrong file is not read
+     * again inside every combination that has it. Files that could be few things come first, then the longest of them.
+     * [check] is null when a file cannot be told apart by itself; it then waits for the combinations, as all did before.
+     * A match only moves its neighbours forward. Two copies that both match both stay, and the result stays ambiguous.
+     */
+    suspend fun screen(check: suspend (RecoveryMember) -> Boolean?) {
+        if (choices.all { it.candidates.nodes.size < 2 }) return
+        var reads = 0
+        for (choice in choices.sortedWith(compareBy<Choice> { it.candidates.nodes.size }.thenByDescending { it.candidates.nodes.firstOrNull()?.size ?: 0 })) {
+            for (candidate in choice.candidates.ranked(choice.path)) {
+                currentCoroutineContext().ensureActive()
+                if (++reads > MAX_SCREENED) return
+                when (check(RecoveryMember(choice.path, candidate))) {
+                    null -> break
+                    false -> disproved += choice.path to candidate.id
+                    true -> { files.prove(candidate.id); choices.forEach { it.candidates.rest.clear() } }
+                }
+            }
+            // No combination can be complete without it.
+            if (left(choice) == 0) return
+        }
+    }
+
+    private companion object { const val MAX_SCREENED = 512 }
+
     data class Search(val matches: List<List<RecoveryMember>>, val exhausted: Boolean)
 
     /** Search distinct assignments in the most constrained order while bounding work even if none exist. */
     suspend fun search(verify: suspend (List<RecoveryMember>) -> Boolean?): Search {
-        val ordered = choices.sortedBy { it.candidates.nodes.size }
+        val ordered = choices.sortedBy(::left)
         val matches = mutableListOf<List<RecoveryMember>>()
         val picked = mutableListOf<RecoveryMember>()
         val used = hashSetOf<String>()
@@ -123,7 +153,7 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
                     exhausted = true
                     break
                 }
-                if (!used.add(candidate.id)) continue
+                if ((choice.path to candidate.id) in disproved || !used.add(candidate.id)) continue
                 picked += RecoveryMember(choice.path, candidate)
                 visit(index + 1)
                 picked.removeAt(picked.lastIndex)

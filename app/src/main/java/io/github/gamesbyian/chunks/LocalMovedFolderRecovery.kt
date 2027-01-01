@@ -156,7 +156,7 @@ internal fun LocalMovedFolderRecovery(
                                             "after a restart. }}{recheckOutcomeText}",
                                             done.saveFolder.path, done.persisted, recheckOutcomeText(true, (if (recheck != null) recheck()
                                                 else LocalEngineHolder.current()?.recheckRebound(candidate))
-                                                .also { rememberFound(context, done.saveFolder, it, roots?.invoke(context)) }))
+                                                .also { rememberFound(context, done.saveFolder, it, roots?.invoke(context), candidate.rebindReview?.originalResolved) }))
                                     }
                                 }
                             } finally { LocalMutationFence.revision.settledMutation() }
@@ -177,21 +177,24 @@ internal fun LocalMovedFolderRecovery(
 }
 
 /** Only a folder whose every piece has just been checked helps later searches of the same Place. */
-private fun rememberFound(context: android.content.Context, found: File, check: LocalCommandResult?, roots: List<File>?) {
+private fun rememberFound(context: android.content.Context, found: File, check: LocalCommandResult?, roots: List<File>?, was: File?) {
     if (check?.outcome != io.github.gamesbyian.chunks.engine.LocalCommandOutcome.VERIFIED || check.status?.progressPpm != 1_000_000) return
     try {
         val folder = found.canonicalPath
         (roots ?: LocalDownloadPlaces.searchRoots(context)).map { it.canonicalPath }
             .filter { folder == it || folder.startsWith("$it/") }.maxByOrNull { it.length }
-            ?.let { RecoveryPlaceMemory(context).remember(RecoveryPlaceMemory.device(it), it, folder) }
+            ?.let { RecoveryPlaceMemory(context).remember(RecoveryPlaceMemory.device(it), it, folder, was?.let { old -> old.path to folder }) }
     } catch (_: Exception) { /* Only an ordering hint was lost. */ }
 }
 
 /** Call off the main thread. */
 internal fun localRecoveryClues(context: android.content.Context, key: io.github.gamesbyian.chunks.model.UnifiedTransferKey?, name: String?,
-                                roots: List<File>) = RecoveryClues.of(context, key, name).copy(earlier = roots.flatMap { root ->
-    try { root.canonicalPath.let { RecoveryPlaceMemory(context).earlier(RecoveryPlaceMemory.device(it), it) } } catch (_: Exception) { emptyList() }
-})
+                                roots: List<File>) = RecoveryPlaceMemory(context).let { memory ->
+    fun <T> each(read: (RecoveryPlaceMemory.Scope, String) -> List<T>) = roots.flatMap { root ->
+        try { root.canonicalPath.let { read(RecoveryPlaceMemory.device(it), it) } } catch (_: Exception) { emptyList() }
+    }
+    RecoveryClues.of(context, key, name).copy(earlier = each(memory::earlier), moved = each(memory::moved))
+}
 
 @Composable
 private fun Fact(text: String) = Text(text, style = MaterialTheme.typography.bodySmall,
