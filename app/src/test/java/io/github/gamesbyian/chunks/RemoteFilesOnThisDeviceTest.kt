@@ -327,6 +327,8 @@ class RemoteFilesOnThisDeviceTest {
                 }
             }
         }
+        // The saved folder setup is read off the UI thread before its controls appear.
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.setup").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$tag.find").assertIsNotEnabled()
         rule.onNodeWithTag("$tag.setup").assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithTag("$tag.others").performClick()

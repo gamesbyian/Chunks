@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -154,6 +156,8 @@ class RemoteLabelsTest {
         rule.onNodeWithText("movies").performClick()
         wait("Studio now shows the category as you set it.")
         assertEquals("movies", client.category)
+        // The outcome is shown before the finished change releases the controls.
+        rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("$LABELS_TAG.new.tag") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$LABELS_TAG.new.tag").performTextReplacement("a,b")
         rule.onNodeWithText("Add tag").assertIsNotEnabled()
         rule.onNodeWithTag("$LABELS_TAG.new.tag").performTextReplacement("later")
