@@ -166,6 +166,16 @@ class RemoteDestinationResolutionTest {
             rule.onAllNodesWithText("The remote client now confirms this exact hash, destination and active engine.", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
+        // The next progress read must not put the request to check again back over the result.
+        val reads = server.methods.count { it == "d.is_meta" }
+        rule.waitUntil(15_000) {
+            server.methods.count { it == "d.is_meta" } >= reads + 2 &&
+                rule.onAllNodesWithText("Reading exact transfer status…").fetchSemanticsNodes().isEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("The remote client now confirms this exact hash, destination and active engine.", substring = true)
+            .assertExists()
+        rule.onNodeWithText("Metadata is available. Check remote state below", substring = true).assertDoesNotExist()
         assertEquals(1, server.loads().size)
         assertTrue(server.methods.none { it in setOf("d.open", "d.start", "d.resume", "d.erase") })
         assertEquals("/home/user", server.jobs.getValue(hash).directory)

@@ -374,7 +374,8 @@ internal object RemoteBackgroundMonitor {
                 clientFor(profile)
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_CHECK, failure)
                 if (observationCurrent()) store.update(entry, attempt.copy(problem = tr("remote_background_monitor.this_client_cannot_be_read_in_the",
                     "This client cannot be read in the background.")))
                 continue
@@ -402,7 +403,8 @@ internal object RemoteBackgroundMonitor {
                 continue
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_CHECK, failure)
                 missed()
                 continue
             }
@@ -482,7 +484,8 @@ internal object RemoteBackgroundMonitor {
                 } catch (cancel: CancellationException) {
                     if (!owner() && !cancelled()) continue
                     throw cancel
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_CHECK, failure)
                     // Each runner keeps its own records; an unavailable feed or manager waits for the next check.
                 } finally {
                     lease.close()
@@ -545,14 +548,16 @@ internal object RemoteBackgroundMonitor {
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
             // The handoff still runs.
         }
         if (AdditionalClientFeedIntake.serves(profile) && feedsAllowed(context, profile)) try {
             AdditionalClientFeedIntake.tick(context, profile, owner)
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
             // The handoff still runs.
         }
         // O043: the end of a timed limit on a saved rTorrent client. The other clients have their own Android job.
@@ -560,7 +565,8 @@ internal object RemoteBackgroundMonitor {
             rTorrentCopyTarget(profile, owner)?.let { TimedLimits.tickRTorrent(context, profile.id, owner, it.createOperations().client) }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_LIMITS, failure)
             // The limit stays for a later try.
         }
         // O035/O044: a stall watch that was also allowed here.
@@ -568,7 +574,8 @@ internal object RemoteBackgroundMonitor {
             stallWatches(context, profile, client, owner)
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_STALL, failure)
             // Nothing was judged, so the watch keeps waiting.
         }
         // O153: only while this device's own engine is already running and its transfers have no lock.
@@ -588,14 +595,16 @@ internal object RemoteBackgroundMonitor {
                 localAllowed = { privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER }, ownerCurrent = owner)
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ROUTES, failure)
             // The handoff still runs.
         }
         try {
             CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
             // The copies still run.
         }
         // O116: copies of finished transfers to a folder here, only for a rule that also allows background checks.

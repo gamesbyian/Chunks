@@ -157,6 +157,7 @@ internal object LocalStoppedSwarmReview {
     /** Metadata search never creates a destination Job or reconstruction approval. */
     fun metadataSuggestions(engine: LocalTorrentEngine, expected: io.github.gamesbyian.chunks.model.UnifiedTransferObservation,
                           member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null, includeUnmatched: Boolean = false,
+                          fence: LocalScreenObservationRevision = LocalMutationFence.revision,
                           current: () -> Boolean): List<Suggestion>? {
         val key = expected.key
         val token = expected.localRegistration ?: return null
@@ -171,7 +172,7 @@ internal object LocalStoppedSwarmReview {
             now.doneBytes in 0 until now.wantedBytes && UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, now) == key
         if (!matches(row)) return null
         return search(engine, key, token, row.wantedBytes, ::matches, current, metadataOnly = true, member = member, sourceHash = sourceHash, verify = verify,
-            includeUnmatched = includeUnmatched, running = expected.started == true)
+            includeUnmatched = includeUnmatched, running = expected.started == true, fence = fence)
     }
 
     /** Only narrow earlier read-only evidence. A lost piece would require a new scan.
@@ -195,11 +196,11 @@ internal object LocalStoppedSwarmReview {
     private fun search(engine: LocalTorrentEngine, key: UnifiedTransferKey, token: String, size: Long,
                        matches: (LocalTransferStatus) -> Boolean, current: () -> Boolean,
                        metadataOnly: Boolean, member: LocalTransferFile? = null, sourceHash: String? = null, verify: List<Job>? = null,
-                       includeUnmatched: Boolean = false, running: Boolean = false): List<Suggestion>? {
+                       includeUnmatched: Boolean = false, running: Boolean = false,
+                       fence: LocalScreenObservationRevision = LocalMutationFence.revision): List<Suggestion>? {
         val limit = StoppedPieceComparison.SEARCH_LIMIT
         fun sameSource(job: Job, now: LocalTransferStatus) =
             job == candidate(now, job.complete, limit, allowSeed = job.seeding)
-        val fence = LocalMutationFence.revision
         val revision = fence.snapshot()
         fun valid() = current() && fence.isCurrent(revision) && !fence.blocksMutations()
         fun definition(ownerKey: UnifiedTransferKey, registration: String): ByteArray? {

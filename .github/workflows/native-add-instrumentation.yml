@@ -376,11 +376,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        shard: [0, 1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 23
     env:
-      CHUNKS_NATIVE_ADD_SHARD_COUNT: "2"
+      CHUNKS_NATIVE_ADD_SHARD_COUNT: "3"
       CHUNKS_NATIVE_ADD_SHARD_INDEX: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
@@ -498,11 +498,11 @@ jobs:
           CHUNKS_SHARDS_RESULT: ${{ needs.add-review-device-test.result }}
         run: |
           python3 tools/select_native_add_attempts.py --artifacts "$RUNNER_TEMP/chunks-native-add-shards" \
-            --shards 2 --sha "$GITHUB_SHA" --shards-result "$CHUNKS_SHARDS_RESULT"
+            --shards 3 --sha "$GITHUB_SHA" --shards-result "$CHUNKS_SHARDS_RESULT"
       - name: Require accepted JUnit coverage and 24 real Android screenshots
         run: |
           python3 tools/verify_native_add_shards.py --artifacts "$RUNNER_TEMP/chunks-native-add-shards" \
-            --shards 2 --sha "$GITHUB_SHA"
+            --shards 3 --sha "$GITHUB_SHA"
       - name: Attach original exact-source native Add acceptance receipt
         if: success()
         uses: actions/upload-artifact@v4

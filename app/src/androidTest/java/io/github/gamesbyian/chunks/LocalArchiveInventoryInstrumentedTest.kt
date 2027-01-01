@@ -1836,15 +1836,13 @@ class LocalArchiveInventoryInstrumentedTest {
                 compose.onAllNodes(hasText(checked)).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText(checked).assertExists()
-            compose.onNodeWithText("Review verified piece map…").performScrollTo().performClick()
-            val mapStatus = "At last review: "
-            compose.waitUntil(10_000) {
-                compose.onAllNodes(hasText(mapStatus, substring = true)).fetchSemanticsNodes()
-                    .any { node -> node.config.toString().contains("pieces verified.") }
-            }
+            compose.onNodeWithText("Review verified pieces").performScrollTo().performClick()
             val map = requireNotNull(engine.readVerifiedPieceMap(hash, review.nativeToken, review.savePath))
-            compose.onNodeWithText("At last review: " + map.totalPieces + " of " +
-                map.totalPieces + " pieces verified.").assertExists()
+            val mapStatus = "${map.totalPieces} of ${map.totalPieces} pieces verified · last read"
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(mapStatus)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(mapStatus).performScrollTo().assertExists()
             assertEquals(LocalTransferState.SEEDING, engine.status(hash)?.state)
             contents.forEach { (file, bytes) -> assertArrayEquals(bytes, file.readBytes()) }
         } finally {

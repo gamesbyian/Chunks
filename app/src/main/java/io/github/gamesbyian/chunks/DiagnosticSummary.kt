@@ -27,7 +27,7 @@ import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * User-reviewed diagnostic summary (REMOTE-INTEGRATIONS-AND-PREFERENCES F14.12). It holds
- * counts and switches only, by construction: the inputs carry no transfer name, hash, path,
+ * counts, switches and times only, by construction: the inputs carry no transfer name, hash, path,
  * address, tracker, account or password, so none can leak into the text. Nothing is sent
  * anywhere; the person sees the exact text before choosing to copy it.
  */
@@ -44,7 +44,8 @@ internal object DiagnosticSummary {
         val lowStorageHoldOn: Boolean,
         val dataLimitOn: Boolean = false,
         /** Coarse free space of the download folder, never the folder itself. */
-        val freeBytes: Long?
+        val freeBytes: Long?,
+        val backgroundFaults: List<BackgroundFaults.Entry> = emptyList()
     )
 
     fun freeBucket(bytes: Long?): String = when {
@@ -80,6 +81,12 @@ internal object DiagnosticSummary {
         appendLine(tr("diagnostic_summary.free_space_in_the_download_folder",
             "Free space in the download folder: {freeBucket}",
             freeBucket(f.freeBytes)))
+        if (f.backgroundFaults.isEmpty()) appendLine(tr("diagnostic_summary.background_problems_none",
+            "Background problems in the last 7 days: none recorded"))
+        else {
+            appendLine(tr("diagnostic_summary.background_problems", "Background problems in the last 7 days:"))
+            f.backgroundFaults.forEach { appendLine("- " + BackgroundFaults.line(it)) }
+        }
         append(tr("diagnostic_summary.not_included_transfer_names_hashes_files_folders",
             "Not included: transfer names, hashes, files, folders, trackers, addresses, accounts and passwords."))
     }
@@ -101,7 +108,8 @@ internal object DiagnosticSummary {
             discoveryOn = try { io.github.gamesbyian.chunks.discovery.DiscoveryRuntime.gate(context).enabled } catch (_: Exception) { false },
             lowStorageHoldOn = try { LocalSpaceGuardStore(context).read().settings.enabled } catch (_: Exception) { false },
             dataLimitOn = try { LocalDataBudgetStore(context).read().settings.enabled } catch (_: Exception) { false },
-            freeBytes = free
+            freeBytes = free,
+            backgroundFaults = BackgroundFaults.log(context).read()
         )
     }
 }

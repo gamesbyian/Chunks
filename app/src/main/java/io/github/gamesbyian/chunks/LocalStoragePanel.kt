@@ -445,7 +445,7 @@ private fun LocalStorageReadings(
                 style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = {
                 storageReviewOpen = false
-                capacity = null
+                // The last capacity stays until the new one: without it the panel, its open section and typed limit go away.
                 folderUsage = null
                 allocationUsage = null
                 refresh()

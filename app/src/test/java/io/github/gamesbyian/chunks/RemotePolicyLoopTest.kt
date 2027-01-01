@@ -88,6 +88,19 @@ class RemotePolicyLoopTest {
         assertTrue("positive control: ticks read the inventory: $requests", requests.isNotEmpty())
     }
 
+    @Test fun anUnreachableServerIsNotedEveryTickAndHoldsBackNothing() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        val remote = RTorrentRemote(RemoteCredentials("http://127.0.0.1:$closed/RPC2", "", ""))
+        val host = Host(remote) { }
+        runLoopFor(host, remote, 1_500)
+        val noted = BackgroundFaults.log(context).read().single()
+        assertEquals(BackgroundFaults.Step.CLIENT_SEEDING, noted.step)
+        assertEquals(BackgroundFaults.Kind.NETWORK, noted.kind)
+        assertTrue("$noted", noted.count >= 2)
+        assertTrue(host.mutationGate.canStart)
+    }
+
     @Test fun aStallWatchReadsOnlyForASavedClientAndReleasesTheGate() = withRemote { remote ->
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val id = requireNotNull(RTorrentStallClient.idOf(remote))

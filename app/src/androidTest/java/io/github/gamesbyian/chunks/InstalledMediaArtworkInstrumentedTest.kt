@@ -63,6 +63,9 @@ class InstalledMediaArtworkInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private var server: ServerSocket? = null
     private val shutdown = AtomicBoolean(false)
+    private val backgroundReads = setOf("throttle.global_down.total", "throttle.global_up.total",
+        "d.hash", "d.completed_bytes", "d.state", "d.down.rate", "d.up.rate")
+    private val refreshes = backgroundReads + setOf("d.multicall2", "system.client_version")
     private val receivedMethods = Collections.synchronizedList(mutableListOf<String>())
     private val media get() = ChunksMedia.get(InstrumentationRegistry.getInstrumentation().targetContext)
     private val episode = "Public.Example.Long.Named.Archive.S01E01.mkv"
@@ -82,11 +85,18 @@ class InstalledMediaArtworkInstrumentedTest {
 
     private fun response(request: String): ByteArray {
         val method = Regex("<methodName>([^<]+)</methodName>").find(request)?.groupValues?.get(1).orEmpty()
-        receivedMethods.add(method)
+        if (method != "system.multicall") receivedMethods.add(method)
         val answer = when (method) {
             "system.client_version" -> str("0.9.8")
             "d.multicall2" -> inventory(request.contains("<string>d.is_meta=</string>"))
             "f.multicall" -> array(emptyList())
+            // Traffic history and live progress read several values in one call. This fixture has none to give, but
+            // records every method called inside, so nothing hides there.
+            "system.multicall" -> {
+                receivedMethods += Regex("<name>methodName</name>\\s*<value>(?:<string>)?([^<]+)").findAll(request)
+                    .map { it.groupValues[1] }.toList().ifEmpty { listOf(method) }
+                error("Not provided by this fixture")
+            }
             "directory.default" -> str("/downloads")
             else -> error("Unexpected command in read-only media journey: $method")
         }
@@ -185,6 +195,7 @@ class InstalledMediaArtworkInstrumentedTest {
 
     @Test fun installedRemoteRowShowsUserArtworkAndOptionsSettingTurnsItOff() {
         val endpoint = startLoopback()
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.openConnectionFormIfNeeded()
@@ -217,7 +228,7 @@ class InstalledMediaArtworkInstrumentedTest {
         val serverId = requireNotNull(EnvironmentSnapshots.serverIdOfAliasScope(
             RemoteVerifiedUiIdentity.aliasScopeOf(RemoteCredentials(endpoint, "", ""))))
         val key = MediaTransferKey.of(UnifiedTransferKey.of(serverId, "ab".repeat(20)))
-        val methodsBeforeMedia = receivedMethods.filter { it != "d.multicall2" && it != "system.client_version" }
+        val methodsBeforeMedia = receivedMethods.filter { it !in refreshes }
 
         // The user's own image through the production import pipeline (Photo Picker bytes path).
         media.controller.importUserImage(key, userImage())
@@ -260,7 +271,7 @@ class InstalledMediaArtworkInstrumentedTest {
         assertTrue("Cleared assignments leave no searchable title", media.controller.searchableTitles().isEmpty())
 
         assertEquals("Media display and settings must not issue any further RPC beyond list refreshes",
-            methodsBeforeMedia, receivedMethods.filter { it != "d.multicall2" && it != "system.client_version" })
+            methodsBeforeMedia, receivedMethods.filter { it !in refreshes })
         assertTrue("A user image is local: online lookup stays off", !media.settingsStore.load().onlineLookupConsent)
     }
 }

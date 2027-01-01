@@ -92,7 +92,8 @@ internal suspend fun runProtocolPolicyLoop(
                             AdditionalClientFeedIntake.tick(context, expected, ownerCurrent)
                         } catch (cancel: CancellationException) {
                             throw cancel
-                        } catch (_: Exception) {
+                        } catch (failure: Exception) {
+                            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
                             // Unreachable or refused: the rule's next due time decides the retry.
                         }
                         try {
@@ -105,7 +106,8 @@ internal suspend fun runProtocolPolicyLoop(
                             }
                         } catch (cancel: CancellationException) {
                             throw cancel
-                        } catch (_: Exception) {
+                        } catch (failure: Exception) {
+                            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ROUTES, failure)
                             // A permission that was not claimed waits; a claimed one is never used again.
                         }
                         // O043: the end of a timed overall limit.
@@ -114,7 +116,8 @@ internal suspend fun runProtocolPolicyLoop(
                                 ownerCurrent) { requireNotNull(OverallRateClient.of(expected)) }
                         } catch (cancel: CancellationException) {
                             throw cancel
-                        } catch (_: Exception) {
+                        } catch (failure: Exception) {
+                            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_LIMITS, failure)
                             // The limit stays for a later try.
                         }
                         io.github.gamesbyian.chunks.media.CompletionHandoff.runner(context).tick(profile.id,
@@ -126,7 +129,8 @@ internal suspend fun runProtocolPolicyLoop(
                         }
                     } catch (cancel: CancellationException) {
                         throw cancel
-                    } catch (_: Exception) {
+                    } catch (failure: Exception) {
+                        BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
                         // Unreachable client or receiver: the rule's next due time decides the retry.
                     } finally {
                         lease.close()
@@ -146,7 +150,8 @@ internal suspend fun runProtocolPolicyLoop(
                 }
             } catch (cancel: CancellationException) {
                 if (job?.isActive != true || ownerCurrent()) throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_STALL, failure)
                 // Unreachable client: nothing was judged, so the watch keeps waiting.
             }
             try {
@@ -183,7 +188,8 @@ internal suspend fun runProtocolPolicyLoop(
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
                                     // Unreachable or refused: the rule's next due time decides the retry.
                                 }
                                 // O093: opt-in completion handoff to a media manager for this exact saved client.
@@ -194,7 +200,8 @@ internal suspend fun runProtocolPolicyLoop(
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
                                     // Unreachable client or manager: the next check tries again.
                                 }
                                 // O116: opt-in copies of finished transfers from this exact saved client to a folder here.
@@ -205,7 +212,8 @@ internal suspend fun runProtocolPolicyLoop(
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_COPIES, failure)
                                     // Unreachable client or folder: a later check tries again.
                                 }
                                 // O043/O075: the end of timed limits and timed peer bans on this exact saved client.
@@ -216,7 +224,8 @@ internal suspend fun runProtocolPolicyLoop(
                                     }
                                 } catch (cancel: CancellationException) {
                                     throw cancel
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_LIMITS, failure)
                                     // The override stays for a later try.
                                 }
                                 // O153: one saved permission per magnet, for one stopped job copy to this exact saved client.
@@ -231,7 +240,8 @@ internal suspend fun runProtocolPolicyLoop(
                                         }, ownerCurrent = ownerCurrent)
                                 } catch (cancel: CancellationException) {
                                     throw cancel
-                                } catch (_: Exception) {
+                                } catch (failure: Exception) {
+                                    BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ROUTES, failure)
                                     // A permission that was not claimed waits; a claimed one is never used again.
                                 }
                             } finally {
@@ -245,7 +255,8 @@ internal suspend fun runProtocolPolicyLoop(
                 // parent still owns the loop's termination.
                 // An aria2 deadline or revoked cap switch also cancels only this profile.
                 if (job?.isActive != true || aria == null && ownerCurrent()) throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_RULES, failure)
                 // Unreachable or refused: no immediate retry.
             }
         }

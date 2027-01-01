@@ -26,6 +26,7 @@ class SmartConnectProviderHintInstrumentedTest {
 
     @Test fun cataloguedHostShowsDocumentedHintAndUnknownHostShowsNone() {
         val field = "Seedbox hostname, ruTorrent URL or RPC address"
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").assertExists().performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(field))

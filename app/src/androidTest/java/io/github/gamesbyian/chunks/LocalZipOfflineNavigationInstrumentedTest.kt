@@ -22,6 +22,7 @@ class LocalZipOfflineNavigationInstrumentedTest {
         // Offline tools remain available from the optional server-setup route.
         // New installations correctly start in local Transfers instead.
         rule.waitForIdle()
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.onNodeWithText("Connect to a remote client").assertExists()
         rule.onNodeWithText("Your downloads").assertDoesNotExist()

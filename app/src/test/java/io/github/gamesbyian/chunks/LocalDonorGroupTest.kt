@@ -1121,6 +1121,14 @@ class LocalDonorGroupTest {
             assertEquals("set/a.bin", hint.source.member?.path)
             assertEquals(16384, hint.additional)
             assertTrue(hint.source.matches(seed))
+            // No suggestion while an earlier command still waits for a fresh list.
+            val fence = LocalScreenObservationRevision()
+            assertTrue(fence.beginMutation())
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observation, fence = fence) { true })
+            fence.settledMutation()
+            assertNull(LocalStoppedSwarmReview.metadataSuggestions(engine, observation, fence = fence) { true })
+            assertTrue(fence.acceptObservation(fence.snapshot(), emptyList<Any>()))
+            assertEquals(hint.source, LocalStoppedSwarmReview.metadataSuggestions(engine, observation, fence = fence) { true }?.single()?.source)
             fun pair(expected: LocalStoppedSwarmReview.Job, place: String = target.savePath) =
                 LocalStoppedSwarmReview.comparisonPair(engine, observation.copy(reportedSaveFolder = place),
                     hint.source.key.storedIdentity(), expected)

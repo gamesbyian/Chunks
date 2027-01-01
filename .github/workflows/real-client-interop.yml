@@ -301,7 +301,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.RemoteLabelsInteropTest.xml", 4, "CHUNKS_REMOTE_LABELS:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.ClientFreeSpaceInteropTest.xml", 4, "CHUNKS_FREE_SPACE:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.ClientListFactsInteropTest.xml", 4, "CHUNKS_LIST_FACTS:"),
-                  ("TEST-io.github.gamesbyian.chunks.PhoneSpeedRulesTest.xml", 8, "CHUNKS_PHONE_RULE:"),
+                  ("TEST-io.github.gamesbyian.chunks.PhoneSpeedRulesTest.xml", 9, "CHUNKS_PHONE_RULE:"),
                   # F08.07: real rTorrent reports the Local leecher as one incoming private peer (p.is_incoming).
                   ("TEST-io.github.gamesbyian.chunks.RTorrentPeerDirectionsInteropTest.xml", 1, "CHUNKS_RTORRENT_PEERS:"),
                   # Peer exchange of one public rTorrent job, and never of a private one.
@@ -354,7 +354,7 @@ jobs:
                   # O181: one daemon's empty job completes from another's pieces.
                   ("TEST-io.github.gamesbyian.chunks.ServerToServerFillInteropTest.xml", 6, "CHUNKS_SERVER_FILL:"),
                   # O075: a timed qBittorrent ban ends on its own and leaves the other bans.
-                  ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 5, "CHUNKS_TIMED_BAN:"),
+                  ("TEST-io.github.gamesbyian.chunks.TimedPeerBansTest.xml", 6, "CHUNKS_TIMED_BAN:"),
                   # O103: files and folders are renamed, undone, and never put onto an unrelated file.
                   ("TEST-io.github.gamesbyian.chunks.rpc.RemoteRenameInteropTest.xml", 3, "CHUNKS_RENAME_INTEROP:"),
                   ("TEST-io.github.gamesbyian.chunks.rpc.AddLargeDefinitionInteropTest.xml", 3, "CHUNKS_LARGE_DEFINITION:"),

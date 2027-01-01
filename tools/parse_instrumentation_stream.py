@@ -722,6 +722,12 @@ def main() -> None:
         f"{kind}={values[kind]}" for kind in ("passed", "failed", "error", "skipped")))
     failed = values["failed"] or values["error"] or not values["passed"]
     if failed:
+        # Source frames are bounded, so name every failed case as well: with many failures the last ones had no trace.
+        for case in cases:
+            name = f"{case.classname}#{case.method}"
+            if case.outcome in ("failed", "error") and re.fullmatch(
+                    r"io\.github\.gamesbyian\.chunks\.[A-Za-z0-9_.$]{1,200}#[A-Za-z0-9_$]{1,200}", name):
+                print("CHUNKS_PREBUILT_FAILED_CASE: " + name)
         for location in failure_locations(raw):
             print("CHUNKS_PREBUILT_FAILURE_LOCATION: " + location)
         safe_recheck = safe_stopped_magnet_failure(raw)

@@ -3,9 +3,11 @@ package io.github.gamesbyian.chunks
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
@@ -140,33 +142,31 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         val before = LocalEngineHolder.current()?.completeIdentityInventory().orEmpty()
-        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+        fun awaitReview() {
+            // The reviewed document is shown as a card; its details are under Additional options.
+            rule.waitUntil(20_000) {
+                rule.onAllNodesWithTag(ADD_CHOSEN_SOURCE).fetchSemanticsNodes().size == 1
+            }
+            rule.onNodeWithText("test.txt").assertExists()
+            // Ask the button itself: restored details can still be on their way, and a tap would hide them.
+            if (rule.onAllNodes(hasTestTag(ADD_MORE_OPTIONS) and hasStateDescription("Collapsed")).fetchSemanticsNodes().isNotEmpty())
+                rule.onNodeWithTag(ADD_MORE_OPTIONS).performScrollTo().performClick()
             rule.waitUntil(20_000) {
                 rule.onAllNodesWithText("Torrent details").fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithText("test.txt").assertExists()
+        }
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            awaitReview()
             rule.onNodeWithText("Options").performClick()
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
-            rule.waitUntil(20_000) {
-                rule.onAllNodesWithText("Torrent details").fetchSemanticsNodes().isNotEmpty()
-            }
-            rule.onNodeWithText("test.txt").assertExists()
+            awaitReview()
             org.junit.Assert.assertEquals("Browsing cannot authorize a local Add",
                 before, LocalEngineHolder.current()?.completeIdentityInventory().orEmpty())
             // Reviewed source bytes survive configuration changes in ViewModel RAM.
             // The old Android Share Intent must never replay, and no private
             // metainfo enters persisted instance state.
             scenario.recreate()
-            rule.waitUntil(20_000) {
-                rule.onAllNodesWithText("Torrent source")
-                    .fetchSemanticsNodes().isNotEmpty()
-            }
-            // The summary identifies the selected document even when the
-            // storage check separately renders its name in Torrent details.
-            rule.waitUntil(30_000) {
-                rule.onAllNodesWithText("Selected .torrent: test.txt")
-                    .fetchSemanticsNodes().size == 1
-            }
+            awaitReview()
             scenario.onActivity {
                 val review = ViewModelProvider(it)[LocalAddAttemptOwner::class.java].reviewedTorrent.value
                 assertTrue("Recreation must retain the exact reviewed bytes",

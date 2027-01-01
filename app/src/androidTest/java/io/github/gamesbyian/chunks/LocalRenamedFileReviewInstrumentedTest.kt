@@ -39,6 +39,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +48,12 @@ import org.libtorrent4j.TorrentBuilder
 @RunWith(AndroidJUnit4::class)
 class LocalRenamedFileReviewInstrumentedTest {
     @get:Rule val rule = createComposeRule()
+
+    /** These engines never feed the app's own list read, so clear what an earlier test left waiting for one. */
+    @Before fun settleTheSharedFence() {
+        val fence = LocalMutationFence.revision
+        assertTrue("An earlier test left a command running", fence.acceptObservation(fence.snapshot(), emptyList<Any>()))
+    }
 
     @Test fun selectedRenamedFileIsCheckedAgainstItsStoppedJobWithoutRelinking() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

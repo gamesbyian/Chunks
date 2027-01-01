@@ -8,7 +8,7 @@ dir="$RUNNER_TEMP/chunks-prebuilt"
 count="$CHUNKS_NATIVE_ADD_SHARD_COUNT"
 index="$CHUNKS_NATIVE_ADD_SHARD_INDEX"
 [[ "$count" =~ ^[1-9][0-9]*$ && "$index" =~ ^[0-9]+$ ]] || exit 2
-(( count == 2 && index < count )) || exit 2
+(( count == 3 && index < count )) || exit 2
 test "$(cat "$dir/source-sha")" = "$GITHUB_SHA"
 test -s "$dir/chunks-app.apk"
 test -s "$dir/chunks-test.apk"

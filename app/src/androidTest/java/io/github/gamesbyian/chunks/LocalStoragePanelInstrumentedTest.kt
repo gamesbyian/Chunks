@@ -75,7 +75,7 @@ class LocalStoragePanelInstrumentedTest {
         rule.onNodeWithText("1.0 GiB free of 10.0 GiB").assertExists()
         rule.onNodeWithText("This device is running low on space. Free some space before adding large downloads.")
             .assertExists()
-        rule.onNodeWithText("Space used or reserved by this device, including other apps. This isn't just Chunks downloads.")
+        rule.onNodeWithText("Space used or reserved by this device, including other apps. This isn't just Chunks downloads", substring = true)
             .assertExists()
         capture("local-storage-low-native-compose")
         rule.onNodeWithText("Refresh local space").performScrollTo().performClick()

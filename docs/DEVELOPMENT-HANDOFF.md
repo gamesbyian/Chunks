@@ -1,13 +1,55 @@
 # Development handoff
 
-**Current execution (2027-01-01):** 213.75/214 (99.9%) fixed functional/decision credit, with O100 the one partial gate and ten separate assurance gates. Batch 10, language packs, AYA and all ten Batch 11 items are integrated in source (#4839, #4844, #4852, #4855, #4856), not physically accepted. Follow the [current Batch 11 status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01) and [ordered roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01); do not resume the prior open-ended campaign. The last verified signed owner APK at this reconciliation is alpha.6 (run 53045324116); A signed owner APK for the completed batch was requested on 2027-01-01. Consult live main/PRs for changes after this checkpoint. The dated consolidation checkpoints below preserve evidence, not current dispatch.
+**Current execution (2027-01-01):** 213.75/214 (99.9%) fixed functional/decision credit, with O100 the one partial gate and ten separate assurance gates. Batch 10, language packs, AYA and all ten Batch 11 items are integrated in source (#4839, #4844, #4852, #4855, #4856), not physically accepted. Follow the [current Batch 11 status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01) and [ordered roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01); do not resume the prior open-ended campaign. The last verified signed owner APK at this reconciliation is alpha.7 (run 53107318472). Consult live main/PRs for changes after this checkpoint. The dated consolidation checkpoints below preserve evidence, not current dispatch.
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/V1-COMPLETION-REGISTER.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
 <a id="current-state--visual-refinement-authorized-one-functional-residual-reopened-december-28"></a>
 ## Current state — engineering consolidation dispatched; preserve prior refinement and acceptance obligations
 
-**January 1, 2027:** all ten Batch 11 items are in source ([status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01)). `LocalEngineScreen`'s Add pane now lives in `LocalAddPane.kt`; anything the screen reads that the pane writes during composition needs its own recompose scope (see `UniversalAddHostedFooter`), or the two never settle. Outstanding: owner handset acceptance, including the remote recovery flicker report and a real provider run of SFTP setup.
+**January 1, 2027:** all ten Batch 11 items are in source ([status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01)). `LocalEngineScreen`'s Add pane now lives in `LocalAddPane.kt`; anything the screen reads that the pane writes during composition needs its own recompose scope (see `UniversalAddHostedFooter`), or the two never settle. Outstanding: owner handset acceptance, including the remote recovery flicker report and a commercial provider run of SFTP setup (it passes against real OpenSSH).
+
+<a id="regression-feedback-2027-01-01"></a>
+### Regression feedback, diagnostics and CI result (2027-01-01, #4862)
+
+The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrated commit is recorded in #687.
+
+**App defects the work exposed, all fixed with regression tests**
+- Finish move from this device never completed for a magnet without a name.
+- A kept connection the client had closed made the next request fail. Reads are sent again; a write is sent at most once.
+- A confirmed Add result could be replaced by the place for the next Add.
+- A magnet pasted after a `.torrent` was selected, but its folder, Start and options were hidden.
+- Refresh local space closed the open section and dropped a typed limit.
+- A quick tap on selectable text was swallowed; Finish this next could leave the wrong order; an old recovery result could replace live progress.
+
+**Test evidence**
+
+| Check | Source | Result |
+| --- | --- | --- |
+| Full JVM suite, local | `171d295` | 7,283 tests: 6,948 passed, 0 failed, 335 skipped by their own conditions |
+| Add, magnet, torrent and catalogue JVM tests | `bc1c106` | passed |
+| Hosted Foundation 53121724929 | `d5d52b4` | passed |
+| Hosted real clients 53121815462 | `90b1f08` | passed |
+| Protocol device lanes 53121717518 | `d5d52b4` | passed |
+| Android 10 device lane 53124343080 | `da54358` | passed |
+| Installed magnets, controlled peer 53127168907 | `7490e25` | passed |
+| Installed HTTPS sources 53134932817 | `bc1c106` | passed |
+| Native device shards 53134930974 | `bc1c106` | 721 passed, 1 failed (`ChunksMainActivityAtlasTest`, tapped the footer before it was drawn), 94 skipped |
+| Native device shards 53137967388, with that wait fixed | `51cab51` | shard tests all passed; the separate second-Add media check in shard 0 failed (see Open) |
+
+**Diagnostics:** `BackgroundFaults` is the one owner for failures background loops used to drop. It is bounded, redacted, rethrows cancellation and appears only in the diagnostic summary the person reviews.
+
+**CI:** eight finished one-off workflows are archived (114 to 106) and one unused script is removed. The native lane runs in three shards, because two needed more than their 15 minutes and were cut off. The device log names every failed test. No test was removed, skipped or loosened, and no timeout or heap was raised to hide a failure.
+
+**Open**
+- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once on a hosted runner (`1470050`) and never locally or since. Cause unknown.
+- Android's LAN tracker test and `ClearableTransferSearchFieldInstrumentedTest` each failed once in the native runs of this assignment. The tracker test now names the missing condition by line.
+- The second-Add media check (`InstalledSecondAddMediaConsentInstrumentedTest`) failed once, in 53137967388: the write probe of public Downloads stopped at `EXCLUSIVE_PUBLICATION`, so Chunks refused the Add and created no job. It passed on the same app code in 53134930974. The probe drops the underlying error, so the failing step is unknown. If it recurs, record the step and errno category first.
+- Magnet metadata from public peers was not received on the runner, whose rTorrent has DHT off. Only controlled peers prove that journey.
+- The reported recovery flicker was never reproduced. Two causes that fit were fixed; only the handset can confirm it.
+- SFTP setup is proven against real OpenSSH, not against a commercial provider.
+
+**Follow-up (not dispatched):** roadmap items 3 to 5 and Batch 12.
 
 **Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 

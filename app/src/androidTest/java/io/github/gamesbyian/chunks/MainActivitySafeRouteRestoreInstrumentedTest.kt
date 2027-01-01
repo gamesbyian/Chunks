@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -8,7 +9,6 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,26 +26,29 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     // Combined can have a spoken "Transfers" section heading while the
-    // footer also has a Transfers button. Require an actionable footer node
-    // rather than accidentally asserting on the heading during cold probing.
-    private fun footerTransfers() = rule.onNode(hasText("Transfers") and hasClickAction())
+    // footer also has a Transfers button. The footer has its own tag, so a
+    // heading or a row can never stand in for it.
+    private fun footerTransfers() = rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS)
 
     @Test fun disconnectedCanonicalTransfersAndConnectionsSurviveActivityRecreationWithoutCommands() {
         val before = LocalEngineHolder.current()?.completeIdentityInventory().orEmpty()
         // No remote profile is required: root Transfers now uses one canonical
         // browser, whose genuine fresh welcome appears after durable probing.
+        rule.awaitFooter()
         footerTransfers().assertIsSelected()
         // Purple Add remains visually prominent but must not claim selected
         // semantics unless the actual Add screen is active.
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         rule.onNodeWithContentDescription("Connections").assertIsNotSelected()
         rule.activityRule.scenario.recreate()
+        rule.awaitFooter()
         footerTransfers().assertExists()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.onNodeWithContentDescription("Connections").assertIsSelected()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).assertIsNotSelected()
         rule.onNodeWithText("Connect to a remote client").assertExists()
         rule.activityRule.scenario.recreate()
+        rule.awaitFooter()
         // Connections is a restorable non-mutating root, never a legacy local
         // list or an implicitly authenticated new server.
         rule.onNodeWithText("Connect to a remote client").assertExists()
@@ -58,6 +61,7 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         footerTransfers().assertIsNotSelected()
         rule.onNodeWithText("Add a transfer").assertExists()
         rule.activityRule.scenario.recreate()
+        rule.awaitFooter()
         // The existing Add destination remains source-empty after restoration.
         // Only the Add implementer may replace this destination with its single
         // source-first form; rotation itself never grants an approval.
@@ -69,6 +73,7 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
     }
 
     @Test fun createCommandRouteRestoresOnlyCanonicalTransfersAndKeepsOfflineToolsReachable() {
+        rule.awaitFooter()
         rule.onNodeWithContentDescription("Connections").performClick()
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("More offline tools"))
         rule.onNodeWithText("More offline tools").performClick()
@@ -77,6 +82,8 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         rule.onNodeWithText("Make it shareable.").assertExists()
         // Recreating never retries file picker or submission.
         rule.activityRule.scenario.recreate()
+        // The footer appears once the new activity has read its saved connections.
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag(ChunksSemantics.FOOTER_TRANSFERS).fetchSemanticsNodes().size == 1 }
         footerTransfers().assertExists()
         rule.onNodeWithText("Make it shareable.").assertDoesNotExist()
         rule.onNodeWithContentDescription("Connections").performClick()

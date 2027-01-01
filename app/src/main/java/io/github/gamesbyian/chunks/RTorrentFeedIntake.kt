@@ -35,7 +35,8 @@ internal object RTorrentFeedIntake {
             } finally { lease.close() }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
             // Unreachable client or feed: the rule's next due time decides the retry.
         }
     }

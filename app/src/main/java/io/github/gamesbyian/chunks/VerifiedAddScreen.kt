@@ -571,13 +571,15 @@ internal fun VerifiedAddScreen(
         bodyTag = ChunksSemantics.ADD_BODY_RTORRENT, lazy = true,
         displayName = addAliasState.takeIf { !alreadyAttempted },
         statusKey = if (submitting || outcome != null) submitting to outcome else null,
+        sourceOpen = selectedTorrent != null && sourceText.isNotBlank(),
         chosen = run {
             val canChange = !submitting && !choosing && !linkFetching && !alreadyAttempted
             val file = selectedTorrent
             when {
                 file != null && useFile && sourceText.isBlank() ->
                     UniversalAddChosen.torrent(file, file.name, file.sizeBytes, file.fileCount, canChange)
-                file == null && !linkNeedsFetch && magnetCheck is MagnetDraftCheck.Valid ->
+                // Text typed after a file was read is what Add would use; the file stays one tap away.
+                !useFile && !linkNeedsFetch && magnetCheck is MagnetDraftCheck.Valid ->
                     UniversalAddChosen.magnet(sourceText, magnetCheck.displayName, canChange)
                 else -> null
             }
@@ -1320,7 +1322,9 @@ internal fun VerifiedAddScreen(
                 // native payload Place still needs read-only confirmation,
                 // so retain the uncertain-write fence without presenting a
                 // healthy metadata wait as a storage/Start failure.
+                // Once a check has confirmed the job, its result stays up instead.
                 val nativePlaceAwaitingConfirmation = uncertain &&
+                    draft.coordinator.phase != UniversalAddCoordinator.Phase.SESSION_CONFIRMED &&
                     attemptedTicket?.intent?.startWhenAdded == true &&
                     attemptedTicket?.intent?.place is UniversalAddPlace.RemoteDefault &&
                     (attemptedTicket?.intent?.place as? UniversalAddPlace.RemoteDefault)

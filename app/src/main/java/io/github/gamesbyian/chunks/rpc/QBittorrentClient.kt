@@ -759,7 +759,8 @@ internal class QBittorrentClient(
         val privacy = reportedPrivate(exact, row)
         if (metadataPending(row) == true) {
             if (privacy == true || row.has("private") && !row.isNull("private") && privacy == null) return null
-            return ClientMagnets.build(exact, null, emptyList())
+            // A name cannot carry a passkey. qBittorrent shows the hash where a magnet gave no name.
+            return ClientMagnets.build(exact, (row.opt("name") as? String)?.takeUnless { it.equals(exact, ignoreCase = true) }, emptyList())
         }
         val source = when {
             privacy == false -> (row.opt("magnet_uri") as? String)?.takeIf { it.startsWith("magnet:?") }

@@ -234,7 +234,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "d01fb454c8e33da2aa1fae16",
+  "fingerprint": "2a4d9bddff085988b96bc591",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The aria2 and BiglyBT stall watch. The preceding cancellation handler rethrows when the loop is cancelled or the owner is still current; a revoked owner ends only this profile's pass. Each run is saved before anything is sent, so skipping an unreachable client cannot repeat one."
@@ -242,7 +242,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "356a1f66c862175477c5d51b",
+  "fingerprint": "523ef76f5373e766e24b41a6",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. Saved late job copies run in the supervised intake job, rethrow cancellation and are claimed on disk before sending. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling. Standing copies run in the supervised intake job; their own catch also rethrows cancellation, and other failures wait for the rule's next due check."
@@ -250,7 +250,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "e36a95349cbf7c0252435720",
+  "fingerprint": "c3f34c776da0fe4a2838bc47",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "A preceding catch (cancel: CancellationException) { if (parentJob?.isActive != true || ownerCurrent()) throw cancel } handles cancellation from the stall watch; the broad catch only keeps a possible write's readback fence."
@@ -258,7 +258,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "fd0a21669bda38fef49ccd14",
+  "fingerprint": "04913a9e64a68091bcc7b2e6",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "A preceding catch (cancel: CancellationException) { if (parentJob?.isActive != true || ownerCurrent()) throw cancel } handles cancellation from the Finish in Order step; the broad catch only keeps a partial write's readback fence (moved unchanged from ChunksApp)."
@@ -314,7 +314,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientRpcHttp.kt",
   "kind": "runCatching",
-  "fingerprint": "01bbba22ca282a7a1c9da3a2",
+  "fingerprint": "a76901b26159a74a49245b92",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "The dispatched worker has no suspension points. It forwards its result or exception through the continuation and records worker retirement in finally. Cancellation closes the call socket and the routing bracket awaits retirement before rethrowing cancellation."
@@ -522,7 +522,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitor.kt",
   "kind": "broad-catch",
-  "fingerprint": "f9fae42e0cedc381ed9f40e7",
+  "fingerprint": "dfc1a02e2e49f99ca47ab031",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "Cancellation is rethrown unless it came from this client's own write fence (consent, login generation or lock changed) while the job itself is still running; then only this client's automation ends and the pass continues. Other failures leave each runner's own durable records for the next check."

@@ -267,6 +267,20 @@ class InstrumentationStreamTests(unittest.TestCase):
         self.assertNotIn("private.invalid", result.stdout)
         self.assertNotIn("third.party", result.stdout)
 
+    def test_every_failed_case_is_named_beyond_the_source_frame_limit(self):
+        cls = "io.github.gamesbyian.chunks.SampleTest"
+        raw = stream(event(cls, "passes", total=22), *(event(cls, f"broken{i}", -2, total=22) for i in range(20)),
+                     event("example.Foo", "elsewhere", -2, total=22))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, report = Path(tmp) / "raw.txt", Path(tmp) / "TEST.xml"
+            source.write_text(raw)
+            result = subprocess.run([sys.executable, "tools/parse_instrumentation_stream.py",
+                                     "--raw", str(source), "--junit", str(report)],
+                                    text=True, capture_output=True)
+        self.assertNotEqual(0, result.returncode)
+        named = [line for line in result.stdout.splitlines() if line.startswith("CHUNKS_PREBUILT_FAILED_CASE: ")]
+        self.assertEqual([f"CHUNKS_PREBUILT_FAILED_CASE: {cls}#broken{i}" for i in range(20)], named)
+
     def test_failed_exact_case_keeps_the_safe_location_and_failed_receipt(self):
         cls = "io.github.gamesbyian.chunks.InstalledWatchedFolderPickerInstrumentedTest"
         method = "androidRunsOnlyTheOptedInReadOnlyFolderCheckAndStopsAfterRevocation"

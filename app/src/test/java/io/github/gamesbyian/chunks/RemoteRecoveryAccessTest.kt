@@ -85,6 +85,7 @@ class RemoteRecoveryAccessTest {
         val client = TransmissionClient(RemoteCredentials("https://fixture.example/transmission/rpc", "demo", "fixture"))
         val transfer = RemoteTransfer(hash, "Public fixture", 10, 0, false, "/data")
         val finished = mutableListOf<String>()
+        val strip = mutableListOf<StripItem?>()
         val needed = mutableListOf<Boolean>()
         val binding = TransmissionRecoveryBinding(client, hash, "/data") { ByteArray(0) }
         rule.setContent { ChunksTheme { Surface { Column {
@@ -94,7 +95,7 @@ class RemoteRecoveryAccessTest {
             RecoveryReviewPanel(binding, transfer,
                 RemoteFilesOwner("studio", "Studio", DetailCopyOwner(client) { true }), current = true,
                 acquire = { false }, settle = {}, ownerCurrent = { true },
-                activity = { item -> if (item != null && !item.running) finished += item.text },
+                activity = { item -> strip += item; if (item != null && !item.running) finished += item.text },
                 accountMatches = { true }, accessNeeded = { needed += it }, accessReady = ready,
                 login = { RemoteCredentials("https://fixture.example/transmission/rpc", "demo", "fixture") })
         } } } }
@@ -102,6 +103,9 @@ class RemoteRecoveryAccessTest {
         rule.onNodeWithText("Search").performClick()
         rule.waitUntil(30_000) { finished.size == 1 }
         rule.runOnIdle { assertEquals(true, needed.last()) }
+        // Even a search that ends at once leaves its explanation: no late progress covers it, and nothing clears it.
+        repeat(5) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        assertEquals(finished.last(), strip.last()?.text)
         rule.waitForIdle()
         assertEquals(1, finished.size)
         rule.onNodeWithText("Access ready").performClick()

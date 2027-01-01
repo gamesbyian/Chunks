@@ -779,4 +779,18 @@ class LocalPendingMagnetRestartEngineTest {
         assertTrue(engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken))
         assertFalse(record.exists())
     }
+
+    @Test fun aMagnetWithoutANameCanBeRemovedOnlyByItsOwnReview() {
+        val engine = engine(temp.newFolder("state"))
+        val key = "bc".repeat(20)
+        assertTrue(engine.addMagnet("magnet:?xt=urn:btih:$key", temp.newFolder("nameless")) is LocalAddResult.FetchingMetadata)
+        val row = requireNotNull(engine.status(key))
+        assertEquals("", row.name)
+        assertFalse(engine.removeKeepingDataIfMatching(key, "Another", row.savePath, row.nativeReviewToken))
+        assertFalse(engine.removeKeepingDataIfMatching(key, "", row.savePath, "another review"))
+        assertFalse(engine.removeKeepingDataIfMatching(key, "", row.savePath, ""))
+        assertEquals(row.nativeReviewToken, engine.status(key)?.nativeReviewToken)
+        assertTrue(engine.removeKeepingDataIfMatching(key, row.name, row.savePath, row.nativeReviewToken))
+        assertEquals(null, engine.status(key))
+    }
 }

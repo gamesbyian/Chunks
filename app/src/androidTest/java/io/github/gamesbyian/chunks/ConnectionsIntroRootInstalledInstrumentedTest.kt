@@ -84,6 +84,7 @@ class ConnectionsIntroRootInstalledInstrumentedTest {
         val vault = RememberedRemoteLogin(context)
         val roster = RememberedRemoteProfileRoster(context)
         val originalRemember = vault.rememberingEnabled()
+        rule.awaitFooter()
         try {
             // Test only: an encrypted remembered account differs from the unsent new draft.
             // No network call or real server identity is claimed by this restore negative.

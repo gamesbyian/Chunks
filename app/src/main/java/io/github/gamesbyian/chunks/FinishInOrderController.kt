@@ -391,8 +391,14 @@ internal object FinishInOrderController {
     ): Boolean = exclusive {
         val owner = localTransferKey(row)?.storedIdentity() ?: return@exclusive false
         synchronized(engine) {
-            if (!engine.registrationCurrent(row) || row.selectionHeld || files.isEmpty() ||
-                engine.files(row.infoHash)?.samePriorityRoster(files) != true)
+            // A schedule in force sets these priorities itself, also while its files are on screen. What was reviewed then
+            // is the saved order, compared below. A new, stopped or unresolved one acts on the priorities shown.
+            val now = engine.files(row.infoHash).orEmpty().let { observed ->
+                if (expected == null || expected.suspendedReason != null || expected.pending.isNotEmpty() ||
+                    observed.size != files.size) observed
+                else observed.mapIndexed { at, file -> file.copy(priority = files[at].priority) }
+            }
+            if (!engine.registrationCurrent(row) || row.selectionHeld || files.isEmpty() || !now.samePriorityRoster(files))
                 return@synchronized false
             if (expected == null) store.saveNew(owner, next)
             else store.get(owner) == expected && store.update(owner, next)
@@ -480,7 +486,7 @@ internal object FinishInOrderController {
             if (!engine.registrationCurrent(t)) continue
             var refusal: AddOrderRefusal? = null
             val note = try { kotlinx.coroutines.runBlocking { enableFinishInOrderAfterAdd(context, engine, t) { refusal = it } } }
-                catch (_: Exception) { null }
+                catch (failure: Exception) { BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_ORDER, failure); null }
             if (refusal == AddOrderRefusal.NO_ORDER) localTransferKey(t)?.let { store.setUnordered(it.storedIdentity(), true) }
             if (note != null && refusal != AddOrderRefusal.FILES_UNREADABLE) store.clearAfterMetadata(request)
         }
@@ -506,7 +512,7 @@ internal object FinishInOrderController {
                             ?.let { runner(engine, store, row).step(hash, it) }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (failure: Exception) { BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_ORDER, failure) }
         }
     }
 

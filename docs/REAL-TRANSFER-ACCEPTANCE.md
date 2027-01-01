@@ -54,11 +54,9 @@ A controlled locally seeded real swarm is preferable to a flaky public swarm for
 8. Protect basic Add/Start/Stop/download/seed/list and storage journeys from unrelated feature expansion until accepted. New advanced features may proceed on separate lanes when they do not delay core completion.
 
 
-## Legacy protected Ubuntu diagnostic: restricted use
+## Legacy protected Ubuntu diagnostic: retired
 
-The [legacy public Ubuntu diagnostic](../.github/workflows/seedhost-android-real-transfer-add-once.yml), originally introduced by [#1001](https://github.com/gamesbyian/Chunks/pull/1001), is **not an APK qualification workflow**. Its current scope is two distinct magnet-only public sources through the production Add screen on an API35 emulator, with exact-hash readback, peer/piece observations and scoped session-only cleanup on the approved development Seedhost. It uploads a sanitized source-specific `RECEIPT.json`, including on failure; it does not publish an APK.
-
-The only permitted trigger is `workflow_dispatch` on trusted `main`, with explicit `apply=true` and `github.run_attempt == 1`. The former one-time merge-marker exception is retired. The diagnostic shares the protected host-mutation concurrency group, exposes no protected secrets to PRs and permits no automatic replay after an ambiguous response. Public-swarm unavailability leaves the requested proof unaccepted; it does not establish a product defect by itself.
+The legacy public Ubuntu diagnostic, introduced by [#1001](https://github.com/gamesbyian/Chunks/pull/1001), never qualified an APK and never completed successfully. It is [archived](archive/workflows/README.md) since 2027-01-01 and cannot be dispatched.
 
 Use the [installed MainActivity lifecycle workflow](../.github/workflows/installed-rtorrent-magnets.yml) and its exact source/installed-byte receipts for the selected disposable or explicitly authorized protected tier. Keep emulator, protected-host, public-discovery and physical-device acceptance distinct. The original #1001 proposal and the dated failure evidence below preserve the earlier experiment without granting current push authorization.
 

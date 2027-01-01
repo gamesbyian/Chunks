@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.AnnotatedString
@@ -218,6 +219,9 @@ class InstalledOpenWithHandoffInstrumentedTest {
                 val destination = hasTestTag(ChunksSemantics.ADD_TARGET_DEVICE)
                 val suggestion = hasTestTag("chunks.add.routing.suggestion")
                 fun editSource(text: String) {
+                    // A reviewed source is shown as a card. Change opens the same field without discarding it.
+                    if (compose.onAllNodes(sourceField).fetchSemanticsNodes().isEmpty())
+                        compose.onNode(hasTestTag(ADD_CHANGE_SOURCE)).performScrollTo().performClick()
                     // Local uses an eagerly composed scrolling Column. Editing
                     // its field's semantics does not require a viewport reveal.
                     compose.onNode(sourceField).assertIsEnabled()

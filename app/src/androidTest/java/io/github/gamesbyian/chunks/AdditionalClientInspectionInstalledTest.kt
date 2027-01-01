@@ -38,6 +38,7 @@ class AdditionalClientInspectionInstalledTest {
         val expected = "7aa64ee4b0c98ae3d63e8f36090c362bd746de8b"
         val profiles = RememberedRemoteProtocolProfiles(InstrumentationRegistry.getInstrumentation().targetContext)
         val before = profiles.list().map { it.id }
+        rule.awaitFooter()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
         rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasTestTag(ConnectionTool.OTHER_CLIENTS.tag))
         rule.onNodeWithTag(ConnectionTool.OTHER_CLIENTS.tag).performClick()
@@ -104,6 +105,7 @@ class AdditionalClientInspectionInstalledTest {
         val profiles = RememberedRemoteProtocolProfiles(context)
         val before = profiles.list().map { it.id }
 
+        rule.awaitFooter()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
         rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasTestTag(ConnectionTool.OTHER_CLIENTS.tag))
         rule.onNodeWithTag(ConnectionTool.OTHER_CLIENTS.tag).performClick()

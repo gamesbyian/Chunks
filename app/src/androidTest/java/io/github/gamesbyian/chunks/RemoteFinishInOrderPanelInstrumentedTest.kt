@@ -115,6 +115,8 @@ class RemoteFinishInOrderPanelInstrumentedTest {
             }
         }
         rule.onNodeWithText("Finish in Order…").performClick()
+        // The saved order is read off the main thread before the list appears.
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("1. Show/Show S01E01.mkv").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("1. Show/Show S01E01.mkv").assertExists()
         assertEquals(0, writes.size)
         rule.onNodeWithText("Start Finish in Order").performScrollTo().performClick()

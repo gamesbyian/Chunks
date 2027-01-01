@@ -13,7 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -278,6 +278,19 @@ class InstalledCreateShareHandoffInstrumentedTest {
                     compose.onAllNodes(hasText("Last check · Seeding", substring = true)).fetchSemanticsNodes().isNotEmpty()
                 }
                 activate("More sharing options")
+                // The review answers once from what is true at the tap, and refuses without Wi-Fi or an open port.
+                val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+                // Separate waits, so a failure names the missing condition by its line.
+                compose.waitUntil(30_000) {
+                    val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                    network != null && (network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+                        network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+                }
+                compose.waitUntil(30_000) { engine.transportStatus()?.verified == true }
+                compose.waitUntil(30_000) { engine.listenPortIfBound() != null }
+                val transport = requireNotNull(engine.transportStatus())
+                assertTrue("The device must accept TCP peers without a proxy",
+                    !transport.proxied && transport.effective.acceptTcp)
                 activate("Review local tracker")
                 activate("Copy announce URL")
                 var endpoint: URI? = null
@@ -352,6 +365,8 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 compose.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
                 compose.onNodeWithText("Seed a copy on this device").assertExists()
                 assertEquals(before, folder.list()?.toSet().orEmpty())
+                // Sharing is refused while Chunks is not in front, so a tap then would be dropped.
+                compose.waitUntil(15_000) { it.state == androidx.lifecycle.Lifecycle.State.RESUMED }
                 activate("Share or save .torrent file")
                 compose.waitUntil(15_000) {
                     exported = folder.listFiles().orEmpty().singleOrNull { file ->

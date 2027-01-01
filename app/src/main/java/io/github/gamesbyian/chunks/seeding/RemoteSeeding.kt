@@ -1,6 +1,7 @@
 package io.github.gamesbyian.chunks.seeding
 
 import kotlinx.coroutines.withContext
+import io.github.gamesbyian.chunks.BackgroundFaults
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import io.github.gamesbyian.chunks.rpc.QBittorrentReportedIdentity
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
@@ -418,7 +419,8 @@ internal object RemoteSeeding {
             // The scheduler must abandon the rest of this profile tick, including
             // Finish in Order. Durable Stop attempt markers remain in the store.
             throw cancel
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_SEEDING, failure)
             // A read fault ends this tick; a fault after a Stop still needs a refresh.
             if (!engine.stopAttempted) return Tick.NO_WRITE
         }

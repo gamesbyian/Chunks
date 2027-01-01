@@ -48,7 +48,14 @@ class QBittorrentFullQueueInteropTest {
         val keys = listOf("queueing_enabled", "max_active_downloads", "max_active_uploads", "max_active_torrents", "dont_count_slow_torrents")
         val prior = JSONObject(call("app/preferences")).let { all -> JSONObject().apply { keys.forEach { put(it, all.get(it)) } } }
         val hashes = ArrayList<String>()
+        // Other interop classes share this disposable client. A job one of them left running waits in this small
+        // queue, and a review rightly refuses a queue that is already waiting. Those jobs rest until this is done.
+        val legacy = version.startsWith("v4")
+        val resting = org.json.JSONArray(call("torrents/info")).let { rows -> (0 until rows.length()).map(rows::getJSONObject) }
+            .filterNot { row -> row.getString("state").let { it.startsWith("paused") || it.startsWith("stopped") } }
+            .joinToString("|") { it.getString("hash") }
         try {
+            if (resting.isNotEmpty()) call(if (legacy) "torrents/pause" else "torrents/stop", "hashes" to resting)
             call("app/setPreferences", "json" to JSONObject().put("queueing_enabled", true).put("max_active_downloads", 2)
                 .put("max_active_uploads", 2).put("max_active_torrents", 2).put("dont_count_slow_torrents", false).toString())
             repeat(3) { index ->
@@ -102,6 +109,7 @@ class QBittorrentFullQueueInteropTest {
         } finally {
             hashes.forEach { runCatching { call("torrents/delete", "hashes" to it, "deleteFiles" to "true") } }
             call("app/setPreferences", "json" to prior.toString())
+            if (resting.isNotEmpty()) call(if (legacy) "torrents/resume" else "torrents/start", "hashes" to resting)
         }
     }
 }

@@ -25,7 +25,6 @@ on:
       - 'tools/dex_null_check_witness.py'
       - 'tests/test_dex_register_budget.py'
       - 'tests/test_dex_null_check_witness.py'
-      - '.github/workflows/one-time-public-source-acceptance.yml'
       - '.github/workflows/svg-complete-reference-assets.yml'
       - '.github/workflows/svg-inventory-quality.yml'
       - '.github/workflows/svg-mixer.yml'
