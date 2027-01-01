@@ -151,8 +151,10 @@ internal class SftpReadTree(
     }
 
     override fun root(): MappedTree.Node? = call { sftp ->
-        if (strict && sftp.canonicalize(place.root) != place.root) throw IOException(tr("storage.sftp_read_tree.sftp_root_is_a_link",
-            "SFTP root is a link"))
+        val real = if (strict) sftp.canonicalize(place.root) else place.root
+        if (real != place.root) throw MappedTree.Refused(tr("storage.sftp_read_tree.sftp_root_is_a_link_to",
+            "{folder} is a link to {target} on this server. Files there can be opened, but a moved-file search needs the real folder.",
+            place.root, real))
         (if (strict) sftp.lstat(place.root) else sftp.stat(place.root)).takeIf { it.type == FileMode.Type.DIRECTORY }?.let { node(place.root, place.root, it) }
     }
 

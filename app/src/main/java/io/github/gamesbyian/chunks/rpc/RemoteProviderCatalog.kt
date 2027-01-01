@@ -31,7 +31,19 @@ object RemoteProviderCatalog {
     data class FileAccess(
         val reference: String,
         val guidance: String,
-        val reviewed: String = "2026-12-29"
+        val reviewed: String = "2026-12-29",
+        val sftp: Sftp? = null
+    )
+
+    /** Where a customer finds the sign-in for SFTP. Links only: nothing about the account is put in them. */
+    data class Sftp(
+        /** Which password it is, and where the provider shows it. */
+        val password: String,
+        /** The provider's own instructions. */
+        val instructions: String,
+        /** The provider's customer page, when its address is certain. */
+        val portal: String? = null,
+        val reviewed: String = "2027-01-01"
     )
 
     data class Provider(
@@ -85,7 +97,12 @@ object RemoteProviderCatalog {
                 "Numbered instances (/rutorrent2/, /rutorrent3/) are separate: paste that instance's full address."),
             files = FileAccess("https://www.seedhost.eu/client-area/knowledgebase/487/Download-Your-Finished-Files-in-the-Browser.html",
                 tr("rpc.remote_provider_catalog.use_the_rtorrent_rutorrent_app_password_from",
-                    "Use the rTorrent / ruTorrent app password from Seedhost’s Apps tab."))
+                    "Use the rTorrent / ruTorrent app password from Seedhost’s Apps tab."),
+                sftp = Sftp(tr("rpc.remote_provider_catalog.seedhost_sftp_password",
+                    "SeedHost shows the SSH and SFTP password under Client Area → My Services → your service → Information → " +
+                    "FTP & SSH details. An app, such as ruTorrent, can have a different password."),
+                    "https://www.seedhost.eu/client-area/knowledgebase/293/SSH-how-to-get-connected.html",
+                    "https://www.seedhost.eu/client-area/clientarea.php"))
         ),
         Provider(
             id = "ultra", name = "Ultra.cc",
@@ -95,7 +112,11 @@ object RemoteProviderCatalog {
                 PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC")),
             files = FileAccess("https://docs.ultra.cc/connection-details/access-your-ultra-service-with-webdav",
                 tr("rpc.remote_provider_catalog.use_the_webdav_address_and_http_password",
-                    "Use the WebDAV address and HTTP password from your Ultra control panel."))
+                    "Use the WebDAV address and HTTP password from your Ultra control panel."),
+                sftp = Sftp(tr("rpc.remote_provider_catalog.ultra_sftp_password",
+                    "Ultra shows the host and user name on the Connect tab of its control panel, where you also set the SSH/FTP " +
+                    "password. It is not your control panel password."),
+                    "https://docs.ultra.cc/connection-details/ssh/connect-to-your-ultra-slot-via-ssh"))
         ),
         Provider(
             id = "whatbox", name = "Whatbox",
@@ -104,7 +125,10 @@ object RemoteProviderCatalog {
             templates = listOf(PathTemplate("/xmlrpc", "Whatbox XML-RPC"),
                 PathTemplate(HTTPRPC, "ruTorrent HTTP-RPC")),
             files = FileAccess("https://whatbox.ca/wiki/Streaming_Audio_and_Video",
-                tr("rpc.remote_provider_catalog.use_your_whatbox_slot_password_for_file", "Use your Whatbox slot password for file access."))
+                tr("rpc.remote_provider_catalog.use_your_whatbox_slot_password_for_file", "Use your Whatbox slot password for file access."),
+                sftp = Sftp(tr("rpc.remote_provider_catalog.whatbox_sftp_password",
+                    "Whatbox uses your slot password for SFTP. Your password for its website can be different."),
+                    "https://whatbox.ca/wiki/SSH"))
         ),
         Provider(
             id = "appbox", name = "Appbox",
@@ -135,7 +159,10 @@ object RemoteProviderCatalog {
                 "own RPC gateway."),
             files = FileAccess("https://www.feralhosting.com/wiki/slots/www/dl-via-http",
                 tr("rpc.remote_provider_catalog.use_sftp_for_your_slot_browser_downloads",
-                    "Use SFTP for your slot. Browser downloads require a separately configured protected folder."))
+                    "Use SFTP for your slot. Browser downloads require a separately configured protected folder."),
+                sftp = Sftp(tr("rpc.remote_provider_catalog.feral_sftp_password",
+                    "Feral shows the server, user name and password for SSH and SFTP on your slot’s Software page."),
+                    "https://www.feralhosting.com/wiki/slots/ssh"))
         ),
         Provider(
             id = "hostingbydesign", name = tr("rpc.remote_provider_catalog.hosting_by_design", "Hosting by Design"), domains = listOf("hostingby.design", "seedbox.io"),
@@ -157,7 +184,11 @@ object RemoteProviderCatalog {
             reference = "https://docs.seedboxes.cc/howtos/how-to-connect-remotely-to-your-seedbox-via-the-web-browser", reviewed = "2026-12-29",
             files = FileAccess("https://docs.seedboxes.cc/howtos/how-to-connect-remotely-to-your-seedbox-via-the-web-browser",
                 tr("rpc.remote_provider_catalog.use_the_sftp_details_from_your_seedbox",
-                    "Use the SFTP details from your seedbox dashboard."))
+                    "Use the SFTP details from your seedbox dashboard."),
+                sftp = Sftp(tr("rpc.remote_provider_catalog.seedboxescc_sftp_password",
+                    "Seedboxes.cc shows the port under SFTP/SSH Access and the user name and password under Login Information in " +
+                    "your client area."),
+                    "https://docs.seedboxes.cc/howtos/how-to-connect-via-ssh/"))
         ),
         Provider(
             id = "bytesized", name = tr("rpc.remote_provider_catalog.bytesized_hosting", "Bytesized Hosting"),

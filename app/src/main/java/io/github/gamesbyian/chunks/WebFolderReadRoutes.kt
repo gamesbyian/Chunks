@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -364,7 +365,11 @@ internal fun KeepPasswordChoice(keep: Boolean, enabled: Boolean, change: (Boolea
 
 /** Sign in to, or out of, the server that one saved folder is read from. Nothing is asked for a server that needs no account. */
 @Composable
-internal fun ServerRouteSignIn(route: String, enabled: Boolean, signedIn: () -> Unit = {}) {
+internal fun ServerRouteSignIn(route: String, enabled: Boolean, action: String? = null,
+                               /** This client's own saved password, where the provider documents it for this server. Never shown. */
+                               offered: (() -> String?)? = null,
+                               /** Signs in, asks the server, and keeps the password if chosen. Null only signs in. */
+                               attempt: ((password: String, keep: Boolean) -> Unit)? = null) {
     val label = serverRouteLabel(route) ?: return
     val web = WebFolder.of(route)
     if (web?.needsSecret == false) return
@@ -373,6 +378,7 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, signedIn: () -> 
     var password by remember(route) { mutableStateOf("") }
     var keep by remember(route) { mutableStateOf(false) }
     var kept by remember(route) { mutableStateOf(false) }
+    var own by remember(route) { mutableStateOf(offered != null) }
     val open = serverSignedIn(route)
     LaunchedEffect(route, open) {
         withContext(Dispatchers.IO) { KeptServerSignIns.resume(context, route) }
@@ -388,7 +394,13 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, signedIn: () -> 
         }, modifier = button) { Text(tr("web_folder_read_routes.sign_out_of", "Sign out of {label}", label)) }
         return
     }
-    SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = when {
+    val reuse = own && offered != null
+    if (reuse) {
+        Text(tr("web_folder_read_routes.uses_client_sign_in", "Uses this client's saved sign-in. Chunks does not show it."), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { own = false }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(tr("file_access_editor.use_a_different_password", "Use a different password"))
+        }
+    } else SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = when {
         web?.keyed == true -> tr("web_folder_read_routes.access_key_the_part_after_in_the", "Access key (the part after ? in the address)")
         web != null -> tr("common.password", "Password")
         SftpReadRoutes.isSftp(route) -> tr("common.sftp_password", "SFTP password")
@@ -396,13 +408,13 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, signedIn: () -> 
     }, enabled = enabled, modifier = Modifier.testTag("$REMOTE_PATHS_TAG.signin.password"))
     KeepPasswordChoice(keep, enabled) { keep = it }
     OutlinedButton(onClick = {
-        val secret = if (web?.keyed == true) password.trim().removePrefix("?") else password
+        val secret = if (reuse) offered?.invoke().orEmpty() else if (web?.keyed == true) password.trim().removePrefix("?") else password
         password = ""
-        if (signInServerRoute(route, secret)) {
-            if (keep) scope.launch(Dispatchers.IO) { KeptServerSignIns.keep(context, route, secret) }
-            signedIn()
-        }
-    }, enabled = enabled && password.isNotEmpty(), modifier = button) { Text(tr("web_folder_read_routes.sign_in_to",
+        // A refused saved password is not offered twice.
+        own = false
+        if (attempt != null) attempt(secret, keep)
+        else if (signInServerRoute(route, secret) && keep) scope.launch(Dispatchers.IO) { KeptServerSignIns.keep(context, route, secret) }
+    }, enabled = enabled && (reuse || password.isNotEmpty()), modifier = button) { Text(action ?: tr("web_folder_read_routes.sign_in_to",
         "Sign in to {label}",
         label)) }
 }

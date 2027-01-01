@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -79,46 +80,31 @@ class RemoteRecoveryAccessTest {
         SftpReadRoutes.signOut(SftpReadRoutes.encode(SftpReadPlace.of(route.sftp.server, "alice", pin, route.root)!!))
     }
 
-    private val hash = "a".repeat(40)
+    private val login = RemoteCredentials("https://fixture.example/transmission/rpc", "demo", "fixture")
+    private val route = SftpReadRoutes.encode(SftpReadPlace.of("fixture.example:22", "demo", pin, "/data")!!)
 
-    @Test fun aSearchWithoutAccessRunsAgainOnceWhenAccessIsReadyAndNotOtherwise() {
-        val client = TransmissionClient(RemoteCredentials("https://fixture.example/transmission/rpc", "demo", "fixture"))
-        val transfer = RemoteTransfer(hash, "Public fixture", 10, 0, false, "/data")
-        val finished = mutableListOf<String>()
-        val strip = mutableListOf<StripItem?>()
-        val needed = mutableListOf<Boolean>()
-        val binding = TransmissionRecoveryBinding(client, hash, "/data") { ByteArray(0) }
-        rule.setContent { ChunksTheme { Surface { Column {
-            // Access reports itself ready from a click, as the File access editor does.
-            var ready by remember { mutableIntStateOf(0) }
-            androidx.compose.material3.TextButton(onClick = { ready++ }) { androidx.compose.material3.Text("Access ready") }
-            RecoveryReviewPanel(binding, transfer,
-                RemoteFilesOwner("studio", "Studio", DetailCopyOwner(client) { true }), current = true,
-                acquire = { false }, settle = {}, ownerCurrent = { true },
-                activity = { item -> strip += item; if (item != null && !item.running) finished += item.text },
-                accountMatches = { true }, accessNeeded = { needed += it }, accessReady = ready,
-                login = { RemoteCredentials("https://fixture.example/transmission/rpc", "demo", "fixture") })
-        } } } }
-        rule.onNodeWithText("Find moved or renamed files…").performClick()
-        rule.onNodeWithText("Search").performClick()
-        rule.waitUntil(30_000) { finished.size == 1 }
-        rule.runOnIdle { assertEquals(true, needed.last()) }
-        // Even a search that ends at once leaves its explanation: no late progress covers it, and nothing clears it.
-        repeat(5) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
-        assertEquals(finished.last(), strip.last()?.text)
-        rule.waitForIdle()
-        assertEquals(1, finished.size)
-        rule.onNodeWithText("Access ready").performClick()
-        // A state write outside a composition is published by Compose's process-wide manager, which an earlier
-        // Robolectric test in the same JVM can leave without its looper; publish it here while waiting.
-        rule.waitUntil(30_000) {
-            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            finished.size == 2
-        }
-        rule.waitForIdle()
-        assertEquals(2, finished.size)
-        assertTrue(finished.all { it.startsWith("Set up a verified SFTP download folder") })
+    @Test fun anSshFailureIsSaidOnlyAsFarAsItWasObserved() {
+        val place = SftpReadPlace.of("fixture.example:22", "demo", pin, "/data")!!
+        fun why(step: FileAccessStep, failure: Exception) = fileAccessRefusal(step, place, failure)
+        val otherKey = why(FileAccessStep.SERVER, net.schmizz.sshj.transport.TransportException(
+            net.schmizz.sshj.common.DisconnectReason.HOST_KEY_NOT_VERIFIABLE, "x"))
+        assertTrue(otherKey.why, otherKey.step == FileAccessStep.SERVER && "password was not sent" in otherKey.why && !otherKey.signIn)
+        val refused = why(FileAccessStep.SIGN_IN, net.schmizz.sshj.userauth.UserAuthException("Exhausted available authentication methods"))
+        assertTrue(refused.why, refused.signIn && "did not accept this password" in refused.why)
+        val lost = why(FileAccessStep.SIGN_IN, java.net.SocketException("Connection reset"))
+        assertTrue(lost.why, !lost.signIn && "not known whether the password is right" in lost.why)
+        val silent = why(FileAccessStep.SERVER, java.net.SocketTimeoutException("timeout"))
+        assertTrue(silent.why, !silent.signIn && "could not be reached" in silent.why)
+        val folder = why(FileAccessStep.FOLDER, net.schmizz.sshj.sftp.SFTPException(net.schmizz.sshj.sftp.Response.StatusCode.NO_SUCH_FILE, "x"))
+        assertTrue(folder.why, folder.step == FileAccessStep.FOLDER && "password was accepted" in folder.why)
+    }
+
+    @Test fun aSearchReadsOnlyByThisClientsOwnServerAndAccount() {
+        assertTrue(recoveryRouteFits(login, "/data", route, "/data/tv"))
+        assertTrue(!recoveryRouteFits(login, "/data", route, "/other"))
+        val other = SftpReadRoutes.encode(SftpReadPlace.of("fixture.example:22", "someone", pin, "/data")!!)
+        assertTrue(!recoveryRouteFits(login, "/data", other, "/data/tv"))
+        assertTrue(!recoveryRouteFits(login, "/data", "web-folder:x", "/data/tv"))
     }
 
     @Test fun theFolderToAllowNarrowsOnlyDownToTheTransfersParent() {

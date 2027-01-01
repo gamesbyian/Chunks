@@ -592,7 +592,7 @@ internal fun RemoteFileActions(clientId: String, clientLabel: String, hash: Stri
                             place))
                         else FileProofs.Some(FileProof(row, metainfo(hash),
                             try { client.finishedFiles(hash) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }, registered))
-                    } }, login = { savedLogin(context, clientId) }, begin = true, ready = ready, lease = { latestOwner?.current() == true }) { _, _, _ -> }
+                    } }, login = { savedLogin(context, clientId) }, begin = true, ready = { ready() }, lease = { latestOwner?.current() == true }) { _, _, _ -> }
                 FileAccessStatus(access)
             }
         }

@@ -60,8 +60,13 @@ internal data class StripItem(
     val id: String, val text: String, val running: Boolean, val done: Int? = null, val total: Int? = null,
     val problem: Boolean = false, val details: List<String> = emptyList(),
     /** What the person just did, said for a few seconds ahead of anything that runs by itself. */
-    val justNow: Boolean = false, val action: StripAction? = null, val dismiss: (() -> Unit)? = null, val tag: String? = null
+    val justNow: Boolean = false, val action: StripAction? = null, val dismiss: (() -> Unit)? = null, val tag: String? = null,
+    /** Goes to the exact place where this is under way or its result is kept. */
+    val open: StripOpening? = null
 )
+
+/** [usable] is false once the place it leads to is gone; tapping then only shows the details. */
+internal class StripOpening(val usable: () -> Boolean, val spoken: String, val run: () -> Unit)
 
 internal class StripAction(val label: String, val spoken: String, val tag: String? = null, val run: () -> Unit)
 
@@ -92,6 +97,11 @@ private fun StripContent(items: List<StripItem>) {
                 items.forEach { item ->
                     if (items.size > 1) Text(item.summary(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                     item.details.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (item.id != lead.id || items.size > 1) item.open?.takeIf { it.usable() }?.let { opening ->
+                        TextButton(opening.run, Modifier.heightIn(min = 48.dp).semantics { contentDescription = opening.spoken }) {
+                            Text(tr("common.open", "Open"))
+                        }
+                    }
                     if (item.id != lead.id) Row {
                         item.action?.let { action ->
                             TextButton(action.run, stripActionModifier(action)) { Text(action.label) }
@@ -100,9 +110,11 @@ private fun StripContent(items: List<StripItem>) {
                     }
                 }
             }
-            val toggle = if (!more) Modifier else Modifier.clickable(role = Role.Button) { open = !open }
+            val opening = lead.open?.takeIf { items.size == 1 && it.usable() }
+            val toggle = if (opening != null) Modifier.clickable(onClickLabel = opening.spoken, role = Role.Button, onClick = opening.run)
+                else if (!more) Modifier else Modifier.clickable(role = Role.Button) { open = !open }
                 .semantics { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
-            Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (more) 48.dp else 36.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+            Row(Modifier.fillMaxWidth().then(toggle).heightIn(min = if (more || opening != null) 48.dp else 36.dp).padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(lead.summary(), Modifier.weight(1f).then(lead.tag?.let { Modifier.testTag(it) } ?: Modifier)
                     // Spoken when something ends. Progress is there to read, not announced step by step.
@@ -113,7 +125,8 @@ private fun StripContent(items: List<StripItem>) {
                     TextButton(action.run, stripActionModifier(action).heightIn(min = 48.dp)) { Text(action.label) } }
                 StripDismiss(lead)
                 if (items.size > 1) Text("+${items.size - 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                if (more) Text(if (open) "▾" else "▴", style = MaterialTheme.typography.labelLarge)
+                if (opening != null) Text("›", style = MaterialTheme.typography.labelLarge)
+                else if (more) Text(if (open) "▾" else "▴", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
