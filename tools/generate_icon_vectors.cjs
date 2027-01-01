@@ -67,6 +67,8 @@ const ICONS = {
   chunks_glyph_add_torrent: solid("icons/transfers/add-torrent.svg", { cut: 7 }),
   chunks_glyph_magnet: solid("icons/transfers/magnet-link.svg", { line: 7 }),
   chunks_glyph_share: solid("icons/system/share.svg", { line: 6 }),
+  chunks_glyph_pin: solid("icons/system/pin.svg", { line: 6 }),
+  chunks_glyph_unpin: solid("icons/system/unpin.svg", { line: 6, body: 2 }),
   chunks_glyph_queue: solid("icons/transfers/queue.svg", { line: 7 }),
   chunks_glyph_phone: solid("icons/connectivity/phone.svg"),
   chunks_glyph_file: solid("icons/files/document.svg"),

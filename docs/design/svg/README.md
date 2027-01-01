@@ -9,7 +9,7 @@ This is an original, **all-variants-preserved** SVG collection. No source PNG is
 
 **Shipping invariant:** the approved launcher remains [../approved/chunks-app-icon-master.svg](../approved/chunks-app-icon-master.svg), with the existing generated Android VectorDrawable. Everything under `launcher-alternatives/` is explicitly non-shipping.
 
-- `icons/`: 108 64×64 glyph/doodle masters with stable category/name and `icons/catalog.json`.
+- `icons/`: 112 64×64 glyph/doodle masters with stable category/name and `icons/catalog.json`.
 - `brand/`, `launcher-alternatives/`, `illustrations/`: 26 independently renderable alternatives, catalogued in `variants-catalog.json`.
 - `characters/`: 39 dimensional/flat/monochrome character composites and separable face/top/side/pictogram layers.
 - `approved-derived/`: 25 exact-geometry layers/alternative compositions extracted from the existing canonical launcher SVG (still non-shipping variants).

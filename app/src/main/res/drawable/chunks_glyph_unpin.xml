@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GENERATED from docs/design/svg/icons/system/unpin.svg (solid) by tools/generate_icon_vectors.cjs (sha256 9271c5198ac9f793); edit the SVG, then regenerate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="64" android:viewportHeight="64">
+<group android:translateX="0" android:translateY="0">
+  <path android:pathData="M32 46 L32 57" android:strokeColor="#FF0B0F17" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M9 11.9 L55 52.1" android:strokeColor="#FF0B0F17" android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M49 35 L40 27 L40 16 L44 13 L44 8 L20 8 L20 12.7 L22.2 14.6 L24 16 L24 16.2 L49 38.1 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M49 35 L40 27 L40 16 L44 13 L44 8 L20 8 L20 12.7 L22.2 14.6 L24 16 L24 16.2 L49 38.1 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+  <path android:pathData="M15 35 L15 40 L31.1 40 L20.2 30.4 Z" android:fillColor="#FF0B0F17" android:fillType="evenOdd"/>
+  <path android:pathData="M15 35 L15 40 L31.1 40 L20.2 30.4 Z" android:strokeColor="#FF0B0F17" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</group>
+</vector>

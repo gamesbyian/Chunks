@@ -3,7 +3,6 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -237,18 +236,18 @@ private fun PiecesNotRead(nav: DetailsNav, detail: UnifiedTransferDetail, transf
 private fun TransferDetailHeader(detail: UnifiedTransferDetail, transfer: UnifiedTransferObservation, environmentLabel: String,
                                  environmentHue: EnvironmentHue?, copyOwner: DetailCopyOwner?, naming: TransferNaming?) {
     val fresh = detail.readState == TransferDetailReadState.CURRENT
-    TransferMediaDetailSection(transfer, naming = naming, summary = {
+    TransferMediaDetailSection(transfer, naming = naming, summary = { media ->
         TransferCoreSummary(transfer, environmentHue, environmentLabel, fresh,
-            reserveTitle = transfer.privateRecordKey != null, nameClient = true) {
+            reserveTitle = false, nameClient = true, belowTitle = media) {
             SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
                 Text(transfer.displayName, style = TransferTitleStyle, fontSize = TransferSummaryTitleSize,
                     lineHeight = TransferSummaryTitleLine, modifier = Modifier.semantics { heading() })
             }
         }
     }, identity = {
-        TransferDetailStatus(transfer, fresh)
-        if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true)
-            TransferPinControl(transfer, copyOwner) { Spacer(it) }
+        if (copyOwner != null && TransferPins.canPin(transfer))
+            TransferPinControl(transfer, copyOwner) { TransferDetailStatus(transfer, fresh) }
+        else TransferDetailStatus(transfer, fresh)
     })
 }
 

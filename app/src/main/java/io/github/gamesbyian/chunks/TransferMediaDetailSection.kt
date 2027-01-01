@@ -39,14 +39,17 @@ internal fun TransferMediaDetailSection(
     modifier: Modifier = Modifier,
     naming: TransferNaming? = null,
     identity: (@Composable () -> Unit)? = null,
-    /** The transfer's card summary; it stands under a wide banner, or beside the picture when there is none. */
-    summary: (@Composable () -> Unit)? = null
+    /**
+     * The transfer's card summary; it stands under a wide banner, or beside the picture when there is none. It places the
+     * media line it is given below its name. Null for a transfer without one.
+     */
+    summary: (@Composable (media: (@Composable () -> Unit)?) -> Unit)? = null
 ) {
     val key = transfer.privateRecordKey
     if (key != null) TransferMediaDetailSection(key, transfer.originalName, modifier, naming = naming, summary = summary,
-        identity = identity)
+        identity = identity, visibleName = transfer.displayName)
     else {
-        summary?.invoke()
+        summary?.invoke(null)
         identity?.invoke()
         if (naming != null) TransferNameRow(naming)
         Text(tr("transfer_media_detail_section.saved_labels_artwork_and_history_are_unavailable",
@@ -69,12 +72,14 @@ internal fun TransferMediaDetailSection(
     /** The name an authorized owner may edit here; null leaves the Name button out. */
     naming: TransferNaming? = null,
     identity: (@Composable () -> Unit)? = null,
-    summary: (@Composable () -> Unit)? = null
+    summary: (@Composable (media: (@Composable () -> Unit)?) -> Unit)? = null,
+    /** The name [summary] shows. */
+    visibleName: String? = null
 ) {
     val key = MediaTransferKey.of(transferKey)
     var editing by rememberSaveable(key.value) { mutableStateOf<String?>(null) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TransferMediaSummaryRoute(key = key, originalName = originalName, summary = summary,
+        TransferMediaSummaryRoute(key = key, originalName = originalName, summary = summary, visibleName = visibleName,
             onEditArtwork = if (summary == null) null else ({ editing = ARTWORK }), artwork = {
             TransferRowArtwork(transferKey, originalName, modifier = Modifier.testTag("details-artwork"), fill = true)
         })

@@ -7,6 +7,14 @@ import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 /** Device-local navigation only. It stores exact identities and sequence, never observed names,
  * paths, timestamps or engine settings. The host application disables Android backup. */
@@ -17,6 +25,14 @@ internal class TransferShortcuts(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("chunks-transfer-shortcuts-v1", Context.MODE_PRIVATE)
 
     fun read(): Snapshot? = persistence.read(prefs, ::read)
+
+    /** What is stored now and after every later change, whichever part of the app made it. Null while it cannot be read. */
+    fun observe(): Flow<Snapshot?> = callbackFlow {
+        val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
+        prefs.registerOnSharedPreferenceChangeListener(changed)
+        trySend(Unit)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(changed) }
+    }.conflate().map { read() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun setPinned(key: UnifiedTransferKey, pinned: Boolean, authorized: () -> Boolean): Edit = edit { current ->
         when {

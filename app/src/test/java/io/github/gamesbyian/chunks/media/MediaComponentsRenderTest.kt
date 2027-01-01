@@ -175,14 +175,19 @@ class MediaComponentsRenderTest {
         } } } }
         rule.onNodeWithText("Genres: Science Fiction, Drama").assertDoesNotExist()
         rule.onNodeWithText("Media details", substring = true).assertHeightIsAtLeast(48.dp).performClick()
-        rule.onNodeWithText("Chosen by you").assertExists()
+        // Who chose it stands in Identification.
+        rule.onNodeWithText("Chosen by you").assertDoesNotExist()
         rule.onNodeWithText("Part of: Blade Runner Collection").assertExists()
         rule.onNodeWithText("Written by: Hampton Fancher").assertExists()
         rule.onNodeWithText("Starring: Harrison Ford, Rutger Hauer").assertExists()
         rule.onNodeWithText("Genres: Science Fiction, Drama").assertExists()
         rule.onNodeWithText("Source: TMDB").assertExists()
-        rule.onNodeWithText("Show full summary").assertHeightIsAtLeast(48.dp).performClick()
-        rule.onNodeWithText("Show less").assertExists()
+        // The whole synopsis at once, with nothing more to open.
+        val lines = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        rule.onNodeWithText("who does not know what she is.", substring = true).fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(lines)
+        assertTrue(lines.single().lineCount > 4 && !lines.single().hasVisualOverflow)
+        rule.onNodeWithText("Show", substring = true).assertDoesNotExist()
         rule.onRoot().captureRoboImage("build/chunks-visual/media-details-open.png")
     }
 

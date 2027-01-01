@@ -1,10 +1,14 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,10 +23,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -33,61 +40,44 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.l10n.tr
 
+/** [beside] with the small pin of exactly this transfer at its end. Opening it here also makes the transfer a recent one. */
 @Composable
-internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: DetailCopyOwner,
-                                /** Fills the rest of the line the small Pin button ends. */
-                                beside: @Composable (Modifier) -> Unit) =
+internal fun TransferPinControl(transfer: UnifiedTransferObservation, owner: DetailCopyOwner, beside: @Composable () -> Unit) =
     key(transfer.key, owner.generation) {
         val context = LocalContext.current.applicationContext
-        val scope = rememberCoroutineScope()
         val currentOwner by rememberUpdatedState(owner)
-        var library by remember { mutableStateOf<TransferShortcuts.Snapshot?>(null) }
-        var pending by remember { mutableStateOf(true) }
-        var status by remember { mutableStateOf<String?>(null) }
+        val pins = rememberTransferPins()
+        var failure by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) {
-            library = withContext(Dispatchers.IO) {
-                if (!currentOwner.current()) return@withContext null
-                TransferShortcuts(context).recordOpened(transfer.key) { currentOwner.current() }.snapshot
+            withContext(Dispatchers.IO) {
+                if (currentOwner.current()) TransferShortcuts(context).recordOpened(transfer.key) { currentOwner.current() }
             }
-            pending = false
         }
-        val pins = library?.pins
-        val pinned = pins != null && transfer.key in pins
-        val full = pins != null && !pinned && pins.size == TransferShortcuts.MAX_PINS
+        val pin = pins.of(transfer, { currentOwner.current() }) { failure = it }
+        LaunchedEffect(pin.pinned) { failure = null }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            beside(Modifier.weight(1f))
-            if (pins != null) TextButton(onClick = {
-                if (!pending && currentOwner.current()) {
-                    pending = true
-                    scope.launch {
-                        try {
-                            val (saved, observed) = withContext(Dispatchers.IO) {
-                                TransferShortcuts(context).setPinned(transfer.key, !pinned) { currentOwner.current() }
-                            }
-                            if (currentOwner.current()) {
-                                library = observed
-                                status = if (!saved) tr("transfer_shortcut_controls.could_not_confirm_the_pinned_transfer",
-                                    "Could not confirm the pinned transfer.")
-                                else if (pinned) tr("transfer_shortcut_controls.transfer_unpinned", "Transfer unpinned.") else tr("transfer_shortcut_controls.transfer_pinned",
-                                    "Transfer pinned.")
-                            }
-                        } finally {
-                            pending = false
-                        }
-                    }
-                }
-            }, enabled = !pending && !full, modifier = Modifier.heightIn(min = 48.dp).semantics {
-                contentDescription = if (pinned) tr("transfer_shortcut_controls.unpin_transfer", "Unpin transfer") else tr("transfer_shortcut_controls.pin_transfer", "Pin transfer")
-            }) {
-                Text(if (pinned) tr("common.unpin", "Unpin") else tr("common.pin", "Pin"))
-            }
+            Column(Modifier.weight(1f)) { beside() }
+            TransferPinIcon(pin)
         }
-        if (full) Text(tr("transfer_shortcut_controls.the_pinned_transfer_list_is_full", "The pinned transfer list is full."), style = MaterialTheme.typography.bodySmall)
-        if (pins == null && !pending) Text(tr("transfer_shortcut_controls.transfer_shortcuts_are_unavailable",
-            "Transfer shortcuts are unavailable."), style = MaterialTheme.typography.bodySmall)
-        ShortcutStatus(status)
+        ShortcutStatus(failure)
     }
+
+/** A pin on its own ground while pinned, a quiet one otherwise. The label says what a press does. */
+@Composable
+private fun TransferPinIcon(pin: TransferPin) {
+    val shape = remember { MouldedShape("transfer-pin", ChunksMoulds.Button) }
+    Box(Modifier.size(48.dp).clip(shape).clickable(enabled = !pin.busy, role = Role.Button, onClick = pin.toggle).semantics {
+        contentDescription = if (pin.pinned) tr("transfer_shortcut_controls.unpin_transfer", "Unpin transfer")
+            else tr("transfer_shortcut_controls.pin_transfer", "Pin transfer")
+        selected = pin.pinned
+    }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).then(if (pin.pinned) Modifier.background(ChunksColors.PurpleLight, shape) else Modifier),
+            contentAlignment = Alignment.Center) {
+            ChunksGlyph(R.drawable.chunks_glyph_pin, 24.dp, if (pin.pinned) ChunksColors.OnAccent else ChunksColors.TextSecondary)
+        }
+    }
+}
 
 @Composable
 internal fun TransferShortcutControls(
@@ -105,8 +95,10 @@ internal fun TransferShortcutControls(
     val target = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     LaunchedEffect(Unit) {
         busy = true
-        library = withContext(Dispatchers.IO) { TransferShortcuts(context).read() }
-        busy = false
+        TransferShortcuts(context).observe().collect { now ->
+            if (library == null) busy = false
+            library = now
+        }
     }
     fun change(message: String, apply: (TransferShortcuts) -> TransferShortcuts.Edit) {
         if (busy) return
