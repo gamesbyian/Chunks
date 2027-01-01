@@ -539,79 +539,54 @@ internal object RemoteBackgroundMonitor {
         feedsAllowedConsent(context, profile) &&
             io.github.gamesbyian.chunks.discovery.FeedAutoIntake.Store(context).rules().values.any { it.profileId == profile.id && !it.paused }
 
-    /** Feed intake, then completion handoff, for one client with its own records, exactly as in the foreground. */
+    /** The saved automation of one client, as the open app runs it but only where the person also allowed it here. */
     private suspend fun automate(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,
                                  owner: () -> Boolean, copyBatch: RemoteFolderCopies.Batch?) {
-        if (automatable(profile) || profile.backend == RemoteBackendKind.RTORRENT && feedsAllowed(context, profile)) try {
-            val ops = if (automatable(profile)) io.github.gamesbyian.chunks.rpc.ClientOperations(client)
-                else RTorrentFeedIntake.background(profile)
-            io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
-            // The handoff still runs.
-        }
-        if (AdditionalClientFeedIntake.serves(profile) && feedsAllowed(context, profile)) try {
-            AdditionalClientFeedIntake.tick(context, profile, owner)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_FEEDS, failure)
-            // The handoff still runs.
-        }
-        // O043: the end of a timed limit on a saved rTorrent client. The other clients have their own Android job.
-        if (profile.backend == RemoteBackendKind.RTORRENT && TimedLimits.rTorrentDue(context, profile.id)) try {
-            rTorrentCopyTarget(profile, owner)?.let { TimedLimits.tickRTorrent(context, profile.id, owner, it.createOperations().client) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_LIMITS, failure)
-            // The limit stays for a later try.
-        }
-        // O035/O044: a stall watch that was also allowed here.
-        if (RemoteStallStore(context).read().orEmpty().any { it.profileId == profile.id && it.background && !it.finished }) try {
-            stallWatches(context, profile, client, owner)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_STALL, failure)
-            // Nothing was judged, so the watch keeps waiting.
-        }
-        // O153: only while this device's own engine is already running and its transfers have no lock.
-        val copies = when {
-            !StandingRoutes.pending(context, profile.id) -> null
-            automatable(profile) -> ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
-                ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) } to CompletionHandoff.clientBinding(profile)
-            // An rTorrent ID already names its address and account, and the permission was saved with it.
-            profile.backend == RemoteBackendKind.RTORRENT -> rTorrentCopyTarget(profile, owner)?.to(profile.id)
-            // The consent that names feed intake also names these copies.
-            feedsAllowedConsent(context, profile) -> AdditionalClientFeedIntake.copyTarget(profile, owner)?.to(CompletionHandoff.clientBinding(profile))
-            else -> null
-        }
-        if (copies != null) try {
-            val privacy = TransferPrivacyPolicyStore(context)
-            LateRouteGrants.tick(context, copies.first, copies.second,
-                localAllowed = { privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER }, ownerCurrent = owner)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ROUTES, failure)
-            // The handoff still runs.
-        }
-        try {
-            CompletionHandoff.runner(context).tick(profile.id, CompletionHandoff.clientBinding(profile), owner) { client }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
-            // The copies still run.
-        }
-        // O116: copies of finished transfers to a folder here, only for a rule that also allows background checks.
-        if (takesFeeds(profile)) RemoteStandingCopies.tick(context, profile.id, CompletionHandoff.clientBinding(profile), owner,
-            metainfo = if (profile.backend != RemoteBackendKind.RTORRENT) null
-                else { hash -> io.github.gamesbyian.chunks.rpc.RTorrentRemote(profile.credentials).readOriginalMetainfo(hash) },
-            background = true, batch = copyBatch) { client }
+        val rTorrent = profile.backend == RemoteBackendKind.RTORRENT
+        val binding = CompletionHandoff.clientBinding(profile)
+        ClientAutomation(
+            feeds = {
+                if (automatable(profile) || rTorrent && feedsAllowed(context, profile)) {
+                    val ops = if (automatable(profile)) io.github.gamesbyian.chunks.rpc.ClientOperations(client)
+                        else RTorrentFeedIntake.background(profile)
+                    io.github.gamesbyian.chunks.discovery.FeedAutoIntake.runner(context).tick(profile.id, owner) { ops }
+                } else if (AdditionalClientFeedIntake.serves(profile) && feedsAllowed(context, profile))
+                    AdditionalClientFeedIntake.tick(context, profile, owner)
+            },
+            // The other clients' timed limits have their own Android job.
+            limits = {
+                if (rTorrent && TimedLimits.rTorrentDue(context, profile.id))
+                    rTorrentCopyTarget(profile, owner)?.let { TimedLimits.tickRTorrent(context, profile.id, owner, it.createOperations().client) }
+            },
+            stalls = {
+                if (RemoteStallStore(context).read().orEmpty().any { it.profileId == profile.id && it.background && !it.finished })
+                    stallWatches(context, profile, client, owner)
+            },
+            // Only while this device's own engine is already running and its transfers have no lock.
+            routes = {
+                when {
+                    !StandingRoutes.pending(context, profile.id) -> null
+                    automatable(profile) -> ProtocolMoveTarget(profile.id, profile.label, ProtocolAliasScope.of(profile.id),
+                        ownerCurrent = owner) { io.github.gamesbyian.chunks.rpc.ClientOperations(client) } to binding
+                    // An rTorrent ID already names its address and account, and the permission was saved with it.
+                    rTorrent -> rTorrentCopyTarget(profile, owner)?.to(profile.id)
+                    // The consent that names feed intake also names these copies.
+                    feedsAllowedConsent(context, profile) -> AdditionalClientFeedIntake.copyTarget(profile, owner)?.to(binding)
+                    else -> null
+                }?.let { (target, witness) ->
+                    val privacy = TransferPrivacyPolicyStore(context)
+                    LateRouteGrants.tick(context, target, witness,
+                        localAllowed = { privacy.mode(TransferCollectionStore.LOCAL_ENGINE_SCOPE) == TransferLockMode.NEVER }, ownerCurrent = owner)
+                }
+            },
+            handoff = { CompletionHandoff.runner(context).tick(profile.id, binding, owner) { client } },
+            // Only for a rule that also allows background checks.
+            copies = {
+                if (takesFeeds(profile)) RemoteStandingCopies.tick(context, profile.id, binding, owner,
+                    metainfo = if (!rTorrent) null
+                        else { hash -> io.github.gamesbyian.chunks.rpc.RTorrentRemote(profile.credentials).readOriginalMetainfo(hash) },
+                    background = true, batch = copyBatch) { client }
+            }).run(context)
     }
 
     private suspend fun stallWatches(context: Context, profile: RememberedRemoteProtocolProfiles.Profile, client: TorrentClient,

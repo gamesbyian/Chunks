@@ -234,7 +234,7 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "2a4d9bddff085988b96bc591",
+  "fingerprint": "21e82228a212808efd93ce2c",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
   "reason": "The aria2 and BiglyBT stall watch. The preceding cancellation handler rethrows when the loop is cancelled or the owner is still current; a revoked owner ends only this profile's pass. Each run is saved before anything is sent, so skipping an unreachable client cannot repeat one."
@@ -242,10 +242,10 @@
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolPolicyLoop.kt",
   "kind": "broad-catch",
-  "fingerprint": "523ef76f5373e766e24b41a6",
+  "fingerprint": "1e343ca771183fe28bac9430",
   "count": 1,
   "disposition": "SAFE-RETHROWS",
-  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. Saved late job copies run in the supervised intake job, rethrow cancellation and are claimed on disk before sending. Automatic feed intake runs in its own supervised job under the profile's write-owner fence; it rethrows cancellation and drops other failures until the rule is next due. Completion handoff follows in the same job with its own catch that also rethrows cancellation. A process-wide per-client gate skips the pass while a background check runs the same automation. The timed speed-mode switch-back in the same job also rethrows cancellation and keeps its override for a later try on other failures; aria2 handoffs run in their own job with the same handling. Standing copies run in the supervised intake job; their own catch also rethrows cancellation, and other failures wait for the rule's next due check."
+  "reason": "The preceding cancellation handler rethrows parent cancellation and current non-aria2 cancellations. A revoked owner or aria2 profile timeout ends that profile only. The broad catch skips other refused or unreachable profiles without immediate retry. The stall watch tick rethrows cancellation and saves each run before sending, so skipping cannot repeat one. The client's other saved automation runs beside the loop in a supervised job under the profile's write-owner fence and a process-wide per-client gate. ClientAutomation runs its steps, where cancellation ends the job and any other failure is noted and left to the step's own next try."
  },
  {
   "path": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",

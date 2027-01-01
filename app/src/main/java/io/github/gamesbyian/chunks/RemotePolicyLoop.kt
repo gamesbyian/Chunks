@@ -91,16 +91,11 @@ internal suspend fun runRemotePolicyLoop(
         delay(tickMillis)
         if (!host.mayRun()) continue
         val generation = RemoteCredentialLock.capture()
-        val lifecycle = TransferPrivacyRuntime.lifecycleRevision
-        val privacy = TransferPrivacyPolicyStore.revision
-        val privacySession = TransferPrivacyRuntime.session
-        if (!withContext(Dispatchers.IO) { privacyStore.loadInto(privacySession, privacyScope) }) continue
+        val authority = PolicyAuthority(privacyScope) { RemoteCredentialLock.current(generation) }
+        if (!withContext(Dispatchers.IO) { authority.load(privacyStore) }) continue
         val ownerCurrent: () -> Boolean = {
             parentJob?.isActive == true && host.mayRun() && !host.connectInFlight &&
-                RemoteCredentialLock.current(generation) &&
-                lifecycle == TransferPrivacyRuntime.lifecycleRevision &&
-                privacy == TransferPrivacyPolicyStore.revision &&
-                privacySession.mayAct(privacyScope) &&
+                authority.current() &&
                 host.currentServer === connectedRemote && host.currentAliasScope == expectedScope
         }
         if (!ownerCurrent() || host.isLoading || host.isStale) continue
@@ -162,10 +157,7 @@ internal suspend fun runRemotePolicyLoop(
                     LateRouteGrants.tick(context, ProtocolMoveTarget(savedId, "rTorrent", expectedScope,
                         connectionWitness = connectedRemote, ownerCurrent = ownerCurrent) {
                         ClientOperations(RTorrentClientAdapter(connectedRemote))
-                    }, savedId, localAllowed = {
-                        privacyStore.loadInto(privacySession, TransferCollectionStore.LOCAL_ENGINE_SCOPE) &&
-                            privacySession.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE)
-                    }, ownerCurrent = ownerCurrent) > 0
+                    }, savedId, { authority.localAllowed(privacyStore) }, ownerCurrent) > 0
                 }
             }
         }
@@ -219,15 +211,11 @@ internal suspend fun handOffCompletions(
         if (!RemoteBackgroundMonitor.eligible(profile)) return
         val lease = AutomationGate.tryAcquire(id) ?: return
         try {
-            try {
+            // A receiver that fails does not hold back the copies.
+            ClientAutomation.attempt(context, BackgroundFaults.Step.CLIENT_HANDOFF) {
                 CompletionHandoff.runner(context).tick(id, CompletionHandoff.clientBinding(profile), ownerCurrent) {
                     RemoteBackgroundMonitor.reader(profile)
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
-                // As below. A receiver that fails does not hold back the copies.
             }
             // O116: the original torrent comes only through the read-only ruTorrent source export.
             if (copies) RemoteStandingCopies.tick(context, id, CompletionHandoff.clientBinding(profile), ownerCurrent,

@@ -661,7 +661,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val handles: MutableMap<String, TorrentHandle> = Collections.synchronizedMap(LinkedHashMap())
     private val reviewSessionId = java.util.UUID.randomUUID().toString()
     private var reviewSequence = 0L
-    private val nativeReviewTokens = ConcurrentHashMap<String, String>()
+    /** What is remembered per registered transfer, and when each part ends. */
+    private val registrations = LocalRegistrationStates()
+    private val nativeReviewTokens = registrations.map<String>(LocalRegistrationStates.Ends.WITH_HANDLE, fence = true)
     private fun mintReviewToken(): String = "$reviewSessionId:${++reviewSequence}"
     // Keep timed-out requests pending until their real alert arrives: a late
     // alert must not confirm a different save generation.
@@ -678,7 +680,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // mode, with no torrent error; the fenced cache flush still succeeds over
     // a hole that reads back as zeros. Any file_error_alert on this exact
     // native handle therefore revokes "complete on disk" for its lifetime.
-    private val storageFileErrors = ConcurrentHashMap<String, Pair<TorrentHandle, String>>()
+    private val storageFileErrors = registrations.map<Pair<TorrentHandle, String>>(LocalRegistrationStates.Ends.WITH_HANDLE)
     @Volatile private var started = false
     /** What peers and trackers last reported as this device's own address. */
     @Volatile private var externalV4: String? = null
@@ -690,22 +692,22 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     /** Magnets still fetching metadata in upload mode (no payload requests). */
     // An invalid peer response does not establish a permanent failure or permit a retry of Add.
-    private val rejectedMetadata = ConcurrentHashMap.newKeySet<String>()
-    private val awaitingMetadata: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val rejectedMetadata: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_JOB)
+    private val awaitingMetadata: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_JOB)
     /** Explicit Add-and-start consent while magnet metadata is still unresolved. */
-    private val startWhenMetadataArrives: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val startWhenMetadataArrives: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_JOB)
     /** O222: a magnet's BEP 53 `so=` selection, applied exactly when its metadata arrives. */
-    private val magnetSelectOnly = ConcurrentHashMap<String, java.util.BitSet>()
+    private val magnetSelectOnly = registrations.map<java.util.BitSet>(LocalRegistrationStates.Ends.WITH_JOB, fence = true)
     private class StartNotice(val message: String, val selection: Boolean, val requested: java.util.BitSet? = null)
-    private val deferredStartNotices = ConcurrentHashMap<String, StartNotice>()
+    private val deferredStartNotices = registrations.map<StartNotice>(LocalRegistrationStates.Ends.WITH_JOB)
 
-    private val magnetCollisionProblems = ConcurrentHashMap<String, String>()
+    private val magnetCollisionProblems = registrations.map<String>(LocalRegistrationStates.Ends.WITH_JOB)
     // A checked .torrent Add is stopped; another writer may plant a foreign
     // payload file before the FIRST Start. Keep that admission pending until
     // native Start is actually submitted. This is session-only and does NOT
     // prove post-Start/Stop or process-restart ownership.
     private data class CheckedFirstStart(val saveDirectory: File, val paths: List<String>)
-    private val checkedFirstStarts = ConcurrentHashMap<String, CheckedFirstStart>()
+    private val checkedFirstStarts = registrations.map<CheckedFirstStart>(LocalRegistrationStates.Ends.WITH_JOB)
     // Guarded by the engine monitor. The native session owns these paused
     // registrations, but commands and ordinary checkpoints only see handles.
     private val pendingVerifiedAdds = HashMap<String, CheckedFirstStart>()
@@ -714,10 +716,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // finish before the next UI/worker observation, so native PAUSED/CHECKING
     // flags alone cannot distinguish a new request from a duplicate.
     // Explicit recheckStopped remains a separate user-authorized operation.
-    private val stoppedVerificationRequests = ConcurrentHashMap.newKeySet<String>()
-    private val checkedStartProblems = ConcurrentHashMap<String, String>()
-    /** The start problems that are only a refused reservation of a restored job, which a later reservation clears. */
-    private val restoredPathProblems = ConcurrentHashMap.newKeySet<String>()
+    private val stoppedVerificationRequests: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_JOB)
+    private val checkedStartProblems = LocalStartProblems(registrations)
     private val UNCHECKED_REATTACHMENT = tr("engine.local_torrent_engine.reattached_files_need_a_complete_recheck_files",
         "Reattached files need a complete Recheck files before Start")
     private val UNRESOLVED_RENAME = tr("engine.local_torrent_engine.a_file_rename_did_not_finish_its",
@@ -728,8 +728,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val uploadOnlyIntents = LocalUploadOnlyIntents(config.stateDirectory?.let { File(it, "upload-only") })
     private class UnopenedMagnet(val digest: ByteArray, val problem: String)
     private val unopenedMagnets = mutableMapOf<String, UnopenedMagnet>()
-    private val magnetOrderIds = ConcurrentHashMap<String, String>()
-    private val pendingRequestWitnesses = ConcurrentHashMap<String, ByteArray>()
+    private val magnetOrderIds = registrations.map<String>(LocalRegistrationStates.Ends.WITH_JOB)
+    private val pendingRequestWitnesses = registrations.map<ByteArray>(LocalRegistrationStates.Ends.WITH_JOB)
     private val pendingMagnets = LocalPendingMagnets(config.stateDirectory?.let { File(it, "pending-magnets") })
     private val INDETERMINATE_LAYOUT = tr("engine.local_torrent_engine.saving_the_reattachment_did_not_confirm_restart",
         "Saving the reattachment did not confirm. Restart the app's engine before using this transfer; its old and new file layouts " +
@@ -737,12 +737,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     private val UNRESOLVED_BACKING = tr("engine.local_torrent_engine.a_reattached_file_is_no_longer_the",
         "A reattached file is no longer the file that was checked. Start is blocked. Review the file layout in Details.")
     /** Pending layouts whose backing identity no longer matches the review: read-only until a recovery choice. */
-    private val unresolvedBacking = ConcurrentHashMap.newKeySet<String>()
+    private val unresolvedBacking: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_JOB, fence = true)
     /** Registrations whose layout commit threw: fenced from snapshots, Start and Remove until restart. */
-    private val indeterminateLayouts = ConcurrentHashMap.newKeySet<String>()
+    private val indeterminateLayouts: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_SESSION)
     // A confirmed check whose promoted record is being saved and read back; until then the
     // registration keeps both claims and its Start fence, and nothing else may change it.
-    private val promotingMaps = ConcurrentHashMap<String, LocalRetainedFileMap.Record>()
+    private val promotingMaps = registrations.map<LocalRetainedFileMap.Record>(LocalRegistrationStates.Ends.WITH_SESSION)
     /** Test seam: runs just before the durable save of a promoted layout. */
     @Volatile internal var promotionSaveFault: ((String) -> Unit)? = null
     /** Test seam: runs just before each file of a rename changes its name. */
@@ -754,7 +754,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Every Chunks consumer of a backing path uses [backingPath]; the native torrentFile()
      * keeps reporting declared paths for a mapped registration.
      */
-    private val effectiveMaps = ConcurrentHashMap<String, LocalRetainedFileMap.Record>()
+    private val effectiveMaps = registrations.map<LocalRetainedFileMap.Record>(LocalRegistrationStates.Ends.WITH_HANDLE, fence = true)
     // The engine monitor owns each retired identity and its native handle.
     // Null is a confirmed invalid handle. The path claim still stays until
     // a deliberate same-identity Add or a fully stopped native session.
@@ -785,7 +785,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         deleteAlertsObserved.get() to deleteAlertsUnmatched.get()
     // Restored stopped jobs must reclaim their declared paths before another
     // checked torrent can reserve the same backing files in this process.
-    private val restoredNativeJobs = ConcurrentHashMap.newKeySet<String>()
+    private val restoredNativeJobs: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_HANDLE)
     // A different stopped checked job may target the same EMPTY native paths.
     // Reserve declared paths through Start/Stop, not just until the first Start.
     // This in-session exclusion is NOT a durable native ownership boundary.
@@ -1005,7 +1005,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // edge-triggered STOP_WHEN_READY flag is set. Native may fire/clear it
     // before the resume() required to check existing files. Preserve the
     // explicit stopped intent for the exact handle through TORRENT_CHECKED.
-    private val stopAfterMagnetCheck = ConcurrentHashMap<String, TorrentHandle>()
+    private val stopAfterMagnetCheck = registrations.map<TorrentHandle>(LocalRegistrationStates.Ends.WITH_JOB)
 
     /**
      * Non-blocking, handle-fenced completion checkpoint; safe on the alert
@@ -2013,9 +2013,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // O223: SSL listeners stay for the rest of this session once on. Only the
     // plain listen value is route- or config-owned; the SSL entries follow it.
     @Volatile private var sslListening = false
-    private val sslNeedsCertificate: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val sslNeedsCertificate: MutableSet<String> = registrations.set(LocalRegistrationStates.Ends.WITH_JOB)
     // Native handle ids: alert handles must not be retained past their callback.
-    private val sslInstalled = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val sslInstalled = registrations.map<Long>(LocalRegistrationStates.Ends.WITH_JOB)
 
     private fun forgetSsl(key: String) {
         sslInstalled.remove(key)
@@ -2833,7 +2833,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingSaves.cancel(key, old)
                 pendingFlushes.cancel(key, old)
                 handles.remove(key)
-                nativeReviewTokens.remove(key)
+                registrations.retireHandle(key)
                 if (awaitingMetadata.remove(key)) keepMetadataPeers()
                 magnetSelectOnly.remove(key)
                 rejectedMetadata.remove(key)
@@ -2955,14 +2955,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (restoredNativeJobs.contains(key)) {
             val problem = reserveRestoredJobPaths(key, handle).exceptionOrNull()
             if (problem != null) {
-                checkedStartProblems[key] = tr("engine.local_torrent_engine.restored_path_admission",
+                checkedStartProblems.refuseRestoredPath(key, tr("engine.local_torrent_engine.restored_path_admission",
                     "Restored path admission: {problemMessage}",
-                    problem.message)
-                restoredPathProblems += key
+                    problem.message))
                 return null
             }
-            if (restoredPathProblems.remove(key))
-                checkedStartProblems.remove(key)
+            checkedStartProblems.restoredPathReserved(key)
         }
         checkedFirstStarts[key]?.let { pending ->
             // Add's earlier ClearAtObservation is not permission to write
@@ -4507,11 +4505,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 synchronized(handles) { handles[key] = handle }
                 return LocalFileRelink.Uncertain(INDETERMINATE_LAYOUT)
             }
-            nativeReviewTokens.remove(key)
-            effectiveMaps.remove(key)
-            restoredNativeJobs.remove(key)
-            checkedStartProblems.remove(key)
-            storageFileErrors.remove(key)
+            registrations.retireHandle(key)
             // Keep the engine monitor: no Add, Start or Remove may observe the gap.
             if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs))
                 return LocalFileRelink.Uncertain(tr("engine.local_torrent_engine.the_reattachment_is_saved_restart_the_apps",
@@ -4609,12 +4603,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 synchronized(handles) { handles[key] = handle }
                 return LocalFileRelink.Uncertain(INDETERMINATE_LAYOUT)
             }
-            nativeReviewTokens.remove(key)
-            effectiveMaps.remove(key)
+            registrations.retireHandle(key)
             unresolvedBacking.remove(key)
-            restoredNativeJobs.remove(key)
-            checkedStartProblems.remove(key)
-            storageFileErrors.remove(key)
             val restart = tr("engine.local_torrent_engine.the_previous_layout_is_saved_restart_the",
                 "The previous layout is saved; restart the app's engine to finish restoring it")
             if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs)) return LocalFileRelink.Uncertain(restart)
@@ -4652,11 +4642,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             return null to LocalFileRelink.Refused(tr("engine.local_torrent_engine.the_rename_could_not_be_recorded_first",
                 "The rename could not be recorded first; nothing was renamed"))
         }
-        nativeReviewTokens.remove(key)
-        effectiveMaps.remove(key)
-        restoredNativeJobs.remove(key)
-        checkedStartProblems.remove(key)
-        storageFileErrors.remove(key)
+        registrations.retireHandle(key)
         // No native handle may hold or write the file while its name changes.
         if (!removeAndAwaitNativeRetirement(key, handle, drainTimeoutMs)) return null to LocalFileRelink.Uncertain(restart)
         // Native drain can outlive the initial survey. Recheck the entire old map,
@@ -8379,27 +8365,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             browserSessions.remove(key)
         }
         if (browser?.address != null) clearUnusedBrowserStun()
-        forgetSsl(key)
-        nativeReviewTokens.remove(key)
         if (awaitingMetadata.remove(key)) keepMetadataPeers()
-        rejectedMetadata.remove(key)
-        startWhenMetadataArrives.remove(key)
-        stopAfterMagnetCheck.remove(key)
-        magnetCollisionProblems.remove(key)
-        deferredStartNotices.remove(key)
-        stoppedVerificationRequests.remove(key)
-        checkedFirstStarts.remove(key)
-        restoredNativeJobs.remove(key)
-        checkedStartProblems.remove(key)
-        effectiveMaps.remove(key)
+        registrations.retireJob(key)
         // Removing keeps every file where it is; a pending rename intent no longer applies.
         renameJournal?.delete(key)
         uploadOwner?.let { uploadOnlyIntents.clear(it) }
-        magnetSelectOnly.remove(key)
-        pendingRequestWitnesses.remove(key)
-        magnetOrderIds.remove(key)
-        unresolvedBacking.remove(key)
-        storageFileErrors.remove(key)
         pendingFlushes.cancel(key, handle)
         pendingSaves.cancel(key, handle)
         return try {
@@ -9598,24 +9568,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         saveResumeData()
         pendingSaves.cancelAll()
         pendingFlushes.cancelAll()
-        storageFileErrors.clear()
         synchronized(handles) {
             handles.clear()
             browserSessions.clear()
         }
-        awaitingMetadata.clear()
         unopenedMagnets.clear()
-        pendingRequestWitnesses.clear()
-        magnetOrderIds.clear()
-        rejectedMetadata.clear()
-        startWhenMetadataArrives.clear()
-        stopAfterMagnetCheck.clear()
-        magnetCollisionProblems.clear()
-        deferredStartNotices.clear()
-        stoppedVerificationRequests.clear()
-        checkedFirstStarts.clear()
-        restoredNativeJobs.clear()
-        checkedStartProblems.clear()
+        registrations.closing()
         nativeStopping = true
         session.stop()
         appliedRoute = null
@@ -9630,12 +9588,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         resumeEvents?.close()
         resumeEvents = null
         retiredNativeHandles.clear()
-        nativeReviewTokens.clear()
         synchronized(webSeedFailures) { webSeedFailures.clear() }
-        indeterminateLayouts.clear()
-        promotingMaps.clear()
-        unresolvedBacking.clear()
-        effectiveMaps.clear()
+        registrations.closed()
         // The native session has stopped before its in-process path claims
         // are discarded. This does not grant ownership to any restored job.
         checkedPayloadReservations.clear()
@@ -9845,10 +9799,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             // and visible, with a refusal until the conflict is resolved.
             admission = reserveRestoredJobPaths(key, restored)
             if (admission.isFailure) {
-                checkedStartProblems[key] = tr("engine.local_torrent_engine.restored_path_admission_2",
+                checkedStartProblems.refuseRestoredPath(key, tr("engine.local_torrent_engine.restored_path_admission_2",
                     "Restored path admission: {exceptionOrNullMessage}",
-                    admission.exceptionOrNull()?.message)
-                restoredPathProblems += key
+                    admission.exceptionOrNull()?.message))
             }
             // An unverified reviewed map carries no trusted pieces and Start stays refused
             // until an explicit stopped Recheck files promotes it (promoteCheckedMap).
