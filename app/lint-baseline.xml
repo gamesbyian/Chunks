@@ -1,0 +1,2278 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.1.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.1.1)" variant="all" version="9.1.1">
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                try { preferences(context).edit().apply(edit).commit() }"
+        errorLine2="                                                              ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AppearancePreferences.kt"
+            line="44"
+            column="63"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            .edit().putBoolean(KEY_ENABLED, enabled).commit()"
+        errorLine2="                                                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ClipboardMagnetPrefill.kt"
+            line="46"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        val saved = try { prefs.edit().apply(change).commit() } catch (_: RuntimeException) { false }"
+        errorLine2="                                                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ConfirmedPreferenceEdits.kt"
+            line="37"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        if (wait) edit.commit() else { edit.apply(); true }"
+        errorLine2="                       ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ConnectionPresetStore.kt"
+            line="37"
+            column="24"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        drafts.edit().remove(key).commit()"
+        errorLine2="                                  ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DeliveryFolderSync.kt"
+            line="101"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                .putBoolean(&quot;auto_start&quot;, settings.autoStartAfterIntake).commit()"
+        errorLine2="                                                                         ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryGate.kt"
+            line="99"
+            column="74"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="    @Synchronized fun clear() { cache = LinkedHashSet(); prefs.edit().remove(K).commit() }"
+        errorLine2="                                                                                ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt"
+            line="440"
+            column="81"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        writer.commit()"
+        errorLine2="               ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt"
+            line="268"
+            column="16"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(key, record.encode()).putString(ownerKey(key), scopeDigest).commit()"
+        errorLine2="                                                                                               ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="44"
+            column="96"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                if (ownerCurrent()) transaction.commit()"
+        errorLine2="                                                ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="87"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putStringSet(AFTER_METADATA, (existing + request).toHashSet()).commit()"
+        errorLine2="                                                                                        ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="132"
+            column="89"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putStringSet(AFTER_METADATA, now.toHashSet()).commit()"
+        errorLine2="                                                                       ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="181"
+            column="72"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                .commit()"
+        errorLine2="                 ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="193"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                if (retained != saved) prefs.edit().putStringSet(AFTER_METADATA, retained).commit()"
+        errorLine2="                                                                                           ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="234"
+            column="92"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().remove(key).remove(ownerKey(key)).commit()"
+        errorLine2="                                                           ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="242"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        prefs.edit().putBoolean(DEFAULT_NEW_ADDS + scope, enabled).commit()"
+        errorLine2="                                                                   ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderController.kt"
+            line="257"
+            column="68"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        prefs(context).edit().putStringSet(PACKS, rows.mapTo(HashSet(), ::line)).putString(ACTIVE, active).commit()"
+        errorLine2="                                                                                                           ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/l10n/LanguageStore.kt"
+            line="116"
+            column="108"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                .putBoolean(NESTED, values.nested).putBoolean(NESTED_SETS, values.nestedSets).commit()"
+        errorLine2="                                                                                              ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalArchiveAutomaticSettings.kt"
+            line="212"
+            column="95"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                try { store.edit().putInt(WEB_SEED_LIMIT, reviewed.saved).commit() }"
+        errorLine2="                                                                          ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalEngineHolder.kt"
+            line="303"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        fun forget(owner: String) { prefs.edit().remove(sha256(owner.toByteArray())).commit() }"
+        errorLine2="                                                                                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFolderDelivery.kt"
+            line="307"
+            column="86"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            try { prefs.edit().clear().commit() } catch (_: RuntimeException) { false }"
+        errorLine2="                                       ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/PhoneSpeedRules.kt"
+            line="114"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            } }.toString()).commit()"
+        errorLine2="                            ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/PhoneSpeedRules.kt"
+            line="121"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            else prefs.edit().putLong(&quot;epoch&quot;, ms).commit()"
+        errorLine2="                                                   ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/seeding/PreferencesAssignmentStore.kt"
+            line="44"
+            column="52"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            val committed = try { editor.commit() } catch (_: SecurityException) { false }"
+        errorLine2="                                         ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RecentRemotePlaceStore.kt"
+            line="48"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(prefKey, packed).commit()"
+        errorLine2="                                                    ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RecentRemotePlaceStore.kt"
+            line="87"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        if (parent == null) prefs.edit().remove(prefKey).commit()"
+        errorLine2="                                                         ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RecentRemotePlaceStore.kt"
+            line="107"
+            column="58"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        else prefs.edit().putString(prefKey, parent).commit()"
+        errorLine2="                                                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RecentRemotePlaceStore.kt"
+            line="109"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        prefs.edit().putString(&quot;list&quot;, Base64.encodeToString(SealedBlob.seal(keys.encryptionKey(), raw), Base64.NO_WRAP)).commit()"
+        errorLine2="                                                                                                                          ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RecoverySignIns.kt"
+            line="62"
+            column="123"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(&quot;roster&quot;, encoded).commit()"
+        errorLine2="                                                      ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RememberedRemoteProfileRoster.kt"
+            line="246"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(&quot;roster&quot;, encoded).commit()"
+        errorLine2="                                                      ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RememberedRemoteProtocolProfiles.kt"
+            line="222"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(K_ENTRIES, JSONArray().apply { all.forEach { put(encode(it)) } }.toString()).commit()"
+        errorLine2="                                                                                                                ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteBackgroundMonitor.kt"
+            line="178"
+            column="113"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            edit.commit().also { saved -> if (!saved &amp;&amp; on) prefs.edit().remove(key).apply() }"
+        errorLine2="                 ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/seeding/RemoteSeeding.kt"
+            line="322"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(K_WATCHES, JSONArray().apply { next.forEach { put(encode(it)) } }.toString()).commit()"
+        errorLine2="                                                                                                                 ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteStallRecovery.kt"
+            line="211"
+            column="114"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        if (!saved) prefs.edit().putString(K_WATCHES, before).commit()"
+        errorLine2="                                                              ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteStallRecovery.kt"
+            line="213"
+            column="63"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            try { prefs.edit().remove(profileId).commit() } catch (_: RuntimeException) { false }"
+        errorLine2="                                                 ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteTrafficHistory.kt"
+            line="161"
+            column="50"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                edit.commit()"
+        errorLine2="                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteTrafficHistory.kt"
+            line="169"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="            prefs.edit().putString(profileId, record.toString()).commit()"
+        errorLine2="                                                                 ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteTrafficHistory.kt"
+            line="198"
+            column="66"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        return try { prefs.edit().putString(KEY, encode(snapshot)).commit() } catch (_: RuntimeException) { false }"
+        errorLine2="                                                                   ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/seeding/SeedingRuleStore.kt"
+            line="55"
+            column="68"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                edit.commit()"
+        errorLine2="                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferMoveControl.kt"
+            line="171"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                edit.commit()"
+        errorLine2="                     ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferMoveControl.kt"
+            line="193"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="CommitPrefEdits"
+        message="`SharedPreferences.edit()` without a corresponding `commit()` or `apply()` call"
+        errorLine1="            try { prefs.edit().block().commit() } catch (_: RuntimeException) { false }"
+        errorLine2="                  ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/CompletionHandoff.kt"
+            line="455"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="CommitPrefEdits"
+        message="`SharedPreferences.edit()` without a corresponding `commit()` or `apply()` call"
+        errorLine1="            try { prefs.edit().block().commit() } catch (_: RuntimeException) { false }"
+        errorLine2="                  ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntake.kt"
+            line="393"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="CommitPrefEdits"
+        message="`SharedPreferences.edit()` without a corresponding `commit()` or `apply()` call"
+        errorLine1="                val change = prefs.edit().putString(entriesKey, encode(next, writeEntry))"
+        errorLine2="                             ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TimedChangeJournal.kt"
+            line="67"
+            column="30"/>
+    </issue>
+
+    <issue
+        id="SuspiciousIndentation"
+        message="Suspicious indentation: This is indented but is not continuing the previous expression (`val clipboardPrefill`...)"
+        errorLine1="        optionsCategory?.let { OptionsCategoryTitle(it, Modifier.padding(top = 12.dp)"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsPane.kt"
+            line="256"
+            column="9"/>
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsPane.kt"
+            line="254"
+            column="5"
+            message="Previous statement here"/>
+    </issue>
+
+    <issue
+        id="AppLinkUrlError"
+        message="Scheme matching is case sensitive and should only use lower-case characters"
+        errorLine1="                &lt;data android:scheme=&quot;MAGNET&quot; />"
+        errorLine2="                                      ~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="101"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="                label = { Text(day.getDisplayName(TextStyle.SHORT, Locale.getDefault())) }, enabled = enabled,"
+        errorLine2="                                                                   ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalSpeedCalendarSettings.kt"
+            line="287"
+            column="68"/>
+    </issue>
+
+    <issue
+        id="NonObservableLocale"
+        message="Reading locale in a non-observable way in a composable function"
+        errorLine1="            val format = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())"
+        errorLine2="                                                                                             ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/UnifiedTransferDetailPanel.kt"
+            line="383"
+            column="94"/>
+    </issue>
+
+    <issue
+        id="ComposableNaming"
+        message="Composable functions with a return type should start with a lowercase letter"
+        errorLine1="internal fun CompareWebhookLog(history: List&lt;Receipt>, enabled: Boolean): ReceiverLogComparison? {"
+        errorLine2="             ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CompletionHistoryFilter.kt"
+            line="71"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ComposableNaming"
+        message="Composable functions with a return type should start with a lowercase letter"
+        errorLine1="private fun TrackerTimeRemaining(review: TrackerReview, tracker: LanSeedTracker?): Boolean {"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/LanSeedTrackerPanel.kt"
+            line="407"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ComposableNaming"
+        message="Composable functions with a return type should start with a lowercase letter"
+        errorLine1="internal fun LocalTrackerTierOrder("
+        errorLine2="             ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalDetailsTrackers.kt"
+            line="246"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ComposableNaming"
+        message="Composable functions with a return type should start with a lowercase letter"
+        errorLine1="internal fun RunWithDocument("
+        errorLine2="             ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/QBittorrentRunControl.kt"
+            line="535"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ComposableNaming"
+        message="Composable functions with a return type should start with a lowercase letter"
+        errorLine1="internal fun RemoteAddPlaceCopyOwner(generation: Any, current: () -> Boolean): DetailCopyOwner {"
+        errorLine2="             ~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteAddPlaceCopy.kt"
+            line="24"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ComposableNaming"
+        message="Composable functions with a return type should start with a lowercase letter"
+        errorLine1="internal fun SnapshotChoiceImport(source: PendingLocalAdd, enabled: Boolean): SnapshotAddChoices? ="
+        errorLine2="             ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/snapshots/SnapshotChoiceImport.kt"
+            line="37"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenHeightDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="            val tall = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .6f"
+        errorLine2="                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DetailsSections.kt"
+            line="376"
+            column="24"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenHeightDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="        LocalConfiguration.current.screenHeightDp.dp.roundToPx()"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt"
+            line="746"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenWidthDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="    val width = minOf(LocalConfiguration.current.screenWidthDp - 32, 560).dp"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ReviewableAlertDialog.kt"
+            line="54"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenHeightDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="                Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(max = (LocalConfiguration.current.screenHeightDp / 3).dp),"
+        errorLine2="                                                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ReviewableAlertDialog.kt"
+            line="63"
+            column="88"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenHeightDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="    val most = LocalConfiguration.current.screenHeightDp.dp * .45f"
+        errorLine2="               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferSelection.kt"
+            line="57"
+            column="16"/>
+    </issue>
+
+    <issue
+        id="ConfigurationScreenWidthHeight"
+        message="Using Configuration.screenWidthDp instead of LocalWindowInfo.current.containerSize"
+        errorLine1="    if (LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale &lt; 260f) SecondaryScrollableTabRow(chosen.ordinal, containerColor = ChunksColors.Background,"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferViewModal.kt"
+            line="163"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="ModifierFactoryExtensionFunction"
+        message="Modifier factory functions should be extensions on Modifier"
+        errorLine1="private fun stripActionModifier(action: StripAction) ="
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ActivityStrip.kt"
+            line="122"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ModifierFactoryExtensionFunction"
+        message="Modifier factory functions should be extensions on Modifier"
+        errorLine1="internal fun rowReviewTarget(environment: String, hash: String, review: TransferRowReview,"
+        errorLine2="             ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferRowSwipe.kt"
+            line="88"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="internal fun AskYourAgent(screen: String, question: String? = null, modifier: Modifier = Modifier) ="
+        errorLine2="                                                                    ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AgentHelp.kt"
+            line="116"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    tint: Color = androidx.compose.material3.LocalContentColor.current, modifier: Modifier = Modifier"
+        errorLine2="                                                                        ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ChunksComponents.kt"
+            line="93"
+            column="73"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ChunksComponents.kt"
+            line="449"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Optional Modifier parameter should have a default value of `Modifier`"
+        errorLine1="    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ChunksComponents.kt"
+            line="449"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="    createActionModifier: Modifier = Modifier,"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CollectionNameManager.kt"
+            line="30"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="    actions: Modifier = Modifier,"
+        errorLine2="    ~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CombinedTransferCard.kt"
+            line="104"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    actions: Modifier = Modifier,"
+        errorLine2="    ~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CombinedTransferCard.kt"
+            line="104"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="private fun CardDetails(open: Modifier) {"
+        errorLine2="                        ~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CombinedTransferCard.kt"
+            line="160"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="internal fun DashboardAction(action: DetailsAction, cell: Modifier, content: @Composable (Modifier) -> Unit) {"
+        errorLine2="                                                    ~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DetailsSections.kt"
+            line="196"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="internal fun AppMark(app: ComponentName, size: Dp = 40.dp, modifier: Modifier = Modifier) {"
+        errorLine2="                                                           ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ExternalApps.kt"
+            line="88"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="private fun OutsideAddressReview(review: TrackerReview, enabled: Boolean, button: Modifier, use: (LanSeedTracker.Outside) -> Unit) {"
+        errorLine2="                                                                          ~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/LanSeedTrackerPanel.kt"
+            line="369"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="internal fun LocalArchiveOptions(headingModifier: Modifier = Modifier, reviewVisible: () -> Boolean = { true }) {"
+        errorLine2="                                 ~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalArchiveControls.kt"
+            line="44"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be named modifier"
+        errorLine1="private fun ReviewedRemoveTile(reviewing: Boolean, enabled: Boolean, cell: Modifier, onClick: () -> Unit) = ActionTile("
+        errorLine2="                                                                     ~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt"
+            line="156"
+            column="70"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="                               modifier: Modifier = Modifier) {"
+        errorLine2="                               ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt"
+            line="58"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="                              modifier: Modifier = Modifier, summary: (@Composable () -> Unit)? = null,"
+        errorLine2="                              ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt"
+            line="221"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="                                  compact: Boolean = false, modifier: Modifier = Modifier, onReview: (TransferRowReview) -> Unit) {"
+        errorLine2="                                                            ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferRowSwipe.kt"
+            line="225"
+            column="61"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier,"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/UniversalAddSourceSection.kt"
+            line="51"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="ModifierParameter"
+        message="Modifier parameter should be the first optional parameter"
+        errorLine1="    modifier: Modifier = Modifier,"
+        errorLine2="    ~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/VerifiedAddScreen.kt"
+            line="1674"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="MutableCollectionMutableState"
+        message="Creating a MutableState object with a mutable collection type"
+        errorLine1="    val state = rememberSaveable { mutableStateOf&lt;ArrayList&lt;String>?>(null) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CombinedDetailSelection.kt"
+            line="48"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="MutableCollectionMutableState"
+        message="Creating a MutableState object with a mutable collection type"
+        errorLine1="    var searchIds by rememberSaveable { mutableStateOf&lt;ArrayList&lt;String>?>(null) }"
+        errorLine2="                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/DiscoverScreen.kt"
+            line="104"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="CustomX509TrustManager"
+        message="Implementing a custom `X509TrustManager` is error-prone and likely to be insecure. It is likely to disable certificate validation altogether, and is non-trivial to implement correctly without calling Android&apos;s default implementation."
+        errorLine1="    private inner class Pinned : X509TrustManager {"
+        errorLine2="                        ~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/rpc/ClientTrust.kt"
+            line="96"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="DataExtractionRules"
+        message="The attribute `android:allowBackup` is deprecated from Android 12 and higher and may be removed in future versions. Consider adding the attribute `android:dataExtractionRules` specifying an `@xml` resource which configures cloud backups and device transfers on Android 12 and higher."
+        errorLine1="        android:allowBackup=&quot;false&quot;"
+        errorLine2="                             ~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="32"
+            column="30"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 29"
+        errorLine1="                } else if (!verifying &amp;&amp; checked == null &amp;&amp; android.os.Build.VERSION.SDK_INT >= 29) {"
+        errorLine2="                                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DownloadsPublicationHistory.kt"
+            line="254"
+            column="61"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 29"
+        errorLine1="                if (selected == null &amp;&amp; checked == null &amp;&amp; android.os.Build.VERSION.SDK_INT >= 29)"
+        errorLine2="                                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DownloadsPublicationHistory.kt"
+            line="259"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 29"
+        errorLine1="            val android = try { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }"
+        errorLine2="                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/engine/LocalResumeEventStore.kt"
+            line="116"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 29"
+        errorLine1="            val android = try { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q }"
+        errorLine2="                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/engine/LocalResumeStore.kt"
+            line="25"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is never &lt; 29"
+        errorLine1="        if (Build.VERSION.SDK_INT &lt; 29) return Review.Blocked(tr(&quot;storage.owned_media_store_copy_removal.removing_copies_needs_android_10_or_later&quot;,"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreCopyRemoval.kt"
+            line="209"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 29"
+        errorLine1="        require(Build.VERSION.SDK_INT >= 29) { tr(&quot;storage.owned_media_store_document_publication.scoped_mediastore_requires_android_10_or_later&quot;,"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/storage/OwnedMediaStoreDocumentPublication.kt"
+            line="304"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="Unnecessary; `SDK_INT` is always >= 29"
+        errorLine1="        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/storage/PrivateStateFileReader.kt"
+            line="30"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 29. Merge all the resources in this folder into `mipmap-anydpi`.">
+        <location
+            file="src/main/res/mipmap-anydpi-v26"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `AppearancePreferences` which has field `initializedFor` pointing to `Context`); this is a memory leak"
+        errorLine1="/** Theme and colour edits share a file and one reviewed commit boundary. */"
+        errorLine2="^">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AppearancePreferences.kt"
+            line="15"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields; this is a memory leak"
+        errorLine1="    private var initializedFor: Context? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AppearancePreferences.kt"
+            line="18"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `ChunksMedia` which has field `app` pointing to `Context`); this is a memory leak"
+        errorLine1="        @Volatile private var instance: ChunksMedia? = null"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ChunksMedia.kt"
+            line="231"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `FeedSubscriptionStore` which has field `app` pointing to `Context`); this is a memory leak"
+        errorLine1="    @Volatile private var sources: FeedSubscriptionStore? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt"
+            line="449"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `DownloadSignInStore` which has field `app` pointing to `Context`); this is a memory leak"
+        errorLine1="        @Volatile private var installed: DownloadSignInStore? = null"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DownloadSignIns.kt"
+            line="98"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `HomeServices` which has field `app` pointing to `Context`); this is a memory leak"
+        errorLine1="/**"
+        errorLine2="^">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/HomeServices.kt"
+            line="14"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields; this is a memory leak"
+        errorLine1="    @Volatile private var app: Context? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/HomeServices.kt"
+            line="27"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `LanguageStore` which has field `loadedFor` pointing to `Context`); this is a memory leak"
+        errorLine1="/**"
+        errorLine2="^">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/l10n/LanguageStore.kt"
+            line="14"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields; this is a memory leak"
+        errorLine1="    private var loadedFor: Context? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/l10n/LanguageStore.kt"
+            line="27"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `ProxySignInStore` which has field `app` pointing to `Context`); this is a memory leak"
+        errorLine1="        @Volatile private var instance: ProxySignInStore? = null"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProxySignInStore.kt"
+            line="66"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields (static reference to `SetupCompletion` which has field `loadedFor` pointing to `Context`); this is a memory leak"
+        errorLine1="/**"
+        errorLine2="^">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/SetupCompletion.kt"
+            line="46"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields; this is a memory leak"
+        errorLine1="    private var loadedFor: Context? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/SetupCompletion.kt"
+            line="66"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember { mutableStateOf(0) }"
+        errorLine2="                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AdditionalClientInspection.kt"
+            line="225"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(review) { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AdditionalClientInspection.kt"
+            line="539"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(review) { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AdditionalClientInspection.kt"
+            line="614"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var editRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/AppNotificationOptions.kt"
+            line="58"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var requested by mutableStateOf(0)"
+        errorLine2="                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ClientBatchMove.kt"
+            line="401"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var now by remember { mutableStateOf(System.currentTimeMillis()) }"
+        errorLine2="                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/CombinedTransfersScreen.kt"
+            line="605"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var scanRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/CreateTorrentScreen.kt"
+            line="125"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(result) { mutableStateOf(0) }"
+        errorLine2="                                    ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/CreateTorrentScreen.kt"
+            line="778"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(sources) { mutableStateOf(sources.indexOf(lastMember).coerceAtLeast(0) / 5 * 5) }"
+        errorLine2="                                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DeliveryFolderPanel.kt"
+            line="32"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var seenRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/DiscoverScreen.kt"
+            line="121"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var days by remember(feed) { mutableStateOf(existing?.utcDays ?: 127) }"
+        errorLine2="                                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt"
+            line="344"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var limit by remember(feed) { mutableStateOf(existing?.perCheck ?: FeedAutoIntake.MAX_PER_CHECK) }"
+        errorLine2="                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt"
+            line="349"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var hours by remember(feed) { mutableStateOf(existing?.intervalHours ?: 1) }"
+        errorLine2="                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/FeedAutoIntakeSection.kt"
+            line="350"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(initialOrder) { mutableStateOf(0) }"
+        errorLine2="                                         ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderPanel.kt"
+            line="72"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(query) { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FinishInOrderPanel.kt"
+            line="505"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var revision by remember(profileId, registration) { mutableStateOf(0) }"
+        errorLine2="                                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/FullIdentityFinishInOrder.kt"
+            line="41"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var reviewMs by remember(review) { mutableStateOf(reviewTime()) }"
+        errorLine2="                                       ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/LanSeedTrackerPanel.kt"
+            line="409"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var listenerMs by remember(tracker) { mutableStateOf(tracker?.remainingMillis() ?: 0L) }"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/LanSeedTrackerPanel.kt"
+            line="410"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var chosen by rememberSaveable { mutableStateOf(0) }"
+        errorLine2="                                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LanguageOptions.kt"
+            line="206"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var group by remember(infoHash) { mutableStateOf(0) }"
+        errorLine2="                                      ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalArchiveInventoryPanel.kt"
+            line="46"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(infoHash) { mutableStateOf(0) }"
+        errorLine2="                                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalArchiveInventoryPanel.kt"
+            line="47"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var copied by mutableStateOf(0L)"
+        errorLine2="                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalCandidateCopyReview.kt"
+            line="41"
+            column="19"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var reportClock by remember { mutableStateOf(System.currentTimeMillis()) }"
+        errorLine2="                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalDataBudgetOptions.kt"
+            line="151"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var acceptedAt by mutableStateOf(0L)"
+        errorLine2="                      ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalDeviceInventory.kt"
+            line="74"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var requestedPage by remember(transferKey, files.size) { mutableStateOf(0) }"
+        errorLine2="                                                             ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalEngineParts.kt"
+            line="694"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var moveRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt"
+            line="318"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    val aliasRevisionState = remember { mutableStateOf(0) }"
+        errorLine2="                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt"
+            line="321"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var transferPage by remember { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt"
+            line="335"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(infoHash) { mutableStateOf(0) }"
+        errorLine2="                                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFileInspectionPanel.kt"
+            line="66"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var manifestPage by remember(infoHash) { mutableStateOf(0) }"
+        errorLine2="                                             ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFileInspectionPanel.kt"
+            line="71"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var sampledAt by remember { mutableStateOf(0L) }"
+        errorLine2="                                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFileRename.kt"
+            line="241"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(result, reviewing) { mutableStateOf(0) }"
+        errorLine2="                                               ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFilesOnDiskCheck.kt"
+            line="95"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(owner, engine) { mutableStateOf(0) }"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFolderHistoryReview.kt"
+            line="34"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var sampledAt by remember { mutableStateOf(0L) }"
+        errorLine2="                                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFolderRename.kt"
+            line="152"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(source) { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/LocalMediaComparison.kt"
+            line="33"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var dispatched by mutableStateOf(0)"
+        errorLine2="                      ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalMergeProgress.kt"
+            line="18"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var read by mutableStateOf(0L)"
+        errorLine2="                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalMergeProgress.kt"
+            line="19"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    val indexScroll = indexScrollOverride ?: rememberSaveable { mutableStateOf(0) }"
+        errorLine2="                                                                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsNavigation.kt"
+            line="101"
+            column="65"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(map, layer) { mutableStateOf(0) }"
+        errorLine2="                                       ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalPieceMapPanel.kt"
+            line="150"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="                    var policyRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalQueueActivityOptions.kt"
+            line="65"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var group by remember(infoHash, review) { mutableStateOf(0) }"
+        errorLine2="                                              ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalSevenZipInventoryPanel.kt"
+            line="84"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(rows) { mutableStateOf(0) }"
+        errorLine2="                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalSftpEntry.kt"
+            line="486"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var request by remember { mutableStateOf(0) }"
+        errorLine2="                              ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalStoppedSwarmPanel.kt"
+            line="559"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var read by remember { mutableStateOf(0L) }"
+        errorLine2="                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalStoppedSwarmPanel.kt"
+            line="1002"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var refresh by remember(context) { mutableStateOf(0) }"
+        errorLine2="                                       ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalStoragePanel.kt"
+            line="120"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var refresh by remember { mutableStateOf(0) }"
+        errorLine2="                              ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalV2DetailsFiles.kt"
+            line="83"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember { mutableStateOf(0) }"
+        errorLine2="                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalWebDavDeliveryPanel.kt"
+            line="82"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var legacyCount by remember { mutableStateOf(0) }"
+        errorLine2="                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalZipExtractionPanel.kt"
+            line="165"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var index by remember(infoHash, review) { mutableStateOf(0) }"
+        errorLine2="                                              ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalZipTransferPanel.kt"
+            line="40"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var recentPlaceRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/MainActivity.kt"
+            line="474"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    val localOptionsIndexScroll = rememberSaveable { mutableStateOf(0) }"
+        errorLine2="                                                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/MainActivity.kt"
+            line="1968"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(source) { mutableStateOf(0) }"
+        errorLine2="                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/MediaTechnicalDetails.kt"
+            line="186"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by mutableStateOf(0)"
+        errorLine2="                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/NameReviewPages.kt"
+            line="16"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var probe by remember(operations) { mutableStateOf(0) }"
+        errorLine2="                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolAddScreen.kt"
+            line="235"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var folderShortcutRevision by remember(operations) { mutableStateOf(0) }"
+        errorLine2="                                                         ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolAddScreen.kt"
+            line="249"
+            column="58"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var requested by remember(files, query, changesOnly) { mutableStateOf(0) }"
+        errorLine2="                                                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt"
+            line="1166"
+            column="60"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var settled by remember(client, hash) { mutableStateOf(0) }"
+        errorLine2="                                            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt"
+            line="1579"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember(map) { mutableStateOf(0) }"
+        errorLine2="                                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolPieceMapPanel.kt"
+            line="314"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var revision by remember(hash, accountScope) { mutableStateOf(0) }"
+        errorLine2="                                                   ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProtocolSeedingExplanation.kt"
+            line="55"
+            column="52"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var revision by remember { mutableStateOf(0) }"
+        errorLine2="                               ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ProxySignInStore.kt"
+            line="80"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(entries, query, changes, filter) { mutableStateOf(0) }"
+        errorLine2="                                                             ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/discovery/PublicManifestReview.kt"
+            line="357"
+            column="62"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var page by remember { mutableStateOf(1) }"
+        errorLine2="                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/PublicReleaseListingPanel.kt"
+            line="43"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var changes by remember { mutableStateOf(0) }"
+        errorLine2="                              ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RecoveryPanel.kt"
+            line="307"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="        var count by mutableStateOf(0L)"
+        errorLine2="                     ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/RemoteCreateSeedPanel.kt"
+            line="103"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="                var page by remember(scope, hash, upNext, names, query) { mutableStateOf(0) }"
+        errorLine2="                                                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteFinishInOrderPanel.kt"
+            line="457"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(files, query) { mutableStateOf(0) }"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt"
+            line="454"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var collectionPage by remember(scope) { mutableStateOf(0) }"
+        errorLine2="                                            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteScreens.kt"
+            line="1931"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var tick by remember { mutableStateOf(0) }"
+        errorLine2="                           ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/RemoteStallRecovery.kt"
+            line="555"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var requested by remember(files) { mutableStateOf(0) }"
+        errorLine2="                                       ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/ReportedTransferDetails.kt"
+            line="130"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var shown by remember(candidate, display) { mutableStateOf(0) }"
+        errorLine2="                                                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/SimilarTransfersSection.kt"
+            line="120"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var nextToken by remember(detail.key, readOwner) { mutableStateOf(0) }"
+        errorLine2="                                                       ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/SlowDownloadDiagnosisSection.kt"
+            line="82"
+            column="56"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by remember(policy, text, tracker, size, alias, private) { mutableStateOf(-1) }"
+        errorLine2="                                                                         ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/SmartRoutingSettingsScreen.kt"
+            line="438"
+            column="74"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var requestedPage by rememberSaveable(remote, hash) { mutableStateOf(0) }"
+        errorLine2="                                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferFilePager.kt"
+            line="80"
+            column="59"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var selectedIndex by rememberSaveable(remote, hash) { mutableStateOf(-1) }"
+        errorLine2="                                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferFilePager.kt"
+            line="82"
+            column="59"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="        mutableStateOf(file.priority)"
+        errorLine2="        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferFilePriorityControl.kt"
+            line="48"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="        mutableStateOf(-1L)"
+        errorLine2="        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferLifecycleControl.kt"
+            line="61"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="        mutableStateOf(-1L)"
+        errorLine2="        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferLifecycleControl.kt"
+            line="64"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var activityAtRevision by remember(transfer.hash) { mutableStateOf(-1L) }"
+        errorLine2="                                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransferLifecycleControl.kt"
+            line="73"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var position by remember(state.key, state.artwork, current) { mutableStateOf(current?.let(TileFocus::percent) ?: 50) }"
+        errorLine2="                                                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaComponents.kt"
+            line="692"
+            column="67"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var percent by remember(bitmap, current) { mutableStateOf(current?.let(TileFocus::percent) ?: 50) }"
+        errorLine2="                                               ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaComponents.kt"
+            line="1213"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var ruleVersion by remember { mutableStateOf(0) }"
+        errorLine2="                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt"
+            line="66"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var generation by remember { mutableStateOf(0) }"
+        errorLine2="                                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt"
+            line="240"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var rulesRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                    ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/media/ui/TransferMediaRoutes.kt"
+            line="260"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var readied by remember(client, hash) { mutableStateOf(0) }"
+        errorLine2="                                            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/TransmissionRecoveryPanel.kt"
+            line="62"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var progressRevision by remember { mutableStateOf(0) }"
+        errorLine2="                                       ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/VerifiedAddScreen.kt"
+            line="221"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var defaultReadRevision by remember(remote) { mutableStateOf(0) }"
+        errorLine2="                                                  ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/VerifiedAddScreen.kt"
+            line="345"
+            column="51"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var minutes by remember(disclosure) { mutableStateOf(1) }"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/WatchedAddSchedule.kt"
+            line="187"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableLongStateOf` instead of `mutableStateOf`"
+        errorLine1="    var seconds by remember(disclosure) { mutableStateOf(0L) }"
+        errorLine2="                                          ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/WatchedAddSchedule.kt"
+            line="191"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.chunks_product_name` appears to be unused">
+        <location
+            file="build.gradle.kts"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        if (root.usableSpace &lt; SPACE_MARGIN ||"
+        errorLine2="                 ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/CreateSeedCopy.kt"
+            line="79"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="            root.usableSpace - SPACE_MARGIN &lt; expected.totalBytes)"
+        errorLine2="                 ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/CreateSeedCopy.kt"
+            line="80"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="    val free = place.root.let { if (it.exists()) it else it.parentFile }?.usableSpace ?: 0L"
+        errorLine2="                                                                          ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/create/CreateTorrentScreen.kt"
+            line="696"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        val free = try { LocalDownloadPlaces.measuredRoot(context)?.usableSpace } catch (_: Exception) { null }"
+        errorLine2="                                                                    ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/DiagnosticSummary.kt"
+            line="100"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="                Root.COLUMN_AVAILABLE_BYTES to base.usableSpace"
+        errorLine2="                                                    ~~~~~~~~~~~">
+        <location
+            file="src/debug/java/io/github/gamesbyian/chunks/debug/FixtureDocumentsProvider.kt"
+            line="80"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        val free = try { context.getExternalFilesDir(null)?.usableSpace } catch (_: Exception) { null }"
+        errorLine2="                                                            ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalDownloadsCopyNames.kt"
+            line="39"
+            column="61"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        if (needed > 0 &amp;&amp; offers.first().place.root.usableSpace &lt; needed + LocalPayloadCopy.SPACE_MARGIN_BYTES)"
+        errorLine2="                                                    ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalFileReattachment.kt"
+            line="120"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="                plan.place.root.usableSpace &lt; job.readSize + LocalPayloadCopy.SPACE_MARGIN_BYTES) return stopped()"
+        errorLine2="                                ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalMemberRecovery.kt"
+            line="197"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        usableSpace: (File) -> Long = { it.usableSpace },"
+        errorLine2="                                           ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCopy.kt"
+            line="159"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="                root.usableSpace &lt; target.size + LocalPayloadCopy.SPACE_MARGIN_BYTES) return blocked(REFUSED)"
+        errorLine2="                     ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalStoppedReconstruction.kt"
+            line="277"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        if (!fits(bytes, cache.usableSpace, cache.totalSpace))"
+        errorLine2="                               ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/LocalZipTransferExtraction.kt"
+            line="228"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        if (large &amp;&amp; stage.parentFile?.let { it.usableSpace > record.size - stage.length() + record.size } != true) return null"
+        errorLine2="                                                ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/SftpRetrieval.kt"
+            line="171"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="                if (large &amp;&amp; stage.parentFile?.let { it.usableSpace &lt; MIN_FREE_AFTER_FAILURE } == true) stage.delete()"
+        errorLine2="                                                        ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/SftpRetrieval.kt"
+            line="179"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="        if (stage.parentFile?.let { it.usableSpace > record.size - stage.length() + record.size } != true) return false"
+        errorLine2="                                       ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/WebDavRetrieval.kt"
+            line="52"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="UsableSpace"
+        message="Consider also using `StorageManager#getAllocatableBytes` and `allocateBytes` which will consider clearable cached data"
+        errorLine1="            if (stage.parentFile?.let { it.usableSpace &lt; MIN_FREE_AFTER_FAILURE } == true) stage.delete()"
+        errorLine2="                                           ~~~~~~~~~~~">
+        <location
+            file="src/main/java/io/github/gamesbyian/chunks/WebDavRetrieval.kt"
+            line="63"
+            column="44"/>
+    </issue>
+
+</issues>

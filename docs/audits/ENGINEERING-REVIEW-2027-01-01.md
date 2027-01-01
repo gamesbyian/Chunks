@@ -44,7 +44,7 @@ Measured on the build machine, not a phone, with stopped one-file transfers, no 
 | F10 Workflows and tools | 114 / 256 | 106 / 288 | Prefer deleting to adding |
 | F11 Resume records read twice | unmeasured | Measured; left alone with reasons in the plan | Closed |
 | F12 Two list pollers | unmeasured | Measured above; halved | A4 |
-| F15 Wrapper, Lint, dependency verification | absent | Still no Gradle wrapper, Lint or dependency verification | A5 |
+| F15 Wrapper, Lint, dependency verification | absent | Absent at the review; all three now exist | A5 |
 | F16 English only | yes | Language packs; R3 | Closed as a design question |
 
 F13 and F14 were not looked at again.
@@ -55,7 +55,7 @@ F13 and F14 were not looked at again.
 - **A2. `LocalTorrentEngine`. First cut done.** `LocalFileLayouts` decides every step of a reattached, renamed or moved file layout, and what each failure leaves behind; four maps that the engine changed by hand in some 120 places are private to it. Its rules are tested without native code. The engine still does the native work, so the file is only slightly shorter (10,269 lines). Next: recovery, when that code changes for another reason. Do not split the engine into extension files.
 - **A3. Client capabilities. First consumers done.** A client now says itself whether its version can review a Start, change its queue order, report pieces or change a transfer's settings. Details, batch Start and the batch queue ask that instead of each listing client types and versions, which removes 26 of 126 type checks outside `rpc/` (counted with a wider pattern than F4). aria2 and BiglyBT still have part-clients for each feature; most other checks reach a feature only one client has.
 - **A4. List reads at scale. Done.** Upload-only choices were looked up on disk for every row, now the largest cost outside the engine (about 15%). One look at the folder now answers for the whole list: 0.004 ms instead of 10.4 ms at 1,000 transfers on the build machine. Nothing is cached, so nothing can go stale.
-- **A5. Gradle wrapper, Android Lint with a baseline, and dependency verification,** before a public release.
+- **A5. Gradle wrapper, Android Lint with a baseline, and dependency verification. Done.** The wrapper downloads Gradle 9.3.1 only if it has the reviewed checksum. Every downloaded library and plugin must match `gradle/verification-metadata.xml`; the checksums were recorded from Google Maven and a Maven Central mirror on 2027-01-01, so they detect a later change, not one from before. Lint runs weekly and when the build files change. It fails on an error that `app/lint-baseline.xml` does not already list. [How to update them](../CI-POLICY.md#build-inputs).
 - **A7. Skip limit of the device suite. Done.** The 46 unexplained skips are identified. `tools/native_add_skips.json` names each one with the lane that runs it, and the final check refuses any skip outside that list instead of counting. One case, the large split 7-Zip archive, had no lane at all; shard 2 now runs it.
 - **A6. Joined phrases. Done.** Places that joined words with a fixed English "and" or "or" now use one translatable phrase each (`l10n.both`, `l10n.either`).
 

@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """Offline check for drift among the Chunks Android Gradle CI toolchains.
 
-This verifies *declared pins only*: no checked-in Gradle Wrapper or dependency
-verification metadata exists yet, so it is NOT a cryptographic provenance proof.
+This verifies *declared pins* and the bytes of the checked-in Gradle Wrapper. Gradle
+itself compares each download with gradle/verification-metadata.xml; here only the
+settings of that file are checked, so that it cannot be switched off unnoticed.
 Only bounded non-font build workflows are included. No network, Gradle or SDK.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
 GRADLE = "9.3.1"
 JDK = "17"
+# Gradle's own wrapper bootstrap and distribution for that version.
+WRAPPER_JAR = "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13"
+DISTRIBUTION = "b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06"
 
 # Build and acceptance workflows; remote/Android font lab is deliberately isolated.
 WORKFLOWS = (
@@ -75,7 +80,7 @@ def validate(workflows: dict[str, str], root_gradle: str, app_gradle: str) -> li
         # Gradle invocation must agree with setup-gradle, rather than fetching
         # an unrelated wrapper or compiling under a locally inherited version.
         if re.search(r"(?<![A-Za-z0-9_])\./gradlew\b", source):
-            errors.append(f"{name}: wrapper invocation without checked-in wrapper identity")
+            errors.append(f"{name}: build with the pinned setup-gradle, not the wrapper")
 
     for label, pattern in (("Android Gradle plugin", AGP), ("Kotlin Compose plugin", KOTLIN)):
         matches = pattern.findall(root_gradle)
@@ -98,23 +103,51 @@ def validate(workflows: dict[str, str], root_gradle: str, app_gradle: str) -> li
     return errors
 
 
+def validate_wrapper(properties: str, jar: bytes) -> list[str]:
+    errors: list[str] = []
+    declared = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
+    if hashlib.sha256(jar).hexdigest() != WRAPPER_JAR:
+        errors.append("gradle-wrapper.jar is not the reviewed wrapper")
+    if declared.get("distributionUrl") != f"https\\://services.gradle.org/distributions/gradle-{GRADLE}-bin.zip":
+        errors.append(f"wrapper must download Gradle {GRADLE} from services.gradle.org")
+    if declared.get("distributionSha256Sum") != DISTRIBUTION:
+        errors.append("wrapper must compare the Gradle download with its reviewed SHA-256")
+    return errors
+
+
+def validate_verification(metadata: str) -> list[str]:
+    """Checksums are compulsory, and only sources and documentation are exempt from them."""
+    errors: list[str] = []
+    if "<verify-metadata>true</verify-metadata>" not in metadata:
+        errors.append("dependency verification must cover module metadata")
+    exempt = re.findall(r"<trust\b[^>]*>", metadata)
+    if any(not re.fullmatch(r'<trust file="[^"]*(?:sources|javadoc)[^"]*" regex="true"/>', item) for item in exempt):
+        errors.append("dependency verification exempts more than sources and documentation")
+    if len(re.findall(r'<sha256 value="[0-9a-f]{64}"', metadata)) < 100:
+        errors.append("dependency verification holds no usable set of checksums")
+    return errors
+
+
 def main() -> int:
     try:
         docs = {name: (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
                 for name in WORKFLOWS}
         root = (ROOT / "build.gradle.kts").read_text(encoding="utf-8")
         app = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
+        properties = (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
+        jar = (ROOT / "gradle/wrapper/gradle-wrapper.jar").read_bytes()
+        metadata = (ROOT / "gradle/verification-metadata.xml").read_text(encoding="utf-8")
     except OSError as exc:
         print(f"BLOCKED: cannot read build declaration ({type(exc).__name__})")
         return 2
-    errors = validate(docs, root, app)
+    errors = validate(docs, root, app) + validate_wrapper(properties, jar) + validate_verification(metadata)
     for item in errors:
         print("BLOCKED: " + item)
     if errors:
         return 1
     print(f"PASS: {len(WORKFLOWS)} non-font workflows declare Gradle {GRADLE} / JDK {JDK}, "
           "fixed AGP/Kotlin/JNI versions and no inspected dynamic coordinates")
-    print("LIMIT: no Gradle Wrapper SHA256 or resolved-artifact verification yet")
+    print("PASS: reviewed Gradle wrapper, and checksums required for every resolved dependency")
     return 0
 
 

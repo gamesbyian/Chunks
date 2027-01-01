@@ -123,6 +123,25 @@ class PinContractTest(unittest.TestCase):
     def test_bom_managed_unversioned_module_is_allowed(self):
         self.assertEqual([], self.check(app=GOOD_APP + '\nimplementation("androidx.compose.material3:material3")'))
 
+    def test_the_wrapper_in_this_repository_is_the_reviewed_one(self):
+        folder = SCRIPT.parents[1] / "gradle/wrapper"
+        properties = (folder / "gradle-wrapper.properties").read_text()
+        jar = (folder / "gradle-wrapper.jar").read_bytes()
+        self.assertEqual([], module.validate_wrapper(properties, jar))
+        self.assertTrue(module.validate_wrapper(properties, jar + b"x"))
+        self.assertTrue(module.validate_wrapper(properties.replace("9.3.1", "9.3.2"), jar))
+        self.assertTrue(module.validate_wrapper(properties.replace("services.gradle.org", "example.org"), jar))
+        self.assertTrue(module.validate_wrapper(
+            "\n".join(line for line in properties.splitlines() if "Sha256" not in line), jar))
+
+    def test_dependency_checksums_cannot_be_switched_off(self):
+        good = (SCRIPT.parents[1] / "gradle/verification-metadata.xml").read_text()
+        self.assertEqual([], module.validate_verification(good))
+        self.assertTrue(module.validate_verification(good.replace("<verify-metadata>true", "<verify-metadata>false")))
+        self.assertTrue(module.validate_verification(
+            good.replace("</configuration>", '<trusted-artifacts><trust group="com.example"/></trusted-artifacts></configuration>')))
+        self.assertTrue(module.validate_verification("<verify-metadata>true</verify-metadata>"))
+
 
 if __name__ == "__main__":
     unittest.main()
