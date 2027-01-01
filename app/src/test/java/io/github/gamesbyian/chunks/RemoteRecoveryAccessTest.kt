@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -85,9 +86,11 @@ class RemoteRecoveryAccessTest {
         val transfer = RemoteTransfer(hash, "Public fixture", 10, 0, false, "/data")
         val finished = mutableListOf<String>()
         val needed = mutableListOf<Boolean>()
-        var ready by mutableIntStateOf(0)
         val binding = TransmissionRecoveryBinding(client, hash, "/data") { ByteArray(0) }
         rule.setContent { ChunksTheme { Surface { Column {
+            // Access reports itself ready from a click, as the File access editor does.
+            var ready by remember { mutableIntStateOf(0) }
+            androidx.compose.material3.TextButton(onClick = { ready++ }) { androidx.compose.material3.Text("Access ready") }
             RecoveryReviewPanel(binding, transfer,
                 RemoteFilesOwner("studio", "Studio", DetailCopyOwner(client) { true }), current = true,
                 acquire = { false }, settle = {}, ownerCurrent = { true },
@@ -101,11 +104,14 @@ class RemoteRecoveryAccessTest {
         rule.runOnIdle { assertEquals(true, needed.last()) }
         rule.waitForIdle()
         assertEquals(1, finished.size)
-        rule.runOnIdle { ready++ }
-        // The state was written from the test; publish it before waiting on its effect.
-        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-        rule.waitForIdle()
-        rule.waitUntil(30_000) { finished.size == 2 }
+        rule.onNodeWithText("Access ready").performClick()
+        // A state write outside a composition is published by Compose's process-wide manager, which an earlier
+        // Robolectric test in the same JVM can leave without its looper; publish it here while waiting.
+        rule.waitUntil(30_000) {
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            finished.size == 2
+        }
         rule.waitForIdle()
         assertEquals(2, finished.size)
         assertTrue(finished.all { it.startsWith("Set up a verified SFTP download folder") })
