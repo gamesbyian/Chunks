@@ -23,7 +23,8 @@ MACHINE = re.compile(r"<\?xml|-----BEGIN|(?!HTTP)[A-Z][A-Z0-9]{3,}(?: \{\w+\}){1
 # Everyday screens come first, so that a first partial translation covers what people see most.
 EVERYDAY = re.compile(r"(Chunks\w*|App\w*|Add\w*|Options\w*|OfflineHelp|ContextHelp|Combined\w*|Transfer\w*|SettingsRegistry|Settings\w*|"
                       r"Interface\w*|MainActivity|WhatsNew\w*|Navigation\w*|Details\w*|Naming\w*|AutoNaming|Connection\w*|QuickFilter\w*|"
-                      r"SaveFile|Verified\w*|LocalEngineScreen|LocalEngineParts|Local(?:Transfer|Details|Add)\w*|l10n/.*|exports/.*|privacy/.*|model/.*)")
+                      r"SaveFile|Verified\w*|LocalEngineScreen|LocalEngineParts|Local(?:Transfer|Details|Add)\w*|l10n/.*|exports/.*|privacy/.*|model/.*|"
+                      r"shell/.*|add/.*|connections/.*|remote/.*)")
 DEVICE_SCREENS = re.compile(r"(Local|Delivery|Folder|Multi|Batch|Media|Snapshot|Space|Torrent|Completion|seeding/|Seeding)")
 DEVICE_WORK = re.compile(r"(engine|storage|snapshots|create)/")
 OTHER = re.compile(r"(discovery|media)/")
