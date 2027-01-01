@@ -3,6 +3,8 @@ package io.github.gamesbyian.chunks.media
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -71,6 +73,8 @@ class MediaSettingsScreenTest {
         assertTrue(media.settingsStore.load().onlineLookupConsent)
         rule.onNodeWithText("Online lookup").performClick()
         rule.waitUntil(5_000) { !media.settingsStore.load().onlineLookupConsent }
+        // The store changes before the switch redraws, and a click on the old drawing would ask for "off" again.
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Online lookup") and isOff()).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Online lookup").performClick()
         rule.waitUntil(5_000) { media.settingsStore.load().onlineLookupConsent }
         rule.onNodeWithText("Turn on online lookup?").assertDoesNotExist()

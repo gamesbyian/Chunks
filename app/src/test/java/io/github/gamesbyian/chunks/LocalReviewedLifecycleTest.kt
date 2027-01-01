@@ -127,7 +127,14 @@ class LocalReviewedLifecycleTest {
             val hash = "a".repeat(40)
             val magnet = "magnet:?xt=urn:btih:$hash"
             fun add(): LocalTransferStatus {
-                check(engine.addMagnet(magnet, dir) is LocalAddResult.FetchingMetadata)
+                // Native removal finishes on its own thread, and until then the same hash is still taken.
+                val deadline = System.nanoTime() + 10_000_000_000L
+                var added = engine.addMagnet(magnet, dir)
+                while (added !is LocalAddResult.FetchingMetadata && System.nanoTime() < deadline) {
+                    Thread.sleep(20)
+                    added = engine.addMagnet(magnet, dir)
+                }
+                check(added is LocalAddResult.FetchingMetadata) { "Not admitted: $added" }
                 return checkNotNull(engine.status(hash)).also { check(!it.metadataKnown && !it.stopped && it.uploadOnly) }
             }
             val local = EnvironmentSnapshots.LOCAL

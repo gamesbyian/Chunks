@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
 import android.content.Context
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -163,20 +165,24 @@ class TransferSeenHistoryTest {
     }
 
     @Test fun optionsTurnsItOnShowsWhatWasSeenAndErasesItOnlyAfterAsking() {
+        // The screen uses the process-wide store, whose folder is that of whichever test in this JVM
+        // made it first. Every check here must read that same store.
+        val shown = TransferSeenStore.shared(context)
+        shown.setEnabled(false)
         rule.setContent { ChunksTheme { androidx.compose.foundation.layout.Column { TransferSeenHistoryOptions() } } }
         rule.waitForIdle()
         fun has(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("$SEEN_HISTORY_TAG.enabled") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$SEEN_HISTORY_TAG.enabled").performClick()
-        rule.waitUntil(5_000) { store().enabled }
-        TransferSeenStore.shared(context).let { it.observe(client, at, listOf(row(1), row(2))); it.observe(client, at + 60_000, listOf(row(1))) }
+        rule.waitUntil(5_000) { shown.enabled }
+        shown.let { it.observe(client, at, listOf(row(1), row(2))); it.observe(client, at + 60_000, listOf(row(1))) }
         rule.waitUntil(5_000) { has("$SEEN_HISTORY_TAG.review") }
         rule.onNodeWithTag("$SEEN_HISTORY_TAG.review").performClick()
         rule.onNodeWithText("No longer on the client", substring = true).assertExists()
         rule.onNodeWithTag("$SEEN_HISTORY_TAG.enabled").performClick()
         rule.onNodeWithText("Stop recording and erase all 1 recorded changes?").assertExists()
-        assertTrue(store().enabled)
+        assertTrue(shown.enabled)
         rule.onNodeWithText("Stop and erase").performClick()
-        rule.waitUntil(5_000) { !store().enabled }
+        rule.waitUntil(5_000) { !shown.enabled }
     }
 }

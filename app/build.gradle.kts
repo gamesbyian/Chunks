@@ -154,7 +154,11 @@ android {
     testBuildType = providers.gradleProperty("chunks.testBuildType").getOrElse("debug")
     packaging.resources.merges += setOf("META-INF/LICENSE.txt", "META-INF/NOTICE.txt")
     buildFeatures { compose = true; resValues = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Tests use non-ASCII file names, which the JVM can only create under a UTF-8 locale.
+        unitTests.all { it.environment("LC_ALL", "C.UTF-8") }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

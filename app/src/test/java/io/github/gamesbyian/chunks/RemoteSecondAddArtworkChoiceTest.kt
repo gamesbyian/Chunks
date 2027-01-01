@@ -57,6 +57,7 @@ class RemoteSecondAddArtworkChoiceTest {
                 ChunksApp(owner)
             }
         }
+        rule.awaitAppShell()
     }
 
     @After fun stop() {

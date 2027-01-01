@@ -129,10 +129,13 @@ class ChunksComponentRenderTest {
         check.performClick().assertIsOff()
         radio.performClick().assertIsNotSelected()
         // Capture the silhouettes after any interaction feedback has faded.
-        rule.mainClock.advanceTimeBy(1_000)
-        rule.waitForIdle()
-        assertTrue(center(check) == blankCheck)
-        assertTrue(center(radio) == blankRadio)
+        // The platform ripple fades in real time, which Compose's test clock does not drive, so wait
+        // for both faces to return to their blank colour. A face that stays marked times out here.
+        rule.waitUntil(10_000) {
+            rule.mainClock.advanceTimeBy(100)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            center(check) == blankCheck && center(radio) == blankRadio
+        }
     }
 
     /** Each transfer's own outline: narrow, card and Details sizes, from empty to complete, in both themes. */

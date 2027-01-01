@@ -55,6 +55,7 @@ class RepeatedAndroidIntakeTest {
                 ChunksApp(owner)
             }
         }
+        rule.awaitAppShell()
     }
 
     @After fun stop() {
@@ -144,7 +145,7 @@ class RepeatedAndroidIntakeTest {
     private fun openWith(name: String): String {
         val bytes = torrent(name)
         val uri = Uri.parse("content://chunks.test.documents/$name.torrent")
-        shadowOf(context.contentResolver).registerInputStream(uri, bytes.inputStream())
+        TestDocuments.register(uri, bytes)
         // The same VIEW intent MainActivity receives is what selects this document.
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/x-bittorrent")
         val accepted = requireNotNull(SharedTorrentDocument.fromIntent(intent)) { "Not an accepted Open With" }
@@ -195,18 +196,13 @@ class RepeatedAndroidIntakeTest {
         val started = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
         val firstBytes = torrent("inflight-first.mkv")
-        val firstStream = object : java.io.FilterInputStream(firstBytes.inputStream()) {
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                started.countDown()
-                check(release.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
-                    "The first document's test reader was never released"
-                }
-                return super.read(buffer, offset, length)
+        TestDocuments.register(firstUri, firstBytes) {
+            started.countDown()
+            check(release.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
+                "The first document's test reader was never released"
             }
         }
-        shadowOf(context.contentResolver).registerInputStream(firstUri, firstStream)
-        shadowOf(context.contentResolver).registerInputStream(secondUri,
-            torrent("inflight-second.mkv").inputStream())
+        TestDocuments.register(secondUri, torrent("inflight-second.mkv"))
         try {
             rule.runOnIdle { owner.offerAdd(ExternalAddSource.TorrentDocument(firstUri)) }
             rule.waitUntil(15_000) { started.count == 0L }
@@ -335,7 +331,7 @@ class RepeatedAndroidIntakeTest {
                 val session = requireNotNull(owner.remoteSessions.existingForAccount(target.accountScope))
                 assertTrue("First Add must still be in flight at the second share", session.submitting)
             }
-            shadowOf(context.contentResolver).registerInputStream(uri, bytes.inputStream())
+            TestDocuments.register(uri, bytes)
             val accepted = requireNotNull(SharedTorrentDocument.fromIntent(
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/x-bittorrent")))
             rule.runOnIdle { owner.offerAdd(ExternalAddSource.TorrentDocument(accepted)) }

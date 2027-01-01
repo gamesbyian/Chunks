@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +27,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ConnectAdvancedPathTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     private fun scrollTo(text: String) =
         rule.onNode(hasScrollAction()).performScrollToNode(hasText(text, substring = true))

@@ -1,5 +1,14 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.connections.ConnectionUiState
+import io.github.gamesbyian.chunks.connections.RemoteConnectionEffects
+import io.github.gamesbyian.chunks.connections.WantedAccount
+import io.github.gamesbyian.chunks.connections.rememberRemoteConnection
+import io.github.gamesbyian.chunks.remote.rememberRemoteListViewState
+import io.github.gamesbyian.chunks.add.AddRoutingTarget
+import io.github.gamesbyian.chunks.add.rememberAddRouting
+import io.github.gamesbyian.chunks.add.AddWorkflow
+import io.github.gamesbyian.chunks.shell.rememberAppNavigation
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -326,23 +335,14 @@ internal fun ChunksApp(
 ) {
     val incomingDelivery = retainedAddOwner.incomingDelivery
     val incomingAdd = (incomingDelivery as? ExternalIntakeDelivery.Add)?.source
-    val sharedMagnet = when (incomingAdd) {
-        is ExternalAddSource.Magnet -> incomingAdd.value
-        is ExternalAddSource.TorrentLink -> incomingAdd.value
-        else -> null
-    }
     val incomingTorrent = incomingAdd as? ExternalAddSource.TorrentDocument
     val incomingCreate = (incomingDelivery as? ExternalIntakeDelivery.Create)?.request
     val context = LocalContext.current
     val savedConnections = rememberSavedRemoteProfiles(credentialChanges) ?: return
-    val vault = savedConnections.vault
     val remembered by savedConnections.remembered
     val savedProfiles by savedConnections.rTorrent
     val savedProtocolProfiles by savedConnections.protocols
-    var credentialNotice by savedConnections.notice
-    // The optional backend choice persists as nonsecret UI state; a password,
-    // accepted read, client transport or authentication ticket never does.
-    var chosenBackend by rememberSaveable { mutableStateOf(RemoteBackendKind.RTORRENT) }
+    val credentialNotice by savedConnections.notice
     val setupImport = rememberSetupImportReview()
     val connectionUi = remember(retainedAddOwner, remoteSession) {
         ConnectionUiState(retainedAddOwner.savedAddReconnect)
@@ -354,22 +354,8 @@ internal fun ChunksApp(
     val combinedProtocolProfiles = remember(savedProtocolProfiles, transientReadOnlyProfile) {
         RemoteProtocolCombinedProfiles.roster(savedProtocolProfiles, transientReadOnlyProfile)
     }
-    var endpoint by rememberSaveable { mutableStateOf(remembered?.endpoint.orEmpty()) }
-    // Advanced manual endpoint path; joined with a hostname-only address.
-    var rpcPath by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable { mutableStateOf(remembered?.username.orEmpty()) }
-    var connectionName by rememberSaveable { mutableStateOf("") }
-    // Restore nonsecret drafts together, NEVER refill a restored draft with a
-    // different remembered account's password or automatically submit that draft.
-    var connectionDraftEdited by rememberSaveable { mutableStateOf(false) }
-    // A saved password is used from here but never put in a field.
-    val secret = remember { SecretDraft().apply { if (!connectionDraftEdited) remembered?.let { useSaved(it.password) } } }
     // Remembering is the default. Every user can opt out before Connect.
     val rememberLogin by savedConnections.remembering
-    // Explicit Disconnect survives Activity recreation within this task.
-    // A separate saved flag is essential: saving the startup-attempt flag
-    // would disable legitimate read-only reconnect after ordinary process death.
-    var explicitDisconnectSuppressed by rememberSaveable { mutableStateOf(savedConnections.signedOut) }
     val reconnect = remoteSession.reconnect
     val savedLoginPresent by savedConnections.hasSaved
     val hasSavedRemoteForWelcome = savedLoginPresent || remembered != null ||
@@ -384,72 +370,40 @@ internal fun ChunksApp(
     // Advances ONLY when the server has delivered a fresh, accepted queue read.
     // The operation UI can then allow another separately confirmed lifecycle command.
     var snapshotRevision by remoteSession.snapshotRevision
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
     var stale by remoteSession.stale
     val currentView by remoteSession.currentView
     var requestedView by remoteSession.requestedView
-    // Open the canonical catalog by default. A saved login can temporarily
-    // delegate its one read-only reconnect to the existing Connections owner.
-    var section by rememberSaveable(saver = SectionRestoreSaver) {
-        mutableStateOf(Section.COMBINED)
-    }
+    val navigation = rememberAppNavigation()
+    var section by navigation::section
+    val catalogUi = navigation.catalog
     var inventoryAccount by remember(section) { mutableStateOf<BiglyAccount?>(null) }
     val inventoryOwner = inventoryAccount
-    val catalogUi = remember { CatalogNavigationState() }
     val requestedClientSetting = LocalRequestedClientSetting.current
     // Keep the exact selection through configuration changes, without saving credentials
     // or letting a different authenticated session inherit the previous account's draft.
     var addDestination by retainedAddOwner.addDestination
     val addProtocolTargetId = (addDestination as? UniversalAddRouteTarget.Protocol)?.profileId
-    var localSnapshotAddReview by remember { mutableStateOf(false) }
+    val snapshotReview = remember { mutableStateOf(false) }
+    val add = remember(retainedAddOwner, remoteSession, navigation) {
+        AddWorkflow(retainedAddOwner, remoteSession, navigation, snapshotReview)
+    }
     LaunchedEffect(section) {
         if (section != Section.SERVER) requestedClientSetting.value = null
     }
     LaunchedEffect(section) {
-        if (section != Section.ADD_CHOOSE) localSnapshotAddReview = false
-        if (section != Section.SERVER) {
-            connectionUi.addLogin.abandon()
-            // A form left empty, or as it was filled in from a saved login, isn't a draft that anything has to wait for.
-            if (server == null && ((endpoint.isBlank() && secret.isEmpty) || savedProfiles.any {
-                    it.credentials == RemoteCredentials(endpoint, username, secret.use()) })) connectionDraftEdited = false
-        }
+        if (section != Section.ADD_CHOOSE) add.endSnapshotReview()
     }
     val addDisclosures = retainedAddOwner.disclosures
     // The Transmission/qBittorrent/Deluge attempt lives in the same app-owned owner as
     // Local and rTorrent: its write already runs in that owner's scope, so the receipt,
     // busy state and one-Add claim must survive Activity recreation with it.
     val protocolAddAttempt = retainedAddOwner.protocolAttempt
-    var combinedFromLocal by rememberSaveable { mutableStateOf(false) }
-    var combinedFromConnections by rememberSaveable { mutableStateOf(false) }
-    // One safe navigation return edge only, never an Add draft or authority.
-    // When entering local from Combined, the local device's own Back returns there.
-    var localFromCombined by rememberSaveable { mutableStateOf(false) }
-    // A screen that another screen opened (Seeding rules, Create, Connections from Options)
-    // returns to it, by its own Back and by the system's. Navigation only; no command or draft.
-    var screensBehind by rememberSaveable(saver = ScreenReturns.saver) { mutableStateOf(emptyList<Section>()) }
-    fun openTool(tool: Section, from: Section) {
-        screensBehind = ScreenReturns.open(screensBehind, tool, from)
-        section = tool
-    }
-    fun openFromLocal(tool: Section) = openTool(tool, Section.LOCAL)
-    fun leaveTool() {
-        // Returning to the local device: the button that opened this tool regains focus.
-        val origin = screensBehind.lastOrNull() ?: Section.LOCAL
-        if (origin == Section.LOCAL || origin == Section.OPTIONS) catalogUi.localReturnFocus = section.name
-        screensBehind = screensBehind.dropLast(1)
-        section = origin
-    }
-    /** For screens that the connected client's own list opens too. */
-    fun leaveClientScreen() { if (screensBehind.isEmpty()) section = Section.TRANSFERS else leaveTool() }
-    LaunchedEffect(section) { if (ScreenReturns.root(section)) screensBehind = emptyList() }
-    fun leaveLocal() {
-        val returnToCombined = localFromCombined
-        localFromCombined = false
-        section = if (returnToCombined) Section.COMBINED else Section.LOCAL
-    }
-    ScreenBack(section, screensBehind.lastOrNull(), localFromCombined, ::leaveTool, ::leaveLocal)
-    var query by remember { mutableStateOf("") }
+    fun openTool(tool: Section, from: Section) = navigation.openTool(tool, from)
+    fun leaveTool() = navigation.leaveTool()
+    fun leaveClientScreen() = navigation.leaveClientScreen()
+    fun leaveLocal() = navigation.leaveLocal()
+    LaunchedEffect(section) { if (ScreenReturns.root(section)) navigation.forgetReturnTrail() }
+    ScreenBack(section, navigation.screensBehind.lastOrNull(), navigation.localFromCombined, ::leaveTool, ::leaveLocal)
     // Secondary destinations appear only when requested on the ordinary list.
     // Navigation-only list state that survives moving between routes
     // (local ↔ All environments ↔ server ↔ settings) and rotation. It holds
@@ -490,18 +444,6 @@ internal fun ChunksApp(
             TransferPrivacyRuntime.session.mayView(it)
         }
     }
-    // Per exact rTorrent account: list position and search survive route
-    // switches (local, All environments, Places) and Activity recreation.
-    val remoteContinuity = rememberSaveable(saver = RemoteListContinuity.Saver) {
-        RemoteListContinuity()
-    }
-    // A view-only filter; no hidden configuration or account scope is indexed.
-    var filter by remember { mutableStateOf(TransferFilter.ALL) }
-    var order by remember { mutableStateOf(TransferOrder.NAME) }
-    var expandedHash by remember { mutableStateOf<String?>(null) }
-    var files by remember { mutableStateOf<List<RemoteFile>?>(null) }
-    var filesError by remember { mutableStateOf<String?>(null) }
-    var filesLoading by remember { mutableStateOf(false) }
     // Remote Add and local Add share the same editable source, but retain
     // independent capability/Place/Start checks until their submit coordinator
     // is consolidated. No second magnet string is allowed to diverge here.
@@ -512,11 +454,11 @@ internal fun ChunksApp(
     // Explicitly replace or retain an occupied source before reading a newly
     // shared document. Neither URI nor metainfo is serialized to SavedState.
     var pendingSharedDocument by retainedAddOwner.pendingSharedDocument
-    var incomingDocumentRead by retainedAddOwner.readingSharedDocument
+    val incomingDocumentRead by retainedAddOwner.readingSharedDocument
     // Shared content:// documents are never persisted or sent to a remote server
     // as a URI. A selected remote receives only locally validated metainfo bytes.
     val sharedTorrentReading = incomingDocumentRead != null
-    var sharedTorrentError by retainedAddOwner.sharedTorrentError
+    val sharedTorrentError by retainedAddOwner.sharedTorrentError
     // A server job's magnet waiting for the Local review: retained, single-claim, never an overwrite.
     val localHandoff = retainedAddOwner.handoff.staged
     // A transfer opened from All environments: searched once on the local device list.
@@ -528,77 +470,9 @@ internal fun ChunksApp(
     // and reconnects. Process memory only; Activity/process restoration is separate.
     val remoteAddSessions = retainedAddOwner.remoteSessions
     val scope = rememberCoroutineScope()
-    val aliasStore = remember(context) { TransferAliasStore(context) }
     val recentPlaceStore = remember(context) { RecentRemotePlaceStore(context) }
     var recentPlaceRevision by remember { mutableStateOf(0) }
-    // Owned by the connected app, not the recyclable LazyColumn card.
-    // A plain remembered map prevents getOrPut writes during composition from
-    // being rolled back; each value has observable Compose state fields.
-    val aliasSessions = remember { mutableMapOf<String, TransferAliasEditSession>() }
     val aliasScope by remoteSession.aliasScope
-    // The selected source text, reviewed local metainfo, remote account session,
-    // Place and Start remain parent-owned when Add changes its target in place.
-    // Switching never authorizes or starts an engine operation.
-    fun selectLocalAddTarget() {
-        val remoteReview = aliasScope.takeIf {
-            it.isNotBlank() && addDestination == UniversalAddRouteTarget.RTorrent(it) && remoteHandoff() == null
-        }
-            ?.let { remoteAddSessions.forAccount(it) }
-        // The explicit remote file choice may supersede text that remains in
-        // its source field. Transfer that chosen file, not the inactive text,
-        // into the one local draft. A later text edit revokes the file choice.
-        if (activeLocalAddAttempt.attemptedTicket == null &&
-            remoteReview?.alreadyAttempted == false && remoteReview.useFile &&
-            remoteReview.textAtFileSelection == magnet &&
-            remoteReview.selectedTorrent != null && remoteReview.selectedBytes != null) {
-            val bytes = requireNotNull(remoteReview.selectedBytes)
-            // Preserve an Android document's original URI/handling authority
-            // when this is already the very same reviewed source.
-            localReviewedTorrent.value = remoteReview.selectedLocalReview()
-                ?: PendingLocalAdd(requireNotNull(remoteReview.selectedTorrent), bytes.copyOf())
-            magnet = ""
-            remoteReview.textAtFileSelection = ""
-        }
-        localSnapshotAddReview = false
-        addDestination = UniversalAddRouteTarget.Local
-        section = Section.ADD_CHOOSE
-    }
-    fun selectAuthenticatedAddTarget() {
-        if (server == null || aliasScope.isBlank() ||
-            RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) == null) return
-        val remoteReview = remoteAddSessions.forAccount(aliasScope)
-        // The person explicitly chose this account's .torrent while the current text
-        // was already present (the Add screen's own `.torrent file` choice). A target
-        // switch is not a newer source and must not revert that choice to the magnet.
-        val fileChosenOverCurrentText = remoteReview.useFile &&
-            remoteReview.selectedBytes != null && remoteReview.textAtFileSelection == magnet
-        if (MagnetDraftCheck.inspect(magnet) is MagnetDraftCheck.Valid &&
-            !remoteReview.alreadyAttempted && !fileChosenOverCurrentText) {
-            retainedAddOwner.clearRemoteHandoff()
-            localReviewedTorrent.value = null
-            remoteReview.preferMagnet()
-        }
-        if (magnet.isBlank() && !remoteReview.alreadyAttempted &&
-            localReviewedTorrent.value != null) {
-            retainedAddOwner.prepareCurrentReviewForRemote()
-        } else if (magnet.isNotBlank() && !fileChosenOverCurrentText) {
-            remoteReview.preferMagnet()
-        }
-        addDestination = UniversalAddRouteTarget.RTorrent(aliasScope)
-        section = Section.ADD_CHOOSE
-    }
-    fun prepareRemoteMagnet(source: String) {
-        magnet = source
-        remoteAddSessions.selectMagnet(aliasScope)
-    }
-    /**
-     * An explicitly chosen .torrent is the newest source and replaces any older typed magnet:
-     * Universal Add holds one source, and a stale valid magnet would otherwise make
-     * [selectAuthenticatedAddTarget] discard the document the user just picked.
-     */
-    fun prepareRemoteTorrent(document: ByteArray, reviewed: PendingLocalAdd? = null): Boolean =
-        retainedAddOwner.stageRemoteTorrentHandoff(document, reviewed)
-    var aliasRevision by remember { mutableStateOf(0) }
     // Purely derive the configured identities during composition. SharedPreferences
     // writes must happen after composition, off the main thread, and only when
     // the identity set changes. A malformed legacy profile cannot block local.
@@ -618,155 +492,24 @@ internal fun ChunksApp(
             // write must never change server identity or block transfer controls.
         }
     }
-    val remoteListTag = remember(aliasScope) { RemoteListContinuity.tagOf(aliasScope) }
-    val sortStore = remember(context) { TransferListSortStore(context) }
-    val remoteFilterStore = remember(context) { RemoteTransferFilterStore(context) }
-    var orderDirection by remember { mutableStateOf(order.naturalDirection) }
-    // Each authenticated server profile keeps its own list order; a profile
-    // without a saved order starts at Name A–Z rather than inheriting another's.
-    val sortEnvironment = remember(aliasScope) {
-        aliasScope.takeIf { it.isNotBlank() }?.let {
-            RememberedRemoteProfileRoster.identityOf(it.substringBefore('\u0000'),
-                it.substringAfter('\u0000', ""))
-        }
-    }
-    LaunchedEffect(sortEnvironment) {
-        val saved = sortEnvironment?.let { sortStore.get(it, TransferOrder.entries.toTypedArray()) }
-        order = saved?.first ?: TransferOrder.NAME
-        orderDirection = saved?.second ?: order.naturalDirection
-        // A different authenticated account cannot inherit another server's
-        // search/filter. Search is transient; only this exact profile's filter
-        // is restored from durable view-only preferences.
-        filter = remoteFilterStore.load(sortEnvironment)
-        // Restores only this exact account's own search; another account
-        // (or no account) starts empty.
-        query = if (sortEnvironment == null) "" else remoteContinuity.query(remoteListTag)
-    }
-    // Process memory only: an exact verified hash, its account and the view
-    // in force at Add. It never selects, expands or commands a transfer.
-    // The most recent acknowledged Add from the local device or a server, for Combined.
-    // A server key is re-checked against the current account when it is used.
-    fun setRemoteQuery(value: String) {
-        query = value
-        remoteContinuity.rememberQuery(remoteListTag, value)
-    }
-    val remoteFence = remoteSession.remoteFence
-    val inspectionFence = remoteSession.inspectionFence
+    val remoteList = rememberRemoteListViewState(aliasScope)
     val mutationGate = remoteSession.mutationGate
-
-    fun clearRemoteInspection() {
-        expandedHash = null
-        files = null
-        filesError = null
-        filesLoading = false
-    }
-
-    // Profile switches and Disconnect retire the same session and view state.
-    // Their sign-out and pending Connect choices are separate user actions.
-    fun detachAuthenticatedRemoteSession(cancelConnect: Boolean = true) {
-        remoteSession.detach()
-        if (cancelConnect) connectionUi.connectJob?.cancel()
-        aliasSessions.clear()
-        clearRemoteInspection()
-        loading = false
-        error = null
-    }
-
-    /**
-     * A new explicit Android Share/Open With source after a FULLY VERIFIED Add begins the
-     * next Add, exactly like the person's own "Start another Add" / "Review another local
-     * Add". Without this, the finished attempt latch hid the new source and the Add action
-     * (#1650 follow-up: second Open With reached Add with no usable submit). Pending,
-     * uncertain or merely session-confirmed attempts are never released here; they keep
-     * their explicit acknowledgement and no write is ever replayed.
-     */
-    fun releaseVerifiedAttemptsForNewSource() {
-        if (AddSourceOccupancy.localVerifiedAttemptReleasable(
-                localSelected = addDestination == UniversalAddRouteTarget.Local,
-                attemptSubmitted = activeLocalAddAttempt.attemptedTicket != null,
-                newReviewedDocumentPresent = localReviewedTorrent.value?.originalDocument != null,
-                originalDocumentDeletionPending = activeLocalAddAttempt.originalDocument.deletion != null,
-                originalDocumentDeleting = activeLocalAddAttempt.originalDocument.deleting,
-                verified = activeLocalAddAttempt.coordinator.phase ==
-                    io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED) &&
-            activeLocalAddAttempt.finishReviewedAttempt()) {
-            // The finished source is one shared document: clear both of its halves.
-            localReviewedTorrent.value = null
-            retainedAddOwner.clearRemoteHandoff()
-        }
-        val remoteDraft = aliasScope.takeIf { it.isNotBlank() }?.let { remoteAddSessions.forAccount(it) }
-        if (addDestination == UniversalAddRouteTarget.RTorrent(aliasScope) &&
-            remoteDraft != null && remoteDraft.alreadyAttempted && !remoteDraft.submitting &&
-            remoteDraft.originalDocumentStatus.deletion == null &&
-            remoteDraft.coordinator.phase ==
-                io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED &&
-            canCloseRemoteAddReview(remoteDraft.coordinator.phase, remoteDraft.verifiedHash,
-                remoteDraft.uncertain)) {
-            val oldSource = remoteDraft.attemptSource
-            val oldDocument = remoteDraft.selectedLocalReview()
-            val currentDocument = localReviewedTorrent.value
-            val sameDraft = magnet == oldSource && remoteHandoff() == null &&
-                (currentDocument == null || currentDocument === oldDocument)
-            if (remoteDraft.beginNextDraft() && sameDraft) {
-                magnet = ""
-                retainedAddOwner.retireCompletedRemoteReview(oldDocument)
-                addArtworkChoices.onRemoteClient(aliasScope).value = true
-            }
-        }
-        val protocolId = addProtocolTargetId
-        if (protocolId != null && protocolAddAttempt.profileId == protocolId &&
-            protocolAddAttempt.coordinator(protocolId).phase ==
-                io.github.gamesbyian.chunks.model.UniversalAddCoordinator.Phase.VERIFIED &&
-            !protocolAddAttempt.originalDocument.deleting) {
-            val sameDraft = protocolAddAttempt.submittedDraftStillSelected(magnet, localReviewedTorrent.value)
-            if (protocolAddAttempt.clearSettled(protocolId) && sameDraft) {
-                localReviewedTorrent.value = null
-                magnet = ""
-                addArtworkChoices.onProtocol(protocolId).value = true
-            }
-        }
-    }
-
-    fun selectedRemoteAddSession(): RemoteAddSession? {
-        val selected = addDestination as? UniversalAddRouteTarget.RTorrent
-        return remoteAddSessions.existingForAccount(selected?.accountScope ?: aliasScope)
-    }
-
-    /** An unsubmitted draft or a not-yet-releasable attempt holds a new shared source. */
-    fun addSourceOccupied(incomingText: String? = null): Boolean {
-        val remoteDraft = selectedRemoteAddSession()
-        // A first Android document being read is an occupied draft even
-        // before the new .torrent metainfo is visible on the Add form.
-        return AddSourceOccupancy.occupied(
-            sharedTorrentReading = sharedTorrentReading,
-            draftText = magnet, incomingText = incomingText,
-            localReviewedFilePresent = localReviewedTorrent.value != null,
-            serverHandoffPresent = remoteHandoff() != null,
-            remoteFileChosen = remoteDraft?.useFile == true && remoteDraft.selectedBytes != null,
-            localAttemptSubmitted = activeLocalAddAttempt.attemptedTicket != null,
-            remoteAlreadyAttempted = remoteDraft?.alreadyAttempted == true,
-            protocolAttemptHeldForSelectedClient =
-                addProtocolTargetId != null && protocolAddAttempt.profileId == addProtocolTargetId)
-    }
-
-    fun reviewSnapshotSource(source: io.github.gamesbyian.chunks.snapshots.SnapshotAddDraft): Boolean {
-        if (section != Section.SNAPSHOT_INSPECT || addSourceOccupied() ||
-            !TransferPrivacyRuntime.session.mayAct(TransferCollectionStore.LOCAL_ENGINE_SCOPE) ||
-            !retainedAddOwner.stageSnapshotSource(source)) return false
-        localSnapshotAddReview = true
-        section = Section.ADD_CHOOSE
-        return true
-    }
-
-    fun readSharedDocument(document: ExternalAddSource.TorrentDocument) {
-        if (pendingSharedDocument == document) pendingSharedDocument = null
-        sharedTorrentError = null
-        incomingDocumentRead = document
-    }
+    val connection = rememberRemoteConnection(savedConnections, credentialChanges, remoteSession, connectionUi,
+        navigation, add, remoteList)
+    val form = connection.form
+    val endpoint by form.endpointState
+    val rpcPath by form.rpcPathState
+    val username by form.usernameState
+    val connectionName by form.nameState
+    val chosenBackend by form.backendState
+    val secret = form.secret
+    val loading by connection.loadingState
+    val error by connection.errorState
+    val refresh: () -> Unit = connection::refresh
 
     // Intake is shared across destinations. A held source may proceed after a
     // verified attempt settles only if there is no competing draft to replace.
-    val heldRemoteAdd = selectedRemoteAddSession()
+    val heldRemoteAdd = add.selectedRemoteSession()
     val heldProtocolAdd = addProtocolTargetId?.takeIf { protocolAddAttempt.profileId == it }
     val heldLocalObservation = retainedAddOwner.attempts
         .observationRevision(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL)
@@ -780,26 +523,7 @@ internal fun ChunksApp(
         heldRemoteAdd?.originalDocumentStatus?.deletion, heldRemoteAdd?.originalDocumentStatus?.deleting,
         heldProtocolAdd?.let { protocolAddAttempt.coordinator(it).phase }, protocolAddAttempt.busy,
         protocolAddAttempt.originalDocument.deletion, protocolAddAttempt.originalDocument.deleting
-    ) {
-        val document = pendingSharedDocument
-        val text = pendingSharedMagnet
-        // An unclaimed delivery (Add or Create) outranks promotion of an
-        // already-held source. Read the current owner, not a captured Compose
-        // value: a later Android event may have arrived since composition.
-        if (retainedAddOwner.incomingDelivery != null || sharedTorrentReading ||
-            (document == null && text == null)) return@LaunchedEffect
-        releaseVerifiedAttemptsForNewSource()
-        if (addSourceOccupied()) return@LaunchedEffect
-        pendingSharedDocument = null
-        pendingSharedMagnet = null
-        sharedTorrentError = null
-        if (document != null) readSharedDocument(document)
-        else if (text != null) {
-            magnet = text
-            retainedAddOwner.handoff.drop()
-            remoteAddSessions.selectMagnet(aliasScope)
-        }
-    }
+    ) { add.promoteWaitingSource() }
 
     // A server job's magnet is delivered to the Local review exactly once, never
     // replayed after the person leaves it, and never outlives its server session
@@ -824,8 +548,7 @@ internal fun ChunksApp(
     LaunchedEffect(localHandoff, localReviewVisible) {
         if (retainedAddOwner.handoff.arbitrate(localReviewVisible) ==
             AddHandoffState.Arbitration.NAVIGATE_TO_LOCAL) {
-            localFromCombined = false
-            section = Section.LOCAL
+            navigation.openLocal()
         }
     }
 
@@ -838,94 +561,14 @@ internal fun ChunksApp(
         when (delivery) {
             is ExternalIntakeDelivery.Create -> {
                 createRequest = delivery
-                screensBehind = emptyList()
+                navigation.forgetReturnTrail()
                 section = Section.CREATE
             }
-            is ExternalIntakeDelivery.Add -> {
-                releaseVerifiedAttemptsForNewSource()
-                sharedTorrentError = null
-                pendingSharedDocument = null
-                if (incomingTorrent != null) {
-                    pendingSharedMagnet = null
-                    if (addSourceOccupied()) { pendingSharedDocument = incomingTorrent; intakeTrace("claimed_document_held_occupied") }
-                    else { readSharedDocument(incomingTorrent); intakeTrace("claimed_document_read_started") }
-                } else if (sharedMagnet != null) {
-                    if (addSourceOccupied(incomingText = sharedMagnet)) {
-                        pendingSharedMagnet = sharedMagnet
-                        intakeTrace("claimed_magnet_held_occupied")
-                    } else {
-                        intakeTrace("claimed_magnet_adopted")
-                        pendingSharedMagnet = null
-                        magnet = sharedMagnet
-                        retainedAddOwner.handoff.drop()
-                        remoteAddSessions.selectMagnet(aliasScope)
-                    }
-                }
-                section = Section.ADD_CHOOSE
-            }
+            is ExternalIntakeDelivery.Add -> add.acceptDelivery(delivery.source)
         }
     }
-    // Android's granted document URI is read only in this process, validated
-    // by the existing 10 MiB/bencode intake. A failed replacement keeps the
-    // original selected draft and never reaches either Add executor.
     LaunchedEffect(incomingDocumentRead) {
-        val document = incomingDocumentRead ?: return@LaunchedEffect
-        val witness = IncomingDocumentSelectionWitness(
-            text = magnet,
-            localDocument = localReviewedTorrent.value,
-            remoteHandoff = remoteHandoff()?.bytes,
-            remoteSession = aliasScope.takeIf { it.isNotBlank() }
-                ?.let(remoteAddSessions::forAccount)
-        )
-        sharedTorrentError = null
-        var cancelledByLifecycle = false
-        try {
-            val selected = addDestination
-            val localSelected = selected == UniversalAddRouteTarget.Local
-            val qBittorrentSelected = selected is UniversalAddRouteTarget.Protocol &&
-                combinedProtocolProfiles.any { it.id == selected.profileId && it.addOperations != null &&
-                    it.backend == io.github.gamesbyian.chunks.model.RemoteBackendKind.QBITTORRENT }
-            val reviewed = document.review(context.contentResolver, localSelected, qBittorrentSelected)
-            val currentRemoteDraft = aliasScope.takeIf { it.isNotBlank() }
-                ?.let(remoteAddSessions::forAccount)
-            if (incomingDocumentRead == document && reviewed.preview.infoHashV1 == null &&
-                ((!localSelected && !qBittorrentSelected) || addDestination != selected)) {
-                sharedTorrentError = tr("main_activity.choose_this_device_or_a_supported_qbittorrent",
-                    "Choose This device or a supported qBittorrent client and open the v2 file again. The previous draft was kept.")
-            } else if (incomingDocumentRead == document && witness.canApply(
-                    magnet, localReviewedTorrent.value, remoteHandoff()?.bytes,
-                    currentRemoteDraft)) {
-                retainedAddOwner.adoptSharedDocument(
-                    reviewed,
-                    forAuthenticatedRemote = addDestination == UniversalAddRouteTarget.RTorrent(aliasScope) &&
-                        server != null && RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) != null
-                )
-                intakeTrace("document_read_adopted")
-            } else if (incomingDocumentRead == document) {
-                sharedTorrentError = tr("main_activity.the_draft_changed_while_reading_the_shared",
-                    "The draft changed while reading the shared document. Your newer source was kept.")
-                intakeTrace("document_read_draft_changed")
-            } else intakeTrace("document_read_superseded")
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            // Rotation cancels the old composition's coroutine. The new
-            // Activity still owns this RAM-only URI and must get a chance
-            // to validate it; cancellation cannot consume that handoff.
-            cancelledByLifecycle = true
-            intakeTrace("document_read_cancelled")
-            throw cancel
-        } catch (_: Exception) {
-            intakeTrace("document_read_failed")
-            if (incomingDocumentRead == document) sharedTorrentError =
-                tr("main_activity.the_shared_torrent_could_not_be_verified",
-                    "The shared .torrent could not be verified (maximum 10 MiB). Choose This device or a supported qBittorrent client " +
-                    "for v2. The previous draft was kept.")
-        } finally {
-            if (shouldConsumeReviewedSourceOnExit(
-                    isCurrentDocument = incomingDocumentRead == document,
-                    lifecycleCancelled = cancelledByLifecycle)) {
-                incomingDocumentRead = null
-            }
-        }
+        add.reviewSharedDocument(context.contentResolver, combinedProtocolProfiles)
     }
     // A file shared to "Create torrent" opens the Create review; nothing is read yet.
     val seedingEnvironments = remember(savedProfiles, aliasScope, server, combinedProtocolProfiles) {
@@ -946,87 +589,8 @@ internal fun ChunksApp(
             )) section = Section.CREATE
     }
 
-    // The latest readback request a refresh() of THIS composition has covered:
-    // a call while loading queues one more read with a fresh ticket.
-    val servedReadback = remember { longArrayOf(-1L) }
-    val refresh: () -> Unit = {
-        servedReadback[0] = remoteSession.readbackRequests.longValue
-        val remote = server
-        if (remote != null) {
-            if (loading) {
-                // A mutation might settle during a manual refresh. Queue one
-                // additional read rather than silently dropping its readback.
-                remoteFence.queueRefresh()
-            } else {
-                loading = true
-                scope.launch {
-                    remoteSession.readInventory(remote,
-                        onReadStarted = { error = null },
-                        onAccepted = ::clearRemoteInspection,
-                        onFailure = { failure ->
-                            error = readableFailure(failure)
-                            connectionUi.loginRefusedError = if (isLoginRefused(failure)) error else null
-                        })
-                    if (server === remote) loading = false
-                }
-            }
-        }
-    }
-
-    // A2611-02: a composition attaching to a retained stale session, or a
-    // mutation settled through a disposed composition's refresh (whose
-    // coroutine scope is gone), still gets a fresh read. A request already
-    // covered by this composition's refresh() is not read twice; one arriving
-    // during a read in flight is queued behind it (that read's ticket predates
-    // the settle and cannot release the latch).
-    // Observed inside the effect so a settle does not recompose all of ChunksApp.
-    // Also reads when a view switch was interrupted by recreation.
-    val latestRefresh by androidx.compose.runtime.rememberUpdatedState(refresh)
-    LaunchedEffect(server) {
-        if (server == null) return@LaunchedEffect
-        var attaching = true
-        androidx.compose.runtime.snapshotFlow { remoteSession.readbackRequests.longValue }.collect { requested ->
-            val interruptedViewSwitch = attaching && currentView != requestedView
-            attaching = false
-            if ((stale && requested > servedReadback[0]) || interruptedViewSwitch) latestRefresh()
-        }
-    }
-
-    /** Disconnect does not forget credentials, transfer bytes or Add draft. */
-    fun disconnectCurrentRemote(restoreSavedLogin: Boolean = true) {
-        // Retire pending automatic restoration BEFORE server becomes null.
-        // No Compose effect may turn a deliberate Disconnect into reconnect.
-        // Making room for a new connection is not a wish to stay signed out.
-        if (restoreSavedLogin) {
-            explicitDisconnectSuppressed = true
-            vault.setSignedOut(true)
-        }
-        detachAuthenticatedRemoteSession(cancelConnect = false)
-        connectionUi.verifiedConnectionNotice = null
-        connectionName = ""
-        section = Section.SERVER
-        if (!restoreSavedLogin) return
-        val oldEndpoint = endpoint
-        val oldUsername = username
-        val oldPassword = secret.use()
-        val credentialRevision = credentialChanges.snapshotRevision()
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                try { vault.load() } catch (_: Exception) { null }
-            }
-            // A stale vault read must never replace a new connection, Forget,
-            // updated login draft or a newer authenticated principal.
-            if (server == null && !loading && section == Section.SERVER &&
-                rememberLogin && saved != null &&
-                credentialChanges.isLatest(credentialRevision) &&
-                endpoint == oldEndpoint && username == oldUsername && secret.use() == oldPassword) {
-                endpoint = saved.endpoint
-                username = saved.username
-                secret.useSaved(saved.password)
-            }
-        }
-    }
-
+    val wanted = WantedAccount(addDestination, savedProfiles, remembered)
+    RemoteConnectionEffects(connection, remoteSession, savedConnections, connectionUi, navigation, addDestination)
     connectionUi.verifiedConnectionNotice?.let { notice ->
         ReviewableAlertDialog(
             onDismissRequest = {
@@ -1087,295 +651,11 @@ internal fun ChunksApp(
     // remote attempt's status. An alias never authorizes a server operation.
     val activeAddDisplayName = compactUniversalAddTargetLabels(
         activeAddRemoteName, otherSavedAddTargets).first
-    // Smart Routing: read the persisted policy off the composition thread
-    // whenever Add is shown; suggest from the reviewed source's own names.
-    val routingAddVisible = section == Section.ADD_CHOOSE
-    var routingPolicy by remember(routingAddVisible) {
-        mutableStateOf<io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Policy?>(null)
-    }
-    LaunchedEffect(routingAddVisible) {
-        if (!routingAddVisible) return@LaunchedEffect
-        routingPolicy = withContext(Dispatchers.IO) {
-            (runCatching { io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore(context).read() }.getOrNull()
-                as? io.github.gamesbyian.chunks.model.SmartRoutingPolicyStore.Read.Ready)?.policy
-        }
-    }
-    // A configuration change must not let routing override the person's
-    // exact client selection for the same retained source.
-    var routingAutoAppliedFor by retainedAddOwner.routingAutoAppliedFor
-    var routingPersonChoiceFor by retainedAddOwner.routingPersonChoiceFor
-    val connectedRTorrentId = io.github.gamesbyian.chunks.model.EnvironmentSnapshots
-        .serverIdOfAliasScope(aliasScope)?.value?.takeIf { server != null && verifiedAddRemoteScope != null }
-    // A retained file is evidence only while it is the active source.
-    // rTorrent can explicitly reselect its reviewed file over the same text.
-    val preparingRemoteSource = addTargetIsAuthenticated && remoteHandoff() != null
-    val routingRemoteReview = if (addTargetIsAuthenticated && !preparingRemoteSource)
-        remoteAddSessions.forAccount(aliasScope) else null
-    val routingSource = AddRouting.source(
-        preparingRemoteSource = preparingRemoteSource,
-        addTargetIsAuthenticated = addTargetIsAuthenticated,
-        remoteReviewedFile = routingRemoteReview?.selectedTorrent,
-        remoteFileStillCurrent = routingRemoteReview?.let {
-            it.useFile && it.selectedBytes != null && it.textAtFileSelection == magnet
-        } == true,
-        draftBlank = magnet.isBlank(),
-        localReviewedFile = localReviewedTorrent.value?.preview as? io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview)
-    val routingText = magnet.takeUnless { preparingRemoteSource || routingSource != null }.orEmpty()
-    val (routingMagnetHash, routingMagnetName, routingHosts) = remember(routingText) {
-        val parsed = MagnetDraftCheck.inspect(routingText) as? MagnetDraftCheck.Valid
-        Triple(parsed?.infoHash, parsed?.displayName, parsed?.let {
-            io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader.magnetTrackerHosts(it.normalized)
-        })
-    }
-    // Capability-aware candidacy: each protocol client's own live session,
-    // read off the main thread only while Add is shown and routing is on.
-    val routingEnabled = routingAddVisible && routingPolicy?.enabled == true
-    val localRoutingPlace = rememberLocalRoutingPlace(routingEnabled, localAddPlace.value)
-    val routingSessions = rememberAddRoutingSessions(routingEnabled, combinedProtocolProfiles)
-    val routingRTorrent = server.takeIf { connectedRTorrentId != null && !stale }
-    val routingRTorrentPlace = rememberRTorrentRoutingDefault(routingEnabled, routingRTorrent)
-    val routingResult = remember(routingPolicy, routingSource, routingMagnetHash, routingMagnetName, connectedRTorrentId,
-        combinedProtocolProfiles, activeAddRemoteName, routingSessions, routingRTorrent, routingRTorrentPlace,
-        localAddStart.value, addAliasDraft.value, localRoutingPlace, routingHosts) {
-        val candidates = AddRouting.candidates(
-            connectedRTorrentId = connectedRTorrentId, rTorrentLabel = activeAddRemoteName,
-            rTorrentLive = routingRTorrent != null, rTorrentPlaceKnown = routingRTorrentPlace != null,
-            protocolProfiles = combinedProtocolProfiles, protocolSessions = routingSessions,
-            magnetSource = routingSource == null, startNow = localAddStart.value, localPlaceKnown = localRoutingPlace)
-        io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.evaluate(routingPolicy,
-            routingSource?.name ?: routingMagnetName,
-            routingSource?.let { source ->
-                if (source.files.isEmpty() && source.fileCount == 1) listOf(source.name)
-                else source.files.filterNot { it.padding }.map { it.path }
-            }.orEmpty(), candidates, trackerHosts = routingSource?.trackerHosts ?: routingHosts, sizeBytes = routingSource?.sizeBytes,
-            sourcePresent = routingSource != null || routingMagnetHash != null, displayName = addAliasDraft.value,
-            privateTorrent = routingSource?.isPrivate)
-    }
-    val routingSuggestion = (routingResult as?
-        io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.Result.Suggested)?.suggestion
-    // The one handler for using a suggestion: the person's tap on the chip, or
-    // the explicit opt-in pre-selection below. A target choice is a draft edit.
-    fun useRoutingSuggestion() {
-        when (val target = AddRouting.targetFor(routingSuggestion?.environmentId, connectedRTorrentId,
-            combinedProtocolProfiles, protocolAddAttempt.busy, protocolAddAttempt.profileId)) {
-            null -> Unit
-            AddRouting.Target.Local -> selectLocalAddTarget()
-            AddRouting.Target.AuthenticatedRTorrent -> selectAuthenticatedAddTarget()
-            is AddRouting.Target.Protocol -> {
-                addDestination = UniversalAddRouteTarget.Protocol(target.profileId)
-                section = Section.ADD_CHOOSE
-            }
-        }
-    }
-    val routingSourceKey = routingSource?.routingKey() ?: routingMagnetHash
-    val routingSuggestionIsSelected = AddRouting.isSelected(routingSuggestion?.environmentId,
-        addProtocolTargetId, addTargetIsAuthenticated, connectedRTorrentId,
-        localSelected = addDestination == UniversalAddRouteTarget.Local)
-    LaunchedEffect(routingSuggestion?.environmentId, routingSourceKey, routingPolicy?.autoSelect,
-        section, localSnapshotAddReview, addTargetUnavailable) {
-        if (section != Section.ADD_CHOOSE || localSnapshotAddReview || addTargetUnavailable)
-            return@LaunchedEffect
-        if (io.github.gamesbyian.chunks.model.SmartRoutingAddSuggestion.shouldPreselect(
-                routingPolicy, routingSuggestion, routingSourceKey, routingAutoAppliedFor, routingPersonChoiceFor,
-                routingSuggestionIsSelected,
-                addInFlight = protocolAddAttempt.busy || !addChoicesEnabled)) {
-            routingAutoAppliedFor = routingSourceKey
-            useRoutingSuggestion()
-        }
-    }
-    fun selectSavedRTorrentForm(profile: RememberedRemoteProfileRoster.Profile) {
-        // Explicitly choosing another saved account abandons an
-        // older Add-return promise. Re-selecting the same account
-        // while editing its login leaves that draft intact.
-        connectionUi.addLogin.abandonIfDifferent(
-            RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
-        chosenBackend = RemoteBackendKind.RTORRENT
-        connectionUi.delugeDaemonHostId = ""
-        connectionUi.readOnlyBackendError = null
-        verifiedReadOnlyProfileId = null
-        endpoint = profile.credentials.endpoint
-        rpcPath = ""
-        username = profile.credentials.username
-        secret.useSaved(profile.credentials.password)
-        connectionName = profile.label
-        connectionDraftEdited = true
-        error = null
-    }
-    /** The one read-only rTorrent sign-in: for the form, or for the [saved] login of an account that was verified before. */
-    fun connectRTorrent(saved: RemoteCredentials? = null) {
-        // An advanced RPC path makes this one exact address: no discovery.
-        val target = if (saved != null) saved.endpoint else try { RemoteSmartConnect.withExactPath(endpoint, rpcPath) }
-            catch (invalid: IllegalArgumentException) {
-                error = invalid.message
-                connectionUi.connectDiagnostics = ConnectionDiagnostics()
-                null
-            }
-        if (!loading && target != null && server == null) {
-            loading = true
-            error = null
-            val ticket = remoteFence.begin("main")
-            // Invalidate every earlier pending Connect's right to
-            // remember credentials, before any network suspension.
-            RemoteCredentialLock.invalidate()
-            // Freeze credentials for this one connection attempt.
-            // A later edit or lifecycle reset cannot redirect it.
-            val settings = saved ?: RemoteCredentials(target, username, secret.use())
-            val savedScope = saved?.let(RemoteVerifiedUiIdentity::aliasScopeOf)
-            if (savedScope != null) reconnect.connecting(savedScope)
-            val preferredConnectionName = connectionName.trim()
-                .takeIf { it.isNotEmpty() && saved == null }
-            connectionUi.connectDiagnostics = ConnectionDiagnostics()
-            connectionUi.connectJob = scope.launch {
-                try {
-                    // A previously requested OFF→ON/Forget must
-                    // commit in tap order before this Connect
-                    // claims fresh credential-saving authority.
-                    credentialChanges.awaitSettled()
-                    if (!remoteFence.current(ticket)) return@launch
-                    // Human Forget/Remember taps occurring during the
-                    // ensuing RPC or saved-profile IO must own the
-                    // notice and profile UI, even on a successful Connect.
-                    val connectedUiRevision = credentialChanges.snapshotRevision()
-                    val saveThisLogin = rememberLogin
-                    val credentialTicket = RemoteCredentialLock.beginConnection()
-                    val discovered = RemoteSmartConnect.connect(
-                        settings.endpoint, settings.username, settings.password,
-                        onAttempt = { index, total, candidate ->
-                            if (remoteFence.current(ticket)) connectionUi.connectDiagnostics =
-                                ConnectionDiagnostics(ConnectionDiagnostics.progress(index, total, candidate))
-                        }
-                    ) { credentials -> connectVerifiedRTorrent(credentials, ticket.view) }
-                    val (candidate, v, list) = discovered.response
-                    // The verified RPC endpoint may differ from
-                    // the pasted browser URL or a hostname with a
-                    // single candidate. Never scope a verified
-                    // principal to an unverified draft address.
-                    val verifiedSettings = discovered.credentials
-                    if (remoteSession.attachVerified(ticket, candidate,
-                            RemoteVerifiedUiIdentity.aliasScopeOf(verifiedSettings), v, list)) {
-                        // A local-prepared magnet may have waited through login.
-                        // Apply its source-mode selection once to this exact account.
-                        remoteAddSessions.forAccount(aliasScope)
-                        // A form that is being filled in for another client is left alone.
-                        if (saved == null || (!connectionDraftEdited && chosenBackend == RemoteBackendKind.RTORRENT)) {
-                            endpoint = verifiedSettings.endpoint
-                            // The fields stay aligned with the authenticated
-                            // probe even if edited while Connect was running.
-                            // Otherwise Disconnect could offer a reconnect
-                            // to an unverified different account.
-                            username = verifiedSettings.username
-                            // The full address now carries the path.
-                            rpcPath = ""
-                        }
-                        // Only an authenticated, positively verified
-                        // manual/new session clears deliberate Disconnect.
-                        // A failed login cannot re-enable auto retry.
-                        explicitDisconnectSuppressed = false
-                        vault.setSignedOut(false)
-                        // A local-origin .torrent can be prepared before a
-                        // remote login. Keep its reviewed Add draft visible
-                        // after connecting, without submitting any RPC.
-                        when {
-                            // Signed in again without leaving Add: the waiting source goes to the chosen client.
-                            section == Section.ADD_CHOOSE -> {
-                                connectionUi.addLogin.abandon()
-                                if (addDestination == UniversalAddRouteTarget.RTorrent(aliasScope)) selectAuthenticatedAddTarget()
-                            }
-                            connectionUi.addLogin.consumeAuthenticated(aliasScope) && saved == null &&
-                                section == Section.SERVER ->
-                                selectAuthenticatedAddTarget()
-                            saved == null -> {
-                                section = Section.SERVER
-                                val verifiedId = io.github.gamesbyian.chunks.model
-                                    .EnvironmentSnapshots.serverIdOfAliasScope(aliasScope)?.value
-                                connectionUi.verifiedConnectionNotice = VerifiedConnectionNotice(
-                                    preferredConnectionName
-                                        ?: savedProfiles.firstOrNull { it.id == verifiedId }?.label
-                                        ?: RememberedRemoteProfileRoster.addressOf(verifiedSettings.endpoint),
-                                    saved = null // persistence has not been observed yet
-                                )
-                            }
-                            // Signing in again never moves the current screen.
-                        }
-                        val settlement = savedConnections.settleVerifiedRTorrent(
-                            verifiedSettings, credentialTicket, preferredConnectionName, saveThisLogin, connectedUiRevision
-                        ) { remoteFence.current(ticket) && server === candidate }
-                        if (settlement != null) {
-                            if (saved == null || !connectionDraftEdited)
-                                connectionDraftEdited = !(settlement.persisted && saveThisLogin)
-                            // Do not retain another copy in the screen field.
-                            if (saved == null || !connectionDraftEdited) secret.clear()
-                            connectionUi.verifiedConnectionNotice?.let { existing ->
-                                connectionUi.verifiedConnectionNotice = existing.copy(
-                                    label = settlement.savedLabel ?: existing.label,
-                                    saved = settlement.persisted && saveThisLogin && settlement.savedLabel != null
-                                )
-                            }
-                        }
-                    }
-                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    savedScope?.let(reconnect::interrupted)
-                    throw cancel
-                } catch (failure: Exception) {
-                    if (remoteFence.current(ticket) && server == null) {
-                        error = readableFailure(failure)
-                        if (savedScope != null) reconnect.failed(savedScope, failure, error.orEmpty())
-                        connectionUi.connectDiagnostics = if (failure is RemoteSmartConnect.ConnectionFailed)
-                            ConnectionDiagnostics(attempts = failure.attempts,
-                                advice = RemoteSmartConnect.repairAdvice(failure, settings.endpoint))
-                        else ConnectionDiagnostics()
-                    }
-                } finally {
-                    if (remoteFence.current(ticket)) loading = false
-                }
-            }
-        }
-    }
-    // The account that is wanted now: the one chosen in Add, otherwise the last one that was signed in to.
-    val chosenAddScope = (addDestination as? UniversalAddRouteTarget.RTorrent)?.accountScope
-    val chosenAddProfile = savedProfiles.firstOrNull { RemoteVerifiedUiIdentity.aliasScopeOf(it.credentials) == chosenAddScope }
-    val wantedLogin = if (chosenAddProfile != null) chosenAddProfile.credentials else remembered
-    val wantedScope = wantedLogin?.let(RemoteVerifiedUiIdentity::aliasScopeOf)
-    val wantedName = savedProfiles.firstOrNull { it.credentials == wantedLogin }?.label
-    RememberedReconnectEffect(reconnect, wantedLogin,
-        allowed = rememberLogin && !explicitDisconnectSuppressed && !connectionDraftEdited,
-        connected = server != null, use = section == Section.ADD_CHOOSE,
-        connect = { login ->
-            // Another check, such as adding a second client, goes first.
-            androidx.compose.runtime.snapshotFlow { loading }.first { !it }
-            // The check that was running may have settled it. A refused login is never sent twice.
-            if (server != null || reconnect.phaseFor(wantedScope) == RememberedReconnect.Phase.NEEDS_PERSON) return@RememberedReconnectEffect
-            connectRTorrent(login)
-            connectionUi.connectJob?.join()
-        })
-    LaunchedEffect(connectionDraftEdited) {
-        // Someone filling in another client must not find themselves signed in to this one.
-        if (connectionDraftEdited && reconnect.phase == RememberedReconnect.Phase.CONNECTING) connectionUi.connectJob?.cancel()
-    }
-    RevalidateForAdd(section == Section.ADD_CHOOSE && addDestination == UniversalAddRouteTarget.RTorrent(aliasScope), server,
-        stale = { stale }, observedAt = { transfersObservedAt }, loading = { loading },
-        refused = { connectionUi.loginRefusedError != null }, refresh = { latestRefresh() })
-    /** The person chose this saved account for Add. Its saved login is checked here, and a different account that is
-     *  connected now makes way for it. Nothing is sent but that check. */
-    fun connectSavedForAdd(profile: RememberedRemoteProfileRoster.Profile) {
-        detachAuthenticatedRemoteSession()
-        explicitDisconnectSuppressed = false
-        vault.setSignedOut(false)
-        connectionDraftEdited = false
-        addDestination = UniversalAddRouteTarget.RTorrent(RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
-        section = Section.ADD_CHOOSE
-        reconnect.ask()
-    }
-    /** To the form with this saved account filled in, for what only the person can put right. Add's source is kept. */
-    fun openSavedLogin(profile: RememberedRemoteProfileRoster.Profile) {
-        detachAuthenticatedRemoteSession()
-        connectionUi.addLogin.requestAuthentication(RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials))
-        selectSavedRTorrentForm(profile)
-        credentialNotice = tr("main_activity.sign_in_to_to_go_on_with",
-            "Sign in to {profileLabel} to go on with your Add. Your torrent is kept.",
-            profile.label)
-        section = Section.SERVER
-    }
+    val routing = rememberAddRouting(add, retainedAddOwner, remoteSession, navigation, combinedProtocolProfiles,
+        AddRoutingTarget(
+            isAuthenticatedRemote = addTargetIsAuthenticated, verifiedRemoteScope = verifiedAddRemoteScope,
+            remoteName = activeAddRemoteName, unavailable = addTargetUnavailable, choicesEnabled = addChoicesEnabled),
+        localPlace = localAddPlace.value, startNow = localAddStart.value)
     val addDestinationPicker: @Composable () -> Unit = {
         UniversalAddDestinationPicker(
             addingRemotely = addTargetIsAuthenticated,
@@ -1386,57 +666,36 @@ internal fun ChunksApp(
             canReplaceIncoming = !protocolAddAttempt.busy,
             importingSource = sharedTorrentReading,
             sourceError = sharedTorrentError,
-            onAcceptIncoming = {
-                val document = pendingSharedDocument
-                val incomingText = pendingSharedMagnet
-                pendingSharedDocument = null
-                pendingSharedMagnet = null
-                sharedTorrentError = null
-                if (document != null) {
-                    readSharedDocument(document)
-                } else if (incomingText != null) {
-                    // User-authorized replacement, not an automatic Android
-                    // handoff. Keep the chosen target, Place and Start.
-                    localReviewedTorrent.value = null
-                    retainedAddOwner.clearRemoteHandoff()
-                    magnet = incomingText
-                    remoteAddSessions.selectMagnet(aliasScope)
-                }
-            },
-            onKeepDraft = {
-                pendingSharedDocument = null
-                pendingSharedMagnet = null
-                sharedTorrentError = null
-            },
-            onLocal = { routingPersonChoiceFor = routingSourceKey; selectLocalAddTarget() },
-            onAuthenticatedRemote = { routingPersonChoiceFor = routingSourceKey; selectAuthenticatedAddTarget() },
+            onAcceptIncoming = add::replaceDraftWithWaitingSource,
+            onKeepDraft = add::keepDraft,
+            onLocal = { routing.personChose(); add.chooseThisDevice() },
+            onAuthenticatedRemote = { routing.personChose(); add.chooseSignedInClient() },
             protocolDestinations = protocolAddDestinations(combinedProtocolProfiles),
-            routingSuggestion = routingSuggestion?.let { it.label to it.basis },
-            routingSuggestionSelected = routingSuggestionIsSelected,
-            onUseRoutingSuggestion = { useRoutingSuggestion() },
+            routingSuggestion = routing.suggestion?.let { it.label to it.basis },
+            routingSuggestionSelected = routing.suggestionIsSelected,
+            onUseRoutingSuggestion = routing.useSuggestion,
             selectedProtocolId = addProtocolTargetId,
-            chosenSavedId = chosenAddProfile?.id?.takeIf { !addTargetIsAuthenticated },
+            chosenSavedId = wanted.addProfile?.id?.takeIf { !addTargetIsAuthenticated },
             localSelected = addDestination == UniversalAddRouteTarget.Local,
             showDraftOptions = !addTargetUnavailable,
             onProtocol = { id ->
-                routingPersonChoiceFor = routingSourceKey
+                routing.personChose()
                 if (!protocolAddAttempt.busy || protocolAddAttempt.profileId == id) {
-                    addDestination = UniversalAddRouteTarget.Protocol(id)
-                    section = Section.ADD_CHOOSE
+                    add.chooseProtocolClient(id)
                 }
             },
             onConnectSaved = { requested ->
                 val profile = savedProfiles.firstOrNull { it.id == requested }
                 if (profile != null && !loading) {
-                    routingPersonChoiceFor = routingSourceKey
+                    routing.personChose()
                     val requestedScope = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
                     if (server != null && aliasScope == requestedScope) {
                         // The current authenticated profile already owns the
                         // target; never authenticate or switch it a second time.
                         connectionUi.addLogin.abandon()
-                        selectAuthenticatedAddTarget()
+                        add.chooseSignedInClient()
                     } else {
-                        connectSavedForAdd(profile)
+                        connection.connectSavedForAdd(profile)
                     }
                 }
             }
@@ -1456,16 +715,10 @@ internal fun ChunksApp(
     }
     fun viewAddedTransfer(client: io.github.gamesbyian.chunks.model.EnvironmentId, hash: String) {
         addTransferSearch.viewTransfer(hash)
-        catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-        catalogUi.savedProfileCatalogFocus = client.value
-        combinedFromConnections = client != io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL
-        combinedFromLocal = !combinedFromConnections
-        section = Section.COMBINED
+        navigation.showClientOfAddedTransfer(client)
     }
     fun returnFromAdd() {
-        section = Section.COMBINED
-        combinedFromConnections = false
-        catalogUi.returnToCatalogRevision++
+        navigation.returnFromAdd()
         refresh()
     }
     LeaveAddWhenVerified(retainedAddOwner.reveal, section == Section.ADD_CHOOSE, section == Section.COMBINED,
@@ -1568,13 +821,7 @@ internal fun ChunksApp(
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
                 onZipReview = { openTool(Section.ARCHIVES,
                     if (section == Section.OPTIONS) Section.OPTIONS else Section.LOCAL) },
-                onCombined = {
-                    localFromCombined = false
-                    combinedFromLocal = true
-                    catalogUi.savedProfileCatalogFocus = null
-                    catalogUi.showAllEnvironmentsRevision++
-                    section = Section.COMBINED
-                },
+                onCombined = navigation::showAllClientsFromLocal,
                 showFirstRunWelcome = !configuredRemoteForWelcome(
                     server != null, combinedProtocolProfiles.isNotEmpty(), hasSavedRemoteForWelcome
                 ),
@@ -1590,13 +837,11 @@ internal fun ChunksApp(
                     catalogUi.clientSettingsRequested = NativeClientSettingsTarget.Saved(profileId)
                     openTool(Section.SERVER, section)
                 },
-                onOpenAdd = { selectLocalAddTarget() },
+                onOpenAdd = { add.chooseThisDevice() },
                 onShowLocalSnapshotReview = {
                     // Select Local for the recovery review WITHOUT routing
                     // through ordinary Add's remote-source handoff.
-                    localSnapshotAddReview = true
-                    addDestination = UniversalAddRouteTarget.Local
-                    section = Section.ADD_CHOOSE
+                    add.reviewOnThisDeviceForRecovery()
                 },
                 onOpenOptions = { section = Section.OPTIONS },
                 remoteEnvironmentLabel = aliasScope.takeIf { localRemoteScope != null }?.let(::serverEnvironmentLabel),
@@ -1626,23 +871,23 @@ internal fun ChunksApp(
                     else LocalMoveServer(aliasScope) { hash ->
                         TransferMoveObservations.server(connectedRemote, hash)
                     },
-                lateCopyTargets = if (pane != LocalPane.ADD || routingPolicy?.enabled != true) emptyList() else
-                    savedConnections.lateProtocolCopyTargets(combinedProtocolProfiles) + listOfNotNull(if (connectedRemote == null || connectedRTorrentId == null || localRemoteScope == null) null
-                    else ProtocolMoveTarget(connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
+                lateCopyTargets = if (pane != LocalPane.ADD || !routing.enabled) emptyList() else
+                    savedConnections.lateProtocolCopyTargets(combinedProtocolProfiles) + listOfNotNull(if (connectedRemote == null || routing.connectedRTorrentId == null || localRemoteScope == null) null
+                    else ProtocolMoveTarget(routing.connectedRTorrentId, "rTorrent", connectionWitness = connectedRemote,
                         ownerCurrent = { server === connectedRemote }) {
                         io.github.gamesbyian.chunks.rpc.ClientOperations(io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(connectedRemote))
                     }),
                 onPrefillConsumed = { retainedAddOwner.handoff.claim(localHandoff) },
                 onPrepareRemote = { draft ->
-                    prepareRemoteMagnet(draft)
+                    add.prepareRemoteMagnet(draft)
                     if (connectedRemote == null) section = Section.TRANSFERS
-                    else selectAuthenticatedAddTarget()
+                    else add.chooseSignedInClient()
                 },
                 onPrepareRemoteTorrent = { document, reviewed ->
-                    val staged = prepareRemoteTorrent(document, reviewed)
+                    val staged = add.prepareRemoteTorrent(document, reviewed)
                     if (staged) {
                         if (connectedRemote == null) section = Section.TRANSFERS
-                        else selectAuthenticatedAddTarget()
+                        else add.chooseSignedInClient()
                     }
                     staged
                 }
@@ -1746,7 +991,7 @@ internal fun ChunksApp(
                 onVerifiedAdd = { hash ->
                     if (server === connectedRemote) {
                         retainedAddOwner.postAdd.rememberRemote(connectedRemote, RemoteAddedRecord(
-                            aliasScope, hash, addedTransferViewKey(query, filter.name)))
+                            aliasScope, hash, addedTransferViewKey(remoteList.query, remoteList.filter.name)))
                     }
                 },
                 onViewVerifiedTransfer = { hash ->
@@ -1805,11 +1050,11 @@ internal fun ChunksApp(
             .semantics { this.paneTitle = paneTitle }
     ) {
         AppHeader()
-        val remoteId = rootActivityEnvironment(connectedRTorrentId)
+        val remoteId = rootActivityEnvironment(routing.connectedRTorrentId)
         val reviewActivityAdd: (io.github.gamesbyian.chunks.model.EnvironmentId) -> Unit = { environment ->
             when {
-                environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL -> selectLocalAddTarget()
-                environment == remoteId -> selectAuthenticatedAddTarget()
+                environment == io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL -> add.chooseThisDevice()
+                environment == remoteId -> add.chooseSignedInClient()
                 combinedProtocolProfiles.any { it.environment == environment && it.addOperations != null } -> {
                     addDestination = UniversalAddRouteTarget.Protocol(environment.value)
                     section = Section.ADD_CHOOSE
@@ -1833,9 +1078,9 @@ internal fun ChunksApp(
             signInRefused = { connectionUi.loginRefusedError != null && connectionUi.loginRefusedError == error },
             hasListing = { transfersObservedAt != null },
             mayRead = {
-                (section == Section.COMBINED || section == Section.TRANSFERS) && expandedHash == null &&
+                (section == Section.COMBINED || section == Section.TRANSFERS) && remoteList.expandedHash == null &&
                     connectionUi.connectJob?.isActive != true && policiesMayRun()
-            }), latestRefresh)
+            }), refresh)
 
         // The authenticated rTorrent owner shares the manual mutation gate.
         // The loop itself lives in RemotePolicyLoop.kt; this host exposes only current state.
@@ -1856,7 +1101,7 @@ internal fun ChunksApp(
                 override val mutationGate get() = remoteSession.mutationGate
                 override fun mayRun() = policiesMayRun()
                 override fun requestReadback() = remoteSession.requestReadback()
-                override fun refresh() = latestRefresh()
+                override fun refresh() = connection.refresh()
             }
             runRemotePolicyLoop(context, host, connectedRemote, expectedScope, privacyScope)
         }
@@ -1889,7 +1134,7 @@ internal fun ChunksApp(
                 scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                 onBack = { leaveClientScreen() }
             ) {
-                SnapshotDocumentInspectScreen(::reviewSnapshotSource, onBack = { leaveClientScreen() })
+                SnapshotDocumentInspectScreen(add::reviewSnapshotSource, onBack = { leaveClientScreen() })
             }
         } else if (section == Section.COMBINED) {
             CombinedTransfersScreen(
@@ -1915,7 +1160,7 @@ internal fun ChunksApp(
                 // coordinator until source-first Universal Add is integrated.
                 onWelcomeAdd = { section = Section.ADD_CHOOSE },
                 listState = combinedListState,
-                appActivity = listOfNotNull(reconnectStripItem(wantedName, reconnect, wantedScope)),
+                appActivity = listOfNotNull(reconnectStripItem(wanted.name, reconnect, wanted.scope)),
                 addActivityByEnvironment = addActivityByEnvironment,
                 onReviewAdd = reviewActivityAdd,
                 searchState = combinedSearch,
@@ -1962,25 +1207,10 @@ internal fun ChunksApp(
                     currentTransient = { transientReadOnlyProfile },
                     active = { section == Section.COMBINED }
                 ),
-                onOpenLocal = { localFromCombined = true; section = Section.LOCAL },
+                onOpenLocal = navigation::openLocalFromCombined,
                 // Opening the local device inventory is non-mutating. Only the explicit
                 // Add action hands off the pending magnet to its review.
-                onAddToLocal = addLocal@{
-                    val selectedDocument = incomingTorrent
-                    if (selectedDocument != null && !sharedTorrentReading) {
-                        if (!retainedAddOwner.claimIncoming(incomingDelivery)) return@addLocal
-                        readSharedDocument(selectedDocument)
-                    } else if (selectedDocument == null) {
-                        pendingSharedMagnet?.let { source ->
-                            retainedAddOwner.handoff.stage(source)
-                            pendingSharedMagnet = null
-                        }
-                    }
-                    // The existing local review reads only an explicitly
-                    // selected URI, under its own independent privacy gate.
-                    localFromCombined = true
-                    selectLocalAddTarget()
-                },
+                onAddToLocal = { add.addWaitingToThisDevice(incomingDelivery) },
                 pendingSharedMagnet = pendingSharedMagnet != null && incomingTorrent == null,
                 pendingSharedLink = pendingSharedMagnet?.let {
                     TorrentLinkCheck.inspect(it, allowHttp = true) is TorrentLinkCheck.Fetchable
@@ -1990,29 +1220,7 @@ internal fun ChunksApp(
                 sharedTorrentError = sharedTorrentError,
                 onConnections = { openTool(Section.SERVER, Section.COMBINED) },
                 onOpenServer = if (server != null) ({ section = Section.TRANSFERS }) else null,
-                onAddToRemoteClient = if (server != null) (addRemote@{
-                    val sharedDocument = incomingTorrent
-                    if (sharedDocument != null && !sharedTorrentReading) {
-                        if (RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(aliasScope) != null) {
-                            // The same retained reader validates the document and only
-                            // adopts it if this exact draft hasn't since changed.
-                            if (!retainedAddOwner.claimIncoming(incomingDelivery)) return@addRemote
-                            addDestination = UniversalAddRouteTarget.RTorrent(aliasScope)
-                            readSharedDocument(sharedDocument)
-                            section = Section.ADD_CHOOSE
-                        } else {
-                            sharedTorrentError =
-                                tr("main_activity.this_rtorrent_account_is_no_longer_verified",
-                                    "This rTorrent account is no longer verified. Reconnect before reviewing this .torrent.")
-                        }
-                    } else if (sharedDocument == null) {
-                        pendingSharedMagnet?.let { source ->
-                            prepareRemoteMagnet(source)
-                            pendingSharedMagnet = null
-                        }
-                        selectAuthenticatedAddTarget()
-                    }
-                }) else null,
+                onAddToRemoteClient = if (server != null) ({ add.addWaitingToSignedInClient(incomingDelivery) }) else null,
                 onOpenTransfer = { key ->
                     // Resolve an exact owner. A saved-only server, a disconnected
                     // profile or the same hash on a different server must never
@@ -2023,14 +1231,12 @@ internal fun ChunksApp(
                     when (ExactOwningListNavigation.route(key, authenticatedId)) {
                         ExactOwningListNavigation.Route.LOCAL -> {
                             localSearchPrefill = key.infoHash
-                            localFromCombined = true
-                            section = Section.LOCAL
+                            navigation.openLocalFromCombined()
                         }
                         ExactOwningListNavigation.Route.AUTHENTICATED_SERVER -> {
                             // The owner link is a view scope in the SAME canonical
                             // browser, never a route back to the retired server list.
-                            catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                            catalogUi.savedProfileCatalogFocus = key.environment.value
+                            val owner = key.environment.value
                             // Combined may show a full "main" inventory while
                             // the signed-in screen is still on a filtered view.
                             // The safe read-only refresh is queued if a read is
@@ -2040,24 +1246,12 @@ internal fun ChunksApp(
                                 setRequestedView = { requestedView = it },
                                 refresh = refresh
                             )
-                            section = Section.COMBINED
+                            navigation.focusClient(owner)
                         }
                         ExactOwningListNavigation.Route.UNAVAILABLE -> Unit
                     }
                 },
-                onBack = {
-                    // An explicit saved-profile deep link must return to
-                    // Connections, not the old local/server-specific lists.
-                    val returnToConnections = combinedFromConnections
-                    combinedFromConnections = false
-                    val returnToLocal = combinedFromLocal || server == null
-                    localFromCombined = false
-                    section = when {
-                        returnToConnections -> Section.SERVER
-                        returnToLocal -> Section.LOCAL
-                        else -> Section.TRANSFERS
-                    }
-                }
+                onBack = { navigation.backFromCombined(serverConnected = server != null) }
             )
         } else if (section == Section.SEEDING) {
             val connectedForDryRun = server
@@ -2108,14 +1302,14 @@ internal fun ChunksApp(
                     else -> LocalPane.TRANSFERS
                 },
                 local = localContent,
-                remote = if (!addTargetIsAuthenticated && chosenAddProfile == null) null else ({
+                remote = if (!addTargetIsAuthenticated && wanted.addProfile == null) null else ({
                     // One gate for the wait and for the form, so an unlock isn't asked for twice.
-                    RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(chosenAddScope.orEmpty())?.let { privacyScope ->
+                    RemoteTransferPrivacyScope.fromAuthenticatedAliasScope(wanted.addScope.orEmpty())?.let { privacyScope ->
                         RemoteTransferPrivacyGate(scope = privacyScope, onBack = ::returnFromAdd, controlsInContent = true) {
                             if (addTargetIsAuthenticated) remoteAddContent()
-                            else if (chosenAddProfile != null) WaitingAdd(addDestinationPicker, ::returnFromAdd) {
-                                ReconnectNotice(chosenAddProfile.label, reconnect, chosenAddScope.orEmpty(),
-                                    onTry = { connectSavedForAdd(chosenAddProfile) }, onSignIn = { openSavedLogin(chosenAddProfile) })
+                            else if (wanted.addProfile != null) WaitingAdd(addDestinationPicker, ::returnFromAdd) {
+                                ReconnectNotice(wanted.addProfile.label, reconnect, wanted.addScope.orEmpty(),
+                                    onTry = { connection.connectSavedForAdd(wanted.addProfile) }, onSignIn = { connection.openSavedLogin(wanted.addProfile) })
                             }
                         }
                     }
@@ -2161,10 +1355,7 @@ internal fun ChunksApp(
                     profile.copy(verifiedAtMillis = stored.lastVerifiedAtMillis, label = stored.label)
                 verifiedReadOnlyProfileId = profile.id
                 inventoryAccount = null
-                catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                catalogUi.savedProfileCatalogFocus = profile.id
-                combinedFromConnections = true
-                section = Section.COMBINED
+                navigation.showClientFromConnections(profile.id)
             }, close = {
                 inventoryAccount = null
                 RemoteCredentialLock.invalidate()
@@ -2178,7 +1369,7 @@ internal fun ChunksApp(
                 onRestoredConnections = savedConnections::reload,
                 openClientSettings = catalogUi.clientSettingsRequested,
                 onClientSettingsOpened = { catalogUi.clientSettingsRequested = null },
-                onLeaveClientSettings = { if (screensBehind.isNotEmpty()) leaveTool() },
+                onLeaveClientSettings = { if (navigation.screensBehind.isNotEmpty()) leaveTool() },
                 connectedSessionName = server?.let {
                     savedProfiles.firstOrNull { profile ->
                         profile.id == io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -2208,199 +1399,27 @@ internal fun ChunksApp(
                 onViewConnectedTransfers = {
                     io.github.gamesbyian.chunks.model.EnvironmentSnapshots
                         .serverIdOfAliasScope(aliasScope)?.value?.let { id ->
-                            catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                            catalogUi.savedProfileCatalogFocus = id
-                            combinedFromConnections = true
-                            section = Section.COMBINED
+                            navigation.showClientFromConnections(id)
                         }
                 },
-                onDisconnectCurrent = { disconnectCurrentRemote() },
-                onAddConnection = {
-                    // Retire only the UI session; saved profiles and server jobs remain intact.
-                    // Suppress the ordinary Disconnect credential refill for a NEW profile.
-                    connectionUi.addLogin.abandon()
-                    disconnectCurrentRemote(restoreSavedLogin = false)
-                    endpoint = ""
-                    rpcPath = ""
-                    username = ""
-                    secret.clear()
-                    connectionName = ""
-                    connectionDraftEdited = true
-                    credentialNotice = null
-                    connectionUi.connectDiagnostics = ConnectionDiagnostics()
-                    connectionUi.readOnlyConnectJob?.cancel()
-                    connectionUi.readOnlyConnectJob = null
-                    connectionUi.readOnlyBackendError = null
-                    connectionUi.delugeDaemonHostId = ""
-                    chosenBackend = RemoteBackendKind.RTORRENT
-                    verifiedReadOnlyProfileId = null
-                    transientReadOnlyProfile = null
-                },
+                onDisconnectCurrent = { connection.disconnect() },
+                onAddConnection = connection::startNewConnection,
                 endpoint = endpoint, username = username, secret = secret,
-                connectionName = connectionName, onConnectionName = {
-                    connectionName = it
-                    connectionDraftEdited = true
-                },
-                rpcPath = rpcPath, onRpcPath = {
-                    if (rpcPath != it) secret.clear()
-                    rpcPath = it
-                    connectionDraftEdited = true
-                },
+                connectionName = connectionName, onConnectionName = connection.form::typeName,
+                rpcPath = rpcPath, onRpcPath = connection.form::typeRpcPath,
                 error = error, loading = loading,
                 diagnostics = connectionUi.connectDiagnostics,
-                onCancelConnect = {
-                    // A cancelled explicit Add-target login cannot route a
-                    // future unrelated successful Connect back into Add.
-                    connectionUi.addLogin.abandon()
-                    // Discovery is read-only, so abandoning it changes nothing.
-                    connectionUi.connectJob?.cancel()
-                    connectionUi.readOnlyConnectJob?.cancel()
-                    reconnect.hold()
-                    remoteFence.invalidate()
-                    RemoteCredentialLock.invalidate()
-                    loading = false
-                    connectionUi.connectDiagnostics = ConnectionDiagnostics()
-                    error = tr("main_activity.connection_check_cancelled_nothing_was_changed_on",
-                        "Connection check cancelled. Nothing was changed on the remote client.")
-                    connectionUi.readOnlyBackendError = tr("main_activity.connection_check_cancelled_nothing_was_changed",
-                        "Connection check cancelled. Nothing was changed.")
-                },
+                onCancelConnect = connection::cancelConnect,
                 rememberLogin = rememberLogin, savedLoginPresent = savedLoginPresent,
                 savedProfiles = savedProfiles, credentialNotice = credentialNotice,
                 enableAdditionalProtocols = true,
                 chosenBackend = chosenBackend,
-                onChosenBackend = { kind ->
-                    if (!loading && kind != chosenBackend) {
-                        // Switching type abandons any in-flight check and its
-                        // right to save; a typed password never crosses types.
-                        connectionUi.readOnlyConnectJob?.cancel()
-                        RemoteCredentialLock.invalidate()
-                        connectionUi.addLogin.abandon()
-                        chosenBackend = kind
-                        secret.clear()
-                        connectionUi.delugeDaemonHostId = ""
-                        connectionUi.readOnlyBackendError = null
-                    }
-                },
+                onChosenBackend = connection::chooseBackend,
                 delugeDaemonHostId = connectionUi.delugeDaemonHostId,
                 onDelugeDaemonHostId = { connectionUi.delugeDaemonHostId = it; connectionUi.readOnlyBackendError = null },
                 readOnlyBackendError = connectionUi.readOnlyBackendError,
                 onConnectReadOnlyBackend = { showDaemons ->
-                    val connectWitness = TypedConnectStageWitness.begin(context)
-                    if (!loading && server == null && chosenBackend != RemoteBackendKind.RTORRENT) {
-                        connectWitness?.mark(TypedConnectStageWitness.Phase.ACCEPTED)
-                        // Freeze the exact type, address, account, secret, daemon,
-                        // label and remember choice before any suspension.
-                        val kind = chosenBackend
-                        val draftEndpoint = endpoint
-                        val draftUser = username
-                        val draftPassword = secret.use()
-                        val draftDaemon = connectionUi.delugeDaemonHostId
-                        val saveThisLogin = rememberLogin
-                        val label = connectionName.trim()
-                            .takeIf { RememberedRemoteProtocolProfiles.validLabel(it) }
-                        loading = true
-                        connectionUi.readOnlyBackendError = null
-                        credentialNotice = null
-                        RemoteCredentialLock.invalidate()
-                        connectionUi.readOnlyConnectJob?.cancel()
-                        var job: kotlinx.coroutines.Job? = null
-                        job = scope.launch {
-                            try {
-                                credentialChanges.awaitSettled()
-                                connectWitness?.mark(TypedConnectStageWitness.Phase.QUEUE_SETTLED)
-                                val uiRevision = credentialChanges.snapshotRevision()
-                                val credentialTicket = RemoteCredentialLock.beginConnection()
-                                if (kind == RemoteBackendKind.BIGLYBT) {
-                                    if (!credentialChanges.isLatest(uiRevision) || connectionUi.readOnlyConnectJob !== job) {
-                                        connectWitness?.mark(TypedConnectStageWitness.Phase.SUPERSEDED)
-                                        return@launch
-                                    }
-                                    val address = RemoteProtocolConnect.normalizeEndpoint(kind, draftEndpoint)
-                                    inventoryAccount = BiglyAccount(RemoteCredentials(address, draftUser, draftPassword),
-                                        label, credentialTicket.takeIf { saveThisLogin })
-                                    secret.clear()
-                                    connectWitness?.mark(TypedConnectStageWitness.Phase.INVENTORY_HANDOFF)
-                                    return@launch
-                                }
-                                connectWitness?.mark(TypedConnectStageWitness.Phase.VERIFYING)
-                                val verified = withContext(Dispatchers.IO) {
-                                    kotlinx.coroutines.withTimeout(60_000) {
-                                        RemoteProtocolConnect.connect(kind, draftEndpoint, draftUser,
-                                            draftPassword, draftDaemon)
-                                    }
-                                }
-                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) {
-                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SUPERSEDED)
-                                    return@launch
-                                }
-                                connectWitness?.mark(TypedConnectStageWitness.Phase.VERIFIED)
-                                val config = verified.configuration
-                                val roster = if (saveThisLogin) {
-                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SAVING)
-                                    savedConnections.rememberProtocol(verified, credentialTicket, label)
-                                } else null
-                                connectWitness?.mark(when {
-                                    roster != null -> TypedConnectStageWitness.Phase.SAVE_ACCEPTED
-                                    saveThisLogin -> TypedConnectStageWitness.Phase.SAVE_REFUSED
-                                    else -> TypedConnectStageWitness.Phase.SAVE_NOT_REQUESTED
-                                })
-                                // A Forget/remember change or newer Connect during IO
-                                // owns the UI; a late result cannot resurrect anything.
-                                if (connectionUi.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) {
-                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SUPERSEDED)
-                                    return@launch
-                                }
-                                val id = verified.read.environment.value
-                                if (roster != null) {
-                                    savedConnections.publishVerifiedProtocols(roster)
-                                    transientReadOnlyProfile = null
-                                    connectWitness?.mark(TypedConnectStageWitness.Phase.SAVED_PUBLISHED)
-                                } else {
-                                    transientReadOnlyProfile = RemoteProtocolCombinedProfiles.transient(
-                                        config, verified.read,
-                                        label ?: (RemoteProtocolLabels.kind(kind) + " @ " +
-                                            (runCatching { java.net.URI(config.credentials.endpoint).host }
-                                                .getOrNull() ?: tr("common.remote_client_2", "remote client"))).take(100))
-                                    connectWitness?.mark(TypedConnectStageWitness.Phase.TRANSIENT_PUBLISHED)
-                                }
-                                verifiedReadOnlyProfileId = id
-                                endpoint = config.credentials.endpoint
-                                secret.clear()
-                                connectionUi.delugeDaemonHostId = config.delugeDaemonHostId.orEmpty()
-                                credentialNotice = when {
-                                    roster != null -> null
-                                    saveThisLogin -> tr("main_activity.connected_but_this_login_could_not_be",
-                                        "Connected, but this login could not be saved. It stays available until you close Chunks.")
-                                    else -> tr("main_activity.connected_without_remembering_credentials",
-                                        "Connected without remembering credentials.")
-                                }
-                                catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                                catalogUi.savedProfileCatalogFocus = id
-                                combinedFromConnections = true
-                                section = Section.COMBINED
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                connectWitness?.mark(if (cancel is kotlinx.coroutines.TimeoutCancellationException)
-                                    TypedConnectStageWitness.Phase.TIMEOUT else TypedConnectStageWitness.Phase.CANCELLED)
-                                if (cancel is kotlinx.coroutines.TimeoutCancellationException &&
-                                    connectionUi.readOnlyConnectJob === job) {
-                                    connectionUi.readOnlyBackendError = tr("main_activity.the_client_did_not_answer_in_time",
-                                        "The client did not answer in time. Nothing was changed.")
-                                } else throw cancel
-                            } catch (failure: Exception) {
-                                connectWitness?.mark(TypedConnectStageWitness.Phase.FAILED)
-                                if (connectionUi.readOnlyConnectJob === job) {
-                                    connectionUi.readOnlyBackendError = RemoteProtocolConnect.explain(failure)
-                                    if (failure is RemoteProtocolConnect.DaemonChoice) showDaemons(failure.ids)
-                                }
-                            } finally {
-                                if (connectionUi.readOnlyConnectJob === job) loading = false
-                            }
-                        }
-                        connectionUi.readOnlyConnectJob = job
-                    } else {
-                        connectWitness?.mark(TypedConnectStageWitness.Phase.CALLBACK_REFUSED)
-                    }
+                    connection.connectChosenClient(context, showDaemons) { inventoryAccount = it }
                 },
                 readOnlySavedProfiles = savedProtocolProfiles,
                 connectedTransientProtocolProfile = transientReadOnlyProfile,
@@ -2413,71 +1432,30 @@ internal fun ChunksApp(
                     }
                     // The immutable typed client ID selects only a read-only
                     // Combined view. No auth secret, Add or command is handed off.
-                    catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                    catalogUi.savedProfileCatalogFocus = profile.id
-                    combinedFromConnections = true
-                    section = Section.COMBINED
+                    navigation.showClientFromConnections(profile.id)
                 },
                 onRenameReadOnlyProfile = { profile, newLabel -> savedConnections.renameProtocol(profile.id, newLabel) },
-                onForgetReadOnlyProfile = { profile ->
-                    savedConnections.forgetProtocol(scope, profile)
-                    if (transientReadOnlyProfile?.id == profile.id) transientReadOnlyProfile = null
-                    if (verifiedReadOnlyProfileId == profile.id) verifiedReadOnlyProfileId = null
-                },
-                onSelectProfile = { profile ->
-                    selectSavedRTorrentForm(profile)
-                    credentialNotice = tr("main_activity.selected_saved_profile_connect_to_authenticate",
-                        "Selected saved profile. Connect to authenticate.")
-                },
+                onForgetReadOnlyProfile = connection::forgetClient,
+                onSelectProfile = connection::selectSavedProfile,
                 onRenameProfile = { profile, label -> savedConnections.renameRTorrent(profile.id, label) },
-                onForgetProfile = { profile ->
-                    if (!loading) {
-                        connectionUi.addLogin.abandon()
-                        savedConnections.forgetRTorrent(scope, profile) {
-                            if (endpoint == profile.credentials.endpoint && username == profile.credentials.username)
-                                secret.clear()
-                        }
-                    }
-                },
+                onForgetProfile = connection::forgetProfile,
                 onRememberLogin = { enabled -> savedConnections.setRemembering(scope, enabled) },
-                onForgetLogin = {
-                    connectionUi.addLogin.abandon()
-                    savedConnections.forgetAll(scope) { cleared ->
-                        if (cleared) {
-                            secret.clear()
-                            credentialNotice = tr("main_activity.every_saved_login_erased_this_sessions_password",
-                                "Every saved login erased. This session's password field was cleared.")
-                        } else credentialNotice = tr("main_activity.could_not_erase_every_saved_login_retry",
-                            "Could not erase every saved login. Retry before leaving the app.")
-                    }
-                },
+                onForgetLogin = connection::forgetEveryLogin,
                 onOpenProfileTransfers = { profile ->
                     // This is a view filter, never an implicit Connect or a write.
                     // The encrypted roster's immutable ID is the only selector.
-                    catalogUi.consumedShowAllEnvironmentsRevision = catalogUi.showAllEnvironmentsRevision
-                    catalogUi.savedProfileCatalogFocus = profile.id
-                    combinedFromConnections = true
-                    section = Section.COMBINED
+                    navigation.showClientFromConnections(profile.id)
                 },
                 onLocalZipReview = { openTool(Section.ARCHIVES, Section.SERVER) },
                 onInspectSnapshot = { section = Section.SNAPSHOT_INSPECT },
                 onLocalEngine = {
                     connectionUi.addLogin.abandon()
-                    localFromCombined = false
-                    section = Section.LOCAL
+                    navigation.openLocal()
                 },
                 onCreateTorrent = { openTool(Section.CREATE, Section.SERVER) },
-                onEndpoint = {
-                    if (endpoint != it) secret.clear()
-                    endpoint = it
-                    connectionDraftEdited = true
-                }, onUsername = {
-                    if (username != it) secret.clear()
-                    username = it
-                    connectionDraftEdited = true
-                },
-                onSecret = { connectionDraftEdited = true },
-                onConnect = { connectRTorrent() }
+                onEndpoint = connection.form::typeEndpoint, onUsername = connection.form::typeUsername,
+                onSecret = connection.form::typedSecret,
+                onConnect = { connection.connect() }
             )
         } else {
             val connectedRemote = connectedScreenRemote
@@ -2490,30 +1468,18 @@ internal fun ChunksApp(
                 Text(tr("main_activity.cannot_verify_which_rtorrent_profile_owns_these",
                     "Cannot verify which rTorrent profile owns these transfers. Go to the local device client or reconnect securely."),
                     color = MaterialTheme.colorScheme.error)
-                OutlinedButton(onClick = { localFromCombined = false; section = Section.LOCAL },
+                OutlinedButton(onClick = navigation::openLocal,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(tr("common.transfers_on_this_device", "Transfers on this device"))
                 }
             } else {
                 RemoteTransferPrivacyGate(
                     scope = remotePrivacyScope,
-                    onBack = { localFromCombined = false; section = Section.LOCAL },
+                    onBack = navigation::openLocal,
                     controlsInContent = true
                 ) {
-            val beginRemoteMutation: () -> Boolean = {
-                if (server === connectedRemote && !loading && !stale && mutationGate.tryStart()) {
-                    stale = true
-                    true
-                } else false
-            }
-            val settledRemoteMutation: () -> Unit = {
-                if (server === connectedRemote) {
-                    mutationGate.settled()
-                    remoteSession.requestReadback()
-                    stale = true
-                    refresh()
-                }
-            }
+            val beginRemoteMutation: () -> Boolean = { connection.beginMutation(connectedRemote) }
+            val settledRemoteMutation: () -> Unit = { connection.settledMutation(connectedRemote) }
             if (error != null) {
                 RefreshProblemNotice(error.orEmpty(), refreshing = loading, onRefresh = refresh,
                     // Signing in again is the real repair for a refused login.
@@ -2522,7 +1488,7 @@ internal fun ChunksApp(
             }
             // Per-account list position survives visiting Places, Server or
             // other routes; a different account starts at the top.
-            val remoteListState = remember(remoteListTag) { remoteContinuity.listState(remoteListTag) }
+            val remoteListState = remember(remoteList.listTag) { remoteList.listState() }
             when (section) {
                 Section.TRANSFERS -> RemoteEnvironmentCompositionBoundary(aliasScope, connectedRemote) {
                     TransfersScreen(
@@ -2531,9 +1497,9 @@ internal fun ChunksApp(
                     copyActivity = { operationActivity.remoteCopy.value = it },
                     remote = connectedRemote, onLifecycleSettled = settledRemoteMutation,
                     onMutationStarted = beginRemoteMutation,
-                    aliasStore = aliasStore, aliasScope = aliasScope,
-                    aliasSessions = aliasSessions,
-                    aliasRevision = aliasRevision, onAliasSaved = { aliasRevision++ },
+                    aliasStore = remoteList.aliasStore, aliasScope = aliasScope,
+                    aliasSessions = remoteList.aliasSessions,
+                    aliasRevision = remoteList.aliasRevision, onAliasSaved = remoteList::aliasesChanged,
                     list = transfers, view = currentView, loading = loading, stale = stale,
                     environmentLabel = savedProfiles.firstOrNull {
                         RemoteVerifiedUiIdentity.aliasScopeOf(it.credentials) == aliasScope
@@ -2541,29 +1507,12 @@ internal fun ChunksApp(
                     snapshotRevision = snapshotRevision,
                     progressObservedAt = transfersObservedAt,
                     addedRecord = retainedAddOwner.postAdd.remoteFor(server, aliasScope),
-                    query = query, onQuery = { setRemoteQuery(it) },
-                    filter = filter, onFilter = { next ->
-                        filter = next
-                        remoteFilterStore.save(sortEnvironment, next)
-                    },
-                    onClearView = {
-                        setRemoteQuery("")
-                        filter = TransferFilter.ALL
-                        remoteFilterStore.save(sortEnvironment, TransferFilter.ALL)
-                    },
-                    order = order, direction = orderDirection,
-                    onSort = { key, direction ->
-                        order = key
-                        orderDirection = direction
-                        sortEnvironment?.let { sortStore.set(it, key, direction) }
-                    },
-                    onCombined = {
-                        combinedFromLocal = false
-                        catalogUi.savedProfileCatalogFocus = null
-                        catalogUi.showAllEnvironmentsRevision++
-                        section = Section.COMBINED
-                    },
-                    onRefresh = refresh, onAdd = { selectAuthenticatedAddTarget() },
+                    query = remoteList.query, onQuery = remoteList::search,
+                    filter = remoteList.filter, onFilter = remoteList::show,
+                    onClearView = remoteList::clearSearchAndFilter,
+                    order = remoteList.order, direction = remoteList.direction, onSort = remoteList::sortBy,
+                    onCombined = navigation::showAllClientsFromServer,
+                    onRefresh = refresh, onAdd = { add.chooseSignedInClient() },
                     onReviewNames = { section = Section.NAMES },
                     onExportSnapshot = { section = Section.SNAPSHOT },
                     onInspectSnapshot = { section = Section.SNAPSHOT_INSPECT },
@@ -2599,48 +1548,11 @@ internal fun ChunksApp(
                     onCopyToLocal = { magnet ->
                         retainedAddOwner.handoff.stage(
                             magnet, RemoteSessionStamp(connectedRemote, aliasScope))
-                        localFromCombined = false
-                        section = Section.LOCAL
+                        navigation.openLocal()
                     },
-                    selectedHash = expandedHash, files = files, filesError = filesError,
-                    filesLoading = filesLoading,
-                    onInspect = { transfer ->
-                        if (expandedHash == transfer.hash) {
-                            inspectionFence.invalidate()
-                            expandedHash = null
-                            filesLoading = false
-                        } else {
-                            val remote = server
-                            val targetHash = transfer.hash
-                            val ticket = inspectionFence.begin(currentView)
-                            expandedHash = targetHash
-                            files = null
-                            filesError = null
-                            filesLoading = true
-                            scope.launch {
-                                try {
-                                    val loaded = remote?.listFiles(targetHash)
-                                    if (remote != null && server === remote &&
-                                        inspectionFence.current(ticket) &&
-                                        currentView == ticket.view && expandedHash == targetHash) {
-                                        files = loaded
-                                    }
-                                } catch (failure: Exception) {
-                                    if (remote != null && server === remote &&
-                                        inspectionFence.current(ticket) &&
-                                        currentView == ticket.view && expandedHash == targetHash) {
-                                        filesError = readableFailure(failure)
-                                    }
-                                } finally {
-                                    if (remote != null && server === remote &&
-                                        inspectionFence.current(ticket) &&
-                                        currentView == ticket.view && expandedHash == targetHash) {
-                                        filesLoading = false
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    selectedHash = remoteList.expandedHash, files = remoteList.files,
+                    filesError = remoteList.filesError, filesLoading = remoteList.filesLoading,
+                    onInspect = { remoteList.inspect(it, remoteSession, scope) }
                 )
                 }
                 Section.SNAPSHOT -> {
@@ -2719,7 +1631,7 @@ internal fun ChunksApp(
                     settingsCapture = snapshotAccount?.let { account ->
                         SnapshotSettingsCapture(
                             readAlias = { hash -> snapshotAliasScope.takeIf { it.isNotBlank() }
-                                ?.let { aliasStore.get(it, hash) } },
+                                ?.let { remoteList.aliasStore.get(it, hash) } },
                             readFiles = { hash ->
                                 account.readSnapshotFiles(hash).mapIndexed { index, row ->
                                     SnapshotFilePriorities.Observation(
@@ -2762,10 +1674,10 @@ internal fun ChunksApp(
                                         } else {
                                             var saved = false
                                             val feedback = withContext(Dispatchers.IO) {
-                                                applyRemoteSnapshotAlias(aliasStore, exactScope,
+                                                applyRemoteSnapshotAlias(remoteList.aliasStore, exactScope,
                                                     entry, current) { saved = true }
                                             }
-                                            if (saved) aliasRevision++
+                                            if (saved) remoteList.aliasesChanged()
                                             send(feedback)
                                         }
                                     } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -2867,15 +1779,15 @@ internal fun ChunksApp(
                                 // This archive entry is a new source with no standalone
                                 // document to archive or remove, even if the bytes coincide
                                 // with an earlier Android document.
-                                if (prepareRemoteTorrent(document)) selectAuthenticatedAddTarget()
+                                if (add.prepareRemoteTorrent(document)) add.chooseSignedInClient()
                                 else android.widget.Toast.makeText(context,
                                     tr("common.finish_the_current_add_review_before_preparing",
                                         "Finish the current Add review before preparing another source."),
                                     android.widget.Toast.LENGTH_LONG).show()
                             },
                             onPrepareMagnet = { link ->
-                                prepareRemoteMagnet(link)
-                                selectAuthenticatedAddTarget()
+                                add.prepareRemoteMagnet(link)
+                                add.chooseSignedInClient()
                             }
                         )
                     }
@@ -2885,7 +1797,7 @@ internal fun ChunksApp(
                     scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
                     onBack = { leaveClientScreen() }
                 ) {
-                    SnapshotDocumentInspectScreen(::reviewSnapshotSource,
+                    SnapshotDocumentInspectScreen(add::reviewSnapshotSource,
                         onBack = { leaveClientScreen() })
                 }
                 Section.ARCHIVES -> LocalTransferPrivacyGate(
@@ -2902,15 +1814,15 @@ internal fun ChunksApp(
                 Section.PLACES -> PlacesScreen(transfers) { path ->
                     remoteAddSessions.forAccount(aliasScope)
                         .takeUnless { it.alreadyAttempted }?.destination = path
-                    selectAuthenticatedAddTarget()
+                    add.chooseSignedInClient()
                 }
                 Section.NAMES -> {
                     val nameScope = aliasScope
                     val nameGeneration = snapshotRevision
                     AliasBatchReviewScreen(
-                        transfers = transfers, aliasStore = aliasStore,
-                        aliasScope = aliasScope, aliasRevision = aliasRevision,
-                        onAliasesChanged = { aliasRevision++ },
+                        transfers = transfers, aliasStore = remoteList.aliasStore,
+                        aliasScope = aliasScope, aliasRevision = remoteList.aliasRevision,
+                        onAliasesChanged = remoteList::aliasesChanged,
                         generation = nameGeneration,
                         canCopy = {
                             section == Section.NAMES && server === connectedRemote && aliasScope == nameScope &&
@@ -2919,28 +1831,20 @@ internal fun ChunksApp(
                         onBack = { leaveClientScreen() }
                     )
                 }
-                Section.ORGANIZE -> OrganizeScreen(transfers, aliasScope, aliasStore, aliasRevision)
+                Section.ORGANIZE -> OrganizeScreen(transfers, aliasScope, remoteList.aliasStore, remoteList.aliasRevision)
                 Section.SERVER -> ServerScreen(
                     version = version, displayedView = currentView,
                     requestedView = requestedView, onRequestedView = { requestedView = it },
                     loading = loading, stale = stale, count = transfers.size,
                     credentialNotice = credentialNotice,
                     savedLoginPresent = savedLoginPresent,
-                    onForgetLogin = {
-                        secret.clear()
-                        savedConnections.forgetAll(scope) { cleared ->
-                            credentialNotice = if (cleared)
-                                tr("main_activity.every_saved_login_erased_current_connection_remains",
-                                    "Every saved login erased. Current connection remains active.")
-                            else tr("main_activity.could_not_erase_every_saved_login", "Could not erase every saved login.")
-                        }
-                    },
+                    onForgetLogin = connection::forgetEveryLoginKeepingConnection,
                     onRefresh = refresh,
                     onSeedingRules = { openTool(Section.SEEDING, Section.SERVER) },
                     environmentLabel = serverEnvironmentLabel(aliasScope),
                     onDisconnect = {
                         connectionUi.addLogin.abandon()
-                        disconnectCurrentRemote()
+                        connection.disconnect()
                     }
                 )
                 // These destinations render above, before remote-only routing.
@@ -2960,10 +1864,7 @@ internal fun ChunksApp(
                 // One canonical catalog in local-only, remote-only and mixed
                 // modes. Its chips change view scopes only; this route grants
                 // no engine, server or per-job mutation authority.
-                val retappingList = section == Section.COMBINED && !catalogUi.combinedDetailsVisible
-                section = Section.COMBINED
-                combinedFromConnections = false
-                catalogUi.returnToCatalogRevision++
+                val retappingList = navigation.footerTransfers()
                 // Re-tapping Transfers is useful even when already on this
                 // list: return to its first row without resetting search,
                 // filter, exact environment selection or any Add draft.
@@ -2983,12 +1884,9 @@ internal fun ChunksApp(
                 localNavigation.returnToOptionsIndexIfOpen(scope)
                 section = Section.OPTIONS
             },
-            onConnections = {
-                screensBehind = emptyList()
-                section = Section.SERVER
-            },
+            onConnections = navigation::footerConnections,
             addDescription = tr("common.add_a_torrent", "Add a torrent"),
-            activeDestination = footerDestinationForVisibleScreen(section.name, server != null, screensBehind.lastOrNull()?.name)
+            activeDestination = footerDestinationForVisibleScreen(section.name, server != null, navigation.screensBehind.lastOrNull()?.name)
         )
     }
 }
@@ -3122,33 +2020,6 @@ private fun eligibleSeedingEnvironments(
                 it.label, server = true, previewOnly = it.rulePreviewOnly, ariaCapAuthority = it.ariaCapAuthority))
         }
     }.distinctBy { it.id }
-
-/** Composition lifetime only. Never saved or retained across Activity recreation. */
-private class ConnectionUiState(val addLogin: SavedAddProfileReconnect) {
-    var delugeDaemonHostId by mutableStateOf("")
-    var readOnlyBackendError by mutableStateOf<String?>(null)
-    var readOnlyConnectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
-    var verifiedConnectionNotice by mutableStateOf<VerifiedConnectionNotice?>(null)
-    // The current refresh error is an observed login refusal (HTTP 401/403).
-    // Derived per message, so any later error or success clears it.
-    var loginRefusedError by mutableStateOf<String?>(null)
-    var connectDiagnostics by mutableStateOf(ConnectionDiagnostics())
-    var connectJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
-}
-
-/** Composition lifetime only. Never saved or retained across Activity recreation. */
-private class CatalogNavigationState {
-    // One-shot Options navigation is bound to the chosen client, with no settings write authority.
-    var clientSettingsRequested by mutableStateOf<NativeClientSettingsTarget?>(null)
-    var returnToCatalogRevision by mutableLongStateOf(0L)
-    var showAllEnvironmentsRevision by mutableLongStateOf(0L)
-    var consumedShowAllEnvironmentsRevision by mutableLongStateOf(0L)
-    // View-only one-shot canonical catalog focus; never a login, Add target,
-    // RPC account or authority. The browser consumes this exact stable ID.
-    var savedProfileCatalogFocus by mutableStateOf<String?>(null)
-    var localReturnFocus by mutableStateOf<String?>(null)
-    var combinedDetailsVisible by mutableStateOf(false)
-}
 
 private fun configuredPaletteIdentities(
     aliasScope: String, savedProfiles: List<RememberedRemoteProfileRoster.Profile>,

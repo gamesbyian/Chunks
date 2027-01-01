@@ -33,6 +33,7 @@ class ConnectionDraftRestorationTest {
         restoration.setContent {
             ChunksTheme { ChunksApp(owner) }
         }
+        rule.awaitAppShell()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
         rule.openConnectionFormIfNeeded(allowConnected = false)
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_NAME).performTextInput("Studio")
@@ -42,6 +43,7 @@ class ConnectionDraftRestorationTest {
         rule.onNodeWithText("Password").performTextInput("unsaved-secret")
 
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
 
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Connection name (optional)"))
         rule.onNodeWithTag(ChunksSemantics.CONNECTION_NAME)

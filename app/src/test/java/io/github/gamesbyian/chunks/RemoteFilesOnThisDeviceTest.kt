@@ -272,7 +272,7 @@ class RemoteFilesOnThisDeviceTest {
         var admitted by mutableStateOf<Boolean?>(true)
         var requests = 0
         var matched: MatchedRunDocument? = null
-        shadowOf(context.contentResolver).registerInputStream(picked, bytes.inputStream())
+        TestDocuments.register(picked, bytes)
         rule.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
                 ChunksTheme {
@@ -327,6 +327,8 @@ class RemoteFilesOnThisDeviceTest {
                 }
             }
         }
+        // The saved folder setup is read off the UI thread before its controls appear.
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.setup").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("$tag.find").assertIsNotEnabled()
         rule.onNodeWithTag("$tag.setup").assertHeightIsAtLeast(48.dp).performClick()
         rule.onNodeWithTag("$tag.others").performClick()

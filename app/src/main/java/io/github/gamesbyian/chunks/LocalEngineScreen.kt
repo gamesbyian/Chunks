@@ -1,5 +1,16 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.local.rememberLocalToolReturnTargets
+import io.github.gamesbyian.chunks.local.rememberLocalOptionsNavigation
+import io.github.gamesbyian.chunks.local.LocalToolReturnTargets
+import io.github.gamesbyian.chunks.local.LocalSourceRead
+import io.github.gamesbyian.chunks.local.LocalSnapshotReviews
+import io.github.gamesbyian.chunks.local.LocalScrollTargets
+import io.github.gamesbyian.chunks.local.LocalOptionsRoutes
+import io.github.gamesbyian.chunks.local.LocalOptionsPane
+import io.github.gamesbyian.chunks.local.LocalOptionsNavigation
+import io.github.gamesbyian.chunks.local.LocalDeviceSettings
+import io.github.gamesbyian.chunks.local.LocalActionState
 import android.Manifest
 import android.content.Context
 import android.net.Uri
@@ -42,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -306,11 +318,13 @@ internal fun LocalEngineScreen(
     var moveRevision by remember { mutableStateOf(0) }
     val collectionStore = remember(context) { TransferCollectionStore(context) }
     val aliasStore = remember(context) { TransferAliasStore(context) }
-    var aliasRevision by remember { mutableStateOf(0) }
+    val aliasRevisionState = remember { mutableStateOf(0) }
+    var aliasRevision by aliasRevisionState
     val nameRegistry = remember(context) { CollectionNameRegistry(context) }
-    var registeredNames by remember {
+    val registeredNamesState = remember {
         mutableStateOf(nameRegistry.names(TransferCollectionStore.LOCAL_ENGINE_SCOPE))
     }
+    var registeredNames by registeredNamesState
     val inventory = remember { LocalDeviceInventory() }
     ObserveDeviceInventory(inventory)
     val transfers = inventory.frame.entries
@@ -321,7 +335,7 @@ internal fun LocalEngineScreen(
     var transferPage by remember { mutableStateOf(0) }
     val listSettings = rememberLocalTransferListSettings(context, searchState, initialSearch, onSearchConsumed)
     // View-only disclosure; no native engine work is started by these flags.
-    var showLocalTools by rememberSaveable { mutableStateOf(false) }
+    val showLocalToolsState = rememberSaveable { mutableStateOf(false) }
     var showListOptions by rememberSaveable { mutableStateOf(false) }
     // Exact hash of the latest acknowledged local Add, for "hidden by view" only.
     var lastAdded by remember { mutableStateOf<LocalAddNotice?>(null) }
@@ -363,12 +377,6 @@ internal fun LocalEngineScreen(
     )
     val localReviewHolder = pendingAddState ?: remember { mutableStateOf<PendingLocalAdd?>(null) }
     var pending by localReviewHolder
-    var snapshotRestoreDraft by remember { mutableStateOf<LocalSnapshotStoppedRestoreDraft?>(null) }
-    var snapshotBatchDraft by remember { mutableStateOf<LocalSnapshotBatchStoppedRestoreDraft?>(null) }
-    var snapshotBatchRecoveryDraft by remember {
-        mutableStateOf<LocalSnapshotBatchRecoveryDraft?>(null)
-    }
-    var snapshotPreparationRevision by remember { mutableIntStateOf(0) }
     var repairSelection by remember { mutableStateOf<LocalTransferStatus?>(null) }
     var repairSelectionBusy by remember { mutableStateOf(false) }
     var repairReview by remember {
@@ -380,37 +388,29 @@ internal fun LocalEngineScreen(
         mutableStateOf<Pair<String, io.github.gamesbyian.chunks.engine.ForeignPartialAddPlan.Offer>?>(null)
     }
     var useRecovery by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    // The latest outcome that needs attention (refused, uncertain, failed).
-    // Tone is chosen where the outcome is known, never guessed from text.
-    var problemOutcome by remember { mutableStateOf<String?>(null) }
-    fun noteProblem(text: String) {
-        message = text
-        problemOutcome = text
-    }
-    var busy by remember { mutableStateOf(false) }
+    // The admission gate is process-wide, and an accepted Add outlives the screen: see LocalActionState.
+    val latestScope by rememberUpdatedState(scope)
+    val latestAddScope by rememberUpdatedState(addAttemptScope)
+    val latestAttempt by rememberUpdatedState(localAddAttemptSession)
+    val actions = remember { LocalActionState(inventory, { latestScope }, { latestAddScope }, { latestAttempt }) }
+    var message by actions.messageState
+    var problemOutcome by actions.problemOutcomeState
+    var busy by actions.busyState
+    val noteProblem: (String) -> Unit = remember(actions) { actions::noteProblem }
     val originalAddDocument = localAddAttemptSession?.originalDocument ?: remember { OriginalAddDocumentState() }
     // Parent-owned private source is available to all intake callbacks, including
     // the asynchronous picker. Keep it in RAM rather than Android SavedState.
     val magnetHolder = magnetDraftState ?: remember { mutableStateOf("") }
     var magnet by magnetHolder
-    // One cancellable source-read owner, shared by picker, Android handoff and
-    // HTTPS intake. Cancellation is read-only; it never consumes a queued URI.
-    var sourceReadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val sourceReading = sourceReadJob != null || externalSourceReading
-    fun cancelSourceRead() {
-        val obsolete = sourceReadJob
-        sourceReadJob = null
-        obsolete?.cancel()
-    }
-    suspend fun beginSourceRead(): kotlinx.coroutines.Job {
-        val current = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job])
-        sourceReadJob?.takeUnless { it === current }?.cancel()
-        sourceReadJob = current
-        return current
-    }
+    // One cancellable source-read owner, shared by picker, Android handoff, HTTPS intake and snapshot review.
+    val sourceRead = remember { LocalSourceRead() }
+    val sourceReading = sourceRead.job != null || externalSourceReading
+    val reviews = remember(localReviewHolder) { LocalSnapshotReviews(actions, sourceRead, localReviewHolder) }
+    val snapshotRestoreDraft = reviews.restore
+    val snapshotBatchDraft = reviews.batch
+    val snapshotBatchRecoveryDraft = reviews.batchRecovery
     suspend fun reviewDocument(uri: Uri, shared: Boolean): Boolean? {
-        val read = beginSourceRead()
+        val read = sourceRead.begin()
         message = if (shared) tr("local_engine_screen.opening_shared_torrent_for_review_no_download",
             "Opening shared .torrent for review. No download has started.")
             else tr("local_engine_screen.opening_torrent_for_review_your_current_draft",
@@ -418,7 +418,7 @@ internal fun LocalEngineScreen(
         try {
             androidx.compose.runtime.snapshotFlow { busy }.first { !it }
             val reviewed = SharedTorrentDocument.readPickedLocal(context.contentResolver, uri)
-            if (sourceReadJob !== read) return null
+            if (!sourceRead.current(read)) return null
             pending = reviewed
             // The independently validated user-selected document supersedes
             // a previously typed URL/magnet only after a successful read.
@@ -431,7 +431,7 @@ internal fun LocalEngineScreen(
         } catch (cancel: kotlinx.coroutines.CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (sourceReadJob !== read) return null
+            if (!sourceRead.current(read)) return null
             val error = if (shared)
                 tr("local_engine_screen.the_shared_file_was_unavailable_invalid_or",
                     "The shared file was unavailable, invalid or not supported .torrent metadata. No torrent was added.")
@@ -441,7 +441,7 @@ internal fun LocalEngineScreen(
                 " Your previous .torrent remains selected.") else "")
             return false
         } finally {
-            if (sourceReadJob === read) sourceReadJob = null
+            sourceRead.finished(read)
         }
     }
 
@@ -451,49 +451,13 @@ internal fun LocalEngineScreen(
         }
     }
 
-    // The admission/observation gate is process-wide: navigating away and back
-    // must not revive controls before a post-command native read succeeds.
-    fun performLocalMutation(
-        retainAddAfterNavigation: Boolean = false,
-        onBlocked: (() -> Unit)? = null,
-        operation: suspend () -> Unit
-    ) {
-        // Accepted Add keeps its retained scope. Other changes belong to this screen.
-        val executionScope = if (retainAddAfterNavigation)
-            UniversalAddExecutionScope.select(addAttemptScope, scope) else scope
-        val adding = localAddAttemptSession?.takeIf { retainAddAfterNavigation }
-        executionScope.launchMutation(
-            admit = {
-                if (busy || inventory.frame.stale || !LocalMutationFence.revision.beginMutation()) {
-                    message = tr("local_engine_screen.a_prior_native_action_needs_a_fresh",
-                        "A prior native action needs a fresh confirmed transfer list before another change.")
-                    onBlocked?.invoke()
-                    false
-                } else true
-            },
-            settle = {
-                LocalMutationFence.revision.settledMutation()
-                inventory.markStale()
-                adding?.attention = problemOutcome != null && problemOutcome == message
-                adding?.working = false
-                busy = false
-            }
-        ) {
-            // A new native mutation invalidates cross-command growth attribution.
-            inventory.invalidateForMutation()
-            busy = true
-            adding?.working = true
-            adding?.attention = false
-            operation()
-        }
-    }
     val localAttemptController = addAttemptController ?: remember(addAttemptScope, scope) {
         UniversalAddAttemptController { UniversalAddExecutionScope.select(addAttemptScope, scope) }
     }
     val addKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun selectTextSource(value: String) {
-        cancelSourceRead()
+        sourceRead.cancel()
         initialTorrentUri?.let(onTorrentConsumed)
         // A complete, explicitly entered magnet outranks a previously
         // reviewed document. For a typed URL, keep the validated document
@@ -531,15 +495,14 @@ internal fun LocalEngineScreen(
         }
     }
     // Foreground clipboard prefill: read once each time the Add form opens.
-    var clipboardPrefillOn by remember { mutableStateOf<Boolean?>(null) }
-    var clipboardPrefillSaving by remember { mutableStateOf(false) }
-    var clipboardPrefillError by remember { mutableStateOf<String?>(null) }
+    val deviceSettings = remember { LocalDeviceSettings(context, { latestScope }) }
+    LaunchedEffect(deviceSettings) { deviceSettings.followDeviceSettings() }
+    val dht = deviceSettings.dht
+    val dhtSaving = deviceSettings.dhtSaving
+    var clipboardPrefillOn by deviceSettings.clipboardPrefillOnState
     var clipboardFilled by remember { mutableStateOf<String?>(null) }
     var linkFetching by remember { mutableStateOf(false) }
     val offeredClips = remember { HashSet<String>() }
-    LaunchedEffect(Unit) {
-        clipboardPrefillOn = withContext(Dispatchers.IO) { ClipboardMagnetPrefill.enabled(context) }
-    }
     // Returning to Chunks (for example after copying a magnet in a browser)
     // re-checks once while the Add form is open and still empty.
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -588,37 +551,6 @@ internal fun LocalEngineScreen(
     val addFolderHolder: androidx.compose.runtime.MutableState<String> =
         addFolderState ?: rememberSaveable { mutableStateOf("") }
     var addFolderDraft by addFolderHolder
-    var dht by remember { mutableStateOf(LocalEngineHolder.dhtPreferred(context)) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        DevicePreferences.revision.collect { dht = withContext(Dispatchers.IO) { LocalEngineHolder.dhtPreferred(context) } }
-    }
-    var dhtSaving by remember { mutableStateOf(false) }
-    var dhtError by remember { mutableStateOf<String?>(null) }
-    // Both the preferences switch and a trackerless-magnet shortcut use this
-    // same readback-gated transaction. Never flip the UI state optimistically.
-    fun requestDhtSetting(wanted: Boolean) {
-        if (dhtSaving) return
-        dhtSaving = true
-        dhtError = null
-        scope.launch {
-            if (wanted && withContext(Dispatchers.IO) { LocalEngineHolder.peerProxySaved(context) }) {
-                dhtError = tr("local_engine_screen.dht_stays_off_while_a_peer_proxy",
-                    "DHT stays off while a peer proxy is set, because DHT cannot go through the proxy. Stop using the proxy first.")
-                dhtSaving = false
-                return@launch
-            }
-            val confirmed = withContext(Dispatchers.IO) {
-                try { LocalEngineHolder.setDhtPreferred(context, wanted) }
-                catch (_: Exception) { false }
-            }
-            dht = LocalEngineHolder.dhtPreferred(context)
-            dhtError = if (confirmed) null else
-                tr("local_engine_screen.dht_setting_could_not_be_confirmed_the",
-                    "DHT setting could not be confirmed. The live network state may be uncertain; do not assume discovery is enabled " +
-                    "or disabled until you check again.")
-            dhtSaving = false
-        }
-    }
     // The resolved default Place for new Adds, write-probed on the IO lane.
     // Choosing another Place is optional and only offered once verified.
     var placeResolution by remember { mutableStateOf<LocalPlaceResolution?>(null) }
@@ -710,11 +642,11 @@ internal fun LocalEngineScreen(
             addRecovery = offer?.let { review.preview.identity.encode() to it }
         }
     }
-    // This is invoked *only* inside performLocalMutation after the existing
+    // This is invoked *only* inside actions.mutate after the existing
     // local mutation gate has been acquired, before any IO/native call.
     // Null sessions are used only by standalone UI test harnesses until the
     // app owner injects its one process-only local coordinator.
-    // performLocalMutation already acquired the process-wide native gate; the
+    // actions.mutate already acquired the process-wide native gate; the
     // shared UniversalAddSubmission.admitAndRun step makes the same pure
     // admission decision as for every client, from Local's own evidence.
     fun localAddCapabilities() = io.github.gamesbyian.chunks.model.EnvironmentCapabilities.local()
@@ -790,6 +722,11 @@ internal fun LocalEngineScreen(
     }
 
     val scrollState = listScroll ?: rememberScrollState()
+    // Restore review lives on the Add pane while the snapshot comparison lives in Options: bring it into view.
+    suspend fun revealSnapshotReview() {
+        val showReview = onShowLocalSnapshotReview ?: onOpenAdd
+        if (showReview != null) showReview.invoke() else scrollState.animateScrollTo(0)
+    }
     LaunchedEffect(repairReview?.first) {
         // The source chooser is launched from a card deep in a long queue.
         // Return to the review at the top rather than hide a confirmation
@@ -898,7 +835,7 @@ internal fun LocalEngineScreen(
                 originalDocumentDeleting = originalAddDocument.deleting)
             val canAddTorrent = torrentUnavailable == null
             val addMagnet: () -> Unit = addMagnet@{
-                if (sourceReadJob != null) return@addMagnet
+                if (sourceRead.job != null) return@addMagnet
                 // Submitting closes the keyboard, so the form's collapse is not
                 // racing an IME animation (see the Connect transition fix).
                 addKeyboard?.hide()
@@ -927,7 +864,7 @@ internal fun LocalEngineScreen(
                 var seedingNote: String? = null
                 val orderId = if (orderLater) java.util.UUID.randomUUID().toString().replace("-", "") else null
                 val inventoryReadyAtClick = addInventoryReady
-                performLocalMutation(retainAddAfterNavigation = true) localMagnet@{
+                actions.mutate(retainAddAfterNavigation = true) localMagnet@{
                     val selected = selectedPlace ?: run {
                         noteProblem(tr("local_engine_screen.choose_a_verified_local_download_location_before",
                             "Choose a verified local download location before Add. Nothing was sent."))
@@ -1181,7 +1118,7 @@ internal fun LocalEngineScreen(
                 val frozenDeletable = frozenOriginal != null && originalDeletable
                 originalAddDocument.note = null
                 var submittedBytes: ByteArray? = null
-                performLocalMutation(retainAddAfterNavigation = true,
+                actions.mutate(retainAddAfterNavigation = true,
                     onBlocked = { localTorrentAddWitness("mutation-blocked") }) localDocument@{
                     localTorrentAddWitness("operation-started")
                     val selected = selectedPlace ?: run {
@@ -1511,11 +1448,11 @@ internal fun LocalEngineScreen(
                     LocalPeerMetadataReview(peerSource, sourceEnabled && !sourceReading && !dhtSaving, dht,
                         begin = {
                             initialTorrentUri?.let(onTorrentConsumed)
-                            beginSourceRead()
+                            sourceRead.begin()
                         },
-                        finish = { read -> if (sourceReadJob === read) sourceReadJob = null }
+                        finish = { read -> sourceRead.finished(read) }
                     ) { read, reviewed ->
-                        if (sourceReadJob === read && magnet == candidate && !busy &&
+                        if (sourceRead.current(read) && magnet == candidate && !busy &&
                             localAddAttemptSession?.attemptedTicket == null) {
                             if (reviewed == null) noteProblem(tr("local_engine_screen.no_complete_public_definition_could_be_verified",
                                 "No complete public definition could be verified. Check discovery, Local conditions and existing " +
@@ -1543,8 +1480,8 @@ internal fun LocalEngineScreen(
                 chosen = when {
                     add != null && magnet.isBlank() -> UniversalAddChosen.torrent(add, add.preview.name, add.preview.sizeBytes,
                         add.preview.fileCount, sourceEnabled && !sourceReading, onClear = cancel@{
-                            if (busy || (pending !== add && sourceReadJob == null)) return@cancel
-                            cancelSourceRead()
+                            if (busy || (pending !== add && sourceRead.job == null)) return@cancel
+                            sourceRead.cancel()
                             pending = null
                             initialTorrentUri?.let(onTorrentConsumed)
                             currentAddPlaceId = null
@@ -1561,7 +1498,7 @@ internal fun LocalEngineScreen(
                         if (add != null || !sourceEnabled || sourceReading || linkFetching) null
                         else { reviewed ->
                             if (isQrSourceOwnerCurrent() && pending == null && magnet == expected && !busy &&
-                                sourceReadJob == null && !linkFetching && localAddAttemptSession?.attemptedTicket == null) {
+                                sourceRead.job == null && !linkFetching && localAddAttemptSession?.attemptedTicket == null) {
                                 initialTorrentUri?.let(onTorrentConsumed)
                                 clipboardFilled = null
                                 magnet = ""
@@ -1593,13 +1530,13 @@ internal fun LocalEngineScreen(
                             initialTorrentUri?.let(onTorrentConsumed)
                             linkFetching = true
                             scope.launch {
-                                val read = beginSourceRead()
+                                val read = sourceRead.begin()
                                 try {
                                     androidx.compose.runtime.snapshotFlow { busy }.first { !it }
                                     val result = withContext(Dispatchers.IO) {
                                         LocalTorrentLink.fetchForDraft(link, fetchTorrentDocument)
                                     }
-                                    if (sourceReadJob !== read || link != LocalTorrentLink.forDraft(magnet)) return@launch
+                                    if (sourceRead.job !== read || link != LocalTorrentLink.forDraft(magnet)) return@launch
                                     when (result) {
                                         is TorrentLinkResult.Fetched -> {
                                             // The same reviewed .torrent Add as the picker and Android share.
@@ -1613,7 +1550,7 @@ internal fun LocalEngineScreen(
                                         is TorrentLinkResult.Refused -> noteProblem(result.message)
                                     }
                                 } finally {
-                                    if (sourceReadJob === read) sourceReadJob = null
+                                    sourceRead.finished(read)
                                     linkFetching = false
                                 }
                             }
@@ -1625,7 +1562,7 @@ internal fun LocalEngineScreen(
                             val expectedDocument = pending
                             val stillCurrent = {
                                 isQrSourceOwnerCurrent() && !busy && localAddAttemptSession?.attemptedTicket == null &&
-                                    sourceReadJob == null && !linkFetching &&
+                                    sourceRead.job == null && !linkFetching &&
                                     magnet == expectedText && pending === expectedDocument
                             }
                             stillCurrent
@@ -1656,7 +1593,7 @@ internal fun LocalEngineScreen(
                             if (onOpenOptions != null) {
                                 localOptionsSearch = "dht"
                                 onOpenOptions()
-                            } else requestDhtSetting(true)
+                            } else deviceSettings.requestDht(true)
                         },
                         opensOptions = onOpenOptions != null
                     )
@@ -1671,7 +1608,7 @@ internal fun LocalEngineScreen(
                         val folder = addFolderDraft
                         WatchedAddTimer(add, place, proposedAddDestination, start, artwork, current = {
                             isQrSourceOwnerCurrent() && pending === add && !busy && !placeSaving &&
-                                sourceReadJob == null && magnet.isBlank() && localAddAttemptSession.attemptedTicket == null &&
+                                sourceRead.job == null && magnet.isBlank() && localAddAttemptSession.attemptedTicket == null &&
                                 startAfterAdd == start && automaticArtwork == artwork && addFolderDraft == folder &&
                                 !useRecovery && !finishInOrderAfterAdd && skippedFiles.isEmpty() && fileLevels.isEmpty() &&
                                 addAliasState?.value.isNullOrEmpty() &&
@@ -1875,7 +1812,7 @@ internal fun LocalEngineScreen(
                             localPlaceAvailable = destination != null,
                             enabled = !busy && !sourceReading && localAddAttemptSession?.attemptedTicket == null,
                             onPrepareRemoteReview = prepare@{ original ->
-                                if (sourceReadJob != null || pending !== add) return@prepare
+                                if (sourceRead.job != null || pending !== add) return@prepare
                                 // The parent only enables this action for an authenticated,
                                 // independently privacy-gated remote target.
                                 if (onPrepareRemoteTorrent(original, add)) pending = null
@@ -1998,7 +1935,7 @@ internal fun LocalEngineScreen(
                     inventory.restoreNotice?.let {
                         SelectableMessage(it, color = MaterialTheme.colorScheme.error)
                         LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->
-                            performLocalMutation {
+                            actions.mutate {
                                 message = restoreReturnedMagnet(engine, review)
                             }
                         }
@@ -2051,7 +1988,7 @@ internal fun LocalEngineScreen(
                                     // One confirmed native operation. The engine repeats
                                     // all identity/stop/empty-tracker checks atomically.
                                     repairReview = null
-                                    performLocalMutation {
+                                    actions.mutate {
                                         try {
                                             val result = withContext(Dispatchers.IO) {
                                                 LocalEngineHolder.current()
@@ -2109,15 +2046,15 @@ internal fun LocalEngineScreen(
                 selectedPlace = place?.title ?: tr("local_engine_screen.no_verified_local_download_location",
                     "No verified local download location"),
                 eligible = eligible,
-                onCancel = { if (snapshotRestoreDraft === draft) snapshotRestoreDraft = null },
+                onCancel = { if (reviews.restore === draft) reviews.clearRestore() },
                 onConfirm = {
                     val selected = place
-                    if (selected == null || !eligible || sourceReadJob != null || snapshotRestoreDraft !== draft) {
+                    if (selected == null || !eligible || sourceRead.job != null || reviews.restore !== draft) {
                         noteProblem(tr("local_engine_screen.the_destination_or_transfer_list_changed_reopen",
                             "The destination or transfer list changed. Reopen the snapshot."))
                     } else {
-                        snapshotRestoreDraft = null
-                        performLocalMutation {
+                        reviews.clearRestore()
+                        actions.mutate {
                             val result = withContext(Dispatchers.IO) {
                                 try {
                                     // Checking an interrupted restore must not
@@ -2210,7 +2147,7 @@ internal fun LocalEngineScreen(
 
         snapshotBatchDraft?.let { draft ->
             val eligible = inventory.confirmed && !inventoryStale && !busy &&
-                !sourceReading && sourceReadJob == null && pending == null &&
+                !sourceReading && sourceRead.job == null && pending == null &&
                 place != null && draft.frozenHashes == transfers.map { it.infoHash } &&
                 LocalMutationFence.revision.snapshot() == draft.frozenGeneration
             LocalSnapshotBatchStoppedRestoreReview(
@@ -2219,17 +2156,17 @@ internal fun LocalEngineScreen(
                     "No verified local download location"),
                 eligible = eligible,
                 onCancel = {
-                    if (snapshotBatchDraft === draft) snapshotBatchDraft = null
+                    if (reviews.batch === draft) reviews.clearBatch()
                 },
                 onConfirm = {
                     val selected = place
                     if (selected == null || !eligible ||
-                        snapshotBatchDraft !== draft || sourceReadJob != null) {
+                        reviews.batch !== draft || sourceRead.job != null) {
                         noteProblem(tr("local_engine_screen.the_local_destination_or_transfer_list_changed",
                             "The local destination or transfer list changed. Reopen the snapshot and review the batch again."))
                     } else {
-                        snapshotBatchDraft = null
-                        performLocalMutation {
+                        reviews.clearBatch()
+                        actions.mutate {
                             val result = withContext(Dispatchers.IO) {
                                 try {
                                     val folder = LocalDownloadPlaces.materialize(selected)
@@ -2318,20 +2255,19 @@ internal fun LocalEngineScreen(
                     "No previously reviewed local destination"),
                 eligible = eligible,
                 onCancel = {
-                    if (snapshotBatchRecoveryDraft === draft)
-                        snapshotBatchRecoveryDraft = null
+                    if (reviews.batchRecovery === draft) reviews.clearBatchRecovery()
                 },
                 onConfirm = {
                     val selected = place
                     if (!eligible || selected == null ||
-                        sourceReadJob != null || snapshotBatchRecoveryDraft !== draft) {
+                        sourceRead.job != null || reviews.batchRecovery !== draft) {
                         noteProblem(tr("local_engine_screen.the_local_inventory_or_selected_destination_changed",
                             "The Local inventory or selected destination changed. Refresh the snapshot comparison before checking " +
                             "again."))
                     } else {
-                        snapshotBatchRecoveryDraft = null
+                        reviews.clearBatchRecovery()
                         scope.launch {
-                            val read = beginSourceRead()
+                            val read = sourceRead.begin()
                             try {
                                 val report = withContext(Dispatchers.IO) {
                                     val folder = selected.root.takeIf {
@@ -2368,7 +2304,7 @@ internal fun LocalEngineScreen(
                                         }
                                     }
                                 }
-                                if (sourceReadJob !== read) return@launch
+                                if (!sourceRead.current(read)) return@launch
                                 message = if (!report.completed) {
                                     val explanation = when (report.blocker) {
                                         SnapshotLocalBatchRecoveryV1.Blocker.DESTINATION_UNAVAILABLE ->
@@ -2405,11 +2341,11 @@ internal fun LocalEngineScreen(
                             } catch (cancel: kotlinx.coroutines.CancellationException) {
                                 throw cancel
                             } catch (_: Exception) {
-                                if (sourceReadJob === read)
+                                if (sourceRead.current(read))
                                     noteProblem(tr("local_engine_screen.the_previous_batch_check_could_not_complete",
                                         "The previous batch check could not complete. Nothing was added or retried."))
                             } finally {
-                                if (sourceReadJob === read) sourceReadJob = null
+                                sourceRead.finished(read)
                             }
                         }
                     }
@@ -2492,7 +2428,7 @@ internal fun LocalEngineScreen(
                 { ids ->
                     val items = transfers.filter { it.infoHash in ids }
                         .map { io.github.gamesbyian.chunks.model.BatchRemoteCopy.Item(it.infoHash, it.name) }
-                    performLocalMutation {
+                    actions.mutate {
                         val problem = io.github.gamesbyian.chunks.model.BatchRemoteCopy.validate(items)
                         message = if (problem != null) problem else try {
                             val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
@@ -2524,7 +2460,7 @@ internal fun LocalEngineScreen(
                 val server = moveServer
                 val items = transfers.filter { it.infoHash in ids }
                     .map { io.github.gamesbyian.chunks.model.BatchRemoteCopy.Item(it.infoHash, it.name) }
-                performLocalMutation {
+                actions.mutate {
                     val problem = io.github.gamesbyian.chunks.model.BatchRemoteCopy.validate(items)
                     message = if (problem != null) problem else try {
                         val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
@@ -2609,7 +2545,7 @@ internal fun LocalEngineScreen(
             },
             onBatchLifecycle = { ids, start ->
                 val reviewed = transfers.filter { it.infoHash in ids }
-                performLocalMutation {
+                actions.mutate {
                     val results = withContext(Dispatchers.IO) {
                         val engine = LocalEngineHolder.get(context)
                         if (start && !LocalEngineHolder.verifySpeedForStart(context, engine)) return@withContext null
@@ -2618,7 +2554,7 @@ internal fun LocalEngineScreen(
                     if (results == null) {
                         noteProblem(tr("common.the_local_speed_limits_could_not_be",
                             "The Local speed limits could not be verified. Review Speed limits before starting."))
-                        return@performLocalMutation
+                        return@mutate
                     }
                     val (report, unconfirmedStops) = results
                     message = if (report == null) tr("local_engine_screen.this_selection_cannot_be_changed_as_a",
@@ -2786,7 +2722,7 @@ internal fun LocalEngineScreen(
                 definitionReview = {
                     if (!busy && !inventoryStale && LocalDefinitionBinding.eligible(transfer)) {
                         LocalDefinitionBindingPanel(transfer) { review ->
-                            performLocalMutation {
+                            actions.mutate {
                                 message = withContext(Dispatchers.IO) {
                                     if (LocalEngineHolder.current() === review.engine) review.engine.bindStoppedDefinition(review)
                                     else LocalDefinitionBinding.Outcome.BLOCKED
@@ -2839,7 +2775,7 @@ internal fun LocalEngineScreen(
                         PackageManager.PERMISSION_GRANTED) {
                         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                    performLocalMutation {
+                    actions.mutate {
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 val engine = LocalEngineHolder.get(context)
@@ -2853,7 +2789,7 @@ internal fun LocalEngineScreen(
                             if (result == null) {
                                 noteProblem(tr("common.the_local_speed_limits_could_not_be",
                                     "The Local speed limits could not be verified. Review Speed limits before starting."))
-                                return@performLocalMutation
+                                return@mutate
                             }
                             val (outcome, stoppedCheckpoint) = result
                             var serviceProblem: String? = null
@@ -2902,7 +2838,7 @@ internal fun LocalEngineScreen(
                     inventory.filesFor = if (inventory.filesFor == transfer.infoHash) null else transfer.infoHash
                 },
                 onFileWanted = { reviewed, wanted ->
-                    performLocalMutation {
+                    actions.mutate {
                         try {
                             val outcome = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.setFileWanted(transfer.infoHash, reviewed, wanted)
@@ -2941,7 +2877,7 @@ internal fun LocalEngineScreen(
                 // only offered while Finish in Order is off for this transfer.
                 onFocusEpisodes = if (record == null || finishInOrderStore.get(record) != null) null
                     else { reviewedPlan ->
-                    performLocalMutation {
+                    actions.mutate {
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 FinishInOrderController.focusOnce(finishInOrderStore, reviewedPlan) {
@@ -2968,7 +2904,7 @@ internal fun LocalEngineScreen(
                     }
                 },
                 onFilePriority = { reviewed, newPriority ->
-                    performLocalMutation {
+                    actions.mutate {
                         try {
                             val outcome = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.setFilePriority(
@@ -2994,7 +2930,7 @@ internal fun LocalEngineScreen(
                     }
                 },
                 onBatchFileWanted = { reviewed, want ->
-                    performLocalMutation {
+                    actions.mutate {
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 LocalEngineHolder.current()?.setFilesWantedBatch(
@@ -3058,7 +2994,7 @@ internal fun LocalEngineScreen(
                 } else null,
                 onRemoveData = if (transfer.metadataKnown && transfer.infoHash.length == 40 &&
                     !inventoryStale) { {
-                    performLocalMutation {
+                    actions.mutate {
                         message = tr("local_engine_screen.requesting_removal_of_the_reviewed_transfer_and",
                             "Requesting removal of the reviewed transfer and its data...")
                         val receipt = try {
@@ -3077,7 +3013,7 @@ internal fun LocalEngineScreen(
                     }
                 } } else null,
                 onRemove = {
-                    performLocalMutation {
+                    actions.mutate {
                         try {
                             // The native call can remove its handle but fail its final
                             // persistence commit. Observe this exact hash without sending
@@ -3131,939 +3067,19 @@ internal fun LocalEngineScreen(
         }
         } // Transfers presentation
         if (pane == LocalPane.OPTIONS) {
-        // App-wide settings live behind a real Options destination.
-        optionsCategory?.let { OptionsCategoryTitle(it, Modifier.padding(top = 12.dp)
-            .bringIntoViewRequester(scrollTargets.optionsRequester)) }
-        if (optionsCategory != null) OutlinedButton(onClick = optionsNavigation::returnToIndex,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("local_engine_screen.all_options", "All options")) }
-        ClearableTransferSearchField(value = localOptionsSearch, onValueChange = { localOptionsSearch = it },
-            // The Options root names itself once (MainActivity's section pane title);
-            // a second "Options" pane here made TalkBack/tests see two panes.
-            label = tr("local_engine_screen.search_options", "Search options"), modifier = Modifier.bringIntoViewRequester(scrollTargets.optionsRequester))
-        optionsLaunchError?.let {
-            SelectableMessage(it, color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
+            LocalOptionsPane(
+                routes = LocalOptionsRoutes(
+                    onSeedingRules, onSmartRouting, onDiscover, onReviewFolderTorrent, onMediaSettings,
+                    onCreateTorrent, onZipReview, onCombined, onConnections, onRemoteClientSettings,
+                    savedClientSettings, onSavedClientSettings, remoteEnvironmentLabel, onRemotePlaces,
+                    onRemoteOrganize, onRemoteNames, onRemoteSnapshot, onOpenAdd,
+                    showAddHere = { addExpanded = true; addNavigationRevision++ }),
+                actions, sourceRead, sourceReading, reviews, localReviewHolder, deviceSettings,
+                optionsNavigation, scrollTargets, toolReturnTargets, scrollState, ::revealSnapshotReview,
+                releaseIncomingTorrent = { initialTorrentUri?.let(onTorrentConsumed) },
+                inventory, inventoryStale, displayedTransfers, place, aliasStore, aliasRevisionState,
+                nameRegistry, registeredNamesState, finishInOrderStore, showLocalToolsState, resumeTick)
         }
-        val (matchingCategories, matchingShortcuts) = remember(localOptionsSearch) {
-            if (localOptionsSearch.isBlank()) OptionsCategory.entries to emptyList()
-            else {
-                val query = LocalSearchQuery(localOptionsSearch, LocalSearchQuery.Domain.OPTIONS)
-                OptionsCategory.entries.filter { it.matches(query) } to LocalOptionsShortcut.search(localOptionsSearch, query)
-            }
-        }
-        if (optionsNavigation.showsIndex()) {
-            matchingCategories.forEach { category ->
-                OptionsCategoryCard(category) {
-                    when (category) {
-                        OptionsCategory.CONNECTIONS -> onConnections?.invoke()
-                        OptionsCategory.ARTWORK -> onMediaSettings?.invoke()
-                        else -> optionsNavigation.openCategory(category)
-                    }
-                }
-            }
-        }
-        val privacyControlsHosted = io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current != null
-        if (localOptionsSearch.isNotBlank()) {
-            // Only entries whose screen or panel exists here; a result never changes a value.
-            val results = matchingShortcuts.filter {
-                when (it.shortcut) {
-                    LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules != null
-                    LocalOptionsShortcut.MEDIA -> onMediaSettings != null
-                    LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent != null
-                    LocalOptionsShortcut.ZIP_REVIEW -> onZipReview != null
-                    LocalOptionsShortcut.DISCOVER -> onDiscover != null
-                    LocalOptionsShortcut.WATCHED_FOLDER -> onReviewFolderTorrent != null
-                    LocalOptionsShortcut.PRIVACY, LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> privacyControlsHosted
-                    LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> onConnections != null
-                    LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces != null
-                    LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize != null
-                    LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames != null
-                    LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot != null
-                    else -> true
-                }
-            }
-            val clientMatch = results.any { it.shortcut == LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS }
-            val savedSettingsResults = if (onSavedClientSettings == null) emptyList() else savedClientSettings
-                .filter { it.matches(localOptionsSearch, clientMatch) }
-            if (results.isEmpty() && savedSettingsResults.isEmpty() && matchingCategories.isEmpty())
-                Text(tr("local_engine_screen.no_matching_option_clear_search_to_see",
-                    "No matching option. Clear search to see all settings and tools."),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-            LocalOptionsShortcutResults(results) { shortcut ->
-                val external = shortcut in setOf(LocalOptionsShortcut.CONNECTIONS, LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS,
-                    LocalOptionsShortcut.SEEDING_RULES, LocalOptionsShortcut.MEDIA,
-                    LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW,
-                    LocalOptionsShortcut.DISCOVER,
-                    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.FINISH_IN_ORDER, LocalOptionsShortcut.SERVER_PLACES,
-                    LocalOptionsShortcut.SERVER_ORGANIZE, LocalOptionsShortcut.SERVER_NAMES,
-                    LocalOptionsShortcut.SERVER_BACKUP)
-                if (!external || shortcut in setOf(LocalOptionsShortcut.SEEDING_RULES,
-                        LocalOptionsShortcut.CREATE_TORRENT, LocalOptionsShortcut.ZIP_REVIEW, LocalOptionsShortcut.DISCOVER))
-                    optionsNavigation.openCategory(shortcut.category,
-                        resetScroll = shortcut != LocalOptionsShortcut.COLLECTION_NAMES)
-                when (shortcut) {
-                    LocalOptionsShortcut.SEEDING_RULES -> onSeedingRules?.invoke()
-                    LocalOptionsShortcut.MEDIA -> onMediaSettings?.invoke()
-                    LocalOptionsShortcut.CONNECTIONS -> onConnections?.invoke()
-                    LocalOptionsShortcut.REMOTE_CLIENT_SETTINGS -> {
-                        requestedClientSetting.value = ClientSettings.destination(localOptionsSearch)
-                        (onRemoteClientSettings ?: onConnections)?.invoke()
-                    }
-                    LocalOptionsShortcut.SERVER_PLACES -> onRemotePlaces?.invoke()
-                    LocalOptionsShortcut.SERVER_ORGANIZE -> onRemoteOrganize?.invoke()
-                    LocalOptionsShortcut.SERVER_NAMES -> onRemoteNames?.invoke()
-                    LocalOptionsShortcut.TRANSFER_NAMES, LocalOptionsShortcut.APP_THEME, LocalOptionsShortcut.LANGUAGE, LocalOptionsShortcut.CLIENT_COLOURS,
-                    LocalOptionsShortcut.TRANSFER_CARDS, LocalOptionsShortcut.NAVIGATION_FOOTER, LocalOptionsShortcut.INTERFACE_COLOURS -> Unit // Opens Appearance, where they live.
-                    LocalOptionsShortcut.SERVER_BACKUP -> onRemoteSnapshot?.invoke()
-                    LocalOptionsShortcut.CREATE_TORRENT -> onCreateTorrent?.invoke()
-                    LocalOptionsShortcut.ZIP_REVIEW -> onZipReview?.invoke()
-                    LocalOptionsShortcut.DISCOVER -> onDiscover?.invoke()
-                    LocalOptionsShortcut.WATCHED_FOLDER -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.watchedFolderRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.STORAGE_AND_DATA -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.storageLimitsRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.TRANSFER_CONDITIONS -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.transferConditionsRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.DHT -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.dhtRequester.bringIntoView() }
-                    LocalOptionsShortcut.CLIPBOARD_PREFILL -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }; scrollTargets.clipboardRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.PEER_EXCHANGE -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.exchangeRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.PEER_TRANSPORTS -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.transportRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.WEB_SEED_LIMIT -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.webSeedRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.TRACKER_POLICY -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }; scrollTargets.trackerRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.PEER_LISTEN_PORT -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.listenPortRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.PEER_BLOCKLIST, LocalOptionsShortcut.PEER_PROXY, LocalOptionsShortcut.VPN_REQUIRED,
-                    LocalOptionsShortcut.ANONYMOUS_MODE, LocalOptionsShortcut.DOWNLOAD_SIGNINS -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }; scrollTargets.blocklistRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.DOWNLOAD_LOCATION, LocalOptionsShortcut.FINISH_IN_ORDER -> {
-                        // These controls still live with the existing Add workflow.
-                        // Navigating cannot authorize or submit a transfer.
-                        if (onOpenAdd != null) onOpenAdd.invoke()
-                        else { addExpanded = true; addNavigationRevision++ }
-                    }
-                    LocalOptionsShortcut.AUTOMATION -> Unit
-                    LocalOptionsShortcut.QUEUE_ACTIVITY -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.queueRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.SPEED_LIMITS, LocalOptionsShortcut.CONNECTION_PRESET ->
-                        scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.speedRequester.bringIntoView() }
-                    LocalOptionsShortcut.PRIVACY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.privacyRequester.bringIntoView() }
-                    LocalOptionsShortcut.REMOTE_INVENTORY_REFRESH -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.remoteInventoryRefreshRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.COMMAND_HISTORY -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.actionHistoryRequester.bringIntoView() }
-                    LocalOptionsShortcut.SNAPSHOT_RESTORE -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.restoreRequester.bringIntoView() }
-                    LocalOptionsShortcut.DEVICE_PREFERENCES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.devicePreferencesRequester.bringIntoView() }
-                    LocalOptionsShortcut.EXPORTS -> { showLocalTools = true; scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.exportsRequester.bringIntoView() } }
-                    LocalOptionsShortcut.COLLECTION_NAMES -> {
-                        focusManager.clearFocus()
-                        optionsNavigation.requestCollectionNames()
-                    }
-                    LocalOptionsShortcut.AUTOMATIC_ARCHIVES -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.archiveRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.SWARM_COMPARISON -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.swarmRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.DOWNLOAD_EXPORT_RECEIPTS -> scope.launch {
-                        androidx.compose.runtime.withFrameNanos { }
-                        scrollTargets.downloadReceiptsRequester.bringIntoView()
-                    }
-                    LocalOptionsShortcut.ORIGINAL_TORRENT_FILES -> scope.launch { androidx.compose.runtime.withFrameNanos { }; scrollTargets.originalFilesRequester.bringIntoView() }
-                }
-            }
-            if (onSavedClientSettings != null) SavedClientSettingsResults(savedSettingsResults) { profileId ->
-                requestedClientSetting.value = ClientSettings.destination(localOptionsSearch)
-                onSavedClientSettings(profileId)
-            }
-        }
-        // Search is a filtered destination view: unrelated settings and their
-        // duplicate headings must not remain below matching shortcut cards.
-        // Clearing search restores the existing controls without saving new state.
-        // Keep long-lived, process-memory-only review state (notably snapshot
-        // comparisons) composed while filtering. Only the presentation and
-        // accessibility tree are hidden; searching never destroys a draft.
-        Column(
-            modifier = Modifier.fillMaxWidth().then(if (localOptionsSearch.isBlank() && optionsCategory != null) Modifier
-                else Modifier.height(0.dp).clipToBounds().focusProperties { canFocus = false }
-                    .clearAndSetSemantics { })
-        ) {
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
-        if (optionsCategory == OptionsCategory.DOWNLOADS)
-SettingsCard {
-            LocalArchiveOptions(Modifier.bringIntoViewRequester(scrollTargets.archiveRequester),
-                reviewVisible = { localOptionsSearch.isBlank() })
-}
-        if (remoteEnvironmentLabel != null && onRemotePlaces != null &&
-            onRemoteOrganize != null && onRemoteNames != null && onRemoteSnapshot != null) {
-            // The local Options route is independently privacy-gated from
-            // remote profiles. Do not speak the server host/username here.
-SettingsCard {
-            Text(tr("local_engine_screen.connected_remote_client_tools", "Connected remote client tools"), style = MaterialTheme.typography.titleMedium)
-            Text(tr("local_engine_screen.these_tools_operate_only_on_the_currently",
-                "These tools operate only on the currently authenticated remote client. Opening a tool does not submit an Add or " +
-                "change any torrent."),
-                style = MaterialTheme.typography.bodySmall)
-            ResponsiveActionGroup(maxColumns = 2) { place ->
-                OutlinedButton(onClick = onRemotePlaces,
-                    modifier = place) {
-                    GlyphLabel(R.drawable.chunks_glyph_folder, tr("common.remote_folders_destinations", "Remote folders & destinations"))
-                }
-                OutlinedButton(onClick = onRemoteOrganize,
-                    modifier = place) {
-                    GlyphLabel(R.drawable.chunks_glyph_collection, tr("common.remote_collections", "Remote collections"))
-                }
-            }
-}
-        }
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
-        if (remoteEnvironmentLabel != null && onRemoteNames != null) {
-            OutlinedButton(onClick = onRemoteNames,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_rename, tr("common.remote_transfer_names", "Remote transfer names"))
-            }
-        }
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
-        if (remoteEnvironmentLabel != null && onRemoteSnapshot != null) {
-            OutlinedButton(onClick = onRemoteSnapshot,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_save, tr("common.remote_inventory_backup", "Remote inventory backup"))
-            }
-        }
-        } // server tools remain scoped to the authenticated account
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING && localOptionsSearch.isBlank()) {
-        if (onSeedingRules != null) OutlinedButton(onClick = onSeedingRules,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.seedingReturnIntoView).focusRequester(toolReturnTargets.seedingFocus)) {
-            GlyphLabel(R.drawable.chunks_glyph_speed, tr("common.seeding_rules", "Seeding rules…"))
-        }
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.PRIVACY && localOptionsSearch.isBlank()) {
-        io.github.gamesbyian.chunks.privacy.LocalPrivacyControls.current?.let { controls ->
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.privacyRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) { controls() }
-        }
-SettingsCard {
-        RemoteInventoryRefreshOptions(Modifier.bringIntoViewRequester(scrollTargets.remoteInventoryRefreshRequester))
-}
-SettingsCard {
-        TransferActionHistoryOptions(Modifier.bringIntoViewRequester(scrollTargets.actionHistoryRequester))
-}
-        // Settings first, then occasional tools: the person looking for a
-        // speed limit does not have to scroll past snapshot and export panels.
-SettingsCard {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .bringIntoViewRequester(scrollTargets.dhtRequester)
-            .toggleable(value = dht, enabled = !dhtSaving, role = Role.Switch,
-                onValueChange = ::requestDhtSetting), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr("local_engine_screen.find_peers_without_trackers_dht", "Find peers without trackers (DHT)"))
-                Text(tr("local_engine_screen.needed_for_most_magnet_links_off_by",
-                    "Needed for most magnet links. Off by default: when on, this device's IP address is shared with the public DHT " +
-                    "network."),
-                    style = MaterialTheme.typography.bodySmall)
-                SettingScopeNote(LOCAL_ENVIRONMENT_LABEL)
-                if (dhtSaving) Text(tr("local_engine_screen.applying_dht_setting", "Applying DHT setting…"), style = MaterialTheme.typography.bodySmall)
-                dhtError?.let { SelectableMessage(it, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error) }
-            }
-            ChunksSwitch(identity = "dht", checked = dht, enabled = !dhtSaving, onCheckedChange = null)
-        }
-}
-        // Clipboard suggestions can only fill an empty foreground Add draft.
-        // The durable preference is configured here in Options, not on each Add.
-        SettingsCard(Modifier.bringIntoViewRequester(scrollTargets.clipboardRequester)) {
-            clipboardPrefillOn?.let { current ->
-                ClipboardPrefillToggle(checked = current,
-                    enabled = !clipboardPrefillSaving, onChange = { requested ->
-                        if (!clipboardPrefillSaving) {
-                            clipboardPrefillSaving = true
-                            clipboardPrefillError = null
-                            scope.launch {
-                                val saved = withContext(Dispatchers.IO) {
-                                    runCatching { ClipboardMagnetPrefill.setEnabled(context, requested) }
-                                        .getOrDefault(false)
-                                }
-                                if (saved) clipboardPrefillOn = requested
-                                else clipboardPrefillError =
-                                    tr("local_engine_screen.clipboard_preference_could_not_be_saved_your",
-                                        "Clipboard preference could not be saved. Your setting is unchanged.")
-                                clipboardPrefillSaving = false
-                            }
-                        }
-                    })
-                Text(tr("local_engine_screen.only_when_add_opens_in_the_foreground",
-                    "Only when Add opens in the foreground with an empty source. A suggestion remains a draft and cannot start a " +
-                    "transfer."),
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            clipboardPrefillError?.let {
-                SelectableMessage(it, color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        // F04.12: an opt-in blocklist from a file the person chooses.
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.blocklistRequester),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsCard { LocalPeerBlocklistOptions() }
-            SettingsCard { LocalPeerFilterOverrides() }
-            SettingsCard { LocalPeerProxyOptions() }
-            SettingsCard { WebProxyOptions() }
-            SettingsCard { LocalVpnRequiredOptions() }
-            ReloadedAfterPreferenceChange {
-            SettingsCard { LocalAnonymousModeOptions() }
-            SettingsCard { LocalTrackerPolicyOptions(Modifier.bringIntoViewRequester(scrollTargets.trackerRequester)) }
-            SettingsCard { LocalPeerExchangeOptions(Modifier.bringIntoViewRequester(scrollTargets.exchangeRequester)) }
-            SettingsCard { LocalPeerTransportOptions(Modifier.bringIntoViewRequester(scrollTargets.transportRequester)) }
-            SettingsCard { LocalWebSeedLimitOptions(Modifier.bringIntoViewRequester(scrollTargets.webSeedRequester)) }
-            SettingsCard { LocalPeerListenPortOptions(Modifier.bringIntoViewRequester(scrollTargets.listenPortRequester)) }
-            }
-            SettingsCard { DownloadSignInOptions(showSiteCopy = { localOptionsSearch.isBlank() }) }
-        }
-        } // privacy and network
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.SEEDING && localOptionsSearch.isBlank()) {
-            Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.speedRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ReloadedAfterPreferenceChange {
-                    SettingsCard { LocalSpeedLimits() }
-                    SettingsCard { LocalConnectionPresetOptions(reviewVisible = { localOptionsSearch.isBlank() }) }
-                    SettingsCard { LocalQueueActivityOptions(Modifier.bringIntoViewRequester(scrollTargets.queueRequester)) }
-                }
-            }
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
-            ResponsiveActionGroup(maxColumns = 2) { place ->
-                if (onOpenAdd != null) OutlinedButton(onClick = onOpenAdd,
-                    modifier = place) { GlyphLabel(R.drawable.chunks_glyph_folder, tr("local_engine_screen.download_location_and_save_to",
-                        "Download location and Save to…")) }
-                if (onSmartRouting != null) OutlinedButton(onClick = onSmartRouting,
-                    modifier = place
-                        .testTag("chunks.options.smart_routing")) { GlyphLabel(R.drawable.chunks_glyph_connections, tr("local_engine_screen.smart_routing",
-                            "Smart Routing…")) }
-            }
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.restoreRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        var bep52Notice by remember(place) { mutableStateOf<String?>(null) }
-        bep52Notice?.let { Text(it) }
-        LocalSnapshotRestorePreviewPanel(
-            transfers = transfers,
-            restorePlace = place,
-            onBep52Alias = { review ->
-                val engine = LocalEngineHolder.current()
-                if (engine == null || busy || sourceReading || inventoryStale || !inventory.confirmed ||
-                    !LocalMutationFence.revision.isCurrent(review.generation) || pending != null ||
-                    transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
-                    bep52Notice = tr("local_engine_screen.the_transfer_list_changed_compare_the_snapshot",
-                        "The transfer list changed. Compare the snapshot again.")
-                } else performLocalMutation {
-                    val saved = withContext(Dispatchers.IO) {
-                        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                        try {
-                            LocalBep52Restore.applyAlias(review, engine,
-                                { job?.isActive == true && LocalEngineHolder.current() === engine },
-                                aliasStore::saveVerifiedLocalBep52Alias)
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) { false }
-                    }
-                    aliasRevision++
-                    bep52Notice = if (saved) tr("common.saved_alias_verified_on_this_device", "Saved alias verified on this device.")
-                        else tr("local_engine_screen.could_not_confirm_a_new_alias_existing",
-                            "Could not confirm a new alias. Existing labels are kept. Check transfer Details.")
-                }
-            },
-            onBep52Group = { group, checkOnly ->
-                val selected = place
-                if (selected == null || busy || sourceReading || inventoryStale || !inventory.confirmed ||
-                    !LocalMutationFence.revision.isCurrent(group.generation) || pending != null ||
-                    transfers.map(SnapshotRestorePreviewV1::observe) != group.before) {
-                    bep52Notice = tr("local_engine_screen.the_transfer_list_or_add_review_changed",
-                        "The transfer list or Add review changed. Compare the snapshot again.")
-                } else performLocalMutation {
-                    bep52Notice = withContext(Dispatchers.IO) {
-                        val live = LocalEngineHolder.current() ?: return@withContext tr("local_engine_screen.the_local_engine_is_unavailable_2",
-                            "The Local engine is unavailable.")
-                        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                        val current = { job?.isActive == true && LocalEngineHolder.current() === live }
-                        try {
-                            val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
-                            val journal = AndroidSnapshotRestoreJournalStore(context)
-                            if (checkOnly) {
-                                val findings = LocalBep52Restore.inspectGroup(group, live, journal::read,
-                                    target, selected.root, current)
-                                findings?.mapIndexed { index, finding ->
-                                    tr("local_engine_screen.definition_v2",
-                                        "Definition {index} · {findingLabel}\nv2 {v2}",
-                                        index + 1, finding.label, group.definitions[index].identity.v2)
-                                }?.joinToString("\n", prefix = tr("local_engine_screen.previous_restores",
-                                    "Previous restores · {path}\n",
-                                    selected.root.path),
-                                    postfix = tr("local_engine_screen.no_add_sent_payload_files_were_not",
-                                        "\nNo Add sent. Payload files were not checked."))
-                                    ?: tr("local_engine_screen.could_not_confirm_the_inventory_folder_or",
-                                        "Could not confirm the inventory, folder or records. Compare again. No Add sent.")
-                            } else {
-                                val folder = LocalDownloadPlaces.materialize(selected)
-                                    ?: return@withContext tr("local_engine_screen.the_selected_folder_is_unavailable_no_add",
-                                        "The selected folder is unavailable. No Add sent.")
-                                LocalBep52Restore.restoreGroup(group, live, journal, target, folder, current).message
-                            }
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            tr("local_engine_screen.could_not_confirm_the_group_compare_again",
-                                "Could not confirm the group. Compare again and check each previous restore.")
-                        }
-                    }
-                }
-            },
-            onBep52 = { review, checkOnly ->
-                val selected = place
-                if (selected == null || busy || sourceReading || inventoryStale || !inventory.confirmed ||
-                    !LocalMutationFence.revision.isCurrent(review.generation) || pending != null ||
-                    transfers.map(SnapshotRestorePreviewV1::observe) != review.inventory) {
-                    bep52Notice = tr("local_engine_screen.the_transfer_list_or_add_review_changed",
-                        "The transfer list or Add review changed. Compare the snapshot again.")
-                } else performLocalMutation(retainAddAfterNavigation = !checkOnly) {
-                    bep52Notice = withContext(Dispatchers.IO) {
-                        val live = LocalEngineHolder.current() ?: return@withContext tr("local_engine_screen.the_local_engine_is_unavailable_2",
-                            "The Local engine is unavailable.")
-                        try {
-                            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                            val folder = if (checkOnly) selected.root else LocalDownloadPlaces.materialize(selected)
-                                ?: return@withContext tr("local_engine_screen.the_selected_folder_is_unavailable_no_add",
-                                    "The selected folder is unavailable. No Add sent.")
-                            val target = LocalSnapshotRestoreFingerprint.of("chunks-local-v1:" + context.filesDir.canonicalPath)
-                            LocalBep52Restore.execute(review, live, AndroidSnapshotRestoreJournalStore(context),
-                                target, folder, checkOnly,
-                                current = { job?.isActive == true && LocalEngineHolder.current() === live }).message
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            LocalBep52Restore.Outcome.UNKNOWN.message
-                        }
-                    }
-                }
-            },
-            inventoryConfirmed = inventory.confirmed,
-            inventoryStale = inventoryStale,
-            busyEngine = busy || sourceReading,
-            mutationGeneration = LocalMutationFence.revision.snapshot(),
-            onApplyAlias = { entry, generation, report ->
-                if (inventoryStale || !inventory.confirmed || busy || sourceReading ||
-                    !LocalMutationFence.revision.isCurrent(generation)) {
-                    report(tr("local_engine_screen.the_local_inventory_changed_compare_the_snapshot",
-                        "The local inventory changed. Compare the snapshot again."))
-                } else performLocalMutation {
-                    val outcome = withContext(Dispatchers.IO) {
-                        val observed = runCatching {
-                            LocalEngineHolder.current()?.status(entry.infoHashV1)
-                        }.getOrNull()
-                        applyLocalSnapshotAlias(aliasStore, entry, observed)
-                    }
-                    aliasRevision++
-                    report(outcome)
-                }
-            },
-            readBep52Priorities = { review ->
-                withContext(Dispatchers.IO) {
-                    val owner = review.row.identity
-                    val hash = owner.legacyLocator()
-                    val engine = LocalEngineHolder.current()
-                    if (engine == null || finishInOrderStore.holdsSnapshotPriorities(hash, owner)) null
-                    else LocalSnapshotPriorityRestore.plan(review, engine.readStoppedFilePriorities(hash, owner))
-                }
-            },
-            readPriorityReview = { entry ->
-                withContext(Dispatchers.IO) {
-                    val hash = entry.infoHashV1
-                    val engine = LocalEngineHolder.current()
-                    if (engine == null || finishInOrderStore.get(hash) != null ||
-                        hash in finishInOrderStore.afterMetadataRequests()) null
-                    else LocalSnapshotPriorityRestore.plan(entry, engine.readStoppedFilePriorities(hash))
-                }
-            },
-            onApplyPriorities = { review, generation, report ->
-                if (inventoryStale || !inventory.confirmed || busy || sourceReading ||
-                    !LocalMutationFence.revision.isCurrent(generation)) {
-                    report(tr("common.the_local_inventory_changed_compare_the_snapshot",
-                        "The Local inventory changed. Compare the snapshot again."))
-                } else performLocalMutation {
-                    val outcome = withContext(Dispatchers.IO) {
-                        FinishInOrderController.exclusive {
-                            val hash = review.target.infoHash
-                            val target = LocalEngineHolder.current()
-                            if (target == null || finishInOrderStore.holdsSnapshotPriorities(hash,
-                                    review.target.verifiedV2Identity)) {
-                                LocalFileBatchOutcome.STALE_REVIEW
-                            } else runCatching {
-                                target.applyStoppedFilePriorities(review.target, review.desiredByIndex)
-                            }.getOrDefault(LocalFileBatchOutcome.UNCERTAIN)
-                        }
-                    }
-                    report(when (outcome) {
-                        LocalFileBatchOutcome.VERIFIED ->
-                            tr("local_engine_screen.file_priorities_verified_and_saved_the_local",
-                                "File priorities verified and saved. The Local transfer is stopped.")
-                        LocalFileBatchOutcome.UNCHANGED ->
-                            tr("common.the_stopped_local_transfer_already_has_these",
-                                "The stopped Local transfer already has these file priorities.")
-                        LocalFileBatchOutcome.STALE_REVIEW, LocalFileBatchOutcome.NOT_FOUND ->
-                            tr("local_engine_screen.the_stopped_transfer_or_its_file_choices",
-                                "The stopped transfer or its file choices changed. No priorities were submitted.")
-                        LocalFileBatchOutcome.UNCERTAIN ->
-                            tr("local_engine_screen.could_not_verify_saved_priorities_check_the",
-                                "Could not verify saved priorities. Check the Local transfer’s current files before another review.")
-                    })
-                }
-            },
-            onPrepareAdd = { originalBytes ->
-                check(!busy && sourceReadJob == null) { tr("local_engine_screen.another_source_review_is_in_progress",
-                    "Another source review is in progress") }
-                initialTorrentUri?.let(onTorrentConsumed)
-                // This callback changes only the local Add DRAFT, not the
-                // engine, destination folder, existing transfers or data.
-                try {
-                    val bytes = originalBytes.copyOf()
-                    pending = PendingLocalAdd(TorrentMetainfoReader.preview(bytes), bytes)
-                    snapshotRestoreDraft = null
-                    snapshotBatchDraft = null
-                    snapshotBatchRecoveryDraft = null
-                    message = tr("local_engine_screen.original_snapshot_torrent_is_ready_for_manual",
-                        "Original snapshot .torrent is ready for manual local Add review. Check the destination and Start choice " +
-                        "before confirming; no Add occurred.")
-                    if (onOpenAdd != null) onOpenAdd.invoke()
-                    else scope.launch { scrollState.animateScrollTo(0) }
-                } catch (_: Exception) {
-                    noteProblem(tr("local_engine_screen.snapshot_definition_could_not_populate_add_review",
-                        "Snapshot definition could not populate Add review.{pending, select, yes { Your previous .torrent remains " +
-                        "selected.} other {}}",
-                        pending != null))
-                }
-            },
-            onReviewBatchRecovery = { verified, entries, frozen, generation ->
-                check(!busy && sourceReadJob == null) {
-                    tr("local_engine_screen.another_source_review_is_in_progress", "Another source review is in progress")
-                }
-                initialTorrentUri?.let(onTorrentConsumed)
-                val request = ++snapshotPreparationRevision
-                scope.launch {
-                    val read = beginSourceRead()
-                    try {
-                        androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-                        val draft = withContext(Dispatchers.IO) {
-                            require(entries.size in 2..512)
-                            val originalHashes = entries.map { it.infoHashV1 }.sorted()
-                            require(originalHashes.size == originalHashes.toSet().size)
-                            require(originalHashes.all { hash ->
-                                verified.manifest.items.any {
-                                    it.infoHashV1 == hash &&
-                                        it.recovery == SnapshotManifestV1.Recovery.METAINFO
-                                }
-                            })
-                            LocalSnapshotBatchRecoveryDraft(
-                                originalHashes,
-                                SnapshotManifestV1.definitionArchiveFingerprint(verified),
-                                frozen.toList(), generation)
-                        }
-                        if (sourceReadJob !== read) return@launch
-                        if (request == snapshotPreparationRevision &&
-                            LocalMutationFence.revision.snapshot() == generation &&
-                            !LocalMutationFence.revision.blocksMutations()) {
-                            snapshotRestoreDraft = null
-                            snapshotBatchDraft = null
-                            snapshotBatchRecoveryDraft = draft
-                            pending = null
-                            message = tr("local_engine_screen.choose_the_original_local_folder_to_check",
-                                "Choose the original Local folder to check prior stopped restores. Existing journals are read; no " +
-                                "transfer will be added.")
-                            val showReview = onShowLocalSnapshotReview ?: onOpenAdd
-                            if (showReview != null) showReview.invoke()
-                            else scrollState.animateScrollTo(0)
-                        } else {
-                            noteProblem(tr("local_engine_screen.the_local_inventory_changed_before_the_previous",
-                                "The Local inventory changed before the previous group check. Reopen the snapshot."))
-                        }
-                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        if (sourceReadJob === read)
-                            noteProblem(tr("local_engine_screen.cannot_prepare_the_previous_batch_check_refresh",
-                                "Cannot prepare the previous batch check. Refresh the verified snapshot comparison."))
-                    } finally {
-                        if (sourceReadJob === read) sourceReadJob = null
-                    }
-                }
-            },
-            onReviewBatchRestore = { verified, entries, frozen, generation ->
-                check(!busy && sourceReadJob == null) { tr("local_engine_screen.another_source_review_is_in_progress",
-                    "Another source review is in progress") }
-                initialTorrentUri?.let(onTorrentConsumed)
-                val request = ++snapshotPreparationRevision
-                scope.launch {
-                    val read = beginSourceRead()
-                    try {
-                        androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-                        val draft = withContext(Dispatchers.IO) {
-                            // Keep a bounded verified snapshot from exhausting
-                            // the device before any local native Add. Every
-                            // definition is prepared before the batch review.
-                            require(entries.size in 2..512)
-                            require(entries.sumOf {
-                                verified.metainfoByHash[it.infoHashV1]?.size?.toLong() ?: 0L
-                            } <= SnapshotLocalBatchRestoreV1.MAX_TOTAL_METAINFO_BYTES)
-                            val originals = entries.map { entry ->
-                                SnapshotVerifiedTorrentDocumentV1.prepare(
-                                    verified, entry.infoHashV1)
-                            }.sortedBy { it.infoHashV1 }
-                            require(originals.map { it.infoHashV1 }.toSet().size == originals.size)
-                            LocalSnapshotBatchStoppedRestoreDraft(
-                                originals, SnapshotManifestV1.definitionArchiveFingerprint(verified),
-                                frozen.toList(), generation)
-                        }
-                        if (sourceReadJob !== read) return@launch
-                        if (request == snapshotPreparationRevision &&
-                            LocalMutationFence.revision.snapshot() == generation &&
-                            !LocalMutationFence.revision.blocksMutations()) {
-                            snapshotRestoreDraft = null
-                            snapshotBatchRecoveryDraft = null
-                            snapshotBatchDraft = draft
-                            pending = null
-                            message = tr("local_engine_screen.review_the_shared_destination_and_confirm_each",
-                                "Review the shared destination and confirm each stopped restore as one batch. No transfer has been " +
-                                "added.")
-                            val showReview = onShowLocalSnapshotReview ?: onOpenAdd
-                            if (showReview != null) showReview.invoke()
-                            else scrollState.animateScrollTo(0)
-                        } else {
-                            noteProblem(tr("local_engine_screen.the_local_inventory_changed_before_batch_review",
-                                "The local inventory changed before batch review. Reopen the snapshot."))
-                        }
-                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        if (sourceReadJob === read)
-                            noteProblem(tr("local_engine_screen.the_batch_source_could_not_be_prepared",
-                                "The batch source could not be prepared. Check its torrent definitions and the 24 MiB batch size " +
-                                "limit."))
-                    } finally {
-                        if (sourceReadJob === read) sourceReadJob = null
-                    }
-                }
-            },
-            onReviewOneRestore = { verified, original, frozen, generation ->
-                check(!busy && sourceReadJob == null) { tr("local_engine_screen.another_source_review_is_in_progress",
-                    "Another source review is in progress") }
-                initialTorrentUri?.let(onTorrentConsumed)
-                // Assemble a canonical source fingerprint off the Compose lane.
-                // No journal mutation or engine Add happens at this stage.
-                val request = ++snapshotPreparationRevision
-                scope.launch {
-                    val read = beginSourceRead()
-                    try {
-                        androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-                        val draft = withContext(Dispatchers.IO) {
-                            require(original.matchesOriginalBytes(verified.metainfoByHash[original.infoHashV1])) {
-                                tr("local_engine_screen.original_torrent_bytes_changed_after_the_stopped",
-                                    "Original torrent bytes changed after the stopped restore comparison")
-                            }
-                            LocalSnapshotStoppedRestoreDraft(
-                                original,
-                                SnapshotManifestV1.definitionArchiveFingerprint(verified),
-                                frozen.toList(), generation)
-                        }
-                        if (sourceReadJob !== read) return@launch
-                        if (request == snapshotPreparationRevision &&
-                            LocalMutationFence.revision.snapshot() == generation &&
-                            !LocalMutationFence.revision.blocksMutations()) {
-                            snapshotBatchDraft = null
-                            snapshotBatchRecoveryDraft = null
-                            snapshotRestoreDraft = draft
-                            pending = null
-                            message = tr("local_engine_screen.review_the_new_local_destination_and_explicitly",
-                                "Review the new local destination and explicitly confirm the stopped restore. No torrent has been " +
-                                "added.")
-                            // Restore review lives on the Add pane while the
-                            // snapshot comparison lives in Options. Bring the
-                            // review into view instead of leaving it invisible.
-                            val showReview = onShowLocalSnapshotReview ?: onOpenAdd
-                            if (showReview != null) showReview.invoke()
-                            else scrollState.animateScrollTo(0)
-                        } else {
-                            noteProblem(tr("local_engine_screen.the_comparison_changed_before_restore_review_reopen",
-                                "The comparison changed before restore review. Reopen the snapshot."))
-                        }
-                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        if (sourceReadJob === read)
-                            noteProblem(tr("local_engine_screen.the_verified_original_snapshot_definition_could_not",
-                                "The verified original snapshot definition could not be prepared."))
-                    } finally {
-                        if (sourceReadJob === read) sourceReadJob = null
-                    }
-                }
-            },
-            onReviewPreviousRestore = { verified, entry, frozen, generation ->
-                check(!busy && sourceReadJob == null) { tr("local_engine_screen.another_source_review_is_in_progress",
-                    "Another source review is in progress") }
-                initialTorrentUri?.let(onTorrentConsumed)
-                // Assemble a canonical source fingerprint off the Compose lane.
-                // No journal mutation or engine Add happens at this stage.
-                val request = ++snapshotPreparationRevision
-                scope.launch {
-                    val read = beginSourceRead()
-                    try {
-                        androidx.compose.runtime.snapshotFlow { busy }.first { !it }
-                        val draft = withContext(Dispatchers.IO) {
-                            val original = SnapshotVerifiedTorrentDocumentV1.prepare(
-                                verified, entry.infoHashV1)
-                            LocalSnapshotStoppedRestoreDraft(
-                                original,
-                                SnapshotManifestV1.definitionArchiveFingerprint(verified),
-                                frozen.toList(), generation, recoveryOnly = true)
-                        }
-                        if (sourceReadJob !== read) return@launch
-                        if (request == snapshotPreparationRevision &&
-                            LocalMutationFence.revision.snapshot() == generation &&
-                            !LocalMutationFence.revision.blocksMutations()) {
-                            snapshotBatchDraft = null
-                            snapshotBatchRecoveryDraft = null
-                            snapshotRestoreDraft = draft
-                            pending = null
-                            message = tr("local_engine_screen.choose_the_original_local_destination_to_check",
-                                "Choose the original local destination to check the previous restore journal. This review never " +
-                                "repeats Add.")
-                            // Restore review lives on the Add pane while the
-                            // snapshot comparison lives in Options. Bring the
-                            // review into view instead of leaving it invisible.
-                            val showReview = onShowLocalSnapshotReview ?: onOpenAdd
-                            if (showReview != null) showReview.invoke()
-                            else scrollState.animateScrollTo(0)
-                        } else {
-                            noteProblem(tr("local_engine_screen.the_comparison_changed_before_restore_review_reopen",
-                                "The comparison changed before restore review. Reopen the snapshot."))
-                        }
-                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        if (sourceReadJob === read)
-                            noteProblem(tr("local_engine_screen.the_verified_original_snapshot_definition_could_not",
-                                "The verified original snapshot definition could not be prepared."))
-                    } finally {
-                        if (sourceReadJob === read) sourceReadJob = null
-                    }
-                }
-            }
-        )
-        } // restore anchor
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
-        if (onCreateTorrent != null) OutlinedButton(onClick = onCreateTorrent,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.createReturnIntoView).focusRequester(toolReturnTargets.createFocus)) {
-            GlyphLabel(R.drawable.chunks_glyph_add_torrent, tr("local_engine_screen.create_a_torrent", "Create a torrent…"))
-        }
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
-        if (onZipReview != null) OutlinedButton(onClick = onZipReview,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).bringIntoViewRequester(toolReturnTargets.zipReturnIntoView).focusRequester(toolReturnTargets.zipFocus)) {
-            GlyphLabel(R.drawable.chunks_glyph_archive, tr("common.review_zip_archives", "Review ZIP archives…"))
-        }
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
-        SettingsCard { DevicePreferencesPanel(Modifier.bringIntoViewRequester(scrollTargets.devicePreferencesRequester)) }
-        SettingsCard { PortableSettingsFilePanel() }
-        OutlinedButton(
-            onClick = { showLocalTools = !showLocalTools },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .semantics { stateDescription = if (showLocalTools) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
-        ) { GlyphLabel(R.drawable.chunks_glyph_settings, if (showLocalTools) tr("local_engine_screen.hide_local_tools", "Hide local tools") else tr("local_engine_screen.more_local_tools",
-            "More local tools")) }
-        if (showLocalTools) {
-        Column(Modifier.fillMaxWidth().bringIntoViewRequester(scrollTargets.exportsRequester), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val snapshotEngine = LocalEngineHolder.current()
-        LocalInventorySnapshotPanel(
-            transfers = transfers,
-            stale = inventoryStale,
-            busyEngine = busy,
-            settingsCapture = snapshotEngine?.let { engine ->
-                SnapshotSettingsCapture(
-                    readAlias = { hash -> aliasStore.get(TransferCollectionStore.LOCAL_ENGINE_SCOPE, hash) },
-                    readFiles = { hash ->
-                        val files = engine.snapshotPriorities(hash, transfers)
-                        files?.map { row ->
-                            SnapshotFilePriorities.Observation(
-                                SnapshotFilePriorities.File(row.index, row.path, row.sizeBytes), row.priority)
-                        }
-                    }
-                )
-            },
-            sourceGeneration = LocalMutationFence.revision.snapshot(),
-            sourceStillCurrent = { generation ->
-                LocalEngineHolder.current() === snapshotEngine &&
-                    LocalMutationFence.revision.snapshot() == generation &&
-                    !LocalMutationFence.revision.blocksMutations()
-            }
-        )
-        LocalTransferHealthExportPanel(
-            transfers = transfers,
-            stale = inventoryStale || busy
-        )
-        BatchMagnetExportPanel(
-            rows = displayedTransfers.map { it.magnetRow() },
-            currentLocal = { row -> LocalEngineHolder.current()?.currentExport(row) == true },
-            stale = inventoryStale || busy,
-            sourceLabel = tr("common.local_2", "local")
-        )
-        } // exports anchor
-        }
-        }
-        val showingDownloadSettings = optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()
-        OptionsSettingsGroup(showingDownloadSettings) {
-        SettingsCard {
-        CollectionNameManager(
-            scope = TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-            registry = nameRegistry,
-            registeredNames = registeredNames,
-            createActionModifier = Modifier.onGloballyPositioned(optionsNavigation::onCollectionActionPlaced),
-            onNamesChanged = { registeredNames = it }
-        )
-        } // names anchor
-        // After the existing panels, so their scroll targets keep their place.
-        if (localOptionsSearch.isBlank()) {
-            var storageOpen by remember { mutableStateOf(false) }
-            OutlinedButton(onClick = { storageOpen = !storageOpen },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                GlyphLabel(R.drawable.chunks_glyph_storage, if (storageOpen) tr("local_engine_screen.hide_local_device_storage",
-                    "Hide local device storage") else tr("local_engine_screen.check_local_device_storage",
-                    "Check local device storage"))
-            }
-            if (storageOpen) LocalStoragePanel()
-        }
-        Box(Modifier.bringIntoViewRequester(scrollTargets.storageLimitsRequester)) {
-SettingsCard {
-            LocalSpaceGuardOptions(visible = showingDownloadSettings, reviewVisible = { localOptionsSearch.isBlank() })
-}
-        }
-        SettingsCard { LocalDataBudgetOptions(visible = showingDownloadSettings, reviewVisible = { localOptionsSearch.isBlank() }) }
-        if (optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
-            DownloadsPublicationHistoryPanel(Modifier.bringIntoViewRequester(scrollTargets.downloadReceiptsRequester))
-            SettingsCard { LocalStoppedSwarmOption(Modifier.bringIntoViewRequester(scrollTargets.swarmRequester)) }
-        }
-SettingsCard {
-        LocalTransferConditionOptions(Modifier.fillMaxWidth()
-            .bringIntoViewRequester(scrollTargets.transferConditionsRequester), visible = showingDownloadSettings)
-}
-        if (onReviewFolderTorrent != null && optionsCategory == OptionsCategory.DOWNLOADS && localOptionsSearch.isBlank()) {
-            LocalWatchedFolderPanel(
-                onReviewFolderTorrent,
-                Modifier.bringIntoViewRequester(scrollTargets.watchedFolderRequester)
-            )
-        }
-        if (onDiscover != null) OutlinedButton(onClick = onDiscover,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag("chunks.options.discover")) { GlyphLabel(R.drawable.chunks_glyph_search, tr("local_engine_screen.discover_feeds_and_enable_discovery",
-                    "Discover: feeds and Enable Discovery…")) }
-        var defaultHandling by remember { mutableStateOf<OriginalTorrentHandling?>(null) }
-        LaunchedEffect(optionsCategory) {
-            if (optionsCategory == OptionsCategory.DOWNLOADS) DevicePreferences.revision.collect {
-                defaultHandling = withContext(Dispatchers.IO) { OriginalTorrentHandlingStore(context).default }
-            }
-        }
-SettingsCard {
-        defaultHandling?.let { shown ->
-            Text(tr("local_engine_screen.add_files", "Add & files"), style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold, modifier = Modifier.bringIntoViewRequester(scrollTargets.originalFilesRequester)
-                    .semantics { heading() }
-                    .testTag(ChunksSemantics.OPTIONS_ADD_AND_FILES))
-            OriginalTorrentHandlingChoice(tr("common.original_torrent_file_after_a_verified_add",
-                "Original .torrent file after a verified Add"),
-                selected = shown, enabled = true,
-                onSelect = { choice ->
-                    scope.launch {
-                        if (withContext(Dispatchers.IO) { OriginalTorrentHandlingStore(context).setDefault(choice) })
-                            defaultHandling = choice
-                        else message = tr("local_engine_screen.the_default_for_original_torrent_files_could",
-                            "The default for original .torrent files could not be saved.")
-                    }
-                })
-        }
-        Text(tr("local_engine_screen.applies_to_every_torrent_file_you_open",
-            "Applies to every .torrent file you open or share from another app. Only the original .torrent document is affected, " +
-            "never downloaded files. Delete always asks again first."),
-            style = MaterialTheme.typography.bodySmall)
-}
-        SettingsCard { LocalZipInterruptedExtractions() }
-        }
-        if (optionsCategory == OptionsCategory.AUTOMATION && localOptionsSearch.isBlank()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { LocalCompletionAutomationOptions(onCombined, onConnections) }
-        }
-        val showingNotificationSettings = optionsCategory == OptionsCategory.NOTIFICATIONS && localOptionsSearch.isBlank()
-        OptionsSettingsGroup(showingNotificationSettings) {
-            AppNotificationOptions(resumeTick, onDiscover, visible = showingNotificationSettings)
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.APPEARANCE && localOptionsSearch.isBlank()) {
-            SettingsCard { LanguageOptions() }
-            SettingsCard { AppThemeOptions() }
-            DisplayOptionsCard(tr("common.transfer_cards", "Transfer cards"), DisplayOption.CLIENT_STRIPE, DisplayOption.CLIENT_NAME)
-            DisplayOptionsCard(tr("common.navigation_footer", "Navigation footer"), DisplayOption.FOOTER_COLOURED, DisplayOption.FOOTER_HIGHLIGHT)
-            NamingOptionsCard()
-            LocalNamesReviewPanel(transfers, inventoryStale || busy, aliasStore, aliasRevision) { aliasRevision++ }
-            InterfaceColourOptions(onConnections)
-            if (onMediaSettings != null) OutlinedButton(onClick = onMediaSettings,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_video, tr("local_engine_screen.artwork_size_and_display",
-                    "Artwork size and display…")) }
-            Text(tr("local_engine_screen.chunks_follows_androids_text_size", "Chunks follows Android's text size."),
-                style = MaterialTheme.typography.bodySmall)
-        }
-        OptionsSettingsGroup(optionsCategory == OptionsCategory.ABOUT && localOptionsSearch.isBlank()) {
-            val appVersion = remember(context) {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
-            }
-SettingsCard {
-            Text(tr("local_engine_screen.chunks_torrent_client_remote", "Chunks Torrent Client & Remote"), style = MaterialTheme.typography.titleMedium)
-            Text(tr("local_engine_screen.version", "Version {appVersion}", appVersion), style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = {
-                try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://github.com/gamesbyian/Chunks"))) }
-                catch (_: android.content.ActivityNotFoundException) { optionsLaunchError = tr("local_engine_screen.no_browser_is_available_to_open_chunks",
-                    "No browser is available to open Chunks help.") }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { GlyphLabel(R.drawable.chunks_glyph_info, tr("local_engine_screen.help_and_project_information",
-                "Help and project information")) }
-}
-            OfflineHelpPanel()
-            WhatsNewPanel()
-            ProjectReleaseNotes()
-            DiagnosticSummaryPanel()
-            SessionStatisticsPanel()
-        }
-        } // full Options controls retained but visually hidden while searching
-        } // Options presentation
     }
     ReturnToTopControl(
         visible = showBackToTop,
@@ -4097,72 +3113,6 @@ SettingsCard {
 }
 
 /** Own the Options index bookmark without taking ownership of transfer or Add state. */
-private class LocalOptionsNavigation(
-    val search: MutableState<String>,
-    val category: MutableState<OptionsCategory?>,
-    val launchError: MutableState<String?>,
-    private val returnQuery: MutableState<String>,
-    private val indexScroll: MutableState<Int>,
-    private val scroll: ScrollState,
-    private val scope: CoroutineScope
-) {
-    private var collectionNamesPending = false
-    /** When the action was first brought into view. Panels above it can still finish loading and push it away. */
-    private var collectionNamesShownAt: Long? = null
-    private var viewportCoordinates: LayoutCoordinates? = null
-
-    fun showsIndex() = category.value == null || search.value.isNotBlank()
-
-    fun requestCollectionNames() {
-        collectionNamesPending = true
-        collectionNamesShownAt = null
-    }
-
-    fun onViewportPlaced(coordinates: LayoutCoordinates) {
-        viewportCoordinates = coordinates
-    }
-
-    fun onCollectionActionPlaced(coordinates: LayoutCoordinates) {
-        if (!collectionNamesPending || category.value != OptionsCategory.DOWNLOADS || search.value.isNotBlank()) return
-        val viewport = viewportCoordinates?.takeIf { it.isAttached } ?: return
-        if (coordinates.size.height == 0 || viewport.size.height == 0) return
-        val now = android.os.SystemClock.uptimeMillis()
-        val shownAt = collectionNamesShownAt ?: now.also { collectionNamesShownAt = it }
-        if (now - shownAt > COLLECTION_SETTLE_MS) { collectionNamesPending = false; return }
-        // Use the measured action, including its position outside the clipped viewport.
-        // Center it with room for the archive controls above it to finish loading.
-        val actionCenter = coordinates.positionInRoot().y + coordinates.size.height / 2
-        val viewportCenter = viewport.positionInRoot().y + viewport.size.height / 2
-        val destination = scroll.value + (actionCenter - viewportCenter).toInt()
-        if (destination.coerceIn(0, scroll.maxValue) == scroll.value) return
-        scope.launch { scroll.scrollTo(destination.coerceIn(0, scroll.maxValue)) }
-    }
-
-    fun returnToIndex() {
-        collectionNamesPending = false
-        launchError.value = null
-        category.value = null
-        search.value = returnQuery.value
-        scope.launch {
-            androidx.compose.runtime.withFrameNanos { }
-            scroll.scrollTo(indexScroll.value)
-        }
-    }
-
-    fun openCategory(target: OptionsCategory, resetScroll: Boolean = true) {
-        collectionNamesPending = false
-        launchError.value = null
-        indexScroll.value = scroll.value
-        returnQuery.value = search.value
-        search.value = ""
-        category.value = target
-        if (resetScroll) scope.launch { scroll.scrollTo(0) }
-    }
-
-    private companion object { const val COLLECTION_SETTLE_MS = 1_000L }
-}
-
-/** Search stays attached to the caller-provided state when Local is reached through Combined. */
 private class LocalTransferListSettings(
     queryState: MutableState<String>,
     filterState: MutableState<LocalQueueFilter>,
@@ -4223,114 +3173,6 @@ private fun rememberLocalTransferListSettings(
         }
     }
     return settings
-}
-
-@Composable
-private fun rememberLocalOptionsNavigation(
-    pane: LocalPane,
-    scroll: ScrollState,
-    scope: CoroutineScope,
-    searchOverride: MutableState<String>?,
-    categoryOverride: MutableState<OptionsCategory?>?,
-    returnQueryOverride: MutableState<String>?,
-    indexScrollOverride: MutableState<Int>?
-): LocalOptionsNavigation {
-    val search = searchOverride ?: rememberSaveable { mutableStateOf("") }
-    val category = categoryOverride ?: rememberSaveable { mutableStateOf<OptionsCategory?>(null) }
-    val returnQuery = returnQueryOverride ?: rememberSaveable { mutableStateOf("") }
-    val indexScroll = indexScrollOverride ?: rememberSaveable { mutableStateOf(0) }
-    val launchError = remember { mutableStateOf<String?>(null) }
-    val navigation = remember(search, category, launchError, returnQuery, indexScroll, scroll, scope) {
-        LocalOptionsNavigation(search, category, launchError, returnQuery, indexScroll, scroll, scope)
-    }
-    androidx.activity.compose.BackHandler(pane == LocalPane.OPTIONS && category.value != null) {
-        navigation.returnToIndex()
-    }
-    return navigation
-}
-
-/** Navigation targets belong to this screen; no transfer or Add state is retained here. */
-private class LocalScrollTargets {
-    val transfersRequester = BringIntoViewRequester()
-    val optionsRequester = BringIntoViewRequester()
-    // Local options search targets: existing panels on this screen.
-    val speedRequester = BringIntoViewRequester()
-    val queueRequester = BringIntoViewRequester()
-    val dhtRequester = BringIntoViewRequester()
-    val clipboardRequester = BringIntoViewRequester()
-    val blocklistRequester = BringIntoViewRequester()
-    val listenPortRequester = BringIntoViewRequester()
-    val exchangeRequester = BringIntoViewRequester()
-    val transportRequester = BringIntoViewRequester()
-    val webSeedRequester = BringIntoViewRequester()
-    val trackerRequester = BringIntoViewRequester()
-    val remoteInventoryRefreshRequester = BringIntoViewRequester()
-    val actionHistoryRequester = BringIntoViewRequester()
-    val privacyRequester = BringIntoViewRequester()
-    val restoreRequester = BringIntoViewRequester()
-    val exportsRequester = BringIntoViewRequester()
-    val devicePreferencesRequester = BringIntoViewRequester()
-    val originalFilesRequester = BringIntoViewRequester()
-    val archiveRequester = BringIntoViewRequester()
-    val swarmRequester = BringIntoViewRequester()
-    val downloadReceiptsRequester = BringIntoViewRequester()
-    val watchedFolderRequester = BringIntoViewRequester()
-    val transferConditionsRequester = BringIntoViewRequester()
-    val storageLimitsRequester = BringIntoViewRequester()
-}
-
-private class LocalToolReturnTargets {
-    val seedingFocus = androidx.compose.ui.focus.FocusRequester()
-    val createFocus = androidx.compose.ui.focus.FocusRequester()
-    val zipFocus = androidx.compose.ui.focus.FocusRequester()
-    val seedingReturnIntoView = BringIntoViewRequester()
-    val createReturnIntoView = BringIntoViewRequester()
-    val zipReturnIntoView = BringIntoViewRequester()
-}
-
-/** Restore keyboard focus only for the existing Options tool-return route. */
-@Composable
-private fun rememberLocalToolReturnTargets(
-    returnFocusTool: String?,
-    pane: LocalPane,
-    onReturnFocusConsumed: () -> Unit
-): LocalToolReturnTargets {
-    val targets = remember { LocalToolReturnTargets() }
-    LaunchedEffect(returnFocusTool, pane) {
-        val target = when (returnFocusTool) {
-            "SEEDING" -> targets.seedingFocus
-            "CREATE" -> targets.createFocus
-            "ARCHIVES" -> targets.zipFocus
-            else -> null
-        } ?: return@LaunchedEffect
-        // Those tool entry buttons are mounted on Options, not Transfers.
-        // A return to a different pane must not steal keyboard focus later.
-        if (pane != LocalPane.OPTIONS) {
-            onReturnFocusConsumed()
-            return@LaunchedEffect
-        }
-        // Ensure the entry button is laid out and visible before keyboard focus
-        // is restored. ZIP review may be far below the fold even when the
-        // Options scroll state was retained. A focus request on a detached or
-        // offscreen target can otherwise fail silently.
-        val intoView = when (returnFocusTool) {
-            "SEEDING" -> targets.seedingReturnIntoView
-            "CREATE" -> targets.createReturnIntoView
-            "ARCHIVES" -> targets.zipReturnIntoView
-            else -> null
-        }
-        repeat(18) {
-            androidx.compose.runtime.withFrameNanos { }
-            if (intoView != null) runCatching { intoView.bringIntoView() }
-            if (runCatching { target.requestFocus() }.getOrDefault(false)) {
-                onReturnFocusConsumed()
-                return@LaunchedEffect
-            }
-        }
-        // Leave the in-process request pending if the options button never
-        // became focusable. A future explicit pane mount can try again.
-    }
-    return targets
 }
 
 private val NOTHING_SENT: String get() = tr("local_engine_screen.nothing_was_sent", " Nothing was sent.")

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.visual
 
+import io.github.gamesbyian.chunks.awaitAppShell
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import io.github.gamesbyian.chunks.ChunksSemantics
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.gamesbyian.chunks.MainActivity
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +37,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class LocalInventoryFirstViewportTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
 
     // A fresh canonical catalog can legitimately wait on durable resume
     // discovery; an unobserved empty native list is not first-use evidence.

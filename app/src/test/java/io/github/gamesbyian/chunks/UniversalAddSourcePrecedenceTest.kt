@@ -33,6 +33,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.Before
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +60,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w412dp-h892dp-xxhdpi")
 class UniversalAddSourcePrecedenceTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun awaitShell() = rule.awaitAppShell()
     private var listening: ServerSocket? = null
     private val methods = CopyOnWriteArrayList<String>()
 
@@ -135,7 +138,7 @@ class UniversalAddSourcePrecedenceTest {
 
     private fun pickTorrentThroughAndroidPicker(bytes: ByteArray = document, shownName: String = "newest.mkv") {
         val uri = Uri.parse("content://chunks.test.documents/" + shownName + ".torrent")
-        shadowOf(rule.activity.contentResolver).registerInputStream(uri, bytes.inputStream())
+        TestDocuments.register(uri, bytes)
         AddFormActions.source(rule)
         // The server form is a lazy list; the device form is an ordinary scrolling column.
         runCatching { list().performScrollToNode(hasText("Open .torrent")) }
@@ -169,7 +172,7 @@ class UniversalAddSourcePrecedenceTest {
             listOf(SnapshotManifestV1.Item(hash, name, SnapshotManifestV1.Recovery.METAINFO))
         ), mapOf(hash to original))
         val archiveUri = Uri.parse("content://chunks.test.documents/review.chunksnap")
-        shadowOf(rule.activity.contentResolver).registerInputStream(archiveUri, archive.inputStream())
+        TestDocuments.register(archiveUri, archive)
         LazyComposeActions.activateOnce(rule, hasText("Choose .chunksnap to compare"))
         rule.waitForIdle()
         val picker = shadowOf(rule.activity).nextStartedActivityForResult
@@ -178,8 +181,10 @@ class UniversalAddSourcePrecedenceTest {
 
         LazyComposeActions.activateOnce(rule, hasText("Review original .torrent in remote Add"))
         waitForText(name)
-        val retained = androidx.lifecycle.ViewModelProvider(rule.activity)[LocalAddAttemptOwner::class.java]
-            .reviewedTorrent.value
+        val owner = androidx.lifecycle.ViewModelProvider(rule.activity)[LocalAddAttemptOwner::class.java]
+        // The snapshot list names the file before the handoff lands, so wait for the draft itself.
+        rule.waitUntil(30_000) { rule.runOnIdle { owner.reviewedTorrent.value?.preview?.infoHashV1 == hash } }
+        val retained = owner.reviewedTorrent.value
         assertEquals("The handoff enters the shared draft before leaving rTorrent", hash, retained?.preview?.infoHashV1)
         assertNull("Snapshot bytes do not inherit the previously selected SAF document", retained?.originalDocument)
         assertTrue(rule.onAllNodesWithText("earlier-local.mkv", substring = true).fetchSemanticsNodes().isEmpty())
@@ -263,7 +268,7 @@ class UniversalAddSourcePrecedenceTest {
             .performTextReplacement("magnet:?xt=urn:btih:" + "e".repeat(40) + "&dn=OlderLocalMagnet")
         waitForText("OlderLocalMagnet")
         val uri = Uri.parse("content://chunks.test.documents/local.torrent")
-        shadowOf(rule.activity.contentResolver).registerInputStream(uri, document.inputStream())
+        TestDocuments.register(uri, document)
         AddFormActions.source(rule)
         rule.onNodeWithText("Open .torrent").performScrollTo().performClick()
         rule.waitForIdle()

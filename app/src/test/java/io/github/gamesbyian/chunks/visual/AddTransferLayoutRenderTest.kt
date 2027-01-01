@@ -28,7 +28,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.ClassName
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
@@ -65,7 +64,7 @@ class AddTransferLayoutRenderTest {
             file("Episode 1.mkv", 700_000_000) + file("Episode 2.mkv", 710_000_000) + file("Notes.txt", 900) + "e4:name" + b(name) +
             "12:piece lengthi16777216e6:pieces1700:" + "x".repeat(1700) + "ee"
         val uri = Uri.parse("content://chunks.test.documents/$name.torrent")
-        shadowOf(context.contentResolver).registerInputStream(uri, torrent.toByteArray().inputStream())
+        io.github.gamesbyian.chunks.TestDocuments.register(uri, torrent.toByteArray())
         return Intent(Intent.ACTION_VIEW).setClassName(context, MainActivity::class.java.name)
             .setDataAndType(uri, "application/x-bittorrent").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }

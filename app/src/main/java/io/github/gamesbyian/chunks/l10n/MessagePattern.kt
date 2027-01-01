@@ -75,6 +75,16 @@ class MessagePattern private constructor(val source: String, private val parts: 
         shown(parts, null)
     }
 
+    /** The most values that one rendering can insert, whichever way the choices fall. */
+    val mostValues: Int by lazy {
+        fun most(list: List<Part>): Int = list.sumOf { part -> when (part) {
+            is Part.Value, Part.Count -> 1
+            is Part.Text -> 0
+            is Part.Choice -> part.branches.values.maxOf(::most)
+        } }
+        most(parts)
+    }
+
     /** [order] gives the parameter that each argument stands for. */
     fun format(args: Array<out Any?>, order: List<String> = names, numbers: MessageNumbers = MessageNumbers.English,
                isolate: Boolean = false): String {

@@ -33,6 +33,7 @@ class AddHandoffRecreationTest {
 
     private fun show(restoration: StateRestorationTester, owner: LocalAddAttemptOwner) {
         restoration.setContent { ChunksTheme { ChunksApp(owner, RemoteSessionOwner()) } }
+        rule.awaitAppShell()
     }
 
     @Test fun snapshotKeepsTheWholeIdentityWithoutAcquiringTheArchiveGrantOrOverwritingIntake() {
@@ -126,6 +127,7 @@ class AddHandoffRecreationTest {
         show(restoration, owner)
         rule.runOnIdle { owner.sourceDraft.value = "" }
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         rule.waitForIdle()
         assertEquals("", owner.sourceDraft.value)
         assertNull(owner.session.attemptedTicket)
@@ -142,6 +144,7 @@ class AddHandoffRecreationTest {
         // The person clears the source; a recreation must not bring the old handoff back.
         rule.runOnIdle { owner.sourceDraft.value = "" }
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         rule.waitForIdle()
         assertEquals("a consumed handoff is never replayed", "", owner.sourceDraft.value)
         assertNull(owner.handoff.staged)
@@ -159,6 +162,7 @@ class AddHandoffRecreationTest {
         // It does not wait unseen to overwrite the draft after the attempt later clears.
         rule.runOnIdle { owner.sourceDraft.value = "" }
         restoration.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         rule.waitForIdle()
         assertEquals("", owner.sourceDraft.value)
         assertNull(owner.handoff.staged)

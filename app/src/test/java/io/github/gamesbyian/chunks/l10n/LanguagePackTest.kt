@@ -72,6 +72,16 @@ class LanguagePackTest {
         assertEquals("a {x}: 3 pliki", polish.format(arrayOf(3, "a {x}"), listOf("count", "folder"), rules))
     }
 
+    @Test fun aTranslationCannotRepeatAValueWithoutLimit() {
+        val source = LanguageCatalog.Entry("{name} was added", "x").also { it.parameterized = true }
+        assertNull(LanguagePack.problem("{name} ".repeat(16), source))
+        assertTrue(LanguagePack.problem("{name} ".repeat(17), source) != null)
+        // Only one branch of a choice is ever shown, so plural forms do not add up.
+        val forms = listOf("zero", "one", "two", "few", "many", "other").joinToString(" ") { "$it {# ${"{name} ".repeat(8)}}" }
+        val counted = LanguageCatalog.Entry("{count, plural, other {# for {name}}}", "x").also { it.parameterized = true }
+        assertNull(LanguagePack.problem("{count, plural, $forms}", counted))
+    }
+
     private val rows = javaClass.getResource("/language/recognition.txt")!!.readText().trim().lines().map { it.split('|') }
     private fun messages(row: List<String>) = rows[0].drop(1).map(::id).zip(row.drop(1)).toMap()
     private fun identify(messages: Map<String, String>) = LanguageRecognition.identify(messages, catalog)

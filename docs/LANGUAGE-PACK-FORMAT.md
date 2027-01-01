@@ -45,7 +45,7 @@ Limits: 12 MiB for one file, 24 installed packs. Repeated member names, unknown 
 ## Message text
 
 - Text whose English has no parameter is used exactly as written.
-- `{name}` is filled in by Chunks. Keep every name. You can move it, and use it more than once.
+- `{name}` is filled in by Chunks. Keep every name. You can move it, and use it more than once. One rendering may show at most 16 values, or four times as many as the English if that is more.
 - `{n, plural, one {# file} other {# files}}` chooses by number, with the categories of the language: `zero`, `one`, `two`, `few`, `many`, `other`, or an exact number such as `=0`. `other` is required. `#` is the number.
 - `{flag, select, yes {text} other {}}` chooses by a word. Keep the words that are there. `other` is required.
 - In a message with parameters, put literal braces and `#` in single quotes, and write a single quote twice when it stands before one of these.

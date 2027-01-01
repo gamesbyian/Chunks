@@ -58,12 +58,14 @@ internal class SecretDraft {
 
 /** A secret field that says "Password saved" in place of a saved secret, with Replace and Clear. */
 @Composable
-internal fun SecretInput(draft: SecretDraft, modifier: Modifier = Modifier, enabled: Boolean = true, label: String = tr("common.password",
-    "Password"),
+internal fun SecretInput(draft: SecretDraft, modifier: Modifier = Modifier, enabled: Boolean = true,
+                         /** Null for an ordinary password, so that its field and eye read as other password fields do. */
+                         label: String? = null,
                          max: Int = 4096, onGo: (() -> Unit)? = null, onChange: () -> Unit = {}) {
+    val name = label ?: tr("common.password", "Password")
     if (draft.saved && !draft.replacing) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (draft.supplied) tr("secret_draft.from_file", "{label} from the file", label) else tr("secret_draft.saved", "{label} saved", label), Modifier.testTag(SECRET_SAVED).semantics { liveRegion = LiveRegionMode.Polite },
+            Text(if (draft.supplied) tr("secret_draft.from_file", "{label} from the file", name) else tr("secret_draft.saved", "{label} saved", name), Modifier.testTag(SECRET_SAVED).semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.titleSmall)
             Text(tr("secret_draft.chunks_uses_it_to_sign_in_and", "Chunks uses it to sign in and never shows it."), style = MaterialTheme.typography.bodySmall)
             ResponsiveActionGroup(maxColumns = 2) { place ->

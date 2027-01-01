@@ -46,6 +46,7 @@ class ExternalSourceReplacementTest {
                 ChunksApp(owner)
             }
         }
+        rule.awaitAppShell()
         rule.runOnIdle { owner.offerAdd(ExternalAddSource.Magnet(magnet)) }
         rule.onNodeWithText("Transfers on this device are locked").assertExists()
         // The provider intentionally refuses this new source. Even a refused

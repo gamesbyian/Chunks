@@ -72,9 +72,9 @@
   "reason": "LocalDetailsPort.files is a non-suspend interface method (EngineLocalDetailsPort delegates to LocalTorrentEngine.files); withContext is outside runCatching."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalDeviceSettings.kt",
   "kind": "broad-catch",
-  "fingerprint": "17f190a8d0169f21395faf32",
+  "fingerprint": "887636c1bd9bc30c4e76e557",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalEngineHolder.setDhtPreferred is a plain fun returning Boolean."
@@ -96,25 +96,25 @@
   "reason": "LocalDownloadPlaces.choice and remember, and LocalAddPlacePolicy.identity are synchronous operations."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsPane.kt",
   "kind": "runCatching",
-  "fingerprint": "123f15a18bab646bc414da20",
+  "fingerprint": "01c1a539ea900f521fc04164",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Only target.applyStoppedFilePriorities (non-suspend internal fun) is inside runCatching; the suspending FinishInOrderController.exclusive lock is outside it."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalDeviceSettings.kt",
   "kind": "runCatching",
-  "fingerprint": "be2d1badbf5b6bf7996a0d86",
+  "fingerprint": "ae4f4feb6489157e370ec499",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "ClipboardMagnetPrefill.setEnabled is a plain fun."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/local/LocalOptionsPane.kt",
   "kind": "runCatching",
-  "fingerprint": "f79470c280ad2773322dba98",
+  "fingerprint": "c08746bc93be01c761739995",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalEngineHolder.current()?.status(...) is non-suspend."
@@ -208,17 +208,17 @@
   "reason": "LegacyFileOperationJournals.unresolvedCount reads directory entries synchronously."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/connections/RemoteConnectionController.kt",
   "kind": "broad-catch",
-  "fingerprint": "7565651528bc818008b8c8a3",
+  "fingerprint": "a595d6821af03494f76e79e0",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "vault is RememberedRemoteLogin; load() is a synchronized plain fun."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/MainActivity.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/add/AddRoutingAdvice.kt",
   "kind": "runCatching",
-  "fingerprint": "2b50aedf385d4bfad386ecc5",
+  "fingerprint": "35f0c6a0144d4d06bb79581a",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "SmartRoutingPolicyStore.read() is a plain fun."
@@ -726,5 +726,13 @@
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "Context.startActivity only; no suspension point. A failure revokes the just issued grant and is shown."
+ },
+ {
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/add/AddWorkflow.kt",
+  "kind": "broad-catch",
+  "fingerprint": "4750cd3cea6b4764fce463f1",
+  "count": 1,
+  "disposition": "SAFE-RETHROWS",
+  "reason": "The preceding clause rethrows CancellationException and keeps the incoming document for the next composition. The broad catch only reports a failed read."
  }
 ]

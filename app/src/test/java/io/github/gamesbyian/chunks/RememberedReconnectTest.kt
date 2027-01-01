@@ -85,7 +85,10 @@ class RememberedReconnectTest {
 
     private fun open(shared: Boolean = true): StateRestorationTester {
         if (shared) owner.offerAdd(ExternalAddSource.Magnet(magnet))
-        return StateRestorationTester(rule).apply { setContent { ChunksTheme { androidx.compose.material3.Surface { ChunksApp(owner, session) } } } }
+        val app = StateRestorationTester(rule)
+        app.setContent { ChunksTheme { androidx.compose.material3.Surface { ChunksApp(owner, session) } } }
+        rule.awaitAppShell()
+        return app
     }
 
     private fun wait(what: String, ms: Long = 20_000, done: () -> Boolean) =
@@ -167,6 +170,7 @@ class RememberedReconnectTest {
         val app = refusedForm()
         tag(SECRET_SAVED)
         app.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         wait("the form is back") { shown("Seedbox hostname, ruTorrent URL or RPC address") }
         assertFalse(everything().contains(secret))
         // Not even a saved one to use: a restored draft may name another server.
@@ -273,6 +277,7 @@ class RememberedReconnectTest {
         rule.waitForIdle()
         val live = session.server.value
         app.emulateSavedInstanceStateRestore()
+        rule.awaitAppShell()
         quiet(5_000)
         assertTrue(live === session.server.value)
     }

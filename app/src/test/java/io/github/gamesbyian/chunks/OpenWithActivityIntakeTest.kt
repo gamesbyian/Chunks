@@ -18,7 +18,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -43,7 +42,7 @@ class OpenWithActivityIntakeTest {
 
     private fun document(path: String, name: String): Uri {
         val uri = Uri.parse("content://chunks.test.documents/$path")
-        shadowOf(context.contentResolver).registerInputStream(uri, torrent(name).inputStream())
+        TestDocuments.register(uri, torrent(name))
         return uri
     }
 

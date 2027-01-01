@@ -147,6 +147,11 @@ class PortableSignInsTest {
         File(file.parentFile, "chunks-setup-other.json").writeText("{}")
         retireSharedSignIns(app, now = System.currentTimeMillis() + 3 * 60 * 60_000L)
         assertEquals(listOf("chunks-setup-other.json"), file.parentFile!!.list()!!.toList())
+        // A long-lived process also retires an old copy when it prepares the next export.
+        val old = File(file.parentFile, "chunks-setup-with-passwords-0.json").apply { writeText("{}") }
+        assertTrue(old.setLastModified(System.currentTimeMillis() - 3 * 60 * 60_000L))
+        OwnedDiagnosticExportProvider.prepare(app, "chunks-setup.json", "{}".toByteArray()).close()
+        assertTrue("an old secret copy stayed", !old.exists())
     }
 
     @Test fun theSettingsFileShowsMasksAndWritesOnlyTheChosenSecret() {
