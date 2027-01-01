@@ -76,6 +76,18 @@ INSTALLED_STAGES = (
     "move-timeout-copy-receipt-blocked",
     "move-timeout-copy-receipt-final",
     "move-timeout-copy-receipt-missing",
+    "move-timeout-copy-screen-running",
+    "move-timeout-copy-screen-connection-changed",
+    "move-timeout-copy-screen-source-unavailable",
+    "move-timeout-copy-screen-source-cannot-export",
+    "move-timeout-copy-screen-source-unread",
+    "move-timeout-copy-screen-source-missing",
+    "move-timeout-copy-screen-not-reproducible",
+    "move-timeout-copy-screen-needs-torrent-file",
+    "move-timeout-copy-screen-no-destination",
+    "move-timeout-copy-screen-unconfirmed",
+    "move-timeout-copy-screen-refused",
+    "move-timeout-copy-screen-none",
 )
 INSTALLED_STAGE_LOG = re.compile(
     r"([0-9]{10}\.[0-9]{3,6}) +[0-9]{1,8} +[0-9]{1,8} +I +ChunksDelugeStages: ("

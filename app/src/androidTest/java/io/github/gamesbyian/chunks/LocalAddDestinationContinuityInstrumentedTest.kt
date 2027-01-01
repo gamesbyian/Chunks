@@ -75,6 +75,8 @@ class LocalAddDestinationContinuityInstrumentedTest {
         val oldKind = prefs.getString("default-kind", null)
         val oldRoot = prefs.getString("resolved-root", null)
         try {
+            // The app shell arrives after a short startup read; a slow emulator has not drawn it yet.
+            rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag(ChunksSemantics.FOOTER_ADD)).fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
             AddFormActions.source(rule)
             LazyComposeActions.replaceText(rule, hasTestTag(ChunksSemantics.ADD_SOURCE_FIELD),

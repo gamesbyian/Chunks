@@ -1715,6 +1715,21 @@ class ProtocolClientInstalledJourneyTest {
                     false -> "move-timeout-copy-receipt-final"
                     null -> "move-timeout-copy-receipt-missing"
                 })
+                // Which of the app's own fixed Copy sentences is on screen; no screen text leaves the fixture.
+                val screen = listOf(
+                    "running" to "Copying job to",
+                    "connection-changed" to "The selected connection changed",
+                    "source-unavailable" to "Source client unavailable",
+                    "source-cannot-export" to "Source cannot export this job",
+                    "source-unread" to "Could not read the source first",
+                    "source-missing" to "Transfer is not in the source client",
+                    "not-reproducible" to "This job cannot be re-created faithfully",
+                    "needs-torrent-file" to "The destination needs the .torrent file",
+                    "no-destination" to "Could not open the destination",
+                    "unconfirmed" to "The destination result could not be confirmed",
+                    "refused" to "refused"
+                ).firstOrNull { visible(it.second) }?.first ?: "none"
+                stage("move-timeout-copy-screen-$screen")
                 throw failure
             }
             val local = requireNotNull(LocalEngineHolder.current()) { "Local engine not started by the Move" }
