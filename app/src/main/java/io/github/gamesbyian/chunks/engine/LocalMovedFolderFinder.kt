@@ -5,6 +5,10 @@ import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.model.RecoveryFrontier
+import io.github.gamesbyian.chunks.model.RecoveryHints
+import io.github.gamesbyian.chunks.model.RecoveryRanking
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Read-only first stage of "Find files to restore transfer" (TRANSFER-FILE-RECOVERY) for a
@@ -12,6 +16,9 @@ import io.github.gamesbyian.chunks.l10n.tr
  * folder, and the same layout (same internal names) exists under another folder inside the
  * Local Places. It reads directory listings and file sizes only, within a bounded budget, never
  * follows a link outside its root, and opens, renames or deletes nothing.
+ *
+ * [RecoveryRanking] decides which folder is read next; the budget, and what counts as a candidate,
+ * stay the same whatever it says.
  *
  * A candidate is only a *plausible* location: sizes and names never certify content. The
  * engine's piece recheck after an approved rebind is what establishes verified pieces.
@@ -58,14 +65,19 @@ internal object LocalMovedFolderFinder {
         originalFolder: File,
         entries: List<Entry>,
         searchRoots: List<File>,
+        hints: RecoveryHints = RecoveryHints(),
+        known: Collection<LocalBackingIdentity> = emptyList(),
         cancelled: () -> Boolean = { false }
-    ): Result = find(originalFolder, entries, searchRoots, MAX_LISTED_ENTRIES, cancelled)
+    ): Result = find(originalFolder, entries, searchRoots, MAX_LISTED_ENTRIES, hints, known, cancelled = cancelled)
 
     internal fun find(
         originalFolder: File,
         entries: List<Entry>,
         searchRoots: List<File>,
         maxListedEntries: Int,
+        hints: RecoveryHints = RecoveryHints(),
+        known: Collection<LocalBackingIdentity> = emptyList(),
+        visiting: (File) -> Unit = {},
         cancelled: () -> Boolean = { false }
     ): Result {
         require(maxListedEntries in 1..MAX_LISTED_ENTRIES)
@@ -84,15 +96,17 @@ internal object LocalMovedFolderFinder {
         var visited = 0
         var remainingEntries = maxListedEntries
         var truncated = false
-        val queue = ArrayDeque<Pair<File, Int>>()
+        val queue = RecoveryFrontier<Folder>()
+        val ranking = RecoveryRanking(hints.copy(files = entries.map { it.path to it.length }, original = originalCanonical))
         val roots = searchRoots.mapNotNull { root -> canonical(root)?.let { root to it } }.distinctBy { it.second }
-        roots.forEach { queue.addLast(it.first to 0) }
+        roots.forEach { (dir, path) -> ranking.folder(path).let { queue.add(Folder(dir, 0, it), it) } }
         val rootPaths = roots.map { it.second }
         while (queue.isNotEmpty()) {
             if (cancelled()) return Result.Unknown(tr("common.search_stopped", "Search stopped"))
             if (visited >= MAX_DIRECTORIES) { truncated = true; break }
-            val (dir, depth) = queue.removeFirst()
+            val (dir, depth, score) = queue.next()
             visited++
+            visiting(dir)
             val here = canonical(dir) ?: continue
             // Never follow a link out of the searched Places.
             if (rootPaths.none { here == it || here.startsWith("$it/") }) continue
@@ -102,7 +116,7 @@ internal object LocalMovedFolderFinder {
             }
             if (depth >= MAX_DEPTH) continue
             if (remainingEntries == 0) { truncated = true; continue }
-            val children = ArrayList<File>()
+            val children = ArrayList<Pair<File, Int>>()
             try {
                 Files.newDirectoryStream(dir.toPath()).use { listed ->
                     val iterator = listed.iterator()
@@ -111,7 +125,13 @@ internal object LocalMovedFolderFinder {
                         if (!iterator.hasNext()) break
                         val child = iterator.next().toFile()
                         remainingEntries--
-                        if (child.isDirectory) children += child
+                        val seen = attributes(child)
+                        if (seen?.isDirectory == true) {
+                            val modified = seen.lastModifiedTime().toMillis()
+                            // Java reports the modification time again where the system has no creation time.
+                            val born = seen.creationTime().toMillis().takeIf { it != modified }
+                            children += child to ranking.folder("$here/${child.name}", score, modified, born)
+                        }
                     }
                     if (remainingEntries == 0) truncated = true
                 }
@@ -122,11 +142,22 @@ internal object LocalMovedFolderFinder {
             } catch (_: SecurityException) {
                 truncated = true
             }
-            children.sortedBy { it.name }.forEach { queue.addLast(it to depth + 1) }
+            children.sortedBy { it.first.name }.forEach { (child, rank) -> queue.add(Folder(child, depth + 1, rank), rank) }
         }
         return if (candidates.isEmpty()) Result.NoneFound(truncated)
-        else Result.Found(candidates.sortedWith(compareByDescending<Candidate> { it.complete }.thenByDescending { it.present }), truncated)
+        else Result.Found(candidates.sortedWith(compareByDescending<Candidate> { it.complete }.thenByDescending { it.present }
+            .thenByDescending { candidate -> if (known.isEmpty()) 0 else candidate.seen.count { same(File(candidate.saveFolder, it.path), known) } }),
+            truncated)
     }
+
+    private data class Folder(val dir: File, val depth: Int, val score: Int)
+
+    private fun attributes(file: File): BasicFileAttributes? = try {
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+    } catch (_: Exception) { null }
+
+    /** A file the transfer used before, renamed on the same volume. Ids are reused, so this only orders choices. */
+    private fun same(file: File, known: Collection<LocalBackingIdentity>) = LocalBackingIdentity.of(file.toPath()) in known
 
     /**
      * A folder is a candidate when at least one expected file is there, none is larger than

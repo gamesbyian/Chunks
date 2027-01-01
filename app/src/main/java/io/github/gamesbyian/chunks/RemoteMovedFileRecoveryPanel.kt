@@ -55,6 +55,13 @@ private class ReviewedRecoveryRoute(val rule: RemotePathRule, val signInCurrent:
         signInCurrent() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
 }
 
+/** Call off the main thread. */
+private fun clues(app: android.content.Context, files: RemoteFilesOwner, transfer: RemoteTransfer, rule: RemotePathRule) =
+    RecoveryClues.of(app, runCatching { io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
+        io.github.gamesbyian.chunks.model.EnvironmentId(files.clientId), transfer.hash) }.getOrNull(), files.shownAs)
+        .copy(dates = listOfNotNull(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis),
+            earlier = RecoveryPlaceMemory(app).earlier(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot))
+
 @Composable
 internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: RemoteTransfer, files: RemoteFilesOwner,
                                           current: Boolean, acquire: () -> Boolean, settle: () -> Unit,
@@ -212,7 +219,8 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                                 "Sign in to the verified SFTP folder in File access, then search again.")).also { missingAccess = true }
                         val review = ReviewedRecoveryRoute(rule, access.current)
                         access.tree.use { tree ->
-                            val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
+                            val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget,
+                                clues(app, files, transfer, rule)) {
                                 // Cancel takes effect at the next check, also inside a read.
                                 job?.isActive != false && authorized() && review.current(store, files.clientId)
                             }.search { step -> message = step }
@@ -279,7 +287,10 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                     access.tree.use { tree ->
                         RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
                             admitted() && access.current()
-                        }.restore(plan, start, writing) { step -> message = step }
+                        }.restore(plan, start, writing) { step -> message = step }.also {
+                            if (it.complete && admitted()) RecoveryPlaceMemory(app)
+                                .remember(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot, plan.foundIn)
+                        }
                     }
                 }
                 finish(result)

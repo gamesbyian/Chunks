@@ -49,6 +49,7 @@ internal object RemoteProfileForget {
             TransferShortcuts(context).forgetAccount(it)
             RTorrentDailyLimitsMemory.forget(context, it.value)
             KeptServerSignIns.forgetClient(context, it.value)
+            RecoveryPlaceMemory(context).forgetClient(it.value)
         }
     }
 }

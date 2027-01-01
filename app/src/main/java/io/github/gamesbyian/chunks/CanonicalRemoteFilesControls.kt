@@ -109,7 +109,9 @@ internal fun CanonicalRemoteFilesControls(
 }
 
 /** The saved client whose files are listed, and the Details view that lists them. */
-internal class RemoteFilesOwner(val clientId: String, val label: String, val owner: DetailCopyOwner?)
+internal class RemoteFilesOwner(val clientId: String, val label: String, val owner: DetailCopyOwner?,
+                                /** The transfer's own name in Chunks, when it has one. */
+                                val shownAs: String? = null)
 
 /** The bounded, read-only file inventory of one exact job, with the reviewed priority controls. */
 @Composable

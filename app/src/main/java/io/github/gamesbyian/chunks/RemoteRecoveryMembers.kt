@@ -5,6 +5,8 @@ import java.io.InputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.model.RecoveryHints
+import io.github.gamesbyian.chunks.model.RecoveryRanking
 
 internal data class RecoveryMember(val relative: List<String>, val source: MappedTree.Node)
 
@@ -46,8 +48,12 @@ internal class RecoveryMemberTree(
 }
 
 /** Only full assemblies can be certified for v1, which may share pieces across adjacent files. */
-internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nodes: List<MappedTree.Node>) {
-    private class Candidates(val nodes: List<MappedTree.Node>) {
+internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nodes: List<MappedTree.Node>,
+                                     ranking: RecoveryRanking = RecoveryRanking(RecoveryHints())) {
+    /** Files of one expected length. An exact path or name still comes first; [score] orders the rest, then the path. */
+    private class Candidates(val nodes: List<MappedTree.Node>, private val score: (String, MappedTree.Node) -> Int) {
+        private val rest = HashMap<String, List<MappedTree.Node>>()
+
         private val ordered by lazy(LazyThreadSafetyMode.NONE) { nodes.sortedBy { it.id } }
         private val byPathName by lazy(LazyThreadSafetyMode.NONE) { ordered.groupBy { it.id.substringAfterLast('/') } }
         private val byReportedName by lazy(LazyThreadSafetyMode.NONE) { ordered.groupBy { it.name } }
@@ -57,11 +63,13 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
             val name = path.last()
             val suffix = "/" + path.joinToString("/")
             return sequence {
-                val exactPaths = byPathName[name].orEmpty().asSequence().filter { it.id.endsWith(suffix) }
+                val wanted = path.joinToString("/")
+                fun List<MappedTree.Node>.best() = if (size < 2) this else map { it to score(wanted, it) }.sortedByDescending { it.second }.map { it.first }
+                val exactPaths = byPathName[name].orEmpty().filter { it.id.endsWith(suffix) }.best().asSequence()
                 yieldAll(exactPaths.filter { it.name == name })
                 yieldAll(exactPaths.filterNot { it.name == name })
-                yieldAll(byReportedName[name].orEmpty().asSequence().filterNot { it.id.endsWith(suffix) })
-                yieldAll(ordered.asSequence().filterNot { it.name == name || it.id.endsWith(suffix) })
+                yieldAll(byReportedName[name].orEmpty().filterNot { it.id.endsWith(suffix) }.best())
+                yieldAll(rest.getOrPut(wanted) { ordered.filterNot { it.name == name || it.id.endsWith(suffix) }.best() })
             }
         }
     }
@@ -69,10 +77,16 @@ internal class RecoveryMemberChoices(layout: List<Pair<List<String>, Long>>, nod
     private data class Choice(val path: List<String>, val candidates: Candidates)
 
     private val choices: List<Choice> = run {
-        val bySize = nodes.distinctBy { it.id }.groupBy { it.size }.mapValues { Candidates(it.value) }
-        val empty = Candidates(emptyList())
+        val lengths = layout.mapTo(HashSet()) { it.second }
+        val fitting = nodes.distinctBy { it.id }.filter { it.size in lengths }
+        val files = ranking.Files(fitting.map(::file))
+        val score = { wanted: String, node: MappedTree.Node -> files.score(wanted, file(node)) }
+        val bySize = fitting.groupBy { it.size }.mapValues { Candidates(it.value, score) }
+        val empty = Candidates(emptyList(), score)
         layout.map { (path, size) -> Choice(path, bySize[size] ?: empty) }
     }
+    private fun file(node: MappedTree.Node) = RecoveryRanking.File(node.id, node.name, node.size ?: 0, node.modified)
+
     val missing = choices.mapNotNull { if (it.candidates.nodes.isEmpty()) it.path.joinToString("/") else null }
 
     fun unambiguousMembers(): List<RecoveryMember> {

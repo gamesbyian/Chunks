@@ -180,8 +180,10 @@ internal object LocalDownloadPlaces {
      * Forget the saved choice so new local Adds use the automatic default
      * again. Only the preference changes; no folder or file is touched.
      */
-    fun forget(context: Context): Boolean =
-        prefs(context).edit().remove(KEY_DEFAULT).commit()
+    fun forget(context: Context): Boolean {
+        RecoveryPlaceMemory(context).forgetDevice()
+        return prefs(context).edit().remove(KEY_DEFAULT).commit()
+    }
 
     /**
      * The folder storage panels should measure: the last resolved default if

@@ -49,7 +49,7 @@ The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrate
 - The reported recovery flicker was never reproduced. Two causes that fit were fixed; only the handset can confirm it.
 - SFTP setup is proven against real OpenSSH, not against a commercial provider.
 
-**Follow-up (not dispatched):** roadmap items 3 to 5 and Batch 12.
+**Next:** Batch 12 is [done](TRANSFER-FILE-RECOVERY.md#batch-12-result). Roadmap items 3 and 4 were dispatched on 2027-01-01 and are in progress.
 
 **Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 

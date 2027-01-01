@@ -174,7 +174,7 @@ internal class SftpReadTree(
                 RemoteResourceSelector.Result.ACCEPT
             }
         })
-        if (strict && truncated) throw IOException(tr("storage.sftp_read_tree.sftp_directory_exceeded_the_recovery_limit",
+        if (strict && truncated) throw MappedTree.Limit(tr("storage.sftp_read_tree.sftp_directory_exceeded_the_recovery_limit",
             "SFTP directory exceeded the recovery limit"))
         val nodes = ArrayList<MappedTree.Node>(rows.size)
         for (row in rows) {
@@ -195,7 +195,8 @@ internal class SftpReadTree(
 
     private fun node(path: String, name: String, attributes: FileAttributes) = MappedTree.Node(path, name,
         attributes.type == FileMode.Type.DIRECTORY,
-        attributes.size.takeIf { attributes.has(FileAttributes.Flag.SIZE) }, "sftp:$path", null)
+        attributes.size.takeIf { attributes.has(FileAttributes.Flag.SIZE) }, "sftp:$path", null,
+        attributes.mtime.takeIf { attributes.has(FileAttributes.Flag.ACMODTIME) }?.let { it * 1000 })
 
     fun supportsRecoveryCopy(): Boolean = strict && call {
         (it.sftpEngine as? RecoveryEngine)?.canCopy == true
