@@ -49,6 +49,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import io.github.gamesbyian.chunks.flushAbove
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asImageBitmap
@@ -168,7 +170,8 @@ internal const val DETAIL_BANNER_RATIO = 3.2f
  */
 @Composable
 fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modifier,
-                         showArtwork: Boolean = true, onRequestBanner: (() -> Unit)? = null) {
+                         showArtwork: Boolean = true, onRequestBanner: (() -> Unit)? = null,
+                         summary: (@Composable () -> Unit)? = null, artwork: (@Composable () -> Unit)? = null) {
     val match = state.artMatch
     val real = showArtwork && state.mayShowRealArt
     // A match can gain a wide image later, so the request follows the images as well as the identity.
@@ -182,8 +185,13 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
     var open by rememberSaveable(state.key.value) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (banner != null) MediaDetailBanner(banner, state.assignment?.bannerFocus, state.key.value)
+        if (summary != null) {
+            if (banner == null && artwork != null) io.github.gamesbyian.chunks.ArtworkBesideSummary(
+                io.github.gamesbyian.chunks.model.TransferRowDensity.STANDARD, artwork, summary)
+            else summary()
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (banner == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
+            if (banner == null && summary == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
             MediaTitleLine(state, Modifier.weight(1f), disclosure = if (more) ({ MediaDetailsToggle(open) { open = !open } }) else null)
         }
         if (open && more) MediaDetailsBody(state, match, facts)
@@ -415,11 +423,27 @@ private fun MediaMatchFacts(m: MediaCandidate) {
     }
 }
 
+/** How far Details' content stands in from its panel, which a wide banner crosses to reach the top and sides. */
+internal val LocalDetailsBannerBleed = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
+
+/** Widens by [bleed] on each side and moves up by it. */
+private fun Modifier.bleedToPanel(bleed: Dp): Modifier = if (bleed <= 0.dp) this else layout { measurable, constraints ->
+    val out = bleed.roundToPx()
+    val placeable = measurable.measure(if (!constraints.hasBoundedWidth) constraints else constraints.copy(
+        minWidth = constraints.maxWidth + out * 2, maxWidth = constraints.maxWidth + out * 2))
+    val width = if (constraints.hasBoundedWidth) constraints.maxWidth else placeable.width
+    layout(width, (placeable.height - out).coerceAtLeast(0)) { placeable.place((width - placeable.width) / 2, -out) }
+}
+
 @Composable
 private fun MediaDetailBanner(banner: android.graphics.Bitmap, focus: Int?, transfer: String?) {
-    val shape = remember(transfer) { io.github.gamesbyian.chunks.TransferShapes.banner(transfer) }
+    val bleed = LocalDetailsBannerBleed.current
+    val shape: androidx.compose.ui.graphics.Shape = remember(transfer, bleed) {
+        val own = io.github.gamesbyian.chunks.TransferShapes.banner(transfer)
+        if (bleed > 0.dp) own.flushAbove() else own
+    }
     val image = remember(banner) { banner.asImageBitmap() }
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.bleedToPanel(bleed).fillMaxWidth()) {
         // Low on a phone, and capped so a wide window does not push the transfer's own name down.
         val height = minOf(maxWidth / DETAIL_BANNER_RATIO, 150.dp)
         Image(image, contentDescription = null, contentScale = ContentScale.Crop,

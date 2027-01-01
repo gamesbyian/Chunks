@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -120,7 +121,8 @@ internal fun UnifiedTransferDetailPanel(
     val dashboardScroll = rememberScrollState()
     val sectionScrolls = remember { mutableMapOf<DetailsSection, ScrollState>() }
     val current = detail.readState == TransferDetailReadState.CURRENT
-    CompositionLocalProvider(LocalDetailsNav provides nav, LocalSeedDisclosureState provides seedDisclosures) {
+    CompositionLocalProvider(io.github.gamesbyian.chunks.media.ui.LocalDetailsBannerBleed provides 16.dp,
+        LocalDetailsNav provides nav, LocalSeedDisclosureState provides seedDisclosures) {
         DetailsColumn(
             // The global root keeps its Transfers pane title, but entering
             // dedicated Details is a distinct screen-reader window. Never put
@@ -230,30 +232,22 @@ private fun PiecesNotRead(nav: DetailsNav, detail: UnifiedTransferDetail, transf
 /** What the transfer is, how far it is, and which client has it, with the editors for how Chunks shows it. */
 @Composable
 private fun TransferDetailHeader(detail: UnifiedTransferDetail, transfer: UnifiedTransferObservation, environmentLabel: String,
-                                 environmentHue: EnvironmentHue?, copyOwner: DetailCopyOwner?, naming: TransferNaming?) =
-    TransferMediaDetailSection(transfer, naming = naming, identity = {
-        SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
-            Column {
-                Text(transfer.displayName, style = TransferTitleStyle, fontSize = 20.sp, lineHeight = 25.sp,
-                    modifier = Modifier.semantics { heading() })
-                if (transfer.displayName != transfer.originalName)
-                    Text(tr("unified_transfer_detail_panel.original_torrent_name",
-                        "Original torrent name: {originalName}",
-                        transfer.originalName),
-                        style = MaterialTheme.typography.bodySmall)
+                                 environmentHue: EnvironmentHue?, copyOwner: DetailCopyOwner?, naming: TransferNaming?) {
+    val fresh = detail.readState == TransferDetailReadState.CURRENT
+    TransferMediaDetailSection(transfer, naming = naming, summary = {
+        TransferCoreSummary(transfer, environmentHue, environmentLabel, fresh,
+            reserveTitle = transfer.privateRecordKey != null, nameClient = true) {
+            SelectableDetailText(copyOwner, listOf(transfer.displayName, transfer.originalName)) {
+                Text(transfer.displayName, style = TransferTitleStyle, fontSize = TransferSummaryTitleSize,
+                    lineHeight = TransferSummaryTitleLine, modifier = Modifier.semantics { heading() })
             }
         }
-        TransferDetailStatus(transfer, fresh = detail.readState == TransferDetailReadState.CURRENT)
-        val client: @Composable (Modifier) -> Unit = { room ->
-            Row(room, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EnvironmentDot(environmentHue)
-                Text(environmentLabel, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            }
-        }
+    }, identity = {
+        TransferDetailStatus(transfer, fresh)
         if (copyOwner != null && transfer.privateRecordKey != null && transfer.metadataPending != true)
-            TransferPinControl(transfer, copyOwner, client)
-        else client(Modifier.fillMaxWidth())
+            TransferPinControl(transfer, copyOwner) { Spacer(it) }
     })
+}
 
 /** Collections, records and charts Chunks keeps for this transfer, and what its client reports about it. */
 @Composable
@@ -427,36 +421,14 @@ private fun TransferTechnicalDetails(detail: UnifiedTransferDetail, environmentL
     }
 }
 
-/** Status, progress and traffic first, drawn exactly as on the transfer card. Every word stays in the facts below. */
+/** What the card adds when it is expanded, and what the summary's bar and state can't say. */
 @Composable
 private fun TransferDetailStatus(transfer: UnifiedTransferObservation, fresh: Boolean) {
-    val tone = combinedStatusTone(transfer)
-    transfer.progressPpm?.let {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            ChunkedProgressBar(it / 1_000_000f, Modifier.weight(1f), tone = tone, fresh = fresh, height = ChunksProgressStyle.DetailHeight,
-                chunkEnds = TransferProgressChunks.of(transfer.privateRecordKey),
-                shape = TransferProgressChunks.shape(transfer.privateRecordKey))
-            Text("${it / 10_000}%", style = TransferTitleStyle, maxLines = 1)
-        }
-    }
-    // Only what the bar can't say itself. The full reported state is with the facts below.
-    val note = listOfNotNull(when {
-        transfer.hasError -> tr("unified_transfer_detail_panel.error_reported", "Error reported")
-        transfer.metadataPending == true -> if (transfer.started == false) tr("unified_transfer_detail_panel.stopped_waiting_for_metadata",
-            "Stopped, waiting for metadata") else tr("common.waiting_for_metadata",
-            "Waiting for metadata")
-        transfer.started == false -> tr("common.stopped_2", "Stopped")
-        transfer.progressPpm == null -> tr("common.progress_unknown", "Progress unknown")
-        else -> null
-    }, transfer.sizeBytes?.let { io.github.gamesbyian.chunks.model.Units.bytes(it) }, transfer.finishedIn?.let { tr("common.finished_in",
-        "Finished in {value}",
-        it) },
+    TransferRowStatistics(transfer, fresh)
+    val note = listOfNotNull(if (transfer.hasError) tr("unified_transfer_detail_panel.error_reported", "Error reported") else null,
         if (fresh) null else tr("unified_transfer_detail_panel.last_known", "Last known")).joinToString(" · ")
     if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall,
         color = if (transfer.hasError) MaterialTheme.colorScheme.error else ChunksColors.TextSecondary)
-    if (transfer.downloadBytesPerSecond != null || transfer.uploadBytesPerSecond != null)
-        TransferMetrics(transfer.downloadBytesPerSecond, transfer.uploadBytesPerSecond,
-            ratioThousandths = transfer.ratioThousandths, peers = transfer.peers, fresh = fresh)
 }
 
 @Composable

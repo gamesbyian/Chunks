@@ -78,7 +78,8 @@ class UnifiedTransferDetailPanelTest {
         rule.onNodeWithText("Accessible selected transfer").assertExists()
         rule.onNodeWithText("Artwork & media information").assertDoesNotExist()
         rule.onNodeWithText("Artwork").assertExists()
-        rule.onNodeWithText("Error reported · 1.0 KiB").assertExists()
+        rule.onNodeWithText("Error reported").assertExists()
+        rule.onNodeWithText("Size 1.0 KiB").assertExists()
         rule.onNodeWithText("An error was reported.", substring = true).assertExists()
         rule.onNodeWithText("Identification").performScrollTo().performClick()
         rule.onNodeWithContentDescription("Close Identification").performClick()
@@ -121,7 +122,8 @@ class UnifiedTransferDetailPanelTest {
             }
         }
         rule.onNodeWithText("Accessible selected transfer").assertExists()
-        rule.onNodeWithText("Error reported · 1.0 KiB · Last known").assertExists()
+        rule.onNodeWithText("Error reported · Last known").assertExists()
+        rule.onNodeWithText("Size 1.0 KiB").assertExists()
         rule.onNodeWithText("The last transfer observation is out of date.", substring = true).assertExists()
         rule.onNodeWithText("Values may have changed.", substring = true).performScrollTo().assertExists()
         DetailsActions.section(rule, DetailsSection.DIAGNOSTICS)

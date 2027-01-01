@@ -98,3 +98,17 @@ internal object TransferShapes {
     private fun of(key: UnifiedTransferKey?, part: String, mould: FrameMould) =
         MouldedShape(part + "\u0000" + key?.let { it.environment.value + "\u0000" + it.storedIdentity() }.orEmpty(), mould)
 }
+
+/** The same shape with square top corners on the bounds and upright sides, keeping its uneven lower corners. */
+internal fun MouldedShape.flushAbove(): Shape {
+    val moulded = this
+    return object : Shape {
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+            val (_, _, right, left) = moulded.corners(size, density)
+            return Outline.Generic(MouldedShapes.outline(listOf(MouldedShapes.Corner(0f, 0f, 0f, 0f),
+                MouldedShapes.Corner(size.width, 0f, 0f, 0f),
+                MouldedShapes.Corner(size.width, right.y, right.before, right.after),
+                MouldedShapes.Corner(0f, left.y, left.before, left.after))))
+        }
+    }
+}

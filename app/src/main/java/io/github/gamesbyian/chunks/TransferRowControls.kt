@@ -153,7 +153,7 @@ internal val statisticsFields = setOf(TransferRowField.ADDED_DATE, TransferRowFi
 
 /** Facts beyond the collapsed card, as its client reports them. A time estimate shows only while one can be made. */
 @Composable
-private fun TransferRowStatistics(row: UnifiedTransferObservation, fresh: Boolean) = WrapRow(gap = 14.dp, lineGap = 4.dp) {
+internal fun TransferRowStatistics(row: UnifiedTransferObservation, fresh: Boolean) = WrapRow(gap = 14.dp, lineGap = 4.dp) {
     val added = row.addedAtEpochMillis?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) }
     CardFact(tr("common.added", "Added"), added, Modifier.exactValues { time(tr("common.added", "Added"), row.addedAtEpochMillis) })
     CardFact(tr("common.size", "Size"), row.sizeBytes?.let(Units::bytes), Modifier.exactValues { bytes(tr("common.size", "Size"), row.sizeBytes) })

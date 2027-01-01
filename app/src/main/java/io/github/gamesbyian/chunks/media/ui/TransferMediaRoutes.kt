@@ -218,11 +218,12 @@ private suspend fun videoFrameImage(file: MediaFileHint,
 /** Detail header block wired to [ChunksMedia]; loads the wide image on demand. */
 @Composable
 fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files: List<MediaFileHint> = emptyList(),
-                              modifier: Modifier = Modifier) {
+                              modifier: Modifier = Modifier, summary: (@Composable () -> Unit)? = null,
+                              artwork: (@Composable () -> Unit)? = null) {
     val context = LocalContext.current
     val controller = LocalTransferMediaController.current ?: remember(context) { ChunksMedia.get(context).controller }
     val state by io.github.gamesbyian.chunks.media.rememberTransferMedia(key, originalName, files, controller)
-    MediaMetadataSummary(state, modifier, onRequestBanner = { controller.requestBanner(key) })
+    MediaMetadataSummary(state, modifier, onRequestBanner = { controller.requestBanner(key) }, summary = summary, artwork = artwork)
 }
 
 /** Options → Media artwork & info, wired to [ChunksMedia]. */
