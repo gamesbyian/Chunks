@@ -141,9 +141,13 @@ internal interface MappedTree {
     /** Open exactly the requested range, or report that a nonzero offset cannot be sought. */
     fun open(file: Node, offset: Long, length: Long): InputStream
 
-    data class Node(val id: String, val name: String, val folder: Boolean, val size: Long?, val uri: String, val mime: String?)
+    data class Node(val id: String, val name: String, val folder: Boolean, val size: Long?, val uri: String, val mime: String?,
+                    /** When the listing itself said it was last changed, in epoch milliseconds. Never asked for separately. */
+                    val modified: Long? = null)
     data class Listing(val nodes: List<Node>, val rows: Int, val truncated: Boolean)
     class NonSeekable : IOException()
+    /** A bounded listing would have gone past its limit. What was read before it still stands. */
+    class Limit(message: String) : IOException(message)
     /** The place answered, and [message] says for the person why its answer cannot be used. */
     class Refused(override val message: String) : IOException(message)
 }

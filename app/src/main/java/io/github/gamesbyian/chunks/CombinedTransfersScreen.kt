@@ -1556,7 +1556,8 @@ internal fun CombinedTransfersScreen(
                                     }
                                     LocalMovedFolderRecovery(locator, find = { roots, cancelled ->
                                         if (LocalEngineHolder.current() !== localSource) null
-                                        else localSource.findFolder(locator, roots, cancelled, owner)
+                                        else localSource.findFolder(locator, roots, cancelled, owner,
+                                            localRecoveryClues(context.applicationContext, focusedKey, row.displayName, roots))
                                     }, rebind = { candidate ->
                                         if (LocalEngineHolder.current() !== localSource) null
                                         else history.switch(candidate, copied = false) {
@@ -1678,7 +1679,8 @@ internal fun CombinedTransfersScreen(
                             retainDuringRefresh = details.readState == TransferDetailReadState.CURRENT ||
                                 details.readState == TransferDetailReadState.STALE,
                             files = serverId?.let { RemoteFilesOwner(it.value,
-                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent", copyOwner) }
+                                labels[focusedKey.environment]?.withoutRemotePrefix() ?: "rTorrent", copyOwner,
+                                details.observation?.displayName) }
                         )
                         // F08.07: the same exact adapter and lease, one read-only peer read on request.
                         val peerClient = remember(boundRemote) {

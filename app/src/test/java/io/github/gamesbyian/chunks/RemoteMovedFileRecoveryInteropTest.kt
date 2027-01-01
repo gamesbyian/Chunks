@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.RecoveryHints
+import io.github.gamesbyian.chunks.model.RecoveryRanking
 import io.github.gamesbyian.chunks.create.TorrentMetainfoBuilder
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource
@@ -42,6 +44,50 @@ class RemoteMovedFileRecoveryInteropTest {
     @Test fun refusesACompetingNoncanonicalEnclosingDirectory() = recoverAndObserve(start = false, competing = true)
 
     @Test fun revocationAfterRebindPreventsRecheckAndStart() = recoverAndObserve(start = true, revokeAtRecheck = true)
+
+    /** Batch 12: the same real OpenSSH listings searched with and without clues, after an ordinary rename on the server. */
+    @Test fun aMovedSeasonIsListedSoonerOverRealSftp() = runBlocking {
+        assumeTrue(env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())
+        val root = Files.createTempDirectory(File(env("ROOT")).toPath(), "order-").toFile()
+        val place = requireNotNull(SftpReadPlace.of("127.0.0.1:${env("SSH_PORT")}", env("SSH_USER"), env("SSH_PIN"), root.path))
+        val name = "The.Good.Doctor.S04.1080p.WEB-DL.x264-GRP"
+        try {
+            for (kind in listOf("Archive", "Movies", "Music")) for (at in 1..25)
+                File(root, "$kind/Unrelated $at/file.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
+            val old = File(root, "complete/$name").apply { mkdirs() }
+            File(old, "e1.mkv").writeBytes(ByteArray(11)); File(old, "e2.mkv").writeBytes(ByteArray(13))
+            val written = File(old, "e1.mkv").lastModified() / 1000 * 1000
+            val season = File(root, "TV Shows/Good Doctor, The (2017)/Season 4").apply { mkdirs() }
+            Files.move(old.toPath(), File(season, name).toPath())
+            val layout = listOf(listOf("e1.mkv") to 11L, listOf("e2.mkv") to 13L)
+            val job = RecoveryRegistration(old.path, true, "review")
+            suspend fun search(hints: RecoveryHints): Pair<List<String>, List<MappedTree.Node>> {
+                val listed = mutableListOf<String>()
+                val seen = mutableListOf<MappedTree.Node>()
+                SftpReadTree(place, SftpDelivery.Route { _, _, _ -> null }, { true },
+                    SftpDelivery.Login { ssh, user -> ssh.authPublickey(user, env("SSH_KEY")) }, strict = true).use { sftp ->
+                    val counted = object : MappedTree by sftp {
+                        override fun children(folder: MappedTree.Node, rowLimit: Int, checkActive: () -> Unit) =
+                            sftp.children(folder, rowLimit, checkActive).also { listed += folder.id; seen += it.nodes }
+                        override fun open(file: MappedTree.Node, offset: Long, length: Long) = error("Ranking must not read files")
+                    }
+                    val scan = RecoveryDirectoryScan(counted, root.path, { true }, RecoveryRanking(hints.copy(original = old.path,
+                        files = layout.map { (parts, size) -> parts.joinToString("/") to size })))
+                    assertEquals(listOf(File(season, name).path), scan.candidates(job, name, layout))
+                }
+                return listed to seen
+            }
+            val (before, _) = search(RecoveryHints())
+            val (after, seen) = search(RecoveryHints(names = listOf(name), year = 2017))
+            val target = File(season, name).path
+            println("ORDER sftp before=${before.indexOf(target)} after=${after.indexOf(target)} lists=${before.size}/${after.size}")
+            assertTrue(after.indexOf(target) in 0..8 && before.indexOf(target) > 40)
+            assertEquals(before.toSet(), after.toSet())
+            assertEquals("the listing already said when it was written", written, seen.single { it.id == "$target/e1.mkv" }.modified)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun revocationDuringDirectoryPreflightPreventsCreation() {
         assumeTrue(env("ROOT").isNotBlank() && env("SSH_KEY").isNotBlank())

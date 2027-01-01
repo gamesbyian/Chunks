@@ -79,6 +79,7 @@ internal class RemotePathRuleStore(private val context: Context) {
             val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
             val others = current - old
             if (old !in current || others.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false
+            RecoveryPlaceMemory(context).forget(RecoveryPlaceMemory.remote(clientId, old))
             val entry = rule.copy(complementary = if (old.remoteRoot == rule.remoteRoot) old.complementary
                 else others.any { it.remoteRoot == rule.remoteRoot })
             prefs.edit().putString(key(clientId), encode(current.map { if (it == old) entry else it })).commit()
@@ -91,6 +92,7 @@ internal class RemotePathRuleStore(private val context: Context) {
         return synchronized(lock) {
             val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules ?: return false
             if (rule !in current) return false
+            RecoveryPlaceMemory(context).forget(RecoveryPlaceMemory.remote(clientId, rule))
             prefs.edit().putString(key(clientId), encode(current - rule)).commit()
         }
     }
@@ -99,6 +101,8 @@ internal class RemotePathRuleStore(private val context: Context) {
         RemoteStandingCopies.pinLegacySources(context, clientId)
         return synchronized(lock) {
             val current = (decode(prefs.getString(key(clientId), null)) as? Read.Rules)?.rules
+            // Whatever the record held, none of this client's earlier finds outlive the access they came through.
+            RecoveryPlaceMemory(context).forgetClient(clientId)
             val edit = prefs.edit()
             if (current == null) edit.remove(key(clientId)) else edit.putString(key(clientId), encode(current.filter { it.remoteRoot != remoteRoot }))
             edit.commit()

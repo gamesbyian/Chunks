@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.LocalReachability
+import io.github.gamesbyian.chunks.model.RecoveryHints
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.localRecordIdentity
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
@@ -3348,7 +3349,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
 
     private data class MovedFolderLayout(
         val saveFolder: File, val entries: List<LocalMovedFolderFinder.Entry>, val nativeReviewToken: String,
-        val identity: TorrentIdentity? = null
+        val identity: TorrentIdentity? = null,
+        /** When it was added and finished, and files it is known to have used: clues for where to look first. */
+        val dates: List<Long> = emptyList(), val known: List<LocalBackingIdentity> = emptyList()
     ) {
         fun matches(expected: LocalFolderOwner) = identity == expected.identity &&
             nativeReviewToken == expected.token && saveFolder.path == expected.place
@@ -3365,7 +3368,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val entries = files.mapNativePayload { LocalMovedFolderFinder.Entry(backingPath(key, files, it), files.fileSize(it)) }
             ?: return null
         val proof = readVerifiedInfohashes(key)?.takeIf { it.nativeRegistration == token } ?: return null
-        return MovedFolderLayout(File(handle.savePath()), entries, token, proof.identity)
+        return MovedFolderLayout(File(handle.savePath()), entries, token, proof.identity,
+            listOf(status.addedTime(), status.completedTime()).filter { it > 0 }, effectiveMaps[key]?.identities?.values?.toList().orEmpty())
     }
 
     /**
@@ -3377,7 +3381,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     ): LocalMovedFolderFinder.Result? = findFolder(infoHash, searchRoots, cancelled, null)
 
     internal fun findFolder(
-        infoHash: String, searchRoots: List<File>, cancelled: () -> Boolean, owner: LocalFolderOwner?
+        infoHash: String, searchRoots: List<File>, cancelled: () -> Boolean, owner: LocalFolderOwner?,
+        hints: RecoveryHints = RecoveryHints()
     ): LocalMovedFolderFinder.Result? {
         val key = normal(infoHash)
         val layout = try {
@@ -3387,7 +3392,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val originalResolved = runCatching { layout.saveFolder.canonicalFile }.getOrNull()
             ?: return LocalMovedFolderFinder.Result.Unknown(tr("engine.local_torrent_engine.the_original_folder_could_not_be_resolved",
                 "The original folder could not be resolved"))
-        val found = LocalMovedFolderFinder.find(layout.saveFolder, layout.entries, searchRoots, cancelled)
+        val found = LocalMovedFolderFinder.find(layout.saveFolder, layout.entries, searchRoots, hints.copy(
+            names = hints.names + layout.entries.first().path.substringBefore('/'), dates = layout.dates), layout.known, cancelled)
         if (found !is LocalMovedFolderFinder.Result.Found) return found
         if (cancelled()) return LocalMovedFolderFinder.Result.Unknown(tr("common.search_stopped", "Search stopped"))
         val candidates = found.candidates.mapNotNull { candidate ->
