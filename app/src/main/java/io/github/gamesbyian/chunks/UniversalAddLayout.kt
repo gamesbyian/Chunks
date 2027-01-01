@@ -79,6 +79,13 @@ internal const val ADD_CHOSEN_SOURCE = "chunks.add.source.chosen"
 internal const val ADD_CHANGE_PLACE = "chunks.add.place.change"
 internal const val ADD_MORE_OPTIONS = "chunks.add.more_options"
 
+/**
+ * Reads the host in a scope of its own. The Add pane writes it while composing; a screen that read it directly would
+ * recompose that pane, which writes it again, and never settle.
+ */
+@Composable
+internal fun UniversalAddHostedFooter(host: UniversalAddFooterHost) = UniversalAddFooter(host.submit)
+
 /** Always on screen. It says why Add isn't possible yet instead of leaving a silent grey button. */
 @Composable
 internal fun UniversalAddFooter(submit: UniversalAddAction?, modifier: Modifier = Modifier) {
