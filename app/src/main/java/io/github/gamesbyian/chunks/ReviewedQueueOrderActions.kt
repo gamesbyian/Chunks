@@ -24,7 +24,7 @@ import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
 import io.github.gamesbyian.chunks.rpc.QueueOrderTarget
 import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.NumberedQueueClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import io.github.gamesbyian.chunks.l10n.tr
@@ -126,7 +126,7 @@ internal fun ReviewedQueueOrderActions(
             clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
         }) { Text(tr("reviewed_queue_order_actions.copy_reviewed_queue_order", "Copy reviewed queue order")) }
         if (target == null) {
-            if ((client is TransmissionClient || client is LocalTorrentClient) && reviewed.size > 3) {
+            if (client is NumberedQueueClient && reviewed.size > 3) {
                 var input by remember(reviewed) { mutableStateOf("") }
                 val destination = input.toIntOrNull()?.takeIf { it in 1..reviewed.size && it != position }
                 OutlinedTextField(value = input, onValueChange = { value ->

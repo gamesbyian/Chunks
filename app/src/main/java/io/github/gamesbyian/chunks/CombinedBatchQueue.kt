@@ -27,13 +27,10 @@ import io.github.gamesbyian.chunks.rpc.Aria2Rpc
 import io.github.gamesbyian.chunks.rpc.BiglyBtQueueMove
 import io.github.gamesbyian.chunks.rpc.BiglyBtRpc
 import io.github.gamesbyian.chunks.rpc.ClientOperationOutcome
-import io.github.gamesbyian.chunks.rpc.DelugeClient
 import io.github.gamesbyian.chunks.rpc.QBittorrentClient
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.ReviewedQueueRoster
-import io.github.gamesbyian.chunks.rpc.TransmissionClient
-import io.github.gamesbyian.chunks.rpc.delugeQueueOrderVersions
 import io.github.gamesbyian.chunks.rpc.receiptHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -306,12 +303,9 @@ internal fun batchQueueTargets(
         listed?.biglyReports != null -> { -> listed.biglyReports.let { BiglyBatchQueue(it, it.reviewQueue()) } }
         typed != null -> { ->
             val operations = typed()
-            val client = operations.client
             val version = operations.session().version
-            val supported = client is TransmissionClient ||
-                client is QBittorrentClient && version in QBittorrentClient.queueOrderVersions ||
-                client is DelugeClient && version in delugeQueueOrderVersions
-            if (supported) StoppedBatchQueue(client as ReviewedQueueClient, profile.id, client.queueRoster()) else null
+            (operations.client as? ReviewedQueueClient)?.takeIf { it.ordersQueue(version) }
+                ?.let { StoppedBatchQueue(it, profile.id, it.queueRoster()) }
         }
         else -> return@mapNotNull null
     }
