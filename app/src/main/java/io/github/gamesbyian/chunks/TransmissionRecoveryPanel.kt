@@ -59,6 +59,7 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
     var probe by remember(client, hash, visibility, lifecycle, policy, ticket) { mutableStateOf<PendingLocalAdd?>(null) }
     var setup by remember(client, hash, visibility, lifecycle, policy, ticket) { mutableStateOf(false) }
     var choosing by remember { mutableStateOf<Boolean?>(null) }
+    var readied by remember(client, hash) { mutableStateOf(0) }
     var reading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val latestCurrent by rememberUpdatedState(current)
@@ -115,7 +116,8 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
             TransmissionRecoveryBinding(client, hash, directory) { definition.bytes }
         }
         val files = remember(clientId, label, copyOwner) { RemoteFilesOwner(clientId, label, copyOwner) }
-        RecoveryReviewPanel(binding, transfer, files, current, acquire, settle, ownerCurrent, activity, ::matches, beginWrite, settleReceipt)
+        RecoveryReviewPanel(binding, transfer, files, current, acquire, settle, ownerCurrent, activity, ::matches, beginWrite, settleReceipt,
+            accessNeeded = { if (it) setup = true }, accessReady = readied)
     }
 
     TextButton({ setup = !setup }, modifier = touch, enabled = current) {
@@ -143,7 +145,8 @@ internal fun TransmissionRecoveryPanel(client: TransmissionClient, hash: String,
                 else FileProofs.None(tr("transmission_recovery_panel.choose_the_matching_torrent_for_a_completed",
                     "Choose the matching .torrent for a completed transfer in this folder."))
             }, login = { savedLogin(context, clientId)?.takeIf(::matches) },
-            lease = ::admitted, discoveryAllowed = ::matches, verified = { _, _, _ -> })
+            lease = ::admitted, discoveryAllowed = ::matches, ready = { readied++ }, recoveryDirectory = directory,
+            verified = { _, _, _ -> })
     }
 }
 

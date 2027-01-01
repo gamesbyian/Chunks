@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.Units
+import java.io.InputStream
 import io.github.gamesbyian.chunks.rpc.ClientRunState
 import io.github.gamesbyian.chunks.rpc.ClientFile
 import io.github.gamesbyian.chunks.rpc.ClientFilePriority
@@ -63,7 +65,7 @@ internal class RemoteMovedFileRecovery(
                 binding.layoutMatches(it, name, layout)
         } ?: return@withContext Search(emptyList(), tr("remote_moved_file_recovery.the_client_could_not_confirm_the_exact",
             "The client could not confirm the exact stopped transfer and its file layout in this authorized folder."))
-        val scan = RecoveryDirectoryScan(tree, root, authorized)
+        val scan = RecoveryDirectoryScan(tree, root, authorized, progress)
         val missing = scan.missingOriginalCount(stopped.directory, layout)
         if (missing == 0)
             return@withContext Search(emptyList(), tr("remote_moved_file_recovery.files_still_exist_at_the_reported_location",
@@ -93,7 +95,8 @@ internal class RemoteMovedFileRecovery(
             progress(tr("remote_moved_file_recovery.verifying_folder_of_over_sftp",
                 "Verifying folder {at} of {candidatesCount} over SFTP",
                 at + 1, candidates.size))
-            val check = verify(stopped, reviewed.pieces, folder, full = true) as? MappingCheck.Verified ?: continue
+            val check = verify(stopped, reviewed.pieces, folder, full = true, counted(tree, sizeBytes, progress,
+                at + 1, candidates.size)) as? MappingCheck.Verified ?: continue
             plans += Plan(stopped, folder, check.pieces, check.files.size, definition)
         }
         val limitNotice = tr("remote_moved_file_recovery.the_search_reached_its_limits_some_possible",
@@ -194,9 +197,10 @@ internal class RemoteMovedFileRecovery(
     }
 
     /** The exact definition describes the completed layout to prove, regardless of the broken job's counter. */
-    private suspend fun verify(stopped: RecoveryRegistration, definition: MappedPieces.V1Review, folder: String, full: Boolean): MappingCheck {
+    private suspend fun verify(stopped: RecoveryRegistration, definition: MappedPieces.V1Review, folder: String, full: Boolean,
+                               source: MappedTree = tree): MappingCheck {
         val base = if (stopped.multiFile) folder.substringBeforeLast('/') else folder
-        return RemotePathMapper.checkRecovery(root, tree, expected(base), definition, allPieces = full,
+        return RemotePathMapper.checkRecovery(root, source, expected(base), definition, allPieces = full,
             allPiecesLimit = budget.bytes, current = authorized)
     }
 
@@ -208,6 +212,26 @@ internal class RemoteMovedFileRecovery(
         val virtual = RecoveryMemberTree(root, tree, members, name.takeIf { stopped.multiFile })
         return RemotePathMapper.checkRecovery(root, virtual, expected(root), definition, allPieces = full,
             allPiecesLimit = budget.bytes, current = authorized)
+    }
+
+    /** Reports what a full verification has actually read of [total], in steps coarse enough to be readable. */
+    private fun counted(source: MappedTree, total: Long, progress: (String) -> Unit, at: Int, of: Int): MappedTree {
+        val step = maxOf(total / 20, 1L shl 20)
+        val read = java.util.concurrent.atomic.AtomicLong()
+        fun add(count: Long) {
+            val now = read.addAndGet(count)
+            if (now / step != (now - count) / step) progress(tr("remote_moved_file_recovery.verifying_folder_read",
+                "Verifying folder {at} of {candidatesCount} · {read} of {total} read",
+                at, of, Units.bytes(minOf(now, total)), Units.bytes(total)))
+        }
+        return object : MappedTree by source {
+            override fun open(file: MappedTree.Node, offset: Long, length: Long): InputStream =
+                object : java.io.FilterInputStream(source.open(file, offset, length)) {
+                    override fun read(): Int = super.read().also { if (it >= 0) add(1) }
+                    override fun read(target: ByteArray, from: Int, count: Int): Int =
+                        super.read(target, from, count).also { if (it > 0) add(it.toLong()) }
+                }
+        }
     }
 
     /** A partial repair only stages files whose every byte can be verified without absent neighbours. */
@@ -310,7 +334,10 @@ internal class RemoteMovedFileRecovery(
 
 }
 
-internal class RecoveryDirectoryScan(private val tree: MappedTree, private val root: String, private val allowed: () -> Boolean) {
+internal class RecoveryDirectoryScan(private val tree: MappedTree, private val root: String, private val allowed: () -> Boolean,
+                                     private val progress: (String) -> Unit = {}) {
+    private var folders = 0
+    private var seen = 0
     private val rootNode by lazy(LazyThreadSafetyMode.NONE) {
         tree.root()?.takeIf { it.folder && it.id == root } ?: throw IOException(tr("remote_moved_file_recovery.authorized_root_unavailable",
             "Authorized root unavailable"))
@@ -395,6 +422,9 @@ internal class RecoveryDirectoryScan(private val tree: MappedTree, private val r
             if (page.truncated || page.rows !in 0..rows) throw IOException(tr("remote_moved_file_recovery.recovery_listing_exceeded_its_bounds",
                 "Recovery listing exceeded its bounds"))
             rows -= page.rows
+            seen += page.nodes.size
+            if (folders++ % 5 == 0) progress(tr("remote_moved_file_recovery.looking_through_folders",
+                "Looking through folders · folders read: {folders}, entries seen: {entries}", folders, seen))
             val safe = page.nodes.filter { RemotePaths.safeSegment(it.name) && '/' !in it.name && it.id == folder.id + "/" + it.name }
             if (safe.map { it.name }.toSet().size != safe.size) throw IOException(tr("remote_moved_file_recovery.ambiguous_folder_listing",
                 "Ambiguous folder listing"))

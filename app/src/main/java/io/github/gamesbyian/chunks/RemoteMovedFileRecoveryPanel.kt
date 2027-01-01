@@ -48,6 +48,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.gamesbyian.chunks.l10n.tr
 
+internal const val RECOVERY_STRIP_CANCEL = "chunks.recovery.strip.cancel"
+
 private class ReviewedRecoveryRoute(val rule: RemotePathRule, val signInCurrent: () -> Boolean) {
     fun current(store: RemotePathRuleStore, clientId: String): Boolean =
         signInCurrent() && rule in (store.read(clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
@@ -60,11 +62,13 @@ internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: Remo
     val binding = remember(remote, transfer.hash, transfer.name, transfer.directory) { RTorrentRecoveryBinding(remote, transfer) }
     var setup by remember(binding, transfer.hash) { mutableStateOf(false) }
     var needed by remember(binding, transfer.hash) { mutableStateOf(false) }
+    var readied by remember(binding, transfer.hash) { mutableIntStateOf(0) }
     RecoveryReviewPanel(binding, transfer, files, current, acquire, settle, ownerCurrent, activity,
         accountMatches = { RemoteVerifiedUiIdentity.aliasScopeOf(it) == remote.addAccountScope() },
-        accessNeeded = { needed = it })
-    // The one File access editor, offered where a search found it was missing or signed out.
-    if (needed) io.github.gamesbyian.chunks.FileAccessSection(files.clientId, setup, { setup = !setup })
+        accessNeeded = { needed = it; setup = it }, accessReady = readied)
+    // The one File access editor, opened where a search found it was missing or signed out.
+    if (needed) io.github.gamesbyian.chunks.FileAccessSection(files.clientId, setup, { setup = !setup },
+        recoveryDirectory = transfer.directory, ready = { readied++ })
 }
 
 @Composable
@@ -74,7 +78,11 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                                  accountMatches: (io.github.gamesbyian.chunks.rpc.RemoteCredentials) -> Boolean,
                                  beginWrite: () -> Boolean = { true }, settleReceipt: (RestoreResult) -> Unit = {},
                                  /** Whether the last search could not start for want of usable file access. */
-                                 accessNeeded: (Boolean) -> Unit = {}) {
+                                 accessNeeded: (Boolean) -> Unit = {},
+                                 /** Counts access set up or signed in to since; the search that asked for it runs again once. */
+                                 accessReady: Int = 0,
+                                 login: (android.content.Context) -> io.github.gamesbyian.chunks.rpc.RemoteCredentials? =
+                                     { savedLogin(it, files.clientId) }) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val store = remember(app) { RemotePathRuleStore(app) }
@@ -94,6 +102,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
     var route by remember(binding, transfer.hash, transfer.directory, privacy) { mutableStateOf<ReviewedRecoveryRoute?>(null) }
     var extended by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
     var asking by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
+    var waitingForAccess by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
     val needsAccess by rememberUpdatedState(accessNeeded)
     val publish by rememberUpdatedState(activity)
     val writing by rememberUpdatedState(beginWrite)
@@ -105,7 +114,10 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             if (applying) tr("remote_moved_file_recovery_panel.restoring", "Restoring {transferName}", transfer.name.take(48)) else tr("remote_moved_file_recovery_panel.finding_files_for",
                 "Finding files for {transferName}",
                 transfer.name.take(48)),
-            running = true, details = listOfNotNull(message)))
+            running = true, details = listOfNotNull(message),
+            action = if (applying) null else StripAction(tr("common.cancel_search", "Cancel search"),
+                tr("remote_moved_file_recovery_panel.cancel_the_search_for", "Cancel the search for {transferName}", transfer.name),
+                tag = RECOVERY_STRIP_CANCEL) { active?.cancel() }))
         else if (!terminalPublished) publish(null)
     }
     DisposableEffect(binding, transfer.hash, privacy) { onDispose { if (!terminalPublished) publish(null) } }
@@ -150,6 +162,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             return
         }
         needsAccess(false)
+        waitingForAccess = false
         terminalPublished = false
         plans = emptyList()
         route = null
@@ -157,27 +170,28 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         var missingAccess = false
         active = scope.launch {
+            val job = coroutineContext[Job]
             try {
                 val found = withTimeoutOrNull(budget.timeMillis) {
                     withContext(Dispatchers.IO) {
                         fun unavailable(message: String): Pair<ReviewedRecoveryRoute?, RemoteMovedFileRecovery.Search> =
                             null to RemoteMovedFileRecovery.Search(emptyList(), message)
-                        val login = savedLogin(app, files.clientId)
+                        val account = login(app)
                             ?: return@withContext unavailable(tr("remote_moved_file_recovery_panel.the_saved_client_is_unavailable_reconnect_and",
                                 "The saved client is unavailable. Reconnect and search again."))
-                        if (!accountMatches(login))
+                        if (!accountMatches(account))
                             return@withContext unavailable(tr("remote_moved_file_recovery_panel.the_saved_account_changed_reconnect_and_search",
                                 "The saved account changed. Reconnect and search again."))
-                        val host = java.net.URI(login.endpoint).host
+                        val host = java.net.URI(account.endpoint).host
                             ?: return@withContext unavailable(tr("remote_moved_file_recovery_panel.the_saved_client_address_could_not_be",
                                 "The saved client address could not be checked."))
                         val saved = (store.read(files.clientId) as? RemotePathRuleStore.Read.Rules)?.rules.orEmpty()
                         val rule = saved.firstOrNull { entry ->
                             val place = SftpReadRoutes.place(entry.treeUri)
-                            val provider = SeedboxFileAccess.sftp(login, entry.remoteRoot)
+                            val provider = SeedboxFileAccess.sftp(account, entry.remoteRoot)
                             val sameProviderAccount = provider != null &&
                                 provider.server.substringBefore(':').equals(place?.host, true) && provider.user == place?.user
-                            place != null && (place.host.equals(host, true) && place.user == login.username || sameProviderAccount) &&
+                            place != null && (place.host.equals(host, true) && place.user == account.username || sameProviderAccount) &&
                                 place.root == entry.remoteRoot && RemotePaths.contains(place.root, transfer.directory)
                         } ?: return@withContext unavailable(tr("remote_moved_file_recovery_panel.set_up_a_verified_sftp_download_folder",
                             "Set up a verified SFTP download folder in File access to search for moved files.")).also { missingAccess = true }
@@ -190,7 +204,8 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                         val review = ReviewedRecoveryRoute(rule, access.current)
                         access.tree.use { tree ->
                             val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget) {
-                                authorized() && review.current(store, files.clientId)
+                                // Cancel takes effect at the next check, also inside a read.
+                                job?.isActive != false && authorized() && review.current(store, files.clientId)
                             }.search { step -> message = step }
                             review to result
                         }
@@ -203,6 +218,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                         tr("remote_moved_file_recovery_panel.the_search_timed_out_some_possible_matches",
                             "The search timed out. Some possible matches remain unchecked.")
                     else null
+                    waitingForAccess = missingAccess
                     needsAccess(missingAccess)
                     if (plans.isNotEmpty()) conclude(tr("remote_moved_file_recovery_panel.found_files_review_them_under_storage",
                         "Found files. Review them under Storage & delivery."), problem = false)
@@ -220,6 +236,13 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             } finally {
                 active = null
             }
+        }
+    }
+
+    LaunchedEffect(accessReady) {
+        if (accessReady > 0 && waitingForAccess) {
+            waitingForAccess = false
+            find()
         }
     }
 
@@ -335,6 +358,7 @@ private fun RecoverySearchDialog(transfer: RemoteTransfer, files: RemoteFilesOwn
     }) { place ->
         Column(place.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(tr("remote_moved_file_recovery_panel.on", "{transferName} on {clientLabel}", transfer.name, files.label))
+            // Saved routes never overlap, so at most one verified folder holds this transfer.
             roots.firstOrNull()?.let { Text(tr("remote_moved_file_recovery_panel.searches_under",
                 "Searches under {root}", it), style = MaterialTheme.typography.bodySmall) }
             SearchBudgetChoice(!extended, tr("remote_moved_file_recovery_panel.standard_search", "Standard search"),

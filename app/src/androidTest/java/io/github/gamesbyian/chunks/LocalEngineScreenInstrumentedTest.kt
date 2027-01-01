@@ -320,7 +320,7 @@ class LocalEngineScreenInstrumentedTest {
             }
         }
         rule.onNodeWithText("Live payload", substring = true).assertExists()
-        rule.onNodeWithText("↑", substring = true).assertExists()
+        rule.onNodeWithContentDescription("Upload", substring = true).assertExists()
         rule.onNodeWithText("Verified on disk", substring = true).assertExists()
     }
 
@@ -533,9 +533,9 @@ class LocalEngineScreenInstrumentedTest {
                 }
             }
         }
-        rule.onNodeWithText("1. Series S01E01.mkv").assertExists()
+        rule.onNodeWithText("1. Season/Series S01E01.mkv").assertExists()
         rule.onNodeWithText("Finish first", substring = true).performScrollTo().performClick()
-        rule.onNodeWithContentDescription("Move Series S01E03.mkv earlier")
+        rule.onNodeWithContentDescription("Move Season/Series S01E03.mkv earlier")
             .performScrollTo().performClick()
         assertEquals(null, confirmed)
         rule.onNodeWithText("Start Finish in Order").performScrollTo().performClick()

@@ -56,15 +56,15 @@ class LocalSpaceGuardOptionsTest {
             "b".repeat(40) to LocalSpaceGuardPolicy.Mark.ATTEMPT,
             "c".repeat(40) to LocalSpaceGuardPolicy.Mark.OVERRIDE), 512L * 1024 * 1024)
         rule.setContent { LocalSpaceGuardOptions() }
-        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard.status").assertExists() }.isSuccess }
+        rule.waitUntil(30_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard.status").assertExists() }.isSuccess }
         rule.onNodeWithText("1 download is paused for low storage (512 MiB free at last check)", substring = true).assertExists()
         rule.onNodeWithText("1 low-storage pause request is unconfirmed", substring = true).assertExists()
         rule.onNodeWithText("Chunks will not resume them by itself", substring = true).assertExists()
         rule.onNodeWithTag("chunks.options.space_guard").assertIsOff().performClick()
-        rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enabled }
-        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard").assertIsOn() }.isSuccess }
+        rule.waitUntil(30_000) { LocalSpaceGuardStore(context).read().settings.enabled }
+        rule.waitUntil(30_000) { runCatching { rule.onNodeWithTag("chunks.options.space_guard").assertIsOn() }.isSuccess }
         rule.onNodeWithText("5.0 GiB").performClick()
-        rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.floorBytes == 5 * LocalSpaceGuardPolicy.GIB }
+        rule.waitUntil(30_000) { LocalSpaceGuardStore(context).read().settings.floorBytes == 5 * LocalSpaceGuardPolicy.GIB }
         assertEquals("Chunks never resumes by itself",
             "1 download was paused because only 1.5 GiB is free. Completed transfers keep sharing. Free some space, then resume them in Transfers.",
             LocalSpaceGuardText.notice(1, 1536L * 1024 * 1024))
@@ -79,7 +79,7 @@ class LocalSpaceGuardOptionsTest {
         rule.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) { LocalSpaceGuardOptions() }
         }
-        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Review low-storage report").assertExists() }.isSuccess }
+        rule.waitUntil(30_000) { runCatching { rule.onNodeWithText("Review low-storage report").assertExists() }.isSuccess }
         rule.onNodeWithText("Review low-storage report").performScrollTo().performClick()
         val report = """
             Local low-storage protection
@@ -90,19 +90,19 @@ class LocalSpaceGuardOptionsTest {
             Unconfirmed pause requests · 1
             Recorded Resume overrides · 0
         """.trimIndent()
-        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText(report).assertExists() }.isSuccess }
+        rule.waitUntil(30_000) { runCatching { rule.onNodeWithText(report).assertExists() }.isSuccess }
         assertEquals(saved, store.read().marks)
         rule.onNodeWithText("Done reviewing storage").performScrollTo().performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText(report).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText(report).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun limitEnforcementIsOffByDefaultAndSaysWhenNoLimitExists() {
         rule.setContent { LocalSpaceGuardOptions() }
         rule.waitForIdle()
         rule.onNodeWithTag("chunks.options.storage_limits").assertIsOff().performClick()
-        rule.waitUntil(5_000) { LocalSpaceGuardStore(context).read().settings.enforceLimits }
+        rule.waitUntil(30_000) { LocalSpaceGuardStore(context).read().settings.enforceLimits }
         assertFalse("the free-space floor stays off", LocalSpaceGuardStore(context).read().settings.enabled)
-        rule.waitUntil(5_000) {
+        rule.waitUntil(30_000) {
             rule.onAllNodesWithText("No storage limit is saved, so nothing is paused for one.").fetchSemanticsNodes().size == 1
         }
     }

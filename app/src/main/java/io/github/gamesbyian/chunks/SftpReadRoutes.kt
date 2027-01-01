@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -133,8 +134,14 @@ internal object SftpReadRoutes {
 
 @Composable
 internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpReadPlace?,
-                           suggested: SeedboxFileAccess.Companion.Sftp? = null, test: (String, String) -> Unit) {
-    var open by remember { mutableStateOf(saved != null) }
+                           suggested: SeedboxFileAccess.Companion.Sftp? = null,
+                           /** Starts with its fields showing, for a screen that asked for SFTP. */
+                           opened: Boolean = false,
+                           /** The client's own password, offered only for the documented server and account. Never shown. */
+                           savedSignIn: (() -> String?)? = null,
+                           test: (String, String) -> Unit) {
+    var open by remember { mutableStateOf(saved != null || opened) }
+    var typing by remember { mutableStateOf(false) }
     if (!open) {
         OutlinedButton(onClick = { open = true }, enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp")) { Text(tr("sftp_read_routes.use_sftp",
@@ -162,12 +169,26 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
         SftpField(tr("common.sftp_account", "SFTP account"), "user", user, enabled) { secret.moved(); user = it }
         SftpField(tr("common.host_fingerprint_sha256", "Host fingerprint (SHA256:…)"), "pin", pin, enabled) { secret.moved(); pin = it }
         SftpField(tr("sftp_read_routes.the_same_folder_as_sftp_shows_it", "The same folder as SFTP shows it"), "folder", folder, enabled) { folder = it }
-        SecretInput(secret, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled, tr("common.sftp_password", "SFTP password"), 512)
+        // The saved password goes to the documented server and account only; editing either asks for a password.
+        val reuse = savedSignIn != null && !typing && suggested != null && server == suggested.server && user == suggested.user &&
+            secret.isEmpty
+        if (reuse) {
+            Text(tr("sftp_read_routes.uses_the_saved_sign_in",
+                "Uses this client's saved sign-in for {account}. Chunks does not show it.", user),
+                style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { typing = true }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(tr("file_access_editor.use_a_different_password", "Use a different password"))
+            }
+        } else SecretInput(secret, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled,
+            tr("common.sftp_password", "SFTP password"), 512)
         OutlinedButton(onClick = {
             val route = place?.let(SftpReadRoutes::encode)
-            if (route != null && SftpReadRoutes.signIn(route, secret.use())) test(route, secret.use())
+            val password = if (reuse) savedSignIn?.invoke().orEmpty() else secret.use()
+            // A refused saved password is not offered twice.
+            if (reuse) typing = true
+            if (route != null && SftpReadRoutes.signIn(route, password)) test(route, password)
             secret.clear()
-        }, enabled = enabled && place != null && !secret.isEmpty && remoteRoot.isNotBlank(),
+        }, enabled = enabled && place != null && (reuse || !secret.isEmpty) && remoteRoot.isNotBlank(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
             Text(tr("common.test_save", "Test & save"))
         }

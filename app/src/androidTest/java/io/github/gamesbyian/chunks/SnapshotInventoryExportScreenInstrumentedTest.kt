@@ -102,7 +102,7 @@ class SnapshotInventoryExportScreenInstrumentedTest {
         compose.runOnIdle { session.value = Any() }
         compose.waitForIdle()
         compose.runOnIdle { releaseRead.complete(Unit) }
-        val refusal = hasText("Could not verify and share this snapshot", substring = true)
+        val refusal = hasText("Could not verify and export this snapshot", substring = true)
         compose.waitUntil(timeoutMillis = 10_000) {
             compose.onAllNodes(refusal).fetchSemanticsNodes().isNotEmpty()
         }

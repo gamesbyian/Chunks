@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -88,7 +93,9 @@ internal fun FileAccessEditor(
     begin: Boolean = false,
     /** Files can be read now: a folder was saved or signed in to. */
     ready: () -> Unit = {}, lease: () -> Boolean = { current },
-    discoveryAllowed: (RemoteCredentials) -> Boolean = { true }, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
+    discoveryAllowed: (RemoteCredentials) -> Boolean = { true },
+    /** A moved-file search asked for SFTP access to the folder of this directory: its documented route is filled in. */
+    recoveryDirectory: String? = null, verified: (RemotePathRule, FileProof, MappingCheck.Verified) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -440,7 +447,39 @@ internal fun FileAccessEditor(
         discoveredFor?.let(discoveryAllowed) == true
     }
     val proposed = suggestion.takeIf { canShowDiscovery }
-    val shownDiscovery = loaded && !draft.expanded && proposed != null &&
+    val recovery = remember(privacyRevision, discoveredFor, discoveryAllowed, recoveryDirectory) {
+        val own = discoveredFor?.takeIf(discoveryAllowed) ?: return@remember null
+        recoveryDirectory?.let { SeedboxFileAccess.recoveryRoute(own, it) }
+    }
+    val shownRecovery = loaded && !draft.expanded && recovery != null &&
+        saved.none { SftpReadRoutes.isSftp(it.treeUri) && RemotePaths.contains(it.remoteRoot, recoveryDirectory.orEmpty()) }
+    if (shownRecovery && recovery != null) {
+        Text(tr("file_access_editor.sftp_access_for_this_search", "{providerName} SFTP access for this search", recovery.provider),
+            style = MaterialTheme.typography.titleSmall)
+        val own = credentials
+        // Start on a folder that does not cross a saved route's folder; saving a crossing one is refused.
+        var folder by remember(recovery.roots, saved) { mutableStateOf(recovery.roots.firstOrNull { candidate ->
+            saved.none { it.remoteRoot != candidate && RemotePaths.overlaps(it.remoteRoot, candidate) }
+        } ?: recovery.root) }
+        if (recovery.roots.size > 1) {
+            Text(tr("file_access_editor.folder_to_allow_for_searching", "Folder to allow for searching"),
+                style = MaterialTheme.typography.labelLarge)
+            for (root in recovery.roots) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .selectable(root == folder, enabled, Role.RadioButton) { folder = root },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RadioButton(root == folder, onClick = null, enabled = enabled)
+                Text(root)
+            }
+        }
+        SftpReadSetup(folder, enabled, null, suggested = recovery.sftp, opened = true,
+            savedSignIn = if (recovery.sharesClientSignIn && !own?.password.isNullOrEmpty()) ({ own?.password }) else null) { route, password ->
+            draft.remoteRoot = folder
+            testAndSave(route, password)
+        }
+        KeepPasswordChoice(keepPassword, enabled) { keepPassword = it }
+        TextButton(onClick = ::start, enabled = current) { Text(tr("file_access_editor.manual_setup", "Manual setup")) }
+    }
+    val shownDiscovery = !shownRecovery && loaded && !draft.expanded && proposed != null &&
         saved.all { compatibleFileAccessRoutes(it, proposed.root, proposed.folder.encode()) }
     if (shownDiscovery && proposed != null) {
         Text(tr("file_access_editor.file_access", "{providerName} file access", proposed.provider.name), style = MaterialTheme.typography.titleSmall)
@@ -471,6 +510,8 @@ internal fun FileAccessEditor(
         if (savingDiscovery) Text(tr("file_access_editor.saving_verified_file_access", "Saving verified file access…"), style = MaterialTheme.typography.bodySmall)
         else if (access.busy) TextButton(onClick = { discoveryJob?.cancel() }) { Text(tr("common.cancel_check", "Cancel check")) }
         else TextButton(onClick = ::start, enabled = current) { Text(tr("file_access_editor.manual_setup", "Manual setup")) }
+    } else if (shownRecovery) {
+        // The SFTP fields above are the setup.
     } else if (noSaved && !inspected && !draft.expanded) {
         Text(tr("file_access_editor.checking_file_access_options", "Checking file access options…"), style = MaterialTheme.typography.bodySmall)
     } else if (!draft.expanded) {
@@ -479,7 +520,7 @@ internal fun FileAccessEditor(
         }
     }
 
-    if (!draft.expanded && !shownDiscovery && (!noSaved || inspected)) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
+    if (!draft.expanded && !shownDiscovery && !shownRecovery && (!noSaved || inspected)) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
         Text(if (saved.isEmpty()) tr("file_access_editor.set_up_file_access", "Set up file access…") else tr("file_access_editor.add_a_file_access_route", "Add a file access route…"))
     } else if (draft.expanded) key(draft.editing) {
         val editing = draft.editing
@@ -629,7 +670,8 @@ internal class FileAccessClient(
 @Composable
 internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> Unit,
                                saved: (Context, String) -> FileAccessClient? = FileAccessClient::of,
-                               treeFactory: (Context, String) -> MappedTree = ::mappedTree) {
+                               treeFactory: (Context, String) -> MappedTree = ::mappedTree,
+                               recoveryDirectory: String? = null, ready: () -> Unit = {}) {
     val ownerActivity = LocalActivity.current
     val context = LocalContext.current.applicationContext
     val store = remember(context) { RemotePathRuleStore(context) }
@@ -677,7 +719,7 @@ internal fun FileAccessSection(profileId: String, open: Boolean, toggle: () -> U
                         }
                         open && privacyScope != null &&
                             TransferPrivacyVisibility.current(context, ownerActivity, privacyScope).mayShow
-                    }) { _, _, _ -> }
+                    }, ready = ready, recoveryDirectory = recoveryDirectory) { _, _, _ -> }
                 FileAccessStatus(access)
             }
         }

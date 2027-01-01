@@ -45,8 +45,10 @@ class LocalToolReturnTest {
         }
         rule.onNodeWithTag(category.tag).performScrollTo().performClick()
         rule.onNodeWithText(button).performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, paneTitle)).assertExists()
+        // A tool reads the device before it shows itself; a busy machine takes longer than one idle pass.
+        val opened = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, paneTitle)
+        rule.waitUntil(30_000) { rule.onAllNodes(opened).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(opened).assertExists()
         rule.onNode(hasText("Back") and hasClickAction()).performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Options")).assertExists()

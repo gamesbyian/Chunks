@@ -139,38 +139,6 @@ private data class CombinedBatchViewIdentity(
     val savedVisibility: List<Pair<String, Boolean>>
 )
 
-private class CombinedBatchViewControls {
-    var selecting by mutableStateOf(false)
-    var findingFiles by mutableStateOf(false)
-    var fileSelection by mutableStateOf<Set<UnifiedTransferKey>>(emptySet())
-    var selected by mutableStateOf<Set<UnifiedTransferKey>>(emptySet())
-    var batchRunning by mutableStateOf(false)
-    var batchResult by mutableStateOf<List<String>>(emptyList())
-    var quickRunning by mutableStateOf<UnifiedTransferKey?>(null)
-    /** [quickRunning] is a file check rather than a Start or Stop. */
-    var quickRecheck by mutableStateOf(false)
-    var quickResults by mutableStateOf<Map<UnifiedTransferKey, List<String>>>(emptyMap())
-    val filePriority = SelectedFilePriorityRun()
-    val idle get() = !batchRunning && quickRunning == null
-    val offersActions get() = selected.isNotEmpty() || !idle || batchResult.isNotEmpty()
-
-    /** Leaves both ways of choosing cards. Runs nothing. */
-    fun leave() {
-        selecting = false
-        selected = emptySet()
-        findingFiles = false
-        fileSelection = emptySet()
-    }
-
-    /** The toolbar's one tap in and out. Going out drops the selection and the last result, and runs nothing. */
-    fun toggleSelecting() {
-        val on = !selecting
-        leave()
-        selecting = on
-        batchResult = emptyList()
-    }
-}
-
 private class CombinedBrowseDisclosures(view: Boolean = false, tool: TransferTool = TransferTool.NONE, source: Boolean = false) {
     var showingViewOptions by mutableStateOf(view)
     var tool by mutableStateOf(tool)
@@ -686,15 +654,8 @@ internal fun CombinedTransfersScreen(
             throw cancel
         } catch (_: Exception) { false }
     }
-    // Restores only a read-only detail target, never an in-flight command or batch selection.
-    val detailTargetState = rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
-    var savedDetailTarget by detailTargetState
-    LaunchedEffect(returnToCatalogRevision) {
-        if (returnToCatalogRevision > 0L) savedDetailTarget = null
-    }
-    val detailKey = restoreCombinedDetailTarget(savedDetailTarget)
-    LaunchedEffect(detailKey) { onDetailVisibilityChanged(detailKey != null) }
-    androidx.activity.compose.BackHandler(detailKey != null) { savedDetailTarget = null }
+    val detailTarget = rememberCombinedDetailTarget(returnToCatalogRevision, onDetailVisibilityChanged)
+    val detailKey = detailTarget.key
     val batchScope = rememberCoroutineScope()
     val listingsHolder = savedListingsState
         ?: remember { mutableStateOf<Map<EnvironmentId, SavedServerListing>>(emptyMap()) }
@@ -738,7 +699,7 @@ internal fun CombinedTransfersScreen(
             localPrivacy.mayShow && it.environment == EnvironmentSnapshots.LOCAL
         }?.identity?.legacyLocator())
     ))
-    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState, localDetailDemand)
+    ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTarget.state, localDetailDemand)
     val refreshMode = rememberRemoteInventoryRefresh()
     val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now, refreshMode)
     val latestProtocolListings = androidx.compose.runtime.rememberUpdatedState(protocolSources.listings)
@@ -877,7 +838,7 @@ internal fun CombinedTransfersScreen(
     fun openFor(key: UnifiedTransferKey): (() -> Unit)? =
         if (key.environment == EnvironmentSnapshots.LOCAL || (serverId != null && key.environment == serverId))
             ({
-                savedDetailTarget = null
+                detailTarget.close()
                 onOpenTransfer(key)
             }) else null
 
@@ -1084,7 +1045,7 @@ internal fun CombinedTransfersScreen(
         }
     }, start = { row, target, deleteFiles -> TransferRemovals.start(context, row, target, deleteFiles) },
         explain = { recoveryActivity = StripItem("removal", it, false, justNow = true) })
-    CloseRemovedDetails(focusedKey) { savedDetailTarget = null }
+    CloseRemovedDetails(focusedKey) { detailTarget.close() }
     var protocolActionActivity by rememberRecoveryStripItem(focusedKey, privacyVisibilityRevision)
     var batchRecoveryActivity by rememberRecoveryStripItem(batchIdentity, privacyVisibilityRevision)
     val naming = rememberAutoNaming()
@@ -1535,7 +1496,7 @@ internal fun CombinedTransfersScreen(
                     ?: rowLabels[focusedKey.environment]?.withoutRemotePrefix() ?: tr("common.remote_client", "Remote client"),
             environmentHue = hueFor(focusedKey.environment),
             exactEnvironmentLabel = labels[focusedKey.environment]?.withoutRemotePrefix(),
-            onBack = { savedDetailTarget = null },
+            onBack = { detailTarget.close() },
             removal = { transfer, cell -> HostedRemoveControl(removalHost, transfer, cell, compact = true) },
             removing = removalChoosing(focusedKey, removalHost.asking(focusedKey)),
             // Local and rTorrent use the list's own command. Other clients bring theirs, with their queue review.
@@ -1870,16 +1831,16 @@ internal fun CombinedTransfersScreen(
                 SimilarTransfersHost(transfer.key, { sources },
                     environmentLabel = { labels[it] },
                     environmentColor = { id -> hueFor(id)?.let { it.displayColor } ?: ChunksColors.Outline },
-                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) })
+                    onOpen = { key -> detailTarget.open(key) })
             }
         )
         }
         ActivityStrip(activityItems)
         if (showNavigationFooter) AuthenticatedTransfersFooter(
             optionsOpen = null,
-            onTransfers = { savedDetailTarget = null },
+            onTransfers = { detailTarget.close() },
             onAdd = onAddToLocal ?: onOpenLocal,
-            onOptions = { savedDetailTarget = null; disclosures.showingViewOptions = true },
+            onOptions = { detailTarget.close(); disclosures.showingViewOptions = true },
             onConnections = onConnections,
             activeDestination = FooterDestination.TRANSFERS
         )
@@ -1892,18 +1853,8 @@ internal fun CombinedTransfersScreen(
     androidx.activity.compose.BackHandler(textSelection.value) { textSelection.value = false }
     // Presentation only. Leaving the list closes the revealed row.
     val swipedRow = remember(batchIdentity) { SwipedRow() }
-    fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) {
-        if (review == TransferRowReview.REMOVE) {
-            // Asks beside the card, in the place of its swipe actions, so the list keeps its place.
-            TransferRemovals.dismiss(row.key)
-            swipedRow.value = rowKeyText(row.key)
-            removalHost.ask(row.key, true)
-            return
-        }
-        if (review == TransferRowReview.MOVE) TransferRowReviewRequest.open(row.key, review)
-        DetailsShortcut.open(row.key, if (review == TransferRowReview.MOVE) DetailsSection.COPY else DetailsSection.SHARE)
-        savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
-    }
+    fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) =
+        detailTarget.openReview(row, review, swipedRow, removalHost)
     val showTransferRow: @Composable (UnifiedTransferObservation) -> Unit = { row ->
         Box(Modifier.transferCardSpacing(10.dp)) {
             val source = sourcesByEnvironment[row.key.environment]
@@ -1933,7 +1884,7 @@ internal fun CombinedTransfersScreen(
                     },
                     onDetails = {
                         DetailsShortcut.forget()
-                        savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+                        detailTarget.open(row.key)
                     },
                     expanded = rowKeyText(row.key) in expandedRows,
                     onToggleExpanded = if (batchControls.selecting || batchControls.findingFiles) null else ({
@@ -1960,7 +1911,7 @@ internal fun CombinedTransfersScreen(
                             notes = listOfNotNull(quickBlock(row)) + batchControls.quickResults[row.key].orEmpty(),
                             open = { section ->
                                 DetailsShortcut.open(row.key, section)
-                                savedDetailTarget = arrayListOf(row.key.environment.value, row.key.storedIdentity())
+                                detailTarget.open(row.key)
                             }) { cell -> quickStartStop(row, cell, true) }
                     }),
                     presentation = query.rowPresentation)
@@ -2156,7 +2107,7 @@ internal fun CombinedTransfersScreen(
                             TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
                     },
                     priorityRun = batchControls.filePriority, priorityScope = batchScope, priorityOwnerCurrent = { false },
-                    onOpen = { key -> savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity()) },
+                    onOpen = { key -> detailTarget.open(key) },
                     query = fileQuery, inventory = fileInventory,
                     includedClientsUnavailable = result.sources.any { !it.canClaimCompleteLiveInventory },
                     privacyScopes = protocolPrivacyScopes + listOfNotNull(serverId?.let { it to serverPrivacyScope }))
@@ -2196,7 +2147,7 @@ internal fun CombinedTransfersScreen(
                             open = { key ->
                                 batchControls.findingFiles = false
                                 batchControls.fileSelection = emptySet()
-                                savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
+                                detailTarget.open(key)
                             })
                     }
                     Text(tr("combined_transfers_screen.selected", "{fileSelectionCount} selected", batchControls.fileSelection.size), style = MaterialTheme.typography.titleSmall)
@@ -2244,7 +2195,7 @@ internal fun CombinedTransfersScreen(
                         // Do not retain private search terms or selection when leaving the search task.
                         batchControls.findingFiles = false
                         batchControls.fileSelection = emptySet()
-                        savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
+                        detailTarget.open(key)
                     }
                 )
             }
@@ -2644,7 +2595,7 @@ internal fun CombinedTransfersScreen(
         label = { environment -> labels[environment] ?: tr("common.client", "Client") },
         onDismiss = { disclosures.tool = TransferTool.NONE }) { key ->
         disclosures.tool = TransferTool.NONE
-        savedDetailTarget = arrayListOf(key.environment.value, key.storedIdentity())
+        detailTarget.open(key)
     }
     } // measured footer + viewport
     }

@@ -328,6 +328,7 @@ class TransferCollectionEditorInstrumentedTest {
             rule.onNodeWithText("Confirm this list").assertDoesNotExist()
             rule.runOnIdle { selected.value = first }
             waitForText("Collections: save not confirmed")
+            open()
             rule.onNodeWithText("Reload").performClick()
             waitForText("Collections: save not confirmed")
             assertEquals(1, commits.get())

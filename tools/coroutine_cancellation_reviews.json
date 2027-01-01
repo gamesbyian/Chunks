@@ -80,17 +80,17 @@
   "reason": "LocalEngineHolder.setDhtPreferred is a plain fun returning Boolean."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddPane.kt",
   "kind": "broad-catch",
-  "fingerprint": "e8358d37e10f0411e6f75e18",
+  "fingerprint": "eb3d4e9ebbac92a14c8b4d92",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalDownloadPlaces.forget(context) is a plain fun."
  },
  {
-  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalEngineScreen.kt",
+  "path": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddPane.kt",
   "kind": "broad-catch",
-  "fingerprint": "ef5cb325ff531d779d36da40",
+  "fingerprint": "782f43370f46c5346ec6728d",
   "count": 1,
   "disposition": "SAFE-NONSUSPEND",
   "reason": "LocalDownloadPlaces.choice and remember, and LocalAddPlacePolicy.identity are synchronous operations."
