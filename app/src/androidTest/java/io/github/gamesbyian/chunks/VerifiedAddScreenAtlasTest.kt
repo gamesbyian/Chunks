@@ -146,11 +146,11 @@ class VerifiedAddScreenAtlasTest {
         }
         AddFormActions.place(rule)
         val list = rule.onNode(hasScrollToIndexAction())
-        list.performScrollToNode(hasText("Choose remote folder suggestions", substring = true))
-        rule.onNodeWithText("Choose remote folder suggestions", substring = true).assertExists()
+        list.performScrollToNode(hasText("Show suggestions ·", substring = true))
+        rule.onNodeWithText("Show suggestions ·", substring = true).assertExists()
         rule.onNodeWithText("Recent save folders").assertDoesNotExist()
         rule.onNodeWithText("Folders seen on this remote client").assertDoesNotExist()
-        rule.onNodeWithText("Choose remote folder suggestions", substring = true).performClick()
+        rule.onNodeWithText("Show suggestions ·", substring = true).performClick()
         list.performScrollToNode(hasText("Recent save folders"))
         rule.onNodeWithText("Recent save folders").assertExists()
         list.performScrollToNode(hasContentDescription("Use recent remote folder: /srv/recent"))
@@ -160,8 +160,8 @@ class VerifiedAddScreenAtlasTest {
             org.junit.Assert.assertEquals(1, draftChoices)
         }
         rule.onNodeWithText("Recent save folders").assertDoesNotExist()
-        list.performScrollToNode(hasText("Choose remote folder suggestions", substring = true))
-        rule.onNodeWithText("Choose remote folder suggestions", substring = true).performClick()
+        list.performScrollToNode(hasText("Show suggestions ·", substring = true))
+        rule.onNodeWithText("Show suggestions ·", substring = true).performClick()
         list.performScrollToNode(hasText("Folders seen on this remote client"))
         rule.onNodeWithText("Folders seen on this remote client").assertExists()
         list.performScrollToNode(hasText("/srv/observed"))
@@ -392,10 +392,9 @@ class VerifiedAddScreenAtlasTest {
         // Requirement: an invalid folder can never be submitted. The one Add action stays
         // visible but disabled with the reason (UX: never silently omitted).
         rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).assertIsNotEnabled()
-        rule.onNodeWithTag(ChunksSemantics.ADD_BODY_RTORRENT).performScrollToNode(hasText(
-            "Invalid destination: remove repeated slashes, '.' and '..' path segments."
-        ))
-        rule.onNodeWithText("Invalid destination: remove repeated slashes, '.' and '..' path segments.").assertExists()
+        // The reason stands beside the Add action, outside the scrolling form.
+        rule.onNodeWithText("Invalid destination: remove repeated slashes, '.' and '..' path segments.",
+            substring = true).assertExists()
         save("add-invalid-path-real-compose")
     }
 }
