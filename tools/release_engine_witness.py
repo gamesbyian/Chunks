@@ -2,6 +2,7 @@
 """Black-box Local Add and independently hashed peer bytes on the installed R8 release APK."""
 import argparse
 import hashlib
+import json
 import secrets
 import re
 import shlex
@@ -199,6 +200,11 @@ def witness(root):
                 Path("app/build/outputs/release-engine-final-ui.xml").write_bytes(
                     ET.tostring(final_window, encoding="utf-8"))
                 print("CHUNKS_RELEASE_ENGINE_DIAG: final_ui_captured=true", flush=True)
+                # A failed run must be readable from the log alone. The screen holds only this
+                # run's synthetic fixture on a fresh throwaway install.
+                seen = [f"{n.get('package')}:{' / '.join(x for x in labels(n) if x)[:120]}"
+                        for n in final_window.iter("node") if any(labels(n))]
+                print("CHUNKS_RELEASE_ENGINE_DIAG: ui=" + json.dumps(seen[:60]), flush=True)
                 # Read-only navigation to the actual job list. No second Add
                 # or Start, even if the original action's outcome is unclear.
                 transfers = [n for n in locate(final_window, "Transfers")
