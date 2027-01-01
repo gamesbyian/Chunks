@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.system.Os
 import android.system.OsConstants
+import io.github.gamesbyian.chunks.storage.OpenFileAccess
 import io.github.gamesbyian.chunks.storage.openAnonymousDiskFile
 import java.io.File
 import java.io.FileDescriptor
@@ -46,7 +47,7 @@ internal object LocalArchiveOutputStage {
                 val wire = try {
                     val stat = Os.fstat(rawWriter)
                     if (stat.st_dev != initial.st_dev || stat.st_ino != initial.st_ino ||
-                        Os.fcntlInt(rawWriter, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE != OsConstants.O_WRONLY ||
+                        OpenFileAccess.of(rawWriter) != OsConstants.O_WRONLY ||
                         cancelled()) return null
                     ParcelFileDescriptor.dup(rawWriter).use { decodeAndRetire(it, budget) }
                 } finally { Os.close(rawWriter) } ?: return null
@@ -59,7 +60,7 @@ internal object LocalArchiveOutputStage {
                     if (stat.st_dev != initial.st_dev || stat.st_ino != initial.st_ino ||
                         !OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0L ||
                         stat.st_size != manifest.size ||
-                        Os.fcntlInt(read, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE != OsConstants.O_RDONLY)
+                        OpenFileAccess.of(read) != OsConstants.O_RDONLY)
                         return null
                     // Close every parent writable description before independent readback.
                     Os.close(original)

@@ -12,6 +12,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Semaphore
 import io.github.gamesbyian.chunks.l10n.tr
+import io.github.gamesbyian.chunks.storage.OpenFileAccess
 
 /**
  * Large completed volumes, pinned in place instead of copied. Each file is opened once
@@ -71,7 +72,7 @@ internal class LocalArchivePinnedStage private constructor(
             try {
                 val fd = view.fileDescriptor
                 accepted = volume.identity.matches(Os.fstat(fd)) &&
-                    Os.fcntlInt(fd, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE == OsConstants.O_RDONLY
+                    OpenFileAccess.of(fd) == OsConstants.O_RDONLY
                 return if (accepted) view else null
             } finally {
                 if (!accepted) view.close()

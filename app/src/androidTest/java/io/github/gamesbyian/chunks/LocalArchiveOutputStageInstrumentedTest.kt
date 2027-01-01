@@ -32,7 +32,7 @@ class LocalArchiveOutputStageInstrumentedTest {
                     val fd = writer.fileDescriptor
                     assertEquals(0L, Os.fstat(fd).st_nlink)
                     assertEquals(OsConstants.O_WRONLY,
-                        Os.fcntlInt(fd, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE)
+                        io.github.gamesbyian.chunks.storage.OpenFileAccess.of(fd))
                     assertTrue(runCatching { Os.read(fd, ByteArray(1), 0, 1) }.isFailure)
                     assertNull(LocalArchiveOutputStage.withVerifiedOutput(root, 5, { false },
                         { _, _ -> error("overlapping decoder") }, { _, _ -> error("overlapping consumer") }))

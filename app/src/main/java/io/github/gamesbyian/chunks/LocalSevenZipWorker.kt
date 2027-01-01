@@ -11,6 +11,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import io.github.gamesbyian.chunks.model.SevenZipVolumeReview
+import io.github.gamesbyian.chunks.storage.OpenFileAccess
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.channels.SeekableByteChannel
@@ -94,7 +95,7 @@ class LocalSevenZipWorkerService : Service() {
         for ((index, volume) in volumes.withIndex()) {
             val fd = volume.fileDescriptor
             val stat = Os.fstat(fd)
-            val mode = Os.fcntlInt(fd, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE
+            val mode = OpenFileAccess.of(fd)
             if (index == 0) firstBytes = stat.st_size
             // A private copy is unlinked; a completed volume pinned in place keeps its single link.
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink > 1L || mode != OsConstants.O_RDONLY ||
@@ -106,7 +107,7 @@ class LocalSevenZipWorkerService : Service() {
         if (output != null) {
             val fd = output.fileDescriptor
             val stat = Os.fstat(fd)
-            val mode = Os.fcntlInt(fd, OsConstants.F_GETFL, 0) and OsConstants.O_ACCMODE
+            val mode = OpenFileAccess.of(fd)
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 0L || mode != OsConstants.O_WRONLY ||
                 stat.st_size != 0L || (stat.st_dev to stat.st_ino) in identities) return null
         }
