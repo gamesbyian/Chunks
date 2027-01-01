@@ -194,7 +194,7 @@ class DependencySeedTests(unittest.TestCase):
 
     def test_workflow_never_uses_persistent_cache_or_online_fallback(self):
         root = Path(__file__).resolve().parents[1]
-        source = (root / ".github/workflows/distributed-r8-cache-pilot.yml").read_text()
+        source = (root / "docs/archive/workflows/distributed-r8-cache-pilot.yml").read_text()
         script = (root / "tools/gradle_distributed_cache_probe.sh").read_text()
         self.assertEqual(2, source.count("cache-disabled: true"))
         self.assertIn("needs: seed", source)
