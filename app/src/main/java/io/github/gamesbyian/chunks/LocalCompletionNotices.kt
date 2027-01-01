@@ -89,7 +89,8 @@ internal object LocalCompletionNotices {
             recordedHistory = snapshot
             retryHistoryAt = 0L
             if (saved) historyChanges.value++
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_NOTICES, failure)
             val firstFailure = retryHistoryAt == 0L
             retryHistoryAt = SystemClock.elapsedRealtime() + 30_000
             if (firstFailure) historyChanges.value++
@@ -217,13 +218,14 @@ internal object LocalCompletionNotices {
             if (partial) nextPartialCheck = now + 15_000L
             DurableDownloadNotices.observe(context, rows, engineCurrent, readCompletion, readFailure,
                 watches::offerPostedCompletion, samplePartial = partial, postFiles = { post(1, false, true) }) { count, error -> post(count, error) }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_NOTICES, failure)
             // A failed read cannot consume a waiting event. A claimed event never dispatches twice.
         }
         try { StandingDownloadNotices.observe(context, rows, engineCurrent, readCompletion) { postEvery(context, StandingDownloadNotices, it, engineCurrent) } }
-        catch (_: Exception) { /* As above. This rule cannot hold back the others. */ }
+        catch (failure: Exception) { BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_NOTICES, failure) /* As above. This rule cannot hold back the others. */ }
         try { StandingErrorNotices.observe(context, rows, engineCurrent, readFailure) { postEvery(context, StandingErrorNotices, it, engineCurrent) } }
-        catch (_: Exception) { /* As above. */ }
+        catch (failure: Exception) { BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_NOTICES, failure) /* As above. */ }
         val placements = mutableListOf<LocalCompletionWatches.Placement>()
         val webhooks = mutableListOf<LocalCompletionWatches.WebhookDelivery>()
         watches.observe(rows, readCompletion, queuePlacement = { placements.add(it) }, queueWebhook = { webhooks.add(it) },
@@ -266,7 +268,8 @@ internal object LocalCompletionNotices {
                                 LocalCompletionWatches.completed(it.status) && it.verifiedFilesComplete
                         } == true
                     }
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    BackgroundFaults.note(context, BackgroundFaults.Step.LOCAL_NOTICES, failure)
                     // Nothing leaves before its record is saved, so a failed check is simply repeated.
                 } finally { standingLane.set(false) }
             }

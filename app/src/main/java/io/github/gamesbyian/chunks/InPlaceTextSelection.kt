@@ -20,8 +20,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.l10n.tr
@@ -53,11 +56,23 @@ internal fun ProseSelectionArea(selection: ProseSelection, content: @Composable 
     val stable = remember { movableContentOf { current() } }
     if (touchExploration()) { stable(); return }
     val editors = LocalClipboard.current
+    val taps = LocalViewConfiguration.current
+    val longPressOnly = remember(taps) { LongPressSelection(taps) }
     CompositionLocalProvider(LocalClipboard provides selection.clipboard) {
-        SelectionContainer(state = selection.state) {
-            CompositionLocalProvider(LocalClipboard provides editors) { stable() }
+        SelectionContainer(state = selection.state,
+            modifier = Modifier.onFocusChanged { longPressOnly.editing = it.hasFocus && !it.isFocused }) {
+            CompositionLocalProvider(LocalClipboard provides editors, LocalViewConfiguration provides longPressOnly) { stable() }
         }
     }
+}
+
+/**
+ * Compose also selects a word on a double tap, and then the second tap never reaches the button under the text: two
+ * quick taps on Back or + acted once. No two taps count as a double tap here, except while a text field is edited.
+ */
+private class LongPressSelection(private val base: ViewConfiguration) : ViewConfiguration by base {
+    var editing = false
+    override val doubleTapTimeoutMillis: Long get() = if (editing) base.doubleTapTimeoutMillis else 0
 }
 
 @Composable

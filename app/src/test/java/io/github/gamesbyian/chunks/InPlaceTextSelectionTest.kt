@@ -15,7 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -59,6 +61,25 @@ class InPlaceTextSelectionTest {
         rule.onNodeWithText("Transfer").performTouchInput { longClick() }
         rule.onNodeWithTag(COPY_SELECTED_TEXT).assertExists()
         assertEquals(1, opened)
+    }
+
+    @Test fun quickTapsOnAButtonAllCountAndSelectNothing() {
+        var pressed = 0
+        rule.setContent { ChunksTheme { InPlaceTextSelection { TextButton({ pressed++ }) { Text("Next") } } } }
+        rule.onNodeWithText("Next").performTouchInput { repeat(4) { down(center); advanceEventTime(40); up(); advanceEventTime(80) } }
+        assertEquals(4, pressed)
+        rule.onNodeWithTag(COPY_SELECTED_TEXT).assertDoesNotExist()
+    }
+
+    @Test fun aDoubleTapStillSelectsAWordWhileEditing() {
+        var value by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("Explanation"))
+        rule.setContent { ChunksTheme { InPlaceTextSelection {
+            androidx.compose.material3.OutlinedTextField(value, { value = it })
+        } } }
+        rule.onNodeWithText("Explanation").performClick()
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Explanation").performTouchInput { doubleClick(centerLeft + Offset(60f * density, 0f)) }
+        rule.runOnIdle { assertEquals(androidx.compose.ui.text.TextRange(0, 11), value.selection) }
     }
 
     /** Compose counts text without height as beside every other text, and then cannot sort the screen's text. */

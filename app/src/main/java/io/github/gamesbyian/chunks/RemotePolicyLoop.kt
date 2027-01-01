@@ -126,7 +126,7 @@ internal suspend fun runRemotePolicyLoop(
         }
         // Consent saved for this exact client, each under the shared one-write gate. [write] says whether anything may
         // have been sent.
-        suspend fun savedConsent(waiting: suspend () -> Boolean, write: suspend () -> Boolean) {
+        suspend fun savedConsent(step: BackgroundFaults.Step, waiting: suspend () -> Boolean, write: suspend () -> Boolean) {
             if (!ownerCurrent() || host.isLoading || host.isStale || !withContext(Dispatchers.IO) { waiting() } ||
                 !host.tryBeginPolicyWrite(ownerCurrent)) return
             var sent = true
@@ -134,7 +134,8 @@ internal suspend fun runRemotePolicyLoop(
                 sent = write()
             } catch (cancel: CancellationException) {
                 if (parentJob?.isActive != true || ownerCurrent()) throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, step, failure)
                 // A possible write retains the readback fence.
             } finally {
                 host.finishPolicyWrite(connectedRemote, mayHaveWritten = sent)
@@ -143,20 +144,20 @@ internal suspend fun runRemotePolicyLoop(
         val savedId = RTorrentStallClient.idOf(connectedRemote)
         if (savedId != null) {
             // O035/O044: consented recovery of a stalled download.
-            savedConsent({ RemoteStallStore(context).read().orEmpty().any { it.profileId == savedId && !it.finished } &&
+            savedConsent(BackgroundFaults.Step.CLIENT_STALL, { RemoteStallStore(context).read().orEmpty().any { it.profileId == savedId && !it.finished } &&
                 clientSaved(savedId) }) {
                 RemoteStallRecovery.tick(context, savedId, savedId, ownerCurrent, reserve = { AutoCloseable { } }) {
                     ClientOperations(RTorrentStallClient(connectedRemote))
                 }
             }
             // O040/O043: phone rules, then the end of a timed limit.
-            savedConsent({ (PhoneSpeedRules.due(context, savedId, savedId) || TimedLimits.rTorrentDue(context, savedId)) && clientSaved(savedId) }) {
+            savedConsent(BackgroundFaults.Step.CLIENT_LIMITS, { (PhoneSpeedRules.due(context, savedId, savedId) || TimedLimits.rTorrentDue(context, savedId)) && clientSaved(savedId) }) {
                 val client = RTorrentClientAdapter(connectedRemote)
                 val held = PhoneSpeedRules.tick(context, savedId, savedId, ownerCurrent, { client })
                 TimedLimits.tickRTorrent(context, savedId, ownerCurrent, client) || held.sent
             }
             // O153: one saved permission per magnet, for one stopped job copy.
-            savedConsent({ StandingRoutes.pending(context, savedId) && clientSaved(savedId) }) {
+            savedConsent(BackgroundFaults.Step.CLIENT_ROUTES, { StandingRoutes.pending(context, savedId) && clientSaved(savedId) }) {
                 withContext(RemoteWriteOwnerFence(ownerCurrent)) {
                     LateRouteGrants.tick(context, ProtocolMoveTarget(savedId, "rTorrent", expectedScope,
                         connectionWitness = connectedRemote, ownerCurrent = ownerCurrent) {
@@ -194,7 +195,8 @@ internal suspend fun runRemotePolicyLoop(
                 noWrite = step is FinishInOrderRunner.Step.Idle
             } catch (cancel: CancellationException) {
                 if (parentJob?.isActive != true || ownerCurrent()) throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_ORDER, failure)
                 // A partial write retains the readback fence.
             } finally {
                 host.finishPolicyWrite(connectedRemote, mayHaveWritten = !noWrite)
@@ -223,7 +225,8 @@ internal suspend fun handOffCompletions(
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_HANDOFF, failure)
                 // As below. A receiver that fails does not hold back the copies.
             }
             // O116: the original torrent comes only through the read-only ruTorrent source export.
@@ -232,7 +235,8 @@ internal suspend fun handOffCompletions(
         } finally { lease.close() }
     } catch (cancel: CancellationException) {
         throw cancel
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        BackgroundFaults.note(context, BackgroundFaults.Step.CLIENT_COPIES, failure)
         // Unreachable client or receiver: the rule's own record decides the next try.
     }
 }

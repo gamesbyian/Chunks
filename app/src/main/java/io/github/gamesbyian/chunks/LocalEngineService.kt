@@ -303,10 +303,13 @@ class LocalEngineService : Service() {
     private val storageLimits = LocalStorageLimits.Survey()
     private val peerBlocks by lazy { LocalPeerBlockStore(this) }
 
+    /** Each step of a poll stands alone, so a failed one is only noted for the diagnostic summary. */
+    private fun noteFault(step: BackgroundFaults.Step, failure: Exception) = BackgroundFaults.note(this, step, failure)
+
     private fun refresh(generation: Long) {
         if (stopping) return
         val speedConfirmed = try { LocalEngineHolder.refreshSpeedCalendar(this) }
-        catch (_: Exception) { false }
+        catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_SPEED_CALENDAR, failure); false }
         // A failed inventory read does not prove that all transfers stopped.
         // Shutting down the foreground service on a transient engine exception
         // could interrupt an active download without warning.
@@ -314,7 +317,7 @@ class LocalEngineService : Service() {
         fun observationCurrent() = !stopping && liveEngine === LocalEngineHolder.current()
         val observed = try {
             liveEngine?.baseInventory().orEmpty()
-        } catch (_: Exception) { null }
+        } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_INVENTORY, failure); null }
         // Finish in Order advances on this same single poll lane, throttled
         // per transfer; it never starts an engine or blocks the stop lane.
         if (observed != null && observationCurrent()) {
@@ -325,9 +328,9 @@ class LocalEngineService : Service() {
             }
             liveEngine?.takeIf { observationCurrent() }?.let { engine ->
                 LocalArchiveAutomaticRunner.observe(this, engine, observed, ::observationCurrent)
-                try { LocalFolderDeliveryRunner.observe(this, engine, observed, ::observationCurrent) } catch (_: Exception) {}
+                try { LocalFolderDeliveryRunner.observe(this, engine, observed, ::observationCurrent) } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_DELIVERY, failure) }
                 try { TransferActionLog.by(TransferActionOrigin.ORDER) { FinishInOrderController.tick(this, engine, observed) } }
-                catch (_: Exception) {}
+                catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_ORDER, failure) }
             }
             // Smart Seeding: snapshots for transfers added after it was first
             // enabled; verified caps and pauses only, never removal.
@@ -337,7 +340,7 @@ class LocalEngineService : Service() {
                 kotlinx.coroutines.runBlocking {
                     io.github.gamesbyian.chunks.seeding.LocalSeeding.tick(this@LocalEngineService, it, observed, ::observationCurrent)
                 } } } }
-            catch (_: Exception) {}
+            catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_SEEDING, failure) }
             // Low-storage hold (opt-in): one journaled Pause per incomplete download, never a resume.
             try {
                 liveEngine?.takeIf { observationCurrent() }?.let { engine ->
@@ -351,16 +354,16 @@ class LocalEngineService : Service() {
                     }, observed, limits) }
                     if (held.newlyHeld > 0) postSpaceHoldNotice(held)
                 }
-            } catch (_: Exception) {}
+            } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_STORAGE, failure) }
             // F04.11: drop expired exact-address blocks from the engine's filter; nothing is added here.
             try { liveEngine?.takeIf { observationCurrent() }?.let { LocalPeerBlocks.refresh(it, peerBlocks, System.currentTimeMillis()) } }
-            catch (_: Exception) {}
+            catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_PEER_BLOCKS, failure) }
             val metered by lazy(LazyThreadSafetyMode.NONE) { LocalDataBudget.metered(this) }
             val payload by lazy(LazyThreadSafetyMode.NONE) { LocalDataBudgetPolicy.PayloadObservation.read(observed) }
             if (liveEngine != null && observationCurrent()) try {
                 LocalRollingBudget.tick(this, System.currentTimeMillis(), { payload }) { metered }
             }
-            catch (_: Exception) { /* An unavailable warning never prevents monthly enforcement. */ }
+            catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_DATA_WARNING, failure) /* An unavailable warning never prevents monthly enforcement. */ }
             // Monthly data limit (opt-in): counted from payload counters; one journaled Pause, never a resume.
             try {
                 liveEngine?.takeIf { observationCurrent() }?.let { engine ->
@@ -373,7 +376,7 @@ class LocalEngineService : Service() {
                     }, observed, System.currentTimeMillis(), { metered }, payload = { payload }) }
                     if (result.newlyHeld > 0) postDataLimitNotice(result)
                 }
-            } catch (_: Exception) {}
+            } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_DATA_LIMIT, failure) }
         }
         if (observed != null && liveEngine != null && observationCurrent()) try {
             val outcome = conditionsPauses.observe(
@@ -391,7 +394,7 @@ class LocalEngineService : Service() {
                 }
             )
             if (outcome.confirmed > 0 || outcome.uncertain > 0) postConditionsNotice(outcome)
-        } catch (_: Exception) {}
+        } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_CONDITIONS, failure) }
         if (observationCurrent()) {
             LocalStallRecovery.session.poll(liveEngine, observed, android.os.SystemClock.elapsedRealtime()) {
                 speedConfirmed && observationCurrent() && !LocalMutationFence.revision.blocksMutations() &&
@@ -419,7 +422,7 @@ class LocalEngineService : Service() {
                 }
                 if (result.endedWithNotice > 0) postWatchdogNotice()
             }
-        } catch (_: Exception) {}
+        } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_RETRY, failure) }
         val poll = LocalServicePoll.classify(inventoryForService, retriesWaiting) { settled ->
             LocalFolderDeliveryRunner.hasPending(this, settled)
         }
@@ -428,7 +431,7 @@ class LocalEngineService : Service() {
         val deadline = android.os.SystemClock.elapsedRealtime() + 3 * TICK_MS
         val stillActive = poll is LocalServicePoll.Active && !stopping && try {
             liveEngine?.hasRunningOrQueuedTransfers() == true
-        } catch (_: Exception) { false }
+        } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_INVENTORY, failure); false }
         handler.post {
             if (stopping || generation != requests.generation || liveEngine !== LocalEngineHolder.current()) return@post
             if (stillActive && liveEngine != null && android.os.SystemClock.elapsedRealtime() < deadline) {
@@ -475,7 +478,7 @@ class LocalEngineService : Service() {
         // Resume persistence must likewise be independent of a stuck poll.
         val retiring = LocalEngineHolder.current()
         workLanes.submitControl {
-            try { retiring?.takeIf { it === LocalEngineHolder.current() }?.saveResumeData() } catch (_: Exception) { }
+            try { retiring?.takeIf { it === LocalEngineHolder.current() }?.saveResumeData() } catch (failure: Exception) { noteFault(BackgroundFaults.Step.LOCAL_SAVE, failure) }
         }
         workLanes.shutdown()
         super.onDestroy()

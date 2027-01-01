@@ -62,6 +62,8 @@ class ChunksMainActivityAtlasTest {
     private var server: ServerSocket? = null
     private var worker: Thread? = null
     private val shutdown = AtomicBoolean(false)
+    private val backgroundReads = setOf("system.listMethods", "throttle.global_down.total", "throttle.global_up.total",
+        "d.hash", "d.completed_bytes", "d.state", "d.down.rate", "d.up.rate")
     private val receivedMethods = Collections.synchronizedList(mutableListOf<String>())
     @Volatile private var fixtureProblem: String? = null
 
@@ -110,7 +112,7 @@ class ChunksMainActivityAtlasTest {
     private fun response(request: String): ByteArray {
         val method = Regex("<methodName>([^<]+)</methodName>")
             .find(request)?.groupValues?.get(1).orEmpty()
-        receivedMethods.add(method)
+        if (method != "system.multicall") receivedMethods.add(method)
         val answer = when(method) {
             "system.client_version" -> str("0.9.8")
             "d.multicall2" -> {
@@ -122,6 +124,13 @@ class ChunksMainActivityAtlasTest {
                 inventory(view, request.contains("<string>d.is_meta=</string>"))
             }
             "f.multicall" -> files()
+            // Traffic history and live progress read several values in one call. This fixture has none to give, but
+            // records every method called inside, so nothing hides there.
+            "system.multicall" -> {
+                receivedMethods += Regex("<name>methodName</name>\\s*<value>(?:<string>)?([^<]+)").findAll(request)
+                    .map { it.groupValues[1] }.toList().ifEmpty { listOf(method) }
+                error("Not provided by this fixture")
+            }
             "directory.default" -> str("/downloads") // Existing Add preview is read-only.
             else -> error("Unexpected command in read-only installed-app atlas: $method")
         }
@@ -405,7 +414,7 @@ class ChunksMainActivityAtlasTest {
         rule.onNodeWithText("Add transfer").assertExists()
         assertTrue("Editing and re-reviewing the destination must send no mutation",
             receivedMethods.toList().all {
-                it in setOf("system.client_version", "d.multicall2", "f.multicall", "directory.default")
+                it in setOf("system.client_version", "d.multicall2", "f.multicall", "directory.default") + backgroundReads
             })
         LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.ADD_BACK_TO_TRANSFERS))
         rule.onNodeWithTag(ChunksSemantics.TRANSFERS_SCREEN).assertExists()
@@ -443,7 +452,8 @@ class ChunksMainActivityAtlasTest {
         rule.onNodeWithText("Name shown in Chunks").performScrollTo()
         save("app-alias-after-suggestion-diagnostic-real-compose")
         save("app-alias-review-populated-real-compose")
-        rule.onNodeWithText("Save name").performScrollTo()
+        // Save stays in the editor's own button row, outside what scrolls.
+        rule.onNodeWithText("Save name").assertIsDisplayed()
         // Preserve the actual screen *before* Save so unexpected lifecycle
         // resets can be distinguished from validation and persistence failures.
         save("app-alias-before-save-diagnostic-real-compose")
@@ -519,7 +529,7 @@ class ChunksMainActivityAtlasTest {
 
         // Transfers now leads through the read-only combined inventory;
         // return to the exact authenticated server before inspecting files.
-        rule.onNodeWithText("Transfers").performClick()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).performClick()
         val returnRow = androidx.compose.ui.test.hasContentDescription(
             "Details for A deliberately very long test filename", substring = true)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(returnRow)
@@ -547,6 +557,6 @@ class ChunksMainActivityAtlasTest {
         assertTrue("Installed client must inspect the selected torrent files", invoked.contains("f.multicall"))
         assertTrue("Read-only atlas must never exercise torrent mutations",
             invoked.all { it in setOf("system.client_version", "d.multicall2", "f.multicall",
-                "directory.default") })
+                "directory.default") + backgroundReads })
     }
 }

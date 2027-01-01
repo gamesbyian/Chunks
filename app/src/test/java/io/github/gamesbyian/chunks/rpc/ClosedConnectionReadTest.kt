@@ -13,7 +13,7 @@ import org.junit.Test
 /** A server or proxy that ends the connection after each reply, without saying so. */
 class ClosedConnectionReadTest {
     /** Answers one request per connection; [answers] false reads the request and hangs up. */
-    private class OneReply(private val answers: (Int) -> Boolean) : AutoCloseable {
+    private class OneReply(private val version: String = "1.0", private val answers: (Int) -> Boolean) : AutoCloseable {
         private val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val seen: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val origin = "http://127.0.0.1:${socket.localPort}"
@@ -29,7 +29,7 @@ class ClosedConnectionReadTest {
                     repeat(length) { input.read() }
                     seen += head.lineSequence().first().substringBefore(" HTTP")
                     if (answers(seen.size)) it.getOutputStream().write(
-                        "HTTP/1.0 200 OK\r\nSet-Cookie: SID=fixture-session\r\nContent-Length: 3\r\n\r\nOk.".toByteArray())
+                        "HTTP/$version 200 OK\r\nSet-Cookie: SID=fixture-session\r\nContent-Length: 3\r\n\r\nOk.".toByteArray())
                 }
             }
         }
@@ -45,6 +45,18 @@ class ClosedConnectionReadTest {
             assertEquals(200, send(server, "POST", "/login").status)
             repeat(3) { assertEquals("Ok.", send(server, "GET", "/read$it").body) }
             assertEquals(listOf("POST /login", "GET /read0", "GET /read1", "GET /read2"), server.seen.toList())
+        }
+    }
+
+    /** Clients that read by POST, and every write: nothing was sent on the ended connection, so each is still sent once. */
+    @Test fun postsGoOnANewConnectionWhenTheKeptOneHasEnded(): Unit = runBlocking {
+        for (version in listOf("1.0", "1.1")) OneReply(version) { true }.use { server ->
+            repeat(4) {
+                assertEquals("Ok.", send(server, "POST", "/call$it").body)
+                // HTTP/1.1 promises to keep the connection; the server ends it a moment later all the same.
+                if (version == "1.1") kotlinx.coroutines.delay(200)
+            }
+            assertEquals(List(4) { "POST /call$it" }, server.seen.toList())
         }
     }
 

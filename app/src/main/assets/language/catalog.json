@@ -1,4 +1,4 @@
-{"catalog":"en-1155775e380c","messages":{
+{"catalog":"en-dfaaa01193f3","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -3164,6 +3164,8 @@
 "diagnostic_summary.10_to_100_gib":["10 to 100 GiB","DiagnosticSummary",3],
 "diagnostic_summary.1_to_10_gib":["1 to 10 GiB","DiagnosticSummary",3],
 "diagnostic_summary.android_api_abis":["Android API: {androidSdk}; ABIs: {abis}","DiagnosticSummary",3,1],
+"diagnostic_summary.background_problems":["Background problems in the last 7 days:","DiagnosticSummary",3],
+"diagnostic_summary.background_problems_none":["Background problems in the last 7 days: none recorded","DiagnosticSummary",3],
 "diagnostic_summary.chunks_diagnostic_summary":["Chunks diagnostic summary","DiagnosticSummary",3],
 "diagnostic_summary.data_limit_on":["Data limit: {dataLimitOn, select, yes {on} other {off}}","DiagnosticSummary",3,1],
 "diagnostic_summary.discovery_on":["Discovery: {discoveryOn, select, yes {on} other {off}}","DiagnosticSummary",3,1],

@@ -7,6 +7,7 @@ import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalEngineConfig
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferState
+import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.StoppedPieceComparison
 import java.io.File
 import java.nio.file.Files
@@ -20,6 +21,17 @@ class LocalStoppedSwarmInstrumentedTest {
     // These native engines are isolated from the app and its screen observation pump.
     // Never consume or release the running app's outstanding command readback.
     private val fence = LocalScreenObservationRevision()
+
+    /** A started job can read as queued or checking for a moment. A review needs it settled, as the screen shows it. */
+    private fun awaitDownloading(engine: LocalTorrentEngine, locator: String): LocalTransferStatus {
+        val deadline = System.nanoTime() + 30_000_000_000L
+        while (true) {
+            val row = requireNotNull(engine.status(locator))
+            if (row.state == LocalTransferState.DOWNLOADING && !row.waitingForSlot) return row
+            check(System.nanoTime() < deadline) { "${row.state} waiting=${row.waitingForSlot}" }
+            Thread.sleep(40)
+        }
+    }
 
     private fun readBackPair(
         engine: LocalTorrentEngine, source: LocalStoppedSwarmReview.Job, target: LocalStoppedSwarmReview.Job
@@ -238,10 +250,10 @@ class LocalStoppedSwarmInstrumentedTest {
                         check(System.nanoTime() < deadline)
                         Thread.sleep(40)
                     }
-                    val started = engine.toggleReviewed(requireNotNull(engine.status(locator)))
-                    assertEquals(LocalCommandOutcome.VERIFIED, started.outcome)
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(requireNotNull(engine.status(locator))).outcome)
+                    val started = awaitDownloading(engine, locator)
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
-                        b.key.environment, requireNotNull(started.status))
+                        b.key.environment, started)
                     assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running) { true })
                         .none { it.source.key == a.key })
                     if (!complete) {
@@ -545,10 +557,10 @@ class LocalStoppedSwarmInstrumentedTest {
                 readBackPair(engine, source, target)
                 if (active) {
                     val locator = target.key.identity.legacyLocator()
-                    val started = engine.toggleReviewed(requireNotNull(engine.status(locator)))
-                    assertEquals(LocalCommandOutcome.VERIFIED, started.outcome)
+                    assertEquals(LocalCommandOutcome.VERIFIED, engine.toggleReviewed(requireNotNull(engine.status(locator))).outcome)
+                    val started = awaitDownloading(engine, locator)
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
-                        target.key.environment, requireNotNull(started.status))
+                        target.key.environment, started)
                     assertEquals(true, running.started)
                     if (activeMerge) {
                         assertEquals(io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED,

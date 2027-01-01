@@ -2,6 +2,8 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import android.content.Context
 import android.content.Intent
@@ -156,9 +158,23 @@ class HttpsLocalAddJourneyInstrumentedTest {
         }
     }
 
+    private fun sourceChosen() = rule.onAllNodesWithTag(ADD_CHOSEN_SOURCE).fetchSemanticsNodes().isNotEmpty()
+
+    /** Where the files go is offered once the form has a source. */
+    private fun awaitPlace(text: String) = rule.waitUntil(30_000) {
+        rule.onAllNodes(hasTestTag(ChunksSemantics.ADD_REMOTE_SAVE_TO) and hasText(text, substring = true))
+            .fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun fetch(url: String) {
+        type("Magnet or torrent link", url)
+        click("Get torrent from link")
+        awaitSourceReview(url)
+    }
+
     private fun awaitSourceReview(url: String) {
         try {
-            rule.waitUntil(45_000) { visible("Torrent details") }
+            rule.waitUntil(45_000) { sourceChosen() }
         } catch (failure: Throwable) {
             // Fixed labels only: source text, tracker tokens and provider errors
             // must never enter the public acceptance artifact.
@@ -182,8 +198,8 @@ class HttpsLocalAddJourneyInstrumentedTest {
             android.util.Log.i("ChunksHttps", "CHUNKS_HTTPS_LOCAL_REVIEW_STATE " +
                 "fetching=${shown("Getting torrent…")} ready=${shown("is ready to review below.")} " +
                 "selected=${shown("Selected .torrent:")} refused=$refusals " +
-                "form=${shown("Add a download on this device")} " +
-                "place=${shown("Saves to: Chunks app folder")}")
+                "form=${shown("Save to")} " +
+                "place=${shown("Chunks app folder")}")
             if ("dns" in refusals.split(",")) {
                 // Observe only after the failed product assertion, without
                 // clicking again, substituting an IP, or affecting acceptance.
@@ -246,8 +262,9 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 }
                 stage("local-open")
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
-                type("Magnet or torrent link", url)
-                rule.waitUntil(30_000) { visible("Downloads/Chunks Downloads") }
+                stage("before-fetch")
+                fetch(url)
+                awaitPlace("Downloads/Chunks Downloads")
                 AddFormActions.place(rule)
                 click("Chunks app folder")
                 type("New subfolder (optional)", folder)
@@ -259,7 +276,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     rule.onAllNodesWithTag(OptionsCategory.CONNECTIONS.tag).fetchSemanticsNodes().isNotEmpty()
                 }
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
-                rule.waitUntil(30_000) { visible("Chunks app folder") }
+                awaitPlace("Chunks app folder")
                 AddFormActions.place(rule)
                 rule.onNodeWithText("For this Add only.", substring = true).assertExists()
                 rule.onNodeWithText("New subfolder (optional)").assertTextContains(folder)
@@ -272,7 +289,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 stage("after-recreate")
                 scenario.onActivity { activity = it }
                 instrumentation.waitForIdleSync()
-                rule.waitUntil(30_000) { visible("Chunks app folder") }
+                awaitPlace("Chunks app folder")
                 AddFormActions.place(rule)
                 rule.onNodeWithText("For this Add only.", substring = true).assertExists()
                 rule.onNodeWithText("New subfolder (optional)").assertTextContains(folder)
@@ -294,15 +311,13 @@ class HttpsLocalAddJourneyInstrumentedTest {
                     }.getOrDefault(false)
                 }
                 assertNull(LocalEngineHolder.current()?.status(preview.infoHashV1))
+                // Source URLs stay out of instance state by the existing privacy contract.
+                fetch(url)
+                awaitPlace("Chunks app folder / $folder")
                 AddFormActions.place(rule)
                 rule.onNodeWithText("For this Add only.", substring = true).assertExists()
                 assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
                 stage("refusal-recovered")
-                // Source URLs stay out of instance state by the existing privacy contract.
-                type("Magnet or torrent link", url)
-                stage("before-fetch")
-                click("Get torrent from link")
-                awaitSourceReview(url)
                 assertNull(LocalEngineHolder.current()?.status(preview.infoHashV1))
                 assertFalse(destination.exists())
                 assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
@@ -310,8 +325,8 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 // Cancelling this source review ends its one-time destination,
                 // while leaving the saved default and native inventory alone.
                 click("Clear")
-                type("Magnet or torrent link", url)
-                rule.waitUntil(30_000) { visible("Downloads/Chunks Downloads") }
+                fetch(url)
+                awaitPlace("Downloads/Chunks Downloads")
                 AddFormActions.place(rule)
                 rule.onNodeWithText("For this Add only.", substring = true).assertDoesNotExist()
                 rule.onNodeWithText("New subfolder (optional)").assert(
@@ -322,8 +337,7 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 assertEquals(public.place.kind.key, prefs.getString("default-kind", null))
                 click("Chunks app folder")
                 type("New subfolder (optional)", folder)
-                click("Get torrent from link")
-                awaitSourceReview(url)
+                awaitPlace("Chunks app folder / $folder")
                 stage("cancel-recovered")
                 click("Start when added")
                 val mediaKey = io.github.gamesbyian.chunks.media.MediaTransferKey.of(
@@ -508,12 +522,14 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 stage("local-details-verified")
                 stage("local-open")
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
-                rule.waitUntil(30_000) { visible("Saves to: Downloads/Chunks Downloads") }
+                // An unrelated draft, never added, shows where the next Add would save.
+                type("Magnet or torrent link", "magnet:?xt=urn:btih:" + "b".repeat(40))
+                awaitPlace("Downloads/Chunks Downloads")
                 stage("before-recreate")
                 scenario.recreate()
                 stage("after-recreate")
                 scenario.onActivity { activity = it }
-                rule.waitUntil(30_000) { visible("Saves to: Downloads/Chunks Downloads") }
+                awaitPlace("Downloads/Chunks Downloads")
                 android.util.Log.i("ChunksHttps", "CHUNKS_HTTPS_LOCAL verified=true received=${status.payloadDownloadedBytes} " +
                     "pieces_bytes=${status.doneBytes} complete=false default_preserved=true " +
                     "piece_sha256=" + MessageDigest.getInstance("SHA-256").digest(piece).joinToString("") { "%02x".format(it) })

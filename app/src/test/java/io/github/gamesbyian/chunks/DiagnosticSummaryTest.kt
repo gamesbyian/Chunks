@@ -39,10 +39,21 @@ Discovery: off
 Low-storage hold: on
 Data limit: off
 Free space in the download folder: 1 to 10 GiB
+Background problems in the last 7 days: none recorded
 Not included: transfer names, hashes, files, folders, trackers, addresses, accounts and passwords.""", text)
+        val fault = BackgroundFaults.Entry(BackgroundFaults.Step.CLIENT_FEEDS, BackgroundFaults.Kind.TIMEOUT, 3, 1_798_790_400_000)
+        assertTrue(DiagnosticSummary.text(facts().copy(backgroundFaults = listOf(fault))).contains(
+            "Background problems in the last 7 days:\n- client.feeds: timeout x3, last 2027-01-01 08:00 UTC\nNot included"))
         assertTrue(DiagnosticSummary.text(facts().copy(local = null, dhtOn = null)).contains("engine not running"))
         assertEquals("unknown", DiagnosticSummary.freeBucket(null))
         assertEquals("under 1 GiB", DiagnosticSummary.freeBucket(5))
+    }
+
+    @Test fun aRecordedFailureReachesTheReviewedSummary() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        BackgroundFaults.log(context).record(BackgroundFaults.Step.LOCAL_DELIVERY, BackgroundFaults.Kind.PERMISSION)
+        val text = DiagnosticSummary.text(DiagnosticSummary.collect(context))
+        assertTrue(text, text.contains("- device.folder-delivery: permission x1, last "))
     }
 
     @Test fun nothingIsCopiedUntilReviewedAndTheCopyIsExactlyThePreview() {
