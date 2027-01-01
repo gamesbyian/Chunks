@@ -112,3 +112,22 @@ internal fun MouldedShape.flushAbove(): Shape {
         }
     }
 }
+
+/**
+ * The same shape with some corners squared onto the bounds, where another piece of one filled object joins it. [start]
+ * and [end] name sides in reading order.
+ */
+internal fun MouldedShape.joined(topStart: Boolean = false, topEnd: Boolean = false, bottom: Boolean = false): Shape {
+    val moulded = this
+    return object : Shape {
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+            val corners = moulded.corners(size, density)
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            val square = booleanArrayOf(if (rtl) topEnd else topStart, if (rtl) topStart else topEnd, bottom, bottom)
+            return Outline.Generic(MouldedShapes.outline(corners.mapIndexed { index, corner ->
+                if (!square[index]) corner else MouldedShapes.Corner(if (index == 1 || index == 2) size.width else 0f,
+                    if (index >= 2) size.height else 0f, 0f, 0f)
+            }))
+        }
+    }
+}
