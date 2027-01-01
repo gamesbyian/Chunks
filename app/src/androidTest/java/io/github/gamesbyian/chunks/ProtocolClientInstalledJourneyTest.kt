@@ -1657,9 +1657,10 @@ class ProtocolClientInstalledJourneyTest {
             assertEquals("Duplicate refusal must keep the existing job stopped", ClientRunState.STOPPED,
                 runBlocking { independentRead(second.infoHashV1) }?.runState)
             stage("add-another-duplicate-refused")
-            if (kind == io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE) runBlocking {
+            if (kind == io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE ||
+                kind == io.github.gamesbyian.chunks.model.RemoteBackendKind.TRANSMISSION) runBlocking {
                 // The trackerless stopped magnet has no source for metadata.
-                // Deluge needs metadata before it can prove a single public v1 topic for Copy.
+                // Deluge and Transmission need metadata before they can prove a single public v1 topic for Copy.
                 if (client.transferSource(second.infoHashV1) == null) {
                     val replacement = witness.remove(second.infoHashV1, deleteData = false)
                     assertTrue("Disposable magnet removed with its files kept", replacement is ClientOperationOutcome.Verified)
@@ -1670,7 +1671,8 @@ class ProtocolClientInstalledJourneyTest {
                 }
                 assertEquals(second.infoHashV1, client.transferSource(second.infoHashV1)?.infoHash)
                 assertEquals(ClientRunState.STOPPED, independentRead(second.infoHashV1)?.runState)
-                stage("move-source-deluge-public-definition-verified")
+                if (kind == io.github.gamesbyian.chunks.model.RemoteBackendKind.DELUGE)
+                    stage("move-source-deluge-public-definition-verified")
             }
             addJourney.activate(ChunksSemantics.FOOTER_TRANSFERS)
 

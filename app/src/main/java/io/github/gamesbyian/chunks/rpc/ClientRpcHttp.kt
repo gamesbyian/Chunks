@@ -61,7 +61,8 @@ internal object ClientRpcHttp {
                             inFlightCount.incrementAndGet()
                             try {
                                 if (!reply.isActive) throw CancellationException()
-                                val call = prepare(endpoint, account, method, payload, contentType, requestHeaders, timeoutMs, readTimeoutMs)
+                                val call = prepare(endpoint, account, method, payload, contentType, requestHeaders, timeoutMs, readTimeoutMs,
+                                    writes = beforeDispatch != null)
                                 activeCall.set(call)
                                 if (!reply.isActive) throw CancellationException()
                                 owner?.ensureCurrent()
@@ -92,7 +93,7 @@ internal object ClientRpcHttp {
 
     private fun prepare(
         endpoint: URI, account: String, method: String, payload: ByteArray?, contentType: MediaType?,
-        headers: Map<String, String?>, timeoutMs: Long?, readTimeoutMs: Long?
+        headers: Map<String, String?>, timeoutMs: Long?, readTimeoutMs: Long?, writes: Boolean
     ): Call {
         val url = URI(endpoint.toASCIIString()).toURL()
         val client = base.newBuilder()
@@ -102,6 +103,10 @@ internal object ClientRpcHttp {
                     connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 }
+                // A server may have closed a kept connection since its last reply, or after every reply. OkHttp checks for
+                // that before a POST but not before a GET, and a read may safely go again on a new connection. It repeats
+                // only when a reused connection failed; anything that could write is still sent once.
+                if (method == "GET" && payload == null && !writes) retryOnConnectionFailure(true)
                 ClientTrusts.configure(this, url, account)
             }
             .build()
