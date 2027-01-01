@@ -27,6 +27,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -54,6 +59,8 @@ import kotlin.math.roundToInt
 import io.github.gamesbyian.chunks.l10n.tr
 
 private val StripeWidth = 6.dp
+private val TitleSize = 15.sp
+private val TitleLine = 19.sp
 
 /** The one style of every number and word under a card's bar, so none of them competes with the title. */
 private val StatisticStyle = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -167,16 +174,20 @@ private fun CardSummary(
     val facts: @Composable () -> Unit = {
         // A time estimate needs a live, complete source; last-known facts never get one.
         val fresh = source?.canClaimCompleteLiveInventory == true
-        Column(verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically)) {
+        val title: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = 15.sp, lineHeight = 19.sp,
+                Text(compactTransferTitle(row.displayName), style = TransferTitleStyle, fontSize = TitleSize, lineHeight = TitleLine,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).semantics { contentDescription = row.displayName })
                 if (selection != null && presentation.textOnly) SelectionMark(selection, Modifier.overhangHeight(19.dp))
             }
+        }
+        val rest: @Composable () -> Unit = {
             CardProgress(row, fresh)
             CardStatistics(row, hue, client, fresh)
         }
+        if (presentation.textOnly) Column(verticalArrangement = Arrangement.spacedBy(spacing)) { title(); rest() }
+        else Layout({ title(); rest() }, measurePolicy = remember(spacing) { roomForTwoTitleLines(spacing) })
     }
     if (presentation.textOnly) return facts()
     val least = leastArtworkHeight(presentation.density, largerListArtwork())
@@ -189,6 +200,28 @@ private fun CardSummary(
         }
         facts()
     }, Modifier.fillMaxWidth(), remember(least) { artworkBesideFacts(least) })
+}
+
+/**
+ * The title and what follows it, together at the top. A card with artwork is as tall for a title of one line as for one
+ * of two, so the picture keeps its size; the unused line is left below the last of them.
+ */
+private fun roomForTwoTitleLines(spacing: Dp) = object : MeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val gap = spacing.roundToPx()
+        val placed = measurables.map { it.measure(constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)) }
+        val spare = (TitleLine.roundToPx() * 2 - placed.first().height).coerceAtLeast(0)
+        val height = placed.sumOf { it.height } + gap * (placed.size - 1) + spare
+        return layout(constraints.maxWidth, maxOf(height, constraints.minHeight)) {
+            var y = 0
+            placed.forEach { it.placeRelative(0, y); y += it.height + gap }
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int =
+        measurables.mapIndexed { index, part ->
+            part.minIntrinsicHeight(width).let { if (index == 0) maxOf(it, TitleLine.roundToPx() * 2) else it }
+        }.sum() + spacing.roundToPx() * (measurables.size - 1)
 }
 
 /**
