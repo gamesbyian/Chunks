@@ -522,6 +522,8 @@ class HttpsLocalAddJourneyInstrumentedTest {
                 stage("local-details-verified")
                 stage("local-open")
                 rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
+                // The finished Add keeps its result, and its source locked, until another is started.
+                addJourney.activate(ChunksSemantics.ADD_ANOTHER)
                 // An unrelated draft, never added, shows where the next Add would save.
                 type("Magnet or torrent link", "magnet:?xt=urn:btih:" + "b".repeat(40))
                 awaitPlace("Downloads/Chunks Downloads")
