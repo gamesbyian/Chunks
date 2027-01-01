@@ -1,6 +1,6 @@
 # Development handoff
 
-**Current execution (2027-01-01):** 213.75/214 (99.9%) fixed functional/decision credit, with O100 the one partial gate and ten separate assurance gates. Batch 10, language packs, AYA and all ten Batch 11 items are integrated in source (#4839, #4844, #4852, #4855, #4856), not physically accepted. Follow the [current Batch 11 status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01) and [ordered roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01); do not resume the prior open-ended campaign. The last verified signed owner APK at this reconciliation is alpha.7 (run 53107318472). Consult live main/PRs for changes after this checkpoint. The dated consolidation checkpoints below preserve evidence, not current dispatch.
+**Current execution (2027-01-01):** 213.75/214 (99.9%) fixed functional/decision credit, with O100 the one partial gate and ten separate assurance gates. Batch 10, language packs, AYA and all ten Batch 11 items are integrated in source (#4839, #4844, #4852, #4855, #4856), not physically accepted. Follow the [current Batch 11 status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01) and [ordered roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01); do not resume the prior open-ended campaign. The last verified signed owner APK is alpha.8 (run 53171011952, source `cbebb1a`), with both Batch 12 items. Consult live main/PRs for changes after this checkpoint. The dated consolidation checkpoints below preserve evidence, not current dispatch.
 
 Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.md#dependency-first-completion-dispatch). The [outcome register](audits/V1-COMPLETION-REGISTER.md) and current source establish actual progress. Inspect live product PRs for unique work and overlapping interfaces; do not duplicate working paths.
 
@@ -15,7 +15,7 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 - **Batch 12:** both items are in source: search from what is already known (#4863) and reuse of what earlier searches proved ([result](TRANSFER-FILE-RECOVERY.md#batch-12-follow-on-result)).
 - **Roadmap item 3:** one order for client automation and one owner for the engine's per-transfer state ([slices and what is left](V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap)).
 - **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), four defects corrected, seven ranked follow-ups. The device suite's tests all pass, but its final check is still red on a skip limit (A7).
-- **Next:** the owner's handset check of recovery on a commercial provider; then A1 to A3 of the review as separate slices when wanted. Release qualification and any new signed APK need the owner's word. No owner APK newer than alpha.7 holds these changes.
+- **Next:** the owner's handset check of recovery on a commercial provider; then A1 to A3 of the review as separate slices when wanted. Release qualification and any further signed APK need the owner's word. Alpha.8 holds all of these changes.
 
 <a id="regression-feedback-2027-01-01"></a>
 ### Regression feedback, diagnostics and CI result (2027-01-01, #4862)
