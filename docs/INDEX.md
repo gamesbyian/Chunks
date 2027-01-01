@@ -12,6 +12,8 @@
 
 **Owner-approved AYA workflows (2026-12-31):** [Optional AYA-assisted workflows](AYA-ASSISTED-WORKFLOWS.md) is the binding configuration questionnaire, module reuse, help, artwork, rule authoring and manual return/import contract, with AY1–AY7 acceptance. Implemented in source with focused automated evidence; [what is outstanding](AYA-ASSISTED-WORKFLOWS.md#implementation-and-evidence-2026-12-31) includes real recipient trials and the handset pass.
 
+**Latest bounded review (2027-01-01):** [after the January maintenance](audits/ENGINEERING-REVIEW-2027-01-01.md).
+
 **Owner-approved follow-up (2026-12-31):** [Independent engineering review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-31.md) findings informed the delivered bounded foundational work (#4852) and remain tracked in [issue #687](https://github.com/gamesbyian/Chunks/issues/687) and the [ordered engineering roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01). Further work is separately dispatched.
 
 **Current phase (owner 2027-01-01):** [Batch 11](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01) closeout and private signed owner APK; the [engineering roadmap](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-engineering-roadmap--2027-01-01) governs subsequent bounded assignments. The earlier consolidation review is historical evidence, not an active unlimited dispatch.

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.l10n.tr
 import android.content.Context
 import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -129,7 +130,8 @@ internal object LocalScreenInventoryReader {
             }
         } catch (_: Exception) {
             phase.set("restore-exception")
-            return LocalScreenInventory(false, null, "Saved transfers could not be restored.")
+            return LocalScreenInventory(false, null, tr("local_screen_inventory_producer.saved_transfers_could_not_be_restored",
+                "Saved transfers could not be restored."))
         }
         if (engine == null) {
             phase.set("cold-inventory")
@@ -138,7 +140,8 @@ internal object LocalScreenInventoryReader {
         phase.set("native-list")
         val problems = engine.restoreProblems
         val notice = if (problems.isEmpty()) null
-            else "${problems.size} saved transfer record(s) could not be restored and were left untouched."
+            else tr("local_screen_inventory_producer.saved_transfer_records_could_not_be_restored",
+                "{count} saved transfer record(s) could not be restored and were left untouched.", problems.size)
         val transfers = try { engine.screenInventory(details) } catch (_: Exception) { null }
         phase.set(if (transfers == null) "list-unavailable" else "read-complete")
         return LocalScreenInventory(true, transfers, notice, detailsRequested = details)

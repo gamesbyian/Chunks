@@ -399,7 +399,8 @@ internal object LocalFolderDeliveryRunner {
                     deliver(app, engine, row, rule, running)
                     return@execute
                 }
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                BackgroundFaults.note(app, BackgroundFaults.Step.LOCAL_DELIVERY, failure)
                 // The next accepted Local observation may try again.
             } finally { active.set(false) }
         }

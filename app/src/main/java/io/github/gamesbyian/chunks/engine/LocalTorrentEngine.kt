@@ -10063,14 +10063,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         readAvailability: Boolean = true
     ): LocalTransferStatus? {
         if (!handle.isValid) return null
-        if (!readAvailability) return handle.withOwnedStatus(TorrentHandle.QUERY_NAME) {
-            projectTransferStatus(hash, handle, it, readTrackers, readAvailability = false)
-        }
-        val fields = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES)
+        // TorrentHandle.savePath() is another whole status query, so the list asks for the path with the rest.
+        val row = TorrentHandle.QUERY_NAME.or_(TorrentHandle.QUERY_SAVE_PATH)
         return try {
-            handle.withOwnedStatus(fields) { projectTransferStatus(hash, handle, it, readTrackers, readAvailability = true) }
+            val fields = if (readAvailability) row.or_(TorrentHandle.QUERY_DISTRIBUTED_COPIES) else row
+            try {
+                handle.withOwnedStatus(fields) {
+                    projectTransferStatus(hash, handle, it, readTrackers, readAvailability, savePath = it.swig().save_path)
+                }
+            } finally {
+                if (fields !== row) fields.delete()
+            }
         } finally {
-            fields.delete()
+            row.delete()
         }
     }
 
@@ -10099,7 +10104,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         status: TorrentStatus,
         readTrackers: Boolean,
         readAvailability: Boolean,
-        flags: NativeObservedRunFlags = status.runFlags()
+        flags: NativeObservedRunFlags = status.runFlags(),
+        savePath: String = handle.savePath()
     ): LocalTransferStatus {
         val error = nativeStatusError(status)
         // boundIdentity reads the in-memory resume index. Never reparse a definition or
@@ -10125,7 +10131,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             peers = status.numPeers(),
             metadataKnown = status.hasMetadata(),
             uploadOnly = flags.uploadOnly,
-            savePath = handle.savePath(),
+            savePath = savePath,
             error = transferError(hash, handle, status, error, completionHold),
             retryableError = checkedStartProblems[hash] == null && magnetCollisionProblems[hash] == null &&
                 (error != null || storageFileErrors[hash]?.first == handle),

@@ -1,4 +1,4 @@
-{"catalog":"en-f6dac58989a1","messages":{
+{"catalog":"en-622924108de3","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -7681,6 +7681,8 @@
 "local_returned_magnet_recovery.restore_unconfirmed_check_transfers_before_another_actio":["Restore unconfirmed. Check Transfers before another action. Nothing was retried.","LocalReturnedMagnetRecovery",1],
 "local_returned_magnet_recovery.restore_withheld_check_the_saved_request_and":["Restore withheld. Check the saved request and its original folder.","LocalReturnedMagnetRecovery",1],
 "local_returned_magnet_recovery.some_saved_transfers_could_not_be_restored":["Some saved transfers could not be restored. If a pending magnet's folder was offline, reconnect it and check again.","LocalReturnedMagnetRecovery",1],
+"local_screen_inventory_producer.saved_transfer_records_could_not_be_restored":["{count} saved transfer record(s) could not be restored and were left untouched.","LocalScreenInventoryProducer",1,1],
+"local_screen_inventory_producer.saved_transfers_could_not_be_restored":["Saved transfers could not be restored.","LocalScreenInventoryProducer",1],
 "local_selected_file_search.checked_file_combinations_matches_in_this_folder":["Checked {checked} file combinations. Matches in this folder · {matchesCount}. Matches elsewhere that can be copied in · {matchesCount2}.","LocalSelectedFileSearch",1,1],
 "local_selected_file_search.choose_up_to_8_local_documents_for":["Choose up to 8 local documents. For shared v1 pieces include up to two neighbours per file. The files can be in different folders. Up to 32 file combinations are checked, and large files take a while. Review unique matches together or confirm individual files.","LocalSelectedFileSearch",1],
 "local_selected_file_search.could_not_complete_the_search_check_the":["Could not complete the search. Check the transfer and choose fewer distinct files.","LocalSelectedFileSearch",1],

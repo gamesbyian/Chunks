@@ -9,6 +9,14 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 
 **January 1, 2027:** all ten Batch 11 items are in source ([status](WORK-QUEUE.md#eleventh-hands-on-usability-batch--dispatched-2027-01-01)). `LocalEngineScreen`'s Add pane now lives in `LocalAddPane.kt`; anything the screen reads that the pane writes during composition needs its own recompose scope (see `UniversalAddHostedFooter`), or the two never settle. Outstanding: owner handset acceptance, including the remote recovery flicker report and a commercial provider run of SFTP setup (it passes against real OpenSSH).
 
+<a id="roadmap-stages-3-and-4-2027-01-01"></a>
+### Batch 12, maintenance and review (2027-01-01)
+
+- **Batch 12:** both items are in source: search from what is already known (#4863) and reuse of what earlier searches proved ([result](TRANSFER-FILE-RECOVERY.md#batch-12-follow-on-result)).
+- **Roadmap item 3:** one order for client automation and one owner for the engine's per-transfer state ([slices and what is left](V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap)).
+- **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), three defects corrected, six ranked follow-ups.
+- **Next:** the owner's handset check of recovery on a commercial provider; then A1 to A3 of the review as separate slices when wanted. Release qualification and any new signed APK need the owner's word. No owner APK newer than alpha.7 holds these changes.
+
 <a id="regression-feedback-2027-01-01"></a>
 ### Regression feedback, diagnostics and CI result (2027-01-01, #4862)
 
@@ -49,7 +57,7 @@ The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrate
 - The reported recovery flicker was never reproduced. Two causes that fit were fixed; only the handset can confirm it.
 - SFTP setup is proven against real OpenSSH, not against a commercial provider.
 
-**Next:** Batch 12 is [done](TRANSFER-FILE-RECOVERY.md#batch-12-result). Roadmap items 3 and 4 were dispatched on 2027-01-01 and are in progress.
+**Next:** see [Batch 12, maintenance and review](#roadmap-stages-3-and-4-2027-01-01).
 
 **Progress:** see the [canonical functional scoring projection](audits/V1-COMPLETION-REGISTER.md#functional-completion-measurement-active-baseline-2026-12-22). Check live main for newer work.
 

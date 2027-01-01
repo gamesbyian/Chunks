@@ -30,7 +30,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 internal object BackgroundFaults {
     enum class Step(val code: String) {
         LOCAL_SPEED_CALENDAR("device.speed-calendar"), LOCAL_INVENTORY("device.transfer-list"),
-        LOCAL_NOTICES("device.completion-notices"), LOCAL_DELIVERY("device.folder-delivery"), LOCAL_ORDER("device.finish-in-order"),
+        LOCAL_NOTICES("device.completion-notices"), LOCAL_DELIVERY("device.folder-delivery"), LOCAL_ARCHIVES("device.archives"), LOCAL_ORDER("device.finish-in-order"),
         LOCAL_SEEDING("device.seeding-rules"), LOCAL_STORAGE("device.low-storage-hold"), LOCAL_PEER_BLOCKS("device.peer-blocks"),
         LOCAL_DATA_WARNING("device.data-warning"), LOCAL_DATA_LIMIT("device.data-limit"), LOCAL_CONDITIONS("device.conditions"),
         LOCAL_RETRY("device.error-retry"), LOCAL_SAVE("device.save-state"),
