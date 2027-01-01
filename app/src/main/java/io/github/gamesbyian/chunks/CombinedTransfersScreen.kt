@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.combined.SavedServerReader
+import io.github.gamesbyian.chunks.combined.rememberCombinedPrivacy
 import androidx.activity.compose.LocalActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -696,82 +698,25 @@ internal fun CombinedTransfersScreen(
     val batchScope = rememberCoroutineScope()
     val listingsHolder = savedListingsState
         ?: remember { mutableStateOf<Map<EnvironmentId, SavedServerListing>>(emptyMap()) }
-    var listings by listingsHolder
-    // A read that was in flight when an earlier screen left composition was
-    // cancelled with it; never let its loading flag block the next read.
-    LaunchedEffect(listingsHolder) { listings = retainedSavedListings(listings) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
 
-    // Privacy policy storage and SHA-256 preference-key derivation must never
-    // run during composition. Until a cancellable, exact-scope asynchronous
-    // read completes, every environment is locked, including opt-out scopes.
-    val privacyRevision = TransferPrivacyRuntime.lifecycleRevision
-    // An unlock or lock in a typed client's gate row changes what its rows may show; reading
-    // this revision makes the whole screen redraw at once, not on the next tick.
-    val privacyVisibilityRevision = TransferPrivacyRuntime.visibilityRevision
-    val policyRevision = TransferPrivacyPolicyStore.revision
+    val privacy = rememberCombinedPrivacy(context, activity, server?.aliasScope, savedProfiles, protocolProfiles)
     val localPrivacyScope = TransferCollectionStore.LOCAL_ENGINE_SCOPE
-    val serverPrivacyScope = remember(server?.aliasScope) {
-        server?.aliasScope?.let(RemoteTransferPrivacyScope::fromAuthenticatedAliasScope)
-    }
-    // Profile identity is verified before admission: neither a renamed
-    // account nor a different ruTorrent instance may borrow a prior policy.
-    val protocolPrivacyScopes = remember(protocolProfiles.map { it.id to it.backend }) {
-        protocolProfiles.associate { profile ->
-            profile.environment to CombinedReadOnlyProtocolAdmission.privacyScope(profile)
-        }
-    }
-    val verifiedSavedScopes = remember(savedProfiles) {
-        savedProfiles.mapNotNull { profile ->
-            val scope = profile.aliasScope ?: return@mapNotNull null
-            if (SavedProfileIdentity.matches(profile.id, scope)) EnvironmentId(profile.id) to scope else null
-        }.toMap()
-    }
-    val savedPrivacyScopes = remember(savedProfiles, verifiedSavedScopes) {
-        savedProfiles.associate { profile ->
-            val id = EnvironmentId(profile.id)
-            id to verifiedSavedScopes[id]?.takeIf { it == profile.aliasScope }
-                ?.let(RemoteTransferPrivacyScope::fromAuthenticatedAliasScope)
-        }
-    }
-    val requestedPrivacyScopes = remember(serverPrivacyScope, savedPrivacyScopes, protocolPrivacyScopes) {
-        buildSet {
-            add(localPrivacyScope)
-            serverPrivacyScope?.let { add(it) }
-            savedPrivacyScopes.values.filterNotNull().forEach { add(it) }
-            protocolPrivacyScopes.values.filterNotNull().forEach { add(it) }
-        }
-    }
-    var loadedPrivacy by remember { mutableStateOf<CombinedPrivacyEvidence?>(null) }
-    LaunchedEffect(context, requestedPrivacyScopes, policyRevision, privacyRevision) {
-        // A return to the app reads the policy again while the current one stays in force.
-        if (loadedPrivacy?.current(requestedPrivacyScopes, policyRevision) != true) loadedPrivacy = null
-        try {
-            val modes = withContext(Dispatchers.IO) {
-                val store = TransferPrivacyPolicyStore(context)
-                requestedPrivacyScopes.associateWith(store::mode)
-            }
-            loadedPrivacy = CombinedPrivacyEvidence(
-                requestedPrivacyScopes, policyRevision, modes)
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // A failed preference read never turns an unknown mode into NEVER.
-            loadedPrivacy = null
-        }
-    }
-    // An old policy result is invisible immediately after account or policy changes,
-    // even before LaunchedEffect starts the next read.
-    val privacyEvidence = loadedPrivacy?.takeIf {
-        it.current(requestedPrivacyScopes, policyRevision)
-    }
+    val localPrivacy = privacy.local
+    val serverPrivacy = privacy.server
+    val savedPrivacy = privacy.saved
+    val protocolPrivacy = privacy.protocol
+    val protocolAllowed = privacy.protocolAllowed
+    val serverPrivacyScope = privacy.serverScope
+    val protocolPrivacyScopes = privacy.protocolScopes
+    val verifiedSavedScopes = privacy.verifiedSaved
+    val requestedPrivacyScopes = privacy.requestedScopes
+    val privacyEvidence = privacy.evidence
+    val privacyRevision = privacy.lifecycleRevision
+    val privacyVisibilityRevision = privacy.visibilityRevision
+    val policyRevision = privacy.policyRevision
     val privacySession = TransferPrivacyRuntime.session
-    val deviceSecure by lazy(LazyThreadSafetyMode.NONE) {
-        activity != null && TransferDeviceAuthenticator.hasSecureLock(activity)
-    }
-    val localPrivacy = privacyEvidence?.decision(localPrivacyScope, privacySession) { deviceSecure }
-        ?: TransferPrivacyVisibility.LOCKED
     val localReaderMounted = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     DisposableEffect(Unit) {
         localReaderMounted.set(true)
@@ -780,9 +725,7 @@ internal fun CombinedTransfersScreen(
     val mayRestoreLocal = rememberUpdatedState {
         // The worker may run after a lock, policy/lifecycle revision, or route
         // disposal but before another composition. Never borrow its old grant.
-        localReaderMounted.get() && localPrivacy.mayShow &&
-            privacyEvidence?.current(requestedPrivacyScopes,
-                TransferPrivacyPolicyStore.revision) == true &&
+        localReaderMounted.get() && localPrivacy.mayShow && privacy.evidenceCurrent() &&
             privacySession.mayAct(localPrivacyScope)
     }
     val localInCatalog = localPrivacy.mayShow && environmentVisible(query.scope, EnvironmentSnapshots.LOCAL)
@@ -796,16 +739,6 @@ internal fun CombinedTransfersScreen(
         }?.identity?.legacyLocator())
     ))
     ObserveLocalInventory(inventory, context, mayRestoreLocal, detailTargetState, localDetailDemand)
-    val serverPrivacy = serverPrivacyScope?.let {
-        privacyEvidence?.decision(it, privacySession) { deviceSecure } ?: TransferPrivacyVisibility.LOCKED
-    }
-    val savedPrivacy = savedPrivacyScopes.mapValues { (_, scope) ->
-        privacyEvidence?.decision(scope, privacySession) { deviceSecure } ?: TransferPrivacyVisibility.LOCKED
-    }
-    val protocolPrivacy = protocolPrivacyScopes.mapValues { (_, privacyScope) ->
-        privacyEvidence?.decision(privacyScope, privacySession) { deviceSecure } ?: TransferPrivacyVisibility.LOCKED
-    }
-    val protocolAllowed = protocolPrivacy.filterValues { it.mayShow }.keys
     val refreshMode = rememberRemoteInventoryRefresh()
     val protocolSources = rememberCombinedProtocolSources(protocolProfiles, protocolAllowed, now, refreshMode)
     val latestProtocolListings = androidx.compose.runtime.rememberUpdatedState(protocolSources.listings)
@@ -839,67 +772,22 @@ internal fun CombinedTransfersScreen(
             }.toSet()
     }
     val currentSavedScopes = rememberUpdatedState(activeSavedScopes)
-    val savedListingFence = remember { SavedListingResponseFence() }
+    val savedReader = remember(listingsHolder) {
+        SavedServerReader(listingsHolder, { currentSavedScopes.value }, batchScope,
+            onSettled = { now = System.currentTimeMillis() })
+    }
+    val listings by savedReader::listings
+    LaunchedEffect(savedReader) { savedReader.retainAfterReturn() }
     // Privacy evidence is re-read asynchronously on every (re)entry. Until it
     // arrives nothing saved is shown (sources require activeSavedScopes), but a
     // retained listing for an unchanged, verifiable profile is not discarded.
     LaunchedEffect(activeSavedScopes, privacyEvidence == null) {
-        savedListingFence.retireOutside(activeSavedScopes)
-        // A profile with changed credentials/endpoint or a locked gate must not
-        // leave its old rows or network status in this view.
-        listings = listings.filter { (id, listing) ->
-            activeSavedScopes[id]?.let { it == listing.sourceAliasScope }
-                ?: (privacyEvidence == null && verifiedSavedScopes[id] != null &&
-                    verifiedSavedScopes[id] == listing.sourceAliasScope)
-        }
+        savedReader.retire(evidencePending = privacyEvidence == null, verifiedSavedScopes)
     }
     val loadable = remember(savedProfiles, activeSavedScopes) {
         savedProfiles.filter { profile ->
             profile.listOnly != null && profile.aliasScope != null &&
                 activeSavedScopes[EnvironmentId(profile.id)] == profile.aliasScope
-        }
-    }
-    // Last read attempt per exact profile + account scope (automatic or tapped).
-    val autoReadAttempts = remember { mutableMapOf<SavedProfileAutoRead.Key, Long>() }
-    // Automatic restore, the all-server and exact-server buttons share the same fenced, read-only path.
-    // [replace] starts a newer read even while an older one is still under way.
-    fun loadSavedServers(profiles: List<CombinedSavedProfile>, replace: Boolean = false) {
-        profiles.forEach { profile ->
-            val id = EnvironmentId(profile.id)
-            val load = profile.listOnly ?: return@forEach
-            val identity = profile.aliasScope ?: return@forEach
-            if (activeSavedScopes[id] != identity || !replace && listings[id]?.loading == true) return@forEach
-            autoReadAttempts[SavedProfileAutoRead.Key(id, identity)] = SystemClock.elapsedRealtime()
-            val ticket = savedListingFence.begin(
-                SavedListingResponseFence.Source(id, identity))
-            val previous = listings[id]?.takeIf { it.sourceAliasScope == identity }
-                ?: SavedServerListing(sourceAliasScope = identity)
-            listings = listings + (id to previous.copy(loading = true, error = null))
-            batchScope.launch {
-                // Profile removal/lock may occur between the tap and dispatch.
-                if (!savedListingFence.accepts(ticket, currentSavedScopes.value))
-                    return@launch
-                val next = try {
-                    val list = withContext(Dispatchers.IO) {
-                        kotlinx.coroutines.withTimeout(45_000) { load() }
-                    }
-                    SavedServerListing(list, System.currentTimeMillis(),
-                        sourceAliasScope = identity)
-                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                    if (cancel is kotlinx.coroutines.TimeoutCancellationException)
-                        previous.failedAgain(cancel, autoReadAttempts[SavedProfileAutoRead.Key(id, identity)])
-                    else throw cancel
-                } catch (failure: Exception) {
-                    // Keep last-known rows, never claim the failed read is live.
-                    previous.failedAgain(failure, autoReadAttempts[SavedProfileAutoRead.Key(id, identity)])
-                }
-                // A slow response from another account or a pre-lock read may
-                // neither replace current rows nor resurrect hidden content.
-                if (savedListingFence.accepts(ticket, currentSavedScopes.value)) {
-                    listings = listings + (id to next)
-                    now = System.currentTimeMillis()
-                }
-            }
         }
     }
 
@@ -912,7 +800,7 @@ internal fun CombinedTransfersScreen(
             // An accepted read clears stale; one that failed leaves it set.
             (if (server?.stale == true && serverPrivacy?.mayShow == true) 1 else 0)) {
         server?.takeIf { serverPrivacy?.mayShow == true }?.refresh?.invoke()
-        loadSavedServers(loadable, replace = true)
+        savedReader.load(loadable, replace = true)
         protocolAllowed.forEach(protocolSources.reload)
     }
 
@@ -920,9 +808,6 @@ internal fun CombinedTransfersScreen(
     // The loader re-checks exact identity and privacy itself, and drops any
     // response whose account scope changed while it was in flight.
     val currentLoadable = rememberUpdatedState(loadable)
-    val currentLoader = rememberUpdatedState<(List<CombinedSavedProfile>) -> Unit> {
-        loadSavedServers(it)
-    }
     val inventoryLifecycle = LocalLifecycleOwner.current.lifecycle
     val protocolReadIdentities = protocolProfiles.mapNotNull { profile ->
         profile.identityWitness.takeIf { profile.environment in protocolAllowed }?.let { profile.environment to it }
@@ -932,13 +817,8 @@ internal fun CombinedTransfersScreen(
         if (refreshMode?.periodMillis == null) return@LaunchedEffect
         inventoryLifecycle.pollRemoteInventory { nowMs ->
             protocolSources.refreshDue(nowMs)
-            val due = currentLoadable.value.filter { profile ->
-                val scope = profile.aliasScope ?: return@filter false
-                val key = SavedProfileAutoRead.Key(EnvironmentId(profile.id), scope)
-                val listing = listings[key.environment]?.takeIf { it.sourceAliasScope == scope }
-                SavedProfileAutoRead.due(listing, autoReadAttempts[key], nowMs, refreshMode)
-            }
-            if (due.isNotEmpty()) currentLoader.value(due)
+            val due = savedReader.due(currentLoadable.value, nowMs, refreshMode)
+            if (due.isNotEmpty()) savedReader.load(due)
         }
     }
 
@@ -959,7 +839,7 @@ internal fun CombinedTransfersScreen(
         }
         val selected = loadable.singleOrNull { it.id == id } ?: return@LaunchedEffect
         explicitSavedRead = null
-        loadSavedServers(listOf(selected))
+        savedReader.load(listOf(selected))
     }
 
     // A selection and its confirmation belong to an exact authenticated UI
@@ -1048,7 +928,7 @@ internal fun CombinedTransfersScreen(
     val rawSources = rememberListedSources(rememberLiveProgress(observedSources, liveReaders, refreshMode) { id ->
         if (id == serverId) server?.refresh?.invoke()
         else if (protocolSources.listings.containsKey(id)) protocolSources.reload(id)
-        else loadSavedServers(loadable.filter { it.id == id.value })
+        else savedReader.load(loadable.filter { it.id == id.value })
     })
     // Resolve labels only from explicitly authorized owner scopes. An account
     // or privacy change makes a previous alias map unusable immediately, even
@@ -2579,7 +2459,7 @@ internal fun CombinedTransfersScreen(
                         val label = labels[source.environment].orEmpty()
                         val verb = if (listing?.observedAtEpochMillis == null) tr("combined_transfers_screen.load", "Load") else tr("common.refresh", "Refresh")
                         OutlinedButton(
-                            onClick = { loadSavedServers(listOf(profile)) },
+                            onClick = { savedReader.load(listOf(profile)) },
                             enabled = listing?.loading != true,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
                                 contentDescription = tr("combined_transfers_screen.transfers_on_read_only",
@@ -2597,7 +2477,7 @@ internal fun CombinedTransfersScreen(
                     listing.loading && activeSavedScopes[id] == listing.sourceAliasScope
                 },
                     onClick = {
-                        loadSavedServers(loadable)
+                        savedReader.load(loadable)
                     }, modifier = Modifier.heightIn(min = 48.dp)) {
                     // Reads already happen automatically; this is an immediate
                     // read-only refresh, never a sign-in or command.
