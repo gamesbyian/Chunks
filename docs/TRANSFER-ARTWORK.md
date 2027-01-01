@@ -169,7 +169,7 @@ Test fixtures: manually assign distinct square/poster/banner images to one trans
 
 ## Batch 11 direct artwork editing in Details
 
-The owner-approved [direct artwork edit shortcut](design/TRANSFER-DETAILS-UNIFIED-IDENTITY.md#batch-11-direct-artwork-editing) adds an initially hidden filled chunk-shaped edit button inside the displayed banner or poster near the upper-right corner. Tapping the artwork reveals it; if not pressed, it fades after three seconds. Renew on another artwork tap, dismiss outside or on leaving the owner, and reuse the existing Artwork picker and exact transfer scope. The permanent Artwork action remains available. All artwork geometry, image roles, choice/provenance, privacy and manual override guarantees remain binding. Pending implementation.
+The owner-approved [direct artwork edit shortcut](design/TRANSFER-DETAILS-UNIFIED-IDENTITY.md#batch-11-direct-artwork-editing) adds an initially hidden filled chunk-shaped edit button inside the displayed banner or poster near the upper-right corner. Tapping the artwork reveals it; if not pressed, it fades after three seconds. Renew on another artwork tap, dismiss outside or on leaving the owner, and reuse the existing Artwork picker and exact transfer scope. The permanent Artwork action remains available. All artwork geometry, image roles, choice/provenance, privacy and manual override guarantees remain binding. Implemented in source in [#4855](https://github.com/gamesbyian/Chunks/pull/4855); owner handset acceptance outstanding.
 
 ## Acceptance and test matrix
 
