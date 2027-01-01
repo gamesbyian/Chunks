@@ -667,7 +667,7 @@ internal fun rememberRemoteConnection(
 ): RemoteConnectionController {
     val scope = rememberCoroutineScope()
     val form = rememberConnectionForm(profiles)
-    return remember(profiles, session, ui, form) {
+    return remember(profiles, session, ui, form, navigation, add, view) {
         RemoteConnectionController(form, session, profiles, credentialChanges, ui, navigation, add, view, scope)
     }
 }
