@@ -101,7 +101,10 @@ internal class InstalledUniversalAddJourney(private val rule: ComposeTestRule) {
     }
 
     fun viewExactTransfer(environment: String, hash: String) {
-        backToAdd()
+        // A finished Add opens Transfers by itself, possibly after this began on Add; follow it there and back.
+        rule.waitUntil(45_000) {
+            runCatching { backToAdd(); reveal(hasTestTag(ChunksSemantics.ADD_VIEW_TRANSFER)); true }.getOrDefault(false)
+        }
         activate(ChunksSemantics.ADD_VIEW_TRANSFER)
         val search = hasTestTag(ChunksSemantics.TRANSFERS_SEARCH)
         val toggles = hasTestTag(ChunksSemantics.TRANSFERS_ENVIRONMENT_TOGGLES)

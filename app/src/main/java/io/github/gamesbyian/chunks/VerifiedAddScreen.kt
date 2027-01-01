@@ -1320,7 +1320,9 @@ internal fun VerifiedAddScreen(
                 // native payload Place still needs read-only confirmation,
                 // so retain the uncertain-write fence without presenting a
                 // healthy metadata wait as a storage/Start failure.
+                // Once a check has confirmed the job, its result stays up instead.
                 val nativePlaceAwaitingConfirmation = uncertain &&
+                    draft.coordinator.phase != UniversalAddCoordinator.Phase.SESSION_CONFIRMED &&
                     attemptedTicket?.intent?.startWhenAdded == true &&
                     attemptedTicket?.intent?.place is UniversalAddPlace.RemoteDefault &&
                     (attemptedTicket?.intent?.place as? UniversalAddPlace.RemoteDefault)
