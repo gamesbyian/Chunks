@@ -113,6 +113,31 @@ internal data class SeedboxFileAccess(
             }
         }
 
+        /** Where a moved-file search would read over SFTP, as the provider documents it for this account. */
+        class RecoveryRoute(val roots: List<String>, val sftp: Sftp, val provider: String, val sharesClientSignIn: Boolean) {
+            /** The provider's download folder, the widest that may be authorized here. */
+            val root get() = roots.first()
+        }
+
+        /**
+         * The highest documented folder above [directory] that this provider serves over SFTP. Only SeedHost and
+         * Whatbox document one sign-in for the client and its files; elsewhere the file password is asked for.
+         */
+        fun recoveryRoute(login: RemoteCredentials, directory: String): RecoveryRoute? {
+            val endpoint = endpointUri(login.endpoint) ?: return null
+            val provider = RemoteProviderCatalog.match(endpoint.host.lowercase(Locale.ROOT)) ?: return null
+            val path = RemotePaths.segments(directory.trimEnd('/')) ?: return null
+            for (depth in 3..path.size) {
+                val root = "/" + path.take(depth).joinToString("/")
+                val sftp = sftp(login, root) ?: continue
+                // Or only a folder further down, never the transfer's own: moved files would be outside it.
+                val narrower = (depth + 1 until path.size).take(3).map { "/" + path.take(it).joinToString("/") }
+                return RecoveryRoute(listOf(root) + narrower.filter { sftp(login, it) == sftp }, sftp, provider.name,
+                    sharesClientSignIn = provider.id in setOf("seedhost", "whatbox") && sftp.user == login.username)
+            }
+            return null
+        }
+
         fun webDav(login: RemoteCredentials): Pair<String, String>? {
             val host = endpointUri(login.endpoint, alternatePort = 1443)?.host?.lowercase(Locale.ROOT) ?: return null
             if (ultraHost(host, login.username) && endpointUri(login.endpoint) != null)
