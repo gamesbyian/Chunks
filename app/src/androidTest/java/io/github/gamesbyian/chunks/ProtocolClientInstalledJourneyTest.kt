@@ -2279,7 +2279,7 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use {
             rule.waitForIdle()
-            rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS), scrollToTarget = false)
             // A remembered typed profile is offered on its own saved card after
             // relaunch; viewing it reconnects that exact profile.
             val viewExactProfile = hasTestTag("protocol-profile-view-$profileId") and isEnabled()
@@ -2407,7 +2407,7 @@ class ProtocolClientInstalledJourneyTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             rule.waitForIdle()
-            rule.onNodeWithTag(ChunksSemantics.FOOTER_CONNECTIONS).performClick()
+            LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_CONNECTIONS), scrollToTarget = false)
             val viewExactProfile = hasTestTag("protocol-profile-view-$profileId") and isEnabled()
             waitFor("exact remembered typed profile is offered", 90_000) {
                 runCatching { scrollToNode(hasTestTag("protocol-profile-view-$profileId")); true }

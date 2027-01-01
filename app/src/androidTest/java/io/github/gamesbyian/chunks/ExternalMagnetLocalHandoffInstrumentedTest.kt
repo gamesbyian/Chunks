@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
@@ -147,7 +148,8 @@ class ExternalMagnetLocalHandoffInstrumentedTest {
                 rule.onAllNodesWithTag(ADD_CHOSEN_SOURCE).fetchSemanticsNodes().size == 1
             }
             rule.onNodeWithText("test.txt").assertExists()
-            if (rule.onAllNodesWithText("Torrent details").fetchSemanticsNodes().isEmpty())
+            // Ask the button itself: restored details can still be on their way, and a tap would hide them.
+            if (rule.onAllNodes(hasTestTag(ADD_MORE_OPTIONS) and hasStateDescription("Collapsed")).fetchSemanticsNodes().isNotEmpty())
                 rule.onNodeWithTag(ADD_MORE_OPTIONS).performScrollTo().performClick()
             rule.waitUntil(20_000) {
                 rule.onAllNodesWithText("Torrent details").fetchSemanticsNodes().isNotEmpty()

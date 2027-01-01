@@ -188,6 +188,11 @@ class QBittorrentReadOnlyRpcTest {
         val script = Scripted(loginOk(), ok(""), pending)
         val adapter = QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), script)
         assertEquals("magnet:?xt=urn:btih:$hash", (adapter.transferSource(hash) as ClientAddSource.Magnet).uri)
+        for ((name, expected) in listOf("My file & more" to "&dn=My+file+%26+more", hash to "")) {
+            val named = Scripted(loginOk(), ok(""), ok("""[{"hash":"$hash","name":"$name","state":"metaDL","private":false}]"""))
+            assertEquals("magnet:?xt=urn:btih:$hash$expected", (QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), named)
+                .transferSource(hash) as ClientAddSource.Magnet).uri)
+        }
         for (flag in listOf("true", "0")) {
             val hidden = Scripted(loginOk(), ok(""), ok("""[{"hash":"$hash","private":$flag,"state":"metaDL"}]"""))
             assertNull(QBittorrentClient(RemoteCredentials(root, "alice", "disposable"), hidden).transferSource(hash))

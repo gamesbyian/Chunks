@@ -77,6 +77,8 @@ class MainActivitySafeRouteRestoreInstrumentedTest {
         rule.onNodeWithText("Make it shareable.").assertExists()
         // Recreating never retries file picker or submission.
         rule.activityRule.scenario.recreate()
+        // The footer appears once the new activity has read its saved connections.
+        rule.waitUntil(20_000) { rule.onAllNodes(hasText("Transfers") and hasClickAction()).fetchSemanticsNodes().size == 1 }
         footerTransfers().assertExists()
         rule.onNodeWithText("Make it shareable.").assertDoesNotExist()
         rule.onNodeWithContentDescription("Connections").performClick()

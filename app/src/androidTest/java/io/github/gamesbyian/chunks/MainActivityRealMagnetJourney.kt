@@ -556,18 +556,14 @@ internal class MainActivityRealMagnetJourney(
             report("chunks_real_add_app_stage", "add-review")
             onSubmit()
             report("chunks_real_add_app_stage", "add-submitted")
-            // The one submission control, by its stable id: the lazy form may not have composed
-            // it yet and other text contains "Add transfer", so a literal-text lookup is unsafe.
-            // Only read/scroll checks repeat; the click happens exactly once.
+            // The one submission control, by its stable id: other text contains "Add transfer", so a
+            // literal-text lookup is unsafe. It stays outside the scrolling form, so it needs no
+            // scroll. Only the read repeats; the click happens exactly once.
             val submit = hasTestTag(ChunksSemantics.ADD_SUBMIT)
             report("chunks_real_add_app_stage", "click-add-submit")
             try {
                 rule.waitUntil(45_000) {
-                    runCatching {
-                        rule.onNode(hasScrollToIndexAction()).performScrollToNode(submit)
-                        rule.onNode(submit).assertIsEnabled()
-                        true
-                    }.getOrDefault(false)
+                    runCatching { rule.onNode(submit).assertIsEnabled(); true }.getOrDefault(false)
                 }
             } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
                 // Counts and 1/0 flags only (no app text): how many submit controls and
@@ -585,7 +581,6 @@ internal class MainActivityRealMagnetJourney(
                     (if (hasTag(ChunksSemantics.ADD_REMOTE_OPERATION_STATUS)) "1" else "0"))
                 throw timeout
             }
-            rule.onNode(submit).performScrollTo()
             rule.waitForIdle()
             // Exactly one activation through the control's own click action (as an
             // accessibility service activates it). A coordinate touch on a lazy row

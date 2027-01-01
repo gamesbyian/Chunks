@@ -352,6 +352,8 @@ class InstalledCreateShareHandoffInstrumentedTest {
                 compose.onNodeWithText("Copy v1 info hash").assertDoesNotExist()
                 compose.onNodeWithText("Seed a copy on this device").assertExists()
                 assertEquals(before, folder.list()?.toSet().orEmpty())
+                // Sharing is refused while Chunks is not in front, so a tap then would be dropped.
+                compose.waitUntil(15_000) { it.state == androidx.lifecycle.Lifecycle.State.RESUMED }
                 activate("Share or save .torrent file")
                 compose.waitUntil(15_000) {
                     exported = folder.listFiles().orEmpty().singleOrNull { file ->

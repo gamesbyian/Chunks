@@ -8016,8 +8016,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         infoHash: String, expectedName: String, expectedSavePath: String,
         expectedReviewToken: String
     ): Boolean {
-        if (expectedName.isBlank() || !expectedSavePath.startsWith("/") ||
-            expectedReviewToken.isBlank()) return false
+        // A magnet link without a name has none until its metadata arrives. The token still proves the job.
+        if (!expectedSavePath.startsWith("/") || expectedReviewToken.isBlank()) return false
         val key = normal(infoHash)
         val current = try {
             val handle = handles[key] ?: return false

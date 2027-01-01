@@ -254,7 +254,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     val started = awaitDownloading(engine, locator)
                     val running = io.github.gamesbyian.chunks.model.UnifiedTransferObservations.fromLocal(
                         b.key.environment, started)
-                    assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running) { true })
+                    assertTrue(requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running, fence = fence) { true })
                         .none { it.source.key == a.key })
                     if (!complete) {
                         val offer = requireNotNull(LocalSwarmSourceStop.review(engine, running, a.key.storedIdentity()) { true })
@@ -270,13 +270,13 @@ class LocalStoppedSwarmInstrumentedTest {
                         assertEquals(LocalSwarmSourceStop.Result.REFUSED, LocalSwarmSourceStop.stop(engine, running, offer) { true })
                         readBackPair(engine, a, b)
                     }
-                    val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                    val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running, fence = fence,
                         sourceHash = a.key.storedIdentity(), includeUnmatched = true) { true })
                         .single { it.source.member?.path == memberPath }
                     val member = hint.source
                     assertEquals(complete, member.seeding)
                     assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, member, hint) { true })
-                    val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                    val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running, fence = fence,
                         verify = listOf(member)) { true }).single()
                     assertEquals(32_768, checked.bytes)
                     assertTrue(fence.beginMutation())
@@ -565,7 +565,7 @@ class LocalStoppedSwarmInstrumentedTest {
                     if (activeMerge) {
                         assertEquals(io.github.gamesbyian.chunks.engine.LocalUploadOnlyOutcome.APPLIED,
                             engine.setUploadOnly(locator, true))
-                        val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                        val match = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running, fence = fence,
                             verify = listOf(source)) { true }).single()
                         val review = requireNotNull(LocalActiveMerge.review(engine, running, match) { true })
                         assertNull(LocalActiveMerge.review(engine, running.copy(localRegistration = "old"), match) { true })
@@ -633,13 +633,13 @@ class LocalStoppedSwarmInstrumentedTest {
                             check(System.nanoTime() < end)
                             Thread.sleep(40)
                         }
-                        val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                        val hint = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running, fence = fence,
                             sourceHash = source.key.storedIdentity(), includeUnmatched = true) { true }).single()
                         source = hint.source
                         assertTrue(source.seeding)
                         assertEquals(LocalSwarmHandoff.REFUSED, engine.stopForSwarmReview(running, source, hint) { true })
                     }
-                    val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running,
+                    val checked = requireNotNull(LocalStoppedSwarmReview.metadataSuggestions(engine, running, fence = fence,
                         verify = listOf(source)) { true }).single()
                     assertEquals(32_768, checked.bytes)
                     assertTrue(fence.beginMutation())

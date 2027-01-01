@@ -35,7 +35,7 @@ class InstalledLocalTransferIdTest {
         val context = activity.applicationContext
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         val engine = LocalEngineHolder.get(context)
-        assertEquals(emptyList<String>(), engine.completeIdentityInventory())
+        val before = requireNotNull(engine.completeIdentityInventory()).toSet()
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "local-transfer-id").toFile()
         val bytes = ByteArray(32_769) { (it % 251).toByte() }
         val source = root.resolve("Local v2 identifier 雪.bin").apply { writeBytes(bytes) }
@@ -46,6 +46,7 @@ class InstalledLocalTransferIdTest {
         val localId = identity.legacyLocator()
         assertEquals(40, localId.length)
         assertEquals(64, digest.length)
+        assertTrue(localId !in before)
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         try {
             val registered = engine.addStoppedChecked(definition, root, identity) as LocalAddResult.AddedStopped
@@ -68,8 +69,9 @@ class InstalledLocalTransferIdTest {
                 assertTrue(clipboard.primaryClipDescription?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
             }
             LazyComposeActions.activateOnce(rule, hasTestTag(ChunksSemantics.FOOTER_TRANSFERS))
-            assertEquals(listOf(localId), engine.completeIdentityInventory())
-            val exactLocalRow = hasContentDescription("Details for ", substring = true) and
+            assertEquals(before + localId, engine.completeIdentityInventory()?.toSet())
+            val exactLocalRow = hasTestTag(
+                "${ChunksSemantics.TRANSFERS_ROW_DETAILS}.${io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL.value}.$localId") and
                 hasContentDescription(" on On this device", substring = true)
             val showAll = hasText("Show all transfers") and hasClickAction()
             var revealedAll = false
@@ -97,7 +99,7 @@ class InstalledLocalTransferIdTest {
             rule.waitUntil(15_000) { foreground() }
             rule.onNodeWithText("Copy v2 infohash").performScrollTo().performClick()
             assertClipboard(digest)
-            assertEquals(listOf(localId), engine.completeIdentityInventory())
+            assertEquals(before + localId, engine.completeIdentityInventory()?.toSet())
             assertEquals(registered.status.nativeReviewToken, engine.status(localId)?.nativeReviewToken)
             assertTrue(engine.status(localId)?.stopped == true)
             assertArrayEquals(bytes, source.readBytes())
