@@ -24,7 +24,9 @@ internal data class RecoveryHints(
     /** When the transfer was added and finished, in epoch milliseconds. */
     val dates: List<Long> = emptyList(),
     /** Folders in this same root where earlier confirmed recoveries found their files. */
-    val earlier: List<String> = emptyList()
+    val earlier: List<String> = emptyList(),
+    /** Folders in this same root that such a recovery found moved as a whole: where they were, and where they are. */
+    val moved: List<Pair<String, String>> = emptyList()
 )
 
 internal enum class RecoveryCategory(vararg names: String) {
@@ -62,6 +64,14 @@ internal class RecoveryRanking(private val hints: RecoveryHints) {
     private val onTheWay = ancestors(listOfNotNull(original))
     private val earlier = hints.earlier.mapTo(HashSet()) { it.trimEnd('/') }
     private val earlierWay = ancestors(earlier)
+    /** Where this transfer would be if it moved along with a folder above it. Nothing says that it did. */
+    private val along = original?.let { old ->
+        hints.moved.mapNotNull { (from, to) -> if (old == from || old.startsWith("$from/")) to + old.removePrefix(from) else null }
+    }.orEmpty().filterTo(HashSet()) { it != original }
+    private val alongWay = ancestors(along)
+    private val lengths = counted(hints.files.map { it.second })
+    /** The transfer's own folders, each by how many files of each length it holds. */
+    private val parts = hints.files.groupBy({ parent(it.first) }, { it.second }).mapValues { counted(it.value) }
 
     private fun inferred(): Set<RecoveryCategory> = buildSet {
         for (extension in extensions) when (extension) {
@@ -91,9 +101,22 @@ internal class RecoveryRanking(private val hints: RecoveryHints) {
         score += 2 * seen.tags.count { it in tags }.coerceAtMost(5)
         if (path in onTheWay) score += 60
         if (path in earlier) score += 70 else if (path in earlierWay) score += 60
+        if (path in alongWay) score += 90
         // Renaming a folder keeps its dates on most systems. Copying, unpacking and clock changes do not.
         if (near(modified) || near(born)) score += 8
         return score
+    }
+
+    /**
+     * How much one listed folder looks like part of this transfer by its files' exact lengths alone, each counted as
+     * often as it is there. One equal length is chance. It lets the folders in and beside this one be looked at sooner.
+     */
+    fun cluster(found: List<Long>): Int {
+        val here = counted(found)
+        return (parts.values + lengths).maxOfOrNull { part ->
+            val shared = overlap(here, part)
+            if (shared < 2) 0 else 80 * shared / part.values.sum()
+        } ?: 0
     }
 
     private fun title(seen: RecoveryName): Int = titles.maxOfOrNull { title ->
@@ -111,8 +134,11 @@ internal class RecoveryRanking(private val hints: RecoveryHints) {
      * stands with the transfer's other lengths in one folder or was written in the same while. None of it excludes.
      */
     inner class Files(private val found: List<File>) {
-        private val lengths = hints.files.mapTo(HashSet()) { it.second }
-        private val together = found.groupBy { parent(it.path) }.mapValues { (_, files) -> files.distinctBy { it.length }.size }
+        private val total = hints.files.size
+        private val together = found.groupBy({ parent(it.path) }, { it.length }).mapValues { counted(it.value) }
+        private val whole = together.mapValues { overlap(it.value, lengths) }
+        private val part = HashMap<Pair<String, String>, Int>()
+        private val proven = HashSet<String>()
         private val meanwhile = written()
         private val folders = HashMap<String, Int>()
         private val names = HashMap<String, RecoveryName>()
@@ -143,6 +169,14 @@ internal class RecoveryRanking(private val hints: RecoveryHints) {
             folder(folder, if (above.isEmpty() || above == folder) 0 else place(above))
         }
 
+        private val provenAbove = HashSet<String>()
+
+        /** [path] holds bytes of the transfer. Files beside it are tried first, and are as unproven as before. */
+        fun prove(path: String) {
+            proven += parent(path)
+            parent(parent(path)).let { if (it.isNotEmpty()) provenAbove += it }
+        }
+
         fun score(expected: String, file: File): Int {
             val wanted = named(leaf(expected))
             val seen = named(file.name)
@@ -154,8 +188,14 @@ internal class RecoveryRanking(private val hints: RecoveryHints) {
             if (wanted.episode != null && seen.episode != null)
                 score += if (wanted.episode == seen.episode && (wanted.season == null || seen.season == null || wanted.season == seen.season)) 50 else -40
             if (wanted.number != null && seen.number != null) score += if (wanted.number == seen.number) 15 else -5
+            val beside = parent(file.path)
+            if (total > 1) score += 60 * ((whole[beside] ?: 1) - 1) / (total - 1)
+            // Files that were in one folder of the transfer are likely still in one folder.
+            val own = parts[parent(expected)].orEmpty()
+            if (parts.size > 1 && own.values.sum() > 1) score += 15 * (part.getOrPut(beside to parent(expected)) {
+                overlap(together[beside].orEmpty(), own) } - 1).coerceAtLeast(0) / (own.values.sum() - 1)
+            if (beside in proven) score += 80 else if (parent(beside) in provenAbove) score += 30
             if (lengths.size > 1) {
-                score += 60 * ((together[parent(file.path)] ?: 1) - 1) / (lengths.size - 1)
                 score += 25 * ((meanwhile[file.path] ?: 1) - 1) / (lengths.size - 1)
             }
             if (near(file.modified)) score += 8
@@ -176,6 +216,10 @@ internal class RecoveryRanking(private val hints: RecoveryHints) {
         fun parent(path: String) = path.trimEnd('/').substringBeforeLast('/', "")
         fun extension(name: String) = leaf(name).substringAfterLast('.', "").lowercase(Locale.ROOT)
             .takeIf { it.length in 1..5 && it.any(Char::isLetter) }.orEmpty()
+
+        private fun counted(lengths: List<Long>): Map<Long, Int> = lengths.groupingBy { it }.eachCount()
+        private fun overlap(found: Map<Long, Int>, wanted: Map<Long, Int>): Int =
+            wanted.entries.sumOf { (length, times) -> minOf(times, found[length] ?: 0) }
 
         private fun ancestors(paths: Collection<String>): Set<String> = buildSet {
             for (path in paths) {
@@ -259,7 +303,7 @@ internal class RecoveryName private constructor(
  * so a wrong guess delays an unrelated folder but never starves it. Equal scores keep the order they were added in.
  */
 internal class RecoveryFrontier<T>(private val limit: Int = Int.MAX_VALUE) {
-    private class Waiting<T>(val item: T, val score: Int, val turn: Long) { var gone = false }
+    private class Waiting<T>(val item: T, var score: Int, val turn: Long) { var gone = false }
 
     private val best = PriorityQueue<Waiting<T>>(compareByDescending<Waiting<T>> { it.score }.thenBy { it.turn })
     private val oldest = ArrayDeque<Waiting<T>>()
@@ -294,6 +338,14 @@ internal class RecoveryFrontier<T>(private val limit: Int = Int.MAX_VALUE) {
         val entry = if (++taken % FAIR_TURN == 0L) oldest.removeFirst() else best.peek()!!
         remove(entry)
         return entry.item
+    }
+
+    /** Something just read makes some waiting folders more promising. None is added, lost or moved back. */
+    fun raise(by: (T) -> Int) {
+        val waiting = best.toList()
+        best.clear()
+        for (entry in waiting) entry.score += by(entry.item).coerceAtLeast(0)
+        best += waiting
     }
 
     private fun remove(entry: Waiting<T>) {

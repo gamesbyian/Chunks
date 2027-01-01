@@ -53,18 +53,26 @@ internal class RecoveryPlaceMemory(context: Context) {
     @JvmInline value class Scope internal constructor(val key: String)
 
     /** Full paths below [root], most recent first. */
-    fun earlier(scope: Scope, root: String): List<String> = synchronized(lock) { read(scope) }.map { if (it.isEmpty()) root else "$root/$it" }
+    fun earlier(scope: Scope, root: String): List<String> = synchronized(lock) { read(scope) }.map { full(root, it) }
 
-    fun remember(scope: Scope, root: String, folder: String) {
-        if (folder != root && !folder.startsWith("$root/")) return
-        val relative = folder.removePrefix(root).removePrefix("/")
-        if (relative.length > MAX_PATH || relative.split('/').any { it == ".." }) return
+    /** Full paths below [root] of folders found moved as a whole, most recent first: where each was, and is. */
+    fun moved(scope: Scope, root: String): List<Pair<String, String>> = synchronized(lock) { readMoved(scope) }
+        .map { (from, to) -> full(root, from) to full(root, to) }
+
+    /** [was] only for a transfer whose own folder was found unchanged somewhere else, never for gathered or renamed files. */
+    fun remember(scope: Scope, root: String, folder: String, was: Pair<String, String>? = null) {
+        val relative = below(root, folder) ?: return
+        val move = was?.let { (from, to) -> below(root, from)?.let { old -> below(root, to)?.let { new -> shared(old, new) } } }
         synchronized(lock) {
             val folders = (listOf(relative) + read(scope)).distinct().take(MAX_FOLDERS)
+            // What was last seen moving from one place replaces any older answer for it, and for the way back.
+            val moves = (listOfNotNull(move) + readMoved(scope).filter { move == null || it.first != move.first && it.first != move.second })
+                .take(MAX_FOLDERS)
             val edit = prefs.edit()
             val others = prefs.all.keys - scope.key
             if (others.size >= MAX_SCOPES) others.sortedBy { at(it) }.take(others.size - MAX_SCOPES + 1).forEach { edit.remove(it) }
-            edit.putString(scope.key, JSONObject().put("at", System.currentTimeMillis()).put("in", JSONArray(folders)).toString()).commit()
+            edit.putString(scope.key, JSONObject().put("at", System.currentTimeMillis()).put("in", JSONArray(folders))
+                .put("moved", JSONArray(moves.map { JSONArray(listOf(it.first, it.second)) })).toString()).commit()
         }
     }
 
@@ -82,11 +90,37 @@ internal class RecoveryPlaceMemory(context: Context) {
 
     private fun at(key: String): Long = try { JSONObject(prefs.getString(key, null).orEmpty()).getLong("at") } catch (_: Exception) { 0 }
 
+    private fun full(root: String, relative: String) = if (relative.isEmpty()) root else "$root/$relative"
+
+    private fun below(root: String, folder: String): String? =
+        if (folder != root && !folder.startsWith("$root/")) null
+        else folder.removePrefix(root).removePrefix("/").takeIf(::usable)
+
+    private fun usable(relative: String) = relative.length <= MAX_PATH && relative.split('/').none { it == ".." }
+
+    /** The highest folders that explain the move: the names both paths still end in moved along with them. */
+    private fun shared(from: String, to: String): Pair<String, String>? {
+        if (from == to) return null
+        val old = from.split('/').filter { it.isNotEmpty() }
+        val new = to.split('/').filter { it.isNotEmpty() }
+        var same = 0
+        while (same < minOf(old.size, new.size) && old[old.lastIndex - same] == new[new.lastIndex - same]) same++
+        return old.dropLast(same).joinToString("/") to new.dropLast(same).joinToString("/")
+    }
+
+    private fun readMoved(scope: Scope): List<Pair<String, String>> = try {
+        prefs.getString(scope.key, null)?.let { raw ->
+            val moves = JSONObject(raw).optJSONArray("moved") ?: JSONArray()
+            (0 until minOf(moves.length(), MAX_FOLDERS)).map { moves.getJSONArray(it) }.map { it.getString(0) to it.getString(1) }
+                .filter { (from, to) -> from != to && usable(from) && usable(to) }
+        }.orEmpty()
+    } catch (_: Exception) { emptyList() }
+
     private fun read(scope: Scope): List<String> = try {
         prefs.getString(scope.key, null)?.let { raw ->
             val folders = JSONObject(raw).getJSONArray("in")
             (0 until minOf(folders.length(), MAX_FOLDERS)).map { folders.getString(it) }
-                .filter { folder -> folder.length <= MAX_PATH && folder.split('/').none { it == ".." } }
+                .filter(::usable)
         }.orEmpty()
     } catch (_: Exception) { emptyList() }
 

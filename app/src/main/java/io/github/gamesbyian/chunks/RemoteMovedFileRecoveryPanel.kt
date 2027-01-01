@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,7 +61,8 @@ private fun clues(app: android.content.Context, files: RemoteFilesOwner, transfe
     RecoveryClues.of(app, runCatching { io.github.gamesbyian.chunks.model.UnifiedTransferKey.restore(
         io.github.gamesbyian.chunks.model.EnvironmentId(files.clientId), transfer.hash) }.getOrNull(), files.shownAs)
         .copy(dates = listOfNotNull(transfer.addedAtEpochMillis, transfer.finishedAtEpochMillis),
-            earlier = RecoveryPlaceMemory(app).earlier(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot))
+            earlier = RecoveryPlaceMemory(app).earlier(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot),
+            moved = RecoveryPlaceMemory(app).moved(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot))
 
 @Composable
 internal fun RemoteMovedFileRecoveryPanel(remote: RTorrentRemote, transfer: RemoteTransfer, files: RemoteFilesOwner,
@@ -97,6 +99,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
     val lifecycle = TransferPrivacyRuntime.lifecycleRevision
     val policy = TransferPrivacyPolicyStore.revision
     val ticket = RemoteCredentialLock.capture()
+    val listings = LocalRecoveryListings.current
     val owner by rememberUpdatedState(files.owner)
     val sameSession by rememberUpdatedState(ownerCurrent)
     var active by remember(binding, transfer.hash, privacy) { mutableStateOf<Job?>(null) }
@@ -220,7 +223,8 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                         val review = ReviewedRecoveryRoute(rule, access.current)
                         access.tree.use { tree ->
                             val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget,
-                                clues(app, files, transfer, rule)) {
+                                clues(app, files, transfer, rule), listings?.view(listOf(files.clientId, rule, ticket, privacy, lifecycle, policy),
+                                    transfer.hash, access.current)) {
                                 // Cancel takes effect at the next check, also inside a read.
                                 job?.isActive != false && authorized() && review.current(store, files.clientId)
                             }.search { step -> message = step }
@@ -269,6 +273,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         plans = emptyList()
         terminalPublished = false
         applying = true
+        listings?.clear()
         val retryDetail = plan.copy?.let { tr("remote_moved_file_recovery_panel.check_for_any_copies_before_trying_again",
             " Check {stagingRoot} for any copies before trying again.",
             it.stagingRoot) }.orEmpty()
@@ -289,7 +294,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                             admitted() && access.current()
                         }.restore(plan, start, writing) { step -> message = step }.also {
                             if (it.complete && admitted()) RecoveryPlaceMemory(app)
-                                .remember(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot, plan.foundIn)
+                                .remember(RecoveryPlaceMemory.remote(files.clientId, rule), rule.remoteRoot, plan.foundIn, plan.movedAlong)
                         }
                     }
                 }
@@ -438,6 +443,8 @@ internal fun SelectedRecoveryReview(
     val row = reviewed[index]
     val stillListed = rows.any { it.hash == row.hash && it.directory == row.directory && it.name == row.name }
     val busy = activity?.running == true
+    // Gone with this dialog. Each transfer is still searched, reviewed and restored by itself.
+    val listings = remember(binding, reviewed) { RecoveryListings() }
     AlertDialog(
         onDismissRequest = { if (!busy) reviewed = emptyList() },
         title = { Text(tr("remote_moved_file_recovery_panel.review_recovery_of",
@@ -448,7 +455,7 @@ internal fun SelectedRecoveryReview(
                 Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(row.name, style = MaterialTheme.typography.titleSmall)
-                    content(row, fresh && stillListed)
+                    CompositionLocalProvider(LocalRecoveryListings provides listings) { content(row, fresh && stillListed) }
                 }
             }
         },

@@ -75,7 +75,7 @@ Preserve the existing verified read, integrity, scope, cancellation, stopped rep
 - **Files:** an exact path or name still comes first. After that, files that stand together in one folder, or were written within 15 minutes of each other, are tried before scattered files of the same sizes.
 - **Dates and file ids:** SFTP gives the modification time in the listing, and nothing else is asked. Android and ordinary SFTP give no creation time, so none is used. A Local file id is compared only when this transfer's saved file map already holds it. Dates and ids never add or remove a candidate.
 - **Earlier recoveries:** `RecoveryPlaceMemory` keeps up to four folders for each searched root, saved only after a confirmed restore whose files were all checked. A remote root is keyed by client, folder and the exact saved file access. Removing or replacing that access, or forgetting the client, clears it.
-- **Limits:** unchanged. A remote search that reaches its folder or entry limit now keeps the matching folders it already found and says the search was incomplete. It used to fail without showing them. An incomplete search still never offers scattered files.
+- **Limits:** unchanged. A remote search that reaches its folder or entry limit now keeps the matching folders it already found and says the search was incomplete. It used to fail without showing them. Scattered files from an incomplete search are covered by [the follow-on](#batch-12-follow-on-result).
 
 | Same tree, same limits | Folders read before the right one: old order | Now |
 |---|---|---|
@@ -315,6 +315,29 @@ For a new/re-added local torrent encountering partial files in the selected Chun
 In All clients, select visible transfers and open **Find files across selected transfers**. **Filter files** can restrict a search to one exact transfer, the final filename extension without a dot, inclusive minimum and maximum byte counts, and reported priority. Combine these with a path query or leave the query empty when a filter is active. Only **Search selected files** requests metadata. Clearing a filter discards the previous result. Missing coverage remains visible for the requested scope.
 
 Local file search checks the durable and native full identity and the same registration around the bounded file read. A v2 prefix, a stale single digest for a bound hybrid or a changed engine cannot authorize a result. For stopped v2 and hybrid jobs on qBittorrent 5.1.0, 5.1.4 and 5.3.1, **Include qBittorrent definitions in this search** permits two private definition reads for that submission only. Compare the exact registration, full exported identity, path, native range and priority of all 1–256 wanted files in both reads. A stopped incomplete single-file job must report a consistent download directory and the declared name there, or the save folder when the download directory is empty. Discard the exports and leave completed bytes unknown. Other versions, missing consent and ambiguous registrations cannot use this route. Existing v1 reads remain separate. Opening a result goes to its exact transfer. Reported progress and priority grant no authority to copy, modify or delete payloads.
+
+## Batch 12 follow-on result
+
+Implemented 2027-01-01 in the existing owners (`RecoveryRanking`, `RecoveryPlaceMemory`, `RecoveryDirectoryScan`, `RecoveryMemberChoices`). The one new owner is `RecoveryListings`; no listing cache outlived a single search before it.
+
+- **Folders that moved together.** A restore whose files were all checked, and whose own folder was found unchanged elsewhere, saves where that folder was and is, cut back to the highest folder that explains it. Later searches of the same root look first where the same move would have put the next transfer. Gathered, renamed or partial files save nothing of the kind. Up to four moves for each root; a newer answer for the same folder replaces the older one. They are forgotten with the folders of item 1.
+- **Exact lengths.** A listed folder that holds two or more files of the expected lengths, each counted as often as it is expected, brings the folders in and beside it forward. Same-length files are ordered by that count too, and by whether the transfer itself keeps them in one folder.
+- **Single files before combinations.** When a length has several candidates, one piece lying wholly inside each file is checked first, at most 512 files and within the same byte budget. A file whose own piece differs is out. A match moves its neighbours forward and proves nothing about them. Files without a whole piece of their own wait for the combinations, as all did before. The full proof and the refusal of ambiguous results are unchanged.
+- **Shared folder lists.** **Find moved files for selected transfers** keeps listings while its dialog is open: at most 500 folders, 20,000 entries and five minutes, for one exact account, folder rule, sign-in and lock state. The folder each transfer last used is always listed afresh, and every proof and restore opens the files again. Searching the same transfer twice, or restoring, drops them all. Progress counts reused lists apart from folders read, and a search that found nothing says when it reused some.
+- **Changed limit behaviour.** Scattered files from a search that reached its folder limit can now be offered, only when every file of the transfer was among those seen and passed the full check, and with the notice that other matches may remain unchecked. A partial restore is still never offered from an incomplete search.
+
+| Same tree and limits | Item 1 | Now |
+|---|---|---|
+| Folders read before the right one, sibling of an earlier moved folder, remote scan | 70 | 5 |
+| The same on this device | 69 | 4 |
+| Renamed folder found by lengths: folders read until its subfolder | 123 | 64 |
+| Seven scattered files, each with three wrong files of its length | gave up after 64 combinations | found: 25 single files, 4 combinations |
+| Three chosen transfers, 46 folders: listings asked for | 138 | 48 |
+| Real OpenSSH, second chosen transfer, 84 folders | 84 | 2 |
+
+Already met by item 1, not built again: same-length files that stand together or were written together, and the whole-folder check, which compares every path and length. **Not applicable on this device:** a Local search finds whole folders by their own names and has no search across several transfers, so lengths, single-file checks and shared lists change nothing there. Searches in one dialog run one after another; each reads for itself, so cancelling one takes nothing from the next.
+
+Tests: `RecoveryReuseTest`, `RecoveryPlaceMemoryTest`, and `RemoteMovedFileRecoveryInteropTest` against real OpenSSH and rTorrent 0.9.8, with two scattered files among 24 wrong ones of the same names and sizes. Not covered: a commercial provider's SFTP server, and a handset.
 
 ## Batch 12 follow-on: recovery discovery reuse and stronger candidate evidence
 

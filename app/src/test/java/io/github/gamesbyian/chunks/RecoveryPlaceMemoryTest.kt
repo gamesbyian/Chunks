@@ -76,4 +76,33 @@ class RecoveryPlaceMemoryTest {
         prefs().edit().putInt(scope.key, 3).commit()
         assertEquals(emptyList<String>(), memory.earlier(scope, "/r"))
     }
+
+    @Test fun aWholeFoldersMoveIsKeptAtTheFolderThatMoved() {
+        val scope = RecoveryPlaceMemory.device("/r")
+        fun moved() = memory.moved(scope, "/r")
+        memory.remember(scope, "/r", "/r/new/tv", "/r/done/tv/Show A" to "/r/new/tv/Show A")
+        assertEquals(listOf("/r/done" to "/r/new"), moved())
+        assertEquals(listOf("/r/new/tv"), memory.earlier(scope, "/r"))
+        // Gathered files and folders outside this root say nothing about a move.
+        memory.remember(scope, "/r", "/r/x")
+        memory.remember(scope, "/r", "/r/x", "/other/a" to "/r/x")
+        memory.remember(scope, "/r", "/r/x", "/r/x" to "/r/x")
+        memory.remember(scope, "/r", "/r/x", "/r/../a" to "/r/x")
+        assertEquals(listOf("/r/done" to "/r/new"), moved())
+        memory.remember(scope, "/r", "/r/newer", "/r/done/B" to "/r/newer/B")
+        assertEquals("the last answer for a folder replaces the one before", listOf("/r/done" to "/r/newer"), moved())
+        memory.remember(scope, "/r", "/r/done", "/r/newer/B" to "/r/done/B")
+        assertEquals("moved back", listOf("/r/newer" to "/r/done"), moved())
+        memory.remember(scope, "/r", "/r/archive/q", "/r/q/Z" to "/r/archive/q/Z")
+        assertEquals("everything went one folder down", "/r" to "/r/archive", moved().first())
+        for (at in 1..9) memory.remember(scope, "/r", "/r/n$at", "/r/o$at/J" to "/r/n$at/J")
+        assertEquals(RecoveryPlaceMemory.MAX_FOLDERS, moved().size)
+        assertEquals(emptyList<Pair<String, String>>(), memory.moved(RecoveryPlaceMemory.device("/r2"), "/r2"))
+        memory.forgetDevice()
+        assertEquals(emptyList<Pair<String, String>>(), moved())
+        // Saved before moves were kept.
+        prefs().edit().putString(scope.key, """{"at":1,"in":["TV"]}""").commit()
+        assertEquals(listOf("/r/TV"), memory.earlier(scope, "/r"))
+        assertEquals(emptyList<Pair<String, String>>(), moved())
+    }
 }
