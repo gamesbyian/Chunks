@@ -183,8 +183,14 @@ class RemoteSessionRecreationTest {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         assertTrue(io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch(context).set(environment, true))
         val before = requests.size
-        rule.mainClock.advanceTimeBy(65_000)
-        rule.waitUntil(15_000) { requests.size > before }
+        // A tick reads privacy and rules off the main thread, and virtual time runs past it meanwhile, so
+        // one long advance can yield a single attempt. Keep ticking, as the app does, until one reads.
+        val deadline = System.nanoTime() + 15_000_000_000L
+        while (requests.size == before && System.nanoTime() < deadline) {
+            rule.mainClock.advanceTimeBy(30_000)
+            rule.waitForIdle()
+            Thread.sleep(20)
+        }
         assertTrue("an enabled rule reads the server on its tick", requests.size > before)
     }
 
