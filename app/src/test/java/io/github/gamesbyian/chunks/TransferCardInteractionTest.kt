@@ -153,7 +153,7 @@ class TransferCardInteractionTest {
         FakeRTorrent().use { fake ->
             val row = list(fake)
             val actions = rule.onNodeWithContentDescription(row).fetchSemanticsNode().config[SemanticsActions.CustomActions]
-            assertEquals(listOf("Move", "Remove", "Share"), actions.map { it.label })
+            assertEquals(listOf("Move", "Pin", "Remove", "Share"), actions.map { it.label })
             rule.runOnIdle { actions.single { it.label == "Remove" }.action() }
             rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)).fetchSemanticsNodes().isNotEmpty() }
             assertTrue("the card stays collapsed", rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_ROW_QUICK_CONTROLS))
@@ -162,7 +162,26 @@ class TransferCardInteractionTest {
             rule.waitForIdle()
             assertTrue(rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_REMOVE_KEEP)).fetchSemanticsNodes().isEmpty())
             assertTrue(fake.methods.none { it == "d.erase" })
-            for (label in listOf("Move", "Remove", "Share")) rule.onNodeWithText(label).assertIsDisplayed()
+            for (label in listOf("Move", "Pin", "Remove", "Share")) rule.onNodeWithText(label).assertIsDisplayed()
+        }
+    }
+
+    /** From the swipe and from the card's own action: the stored pin of this transfer changes, and nothing reaches its client. */
+    @Test fun pinningFromTheCardChangesTheStoredPinOnly() {
+        FakeRTorrent().use { fake ->
+            val row = list(fake)
+            fun spoken() = rule.onNodeWithContentDescription(row).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            fun pins() = TransferShortcuts(context).read()?.pins.orEmpty()
+            rule.runOnIdle { spoken().single { it.label == "Move" } }
+            val sent = fake.methods.toSet()
+            rule.waitUntil(10_000) { rule.runOnIdle { spoken().firstOrNull { it.label == "Pin" }?.action?.invoke(); pins().size == 1 } }
+            rule.waitUntil(10_000) { spoken().any { it.label == "Unpin" } }
+            rule.onNodeWithContentDescription(row).performTouchInput { swipeLeft() }
+            rule.waitForIdle()
+            rule.onNodeWithContentDescription("Unpin Small Episode").performClick()
+            rule.waitUntil(10_000) { pins().isEmpty() && rule.onAllNodes(hasContentDescription("Pin Small Episode")).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue("the card stays collapsed", rule.onAllNodes(hasTestTag(ChunksSemantics.TRANSFER_ROW_QUICK_CONTROLS)).fetchSemanticsNodes().isEmpty())
+            assertTrue((fake.methods.toSet() - sent).none { it in setOf("d.start", "d.stop", "d.erase", "d.check_hash") })
         }
     }
 
@@ -289,6 +308,7 @@ class TransferCardInteractionTest {
     @Test @Config(sdk = [35], qualifiers = "w320dp-h1400dp-xhdpi")
     fun rendersLargeText() = cards(AppTheme.DARK, 2f, "large", listOf(local(false) to true, remoteRow to false), swiped = 1)
     @Test fun rendersSwiped() = cards(AppTheme.DARK, 1f, "swiped", listOf(local(true) to false, remoteRow to false), swiped = 0)
+    @Test fun rendersSwipedLightExpanded() = cards(AppTheme.LIGHT, 1f, "swiped-light", listOf(remoteRow to false, local(true) to true), swiped = 1)
 
     /** Neighbouring cards of different clients: one straight left edge, bands of one width, and corners of their own. */
     @Test fun rendersNeighboursDark() = cards(AppTheme.DARK, 1f, "neighbours-dark", neighbours, swiped = 3)
@@ -312,7 +332,7 @@ class TransferCardInteractionTest {
                 ChunksTheme(theme) { Surface(color = ChunksColors.Canvas) { Column(Modifier.fillMaxWidth().background(ChunksColors.Canvas)
                     .verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val open = androidx.compose.runtime.remember { mutableStateOf(swiped?.let { "card$it" }) }
-                    rows.forEachIndexed { at, (row, expanded) -> TransferRowSwipe("card$at", row.displayName, open, onReview = {}) {
+                    rows.forEachIndexed { at, (row, expanded) -> TransferRowSwipe("card$at", row.displayName, open, pin = TransferPin(at % 2 == 1, false, null) {}, onReview = {}) {
                         Card(row, expanded, EnvironmentHue.entries[at * 2 % EnvironmentHue.entries.size], selected?.contains(at), textOnly)
                     } }
                 } } }
@@ -320,7 +340,7 @@ class TransferCardInteractionTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/chunks-visual/cards-$name.png")
-        if (swiped != null) for (action in listOf("Move", "Remove", "Share")) rule.onNodeWithText(action).assertIsDisplayed()
+        if (swiped != null) for (action in listOf("Move", if (swiped % 2 == 1) "Unpin" else "Pin", "Remove", "Share")) rule.onNodeWithText(action).assertIsDisplayed()
     }
 
     @Composable

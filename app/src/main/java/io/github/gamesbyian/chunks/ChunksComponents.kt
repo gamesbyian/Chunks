@@ -257,7 +257,9 @@ internal fun ActionTile(
     compact: Boolean = false,
     /** What the tile is for, wherever its label also tells its state. It decides the tile's outline. */
     identity: String = label,
-    ink: Color = ChunksColors.OnAccent
+    ink: Color = ChunksColors.OnAccent,
+    /** A label already fitted to its tile, which then keeps only a narrow rim above and below. */
+    fitted: androidx.compose.ui.text.TextStyle? = null
 ) {
     Button(
         onClick = onClick, enabled = enabled,
@@ -267,11 +269,11 @@ internal fun ActionTile(
             // In a dashboard row a disabled tile's own words stay as readable as an unavailable one's.
             else if (compact) ButtonDefaults.buttonColors(color, ink, ChunksColors.Muted, ChunksColors.TextSecondary)
             else ButtonDefaults.buttonColors(containerColor = color, contentColor = ink),
-        contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = 8.dp)
+        contentPadding = PaddingValues(horizontal = if (compact) 4.dp else 10.dp, vertical = if (fitted != null) FittedRim else 8.dp)
     ) {
         if (stacked) Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (icon != null) ChunksGlyph(icon, (if (compact) 24.dp else 28.dp).withText())
-            TileLabel(label, if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
+            TileLabel(label, fitted ?: if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
         } else Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (icon != null) ChunksGlyph(icon, 24.dp.withText())
@@ -279,6 +281,8 @@ internal fun ActionTile(
         }
     }
 }
+
+internal val FittedRim = 3.dp
 
 @Composable
 private fun TileLabel(label: String, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelLarge) {

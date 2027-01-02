@@ -954,6 +954,7 @@ internal fun CombinedTransfersScreen(
     val swipedRow = remember(batchIdentity) { SwipedRow() }
     fun openRowReview(row: UnifiedTransferObservation, review: TransferRowReview) =
         detailTarget.openReview(row, review, swipedRow, removalHost)
+    val pins = rememberTransferPins()
     val showTransferRow: @Composable (UnifiedTransferObservation) -> Unit = { row ->
         Box(Modifier.transferCardSpacing(10.dp)) {
             val source = sourcesByEnvironment[row.key.environment]
@@ -969,9 +970,12 @@ internal fun CombinedTransfersScreen(
                             TransferPrivacyRuntime.lifecycleRevision == privacyRevision &&
                             TransferPrivacyRuntime.visibilityRevision == privacyVisibilityRevision
                     })
-            } else TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
+            } else {
+            val pin = pins.of(row, { latestBatchIdentity.value == batchIdentity && TransferPrivacyPolicyStore.revision == policyRevision &&
+                TransferPrivacyRuntime.lifecycleRevision == privacyRevision }, failed = removalHost.explain)
+            TransferRowSwipe(rowKeyText(row.key), row.displayName, swipedRow,
                 enabled = !batchControls.selecting && !batchControls.findingFiles,
-                available = commands.ready(row.key), removal = SwipeRemoval(removalHost, row),
+                available = commands.ready(row.key), removal = SwipeRemoval(removalHost, row), pin = pin,
                 onReview = { openRowReview(row, it) }) {
                 CombinedTransferRow(row, labels[row.key.environment].orEmpty(), hueFor(row.key.environment),
                     visibleEnvironmentLabel = rowLabels[row.key.environment],
@@ -990,7 +994,7 @@ internal fun CombinedTransfersScreen(
                         val id = rowKeyText(row.key)
                         expandedRows = if (id in expandedRows) expandedRows - id else expandedRows + id
                     }),
-                    actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles) { openRowReview(row, it) },
+                    actions = Modifier.transferRowActions(!batchControls.selecting && !batchControls.findingFiles, pin) { openRowReview(row, it) },
                     controls = if (batchControls.selecting || batchControls.findingFiles) null else ({ expanded ->
                         TransferRowControls(row, expanded, fresh = source?.canClaimCompleteLiveInventory == true,
                             connected = commands.ready(row.key),
@@ -1014,6 +1018,7 @@ internal fun CombinedTransfersScreen(
                             }) { cell -> quickStartStop(row, cell, true) }
                     }),
                     presentation = query.rowPresentation)
+            }
             }
         }
     }

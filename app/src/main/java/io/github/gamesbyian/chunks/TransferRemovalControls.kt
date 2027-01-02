@@ -2,6 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
@@ -199,12 +202,13 @@ internal class SwipeRemoval(val host: RemovalHost, val row: UnifiedTransferObser
 }
 
 /**
- * Remove, Remove + data and Cancel, in the room of Move, Remove and Share. [files] is read ahead from the moment the
+ * Remove and Remove + data above Cancel, in the room of the four actions. Cancel stands where Remove was pressed, so a
+ * second tap there removes nothing. [files] is read ahead from the moment the
  * actions show, so the choice is normally ready when it is asked for. It decides only whether the tile can be pressed: the
  * removal checks the exact client, transfer and its files again before anything is sent.
  */
 @Composable
-internal fun SwipeRemovalChoices(removal: SwipeRemoval, target: RemovalTarget?, files: FileChoice?, stacked: Boolean,
+internal fun SwipeRemovalChoices(removal: SwipeRemoval, target: RemovalTarget?, files: FileChoice?, label: TextStyle, gap: Dp,
                                  modifier: Modifier, close: () -> Unit, done: () -> Unit) {
     PartBackHandler(onBack = close)
     val name = removal.row.displayName
@@ -222,7 +226,7 @@ internal fun SwipeRemovalChoices(removal: SwipeRemoval, target: RemovalTarget?, 
                 contentDescription = tr("transfer_removal_controls.remove_transfer_its_files_are_kept_2",
                     "Remove transfer {name}. Its files are kept{detail}",
                     name, if (target == null) ". $connect" else "")
-            }, unavailable = target == null, compact = true, identity = tr("transfer_removal_controls.remove_transfer", "Remove transfer"), ink = RemovalColours.Ink)
+            }, unavailable = target == null, compact = true, fitted = label, identity = tr("transfer_removal_controls.remove_transfer", "Remove transfer"), ink = RemovalColours.Ink)
     }
     val delete: @Composable (Modifier) -> Unit = { cell ->
         ActionTile(tr("transfer_removal_controls.remove_data", "Remove + data"), RemovalColours.WithData, {
@@ -233,26 +237,16 @@ internal fun SwipeRemovalChoices(removal: SwipeRemoval, target: RemovalTarget?, 
                 "Remove transfer {name} and permanently delete its files{refusal}",
                 name, refusal?.let { ". $it" }.orEmpty())
             if (refusal == null && files != FileChoice.Ready) stateDescription = tr("common.checking_2", "Checking")
-        }, enabled = refusal != null || files == FileChoice.Ready, unavailable = refusal != null, compact = true,
+        }, enabled = refusal != null || files == FileChoice.Ready, unavailable = refusal != null, compact = true, fitted = label,
             identity = tr("transfer_removal_controls.remove_transfer_data", "Remove transfer + data"), ink = RemovalColours.Ink)
     }
-    val cancel: @Composable (Modifier) -> Unit = { cell ->
-        TextButton(onClick = close, modifier = cell.heightIn(min = 48.dp).semantics { contentDescription = tr("transfer_removal_controls.cancel_removing",
-            "Cancel removing {name}",
-            name) },
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
+        GridRow(gap) { keep(it); delete(it) }
+        TextButton(onClick = close, modifier = Modifier.weight(1f).fillMaxWidth().semantics { contentDescription = tr(
+            "transfer_removal_controls.cancel_removing", "Cancel removing {name}", name) }, contentPadding = PaddingValues(0.dp)) {
             // On the canvas beside the card, so it takes the canvas's own ink.
-            Text(if (stacked) tr("common.cancel", "Cancel") else "×", color = ChunksColors.Text,
-                style = if (stacked) MaterialTheme.typography.labelMedium else MaterialTheme.typography.headlineSmall)
+            Text(tr("common.cancel", "Cancel"), color = ChunksColors.Text, style = label)
         }
-    }
-    if (stacked) Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-        val cell = Modifier.weight(1f, fill = false).fillMaxWidth()
-        keep(cell); delete(cell); cancel(Modifier.fillMaxWidth())
-    } else Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        val cell = Modifier.weight(1f).height(SwipeChoiceHeight)
-        keep(cell); delete(cell); cancel(Modifier.width(36.dp))
     }
 }
 
-private val SwipeChoiceHeight = 64.dp

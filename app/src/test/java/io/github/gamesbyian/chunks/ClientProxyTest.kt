@@ -316,6 +316,8 @@ class ClientProxyTest {
         val prefs = context.getSharedPreferences("chunks_proxy_sign_ins_v1", 0)
         val proxy = "http://10.0.0.2:3128"; val other = "socks5://10.0.0.2:3128"
         rule.setContent { ProxySignInSection(listOf(proxy), true, store) }
+        // Shown once the saved sign-ins have been read.
+        rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("$proxy needs a sign-in")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("$proxy needs a sign-in").performClick()
         rule.onNodeWithTag("$PROXY_SIGN_IN_TAG.user").performTextInput("gate")
         rule.onNodeWithTag("$PROXY_SIGN_IN_TAG.password").performTextInput("s3cret pw")

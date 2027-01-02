@@ -9,8 +9,9 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,9 +48,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -133,12 +139,13 @@ internal fun TransferRowReviewNotice(key: UnifiedTransferKey) {
 private const val REVIEW_WAIT_MS = 6_000L
 
 /**
- * Reveals Move, Remove and Share beside one row. A horizontal drag never runs any of them, however far it goes.
+ * Reveals Move, Pin, Remove and Share beside one row, two by two. A horizontal drag never runs any of them, however far
+ * it goes.
  * [opened] is shared by the list so only one row's actions show.
  */
 @Composable
 internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<String?>, enabled: Boolean = true,
-                              available: Boolean = true, removal: SwipeRemoval? = null,
+                              available: Boolean = true, removal: SwipeRemoval? = null, pin: TransferPin,
                               onReview: (TransferRowReview) -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
     // Physical left in left-to-right layouts; mirrored with the row itself otherwise.
@@ -162,8 +169,9 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
         shown = (shown + delta * direction).coerceIn(0f, limit)
     }
     val shows = open || dragging || shown > 0f
-    val roomForStack = if (shows && LocalDensity.current.fontScale >= STACKED_TEXT) Modifier.heightIn(min = StackHeight) else Modifier
-    Box(Modifier.fillMaxWidth().then(roomForStack)
+    // Every ordinary card is taller than this. Only one much shorter than its actions makes room for them.
+    val roomForGrid = if (shows) Modifier.heightIn(min = leastGridHeight()) else Modifier
+    Box(Modifier.fillMaxWidth().then(roomForGrid)
         .pointerInput(id) {
             // Touching another row dismisses the open one without taking that row's tap or scroll.
             awaitEachGesture {
@@ -181,7 +189,7 @@ internal fun TransferRowSwipe(id: String, name: String, opened: MutableState<Str
                 dragging = false
             })) {
         // Absent until revealed, so a closed row has no concealed focus or TalkBack target.
-        if (shows) TransferRowSwipeActions(name, available, removal, open, width, onWidth = { width = it },
+        if (shows) TransferRowSwipeActions(name, available, removal, pin, open, width, onWidth = { width = it },
             modifier = Modifier.matchParentSize(), done = { opened.value = null }) { review ->
             if (review == TransferRowReview.REMOVE && removal != null) {
                 TransferRemovals.dismiss(removal.row.key)
@@ -221,8 +229,8 @@ internal fun Modifier.dismissesSwipe(opened: SwipedRow): Modifier = pointerInput
  * neutral but still open, because what opens says what is needed.
  */
 @Composable
-private fun TransferRowReviewTile(review: TransferRowReview, name: String, stacked: Boolean, available: Boolean,
-                                  compact: Boolean = false, modifier: Modifier = Modifier, onReview: (TransferRowReview) -> Unit) {
+private fun TransferRowReviewTile(review: TransferRowReview, name: String, available: Boolean, label: TextStyle, modifier: Modifier,
+                                  onReview: (TransferRowReview) -> Unit) {
     val (colour, icon) = when (review) {
         TransferRowReview.MOVE -> ChunksColors.Cyan to R.drawable.chunks_glyph_move
         TransferRowReview.REMOVE -> RemovalColours.Keep to R.drawable.chunks_glyph_remove
@@ -232,45 +240,82 @@ private fun TransferRowReviewTile(review: TransferRowReview, name: String, stack
         modifier = modifier.semantics { contentDescription = tr("transfer_row_swipe.asks_first",
             "{reviewLabel} {name}. Asks first{available, select, yes {} other {. Needs a current list from its client}}",
             review.label, name, available) },
-        icon = icon, stacked = stacked, unavailable = !available, compact = compact,
+        icon = icon, unavailable = !available, compact = true, fitted = label,
         ink = if (review == TransferRowReview.REMOVE) RemovalColours.Ink else ChunksColors.OnAccent)
 }
 
+/** The same stored pin as in Details. It acts at once, on this phone only, and its label follows what was saved. */
+@Composable
+private fun TransferRowPinTile(pin: TransferPin, name: String, label: TextStyle, modifier: Modifier) =
+    ActionTile(pinLabel(pin), ChunksColors.PurpleLight, onClick = pin.toggle, modifier = modifier.semantics {
+        contentDescription = "${pinLabel(pin)} $name" + pin.problem?.let { ". $it" }.orEmpty()
+    }, enabled = !pin.busy, unavailable = pin.problem != null, compact = true, identity = "Pin", fitted = label,
+        icon = if (pin.pinned) R.drawable.chunks_glyph_unpin else R.drawable.chunks_glyph_pin)
+
+internal fun pinLabel(pin: TransferPin): String = if (pin.pinned) tr("common.unpin", "Unpin") else tr("common.pin", "Pin")
+
 private const val FLING_PX = 600f
 
-/** From this text size the three actions stand one below the other; from [COMPACT_TEXT] they are narrower side by side. */
-private const val STACKED_TEXT = 1.6f
-private const val COMPACT_TEXT = 1.15f
-/** Three full touch targets and their gaps, also beside a short card. */
-private val StackHeight = 152.dp
+private val GridGap = 6.dp
+/** What a cell is wider than its label, both sides together. */
+private val CellRim = 14.dp
+/** The part of its card that always stays in sight beside its actions. */
+private val CardInSight = 56.dp
 
-/** Side by side, or one below the other with large text, where three across would not leave room for the card. */
+/** Two rows of an icon over one line of text, each at least a full touch target. */
 @Composable
-private fun TransferRowSwipeActions(name: String, available: Boolean, removal: SwipeRemoval?, open: Boolean, width: Int,
+private fun leastGridHeight(): Dp {
+    val label = MaterialTheme.typography.labelMedium
+    // Android enlarges small text more than large, and a line keeps its proportion to the letters in it.
+    val line = with(LocalDensity.current) { label.fontSize.toDp() } * (label.lineHeight.value / label.fontSize.value)
+    return maxOf(48.dp, 24.dp.withText() + line + FittedRim * 2 + 2.dp) * 2 + GridGap
+}
+
+/**
+ * The widest of [labels] on one line decides the cells. In a language or at a text size where two such cells would hide the
+ * card, all of them get the largest size that still fits.
+ */
+@Composable
+private fun gridCell(labels: List<String>, room: Dp): Pair<Dp, TextStyle> {
+    val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(labels, room, style, density) {
+        val widest = with(density) { labels.maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }.toDp() } + 1.dp
+        val most = ((room - CardInSight - GridGap * 2) / 2 - CellRim).coerceAtLeast(40.dp)
+        maxOf(minOf(widest, most) + CellRim, 56.dp) to if (widest <= most) style
+            else style.copy(fontSize = style.fontSize * (most / widest * .97f), letterSpacing = 0.sp)
+    }
+}
+
+/** Move and Pin above Remove and Share. Remove's own choices take exactly the same room. */
+@Composable
+private fun TransferRowSwipeActions(name: String, available: Boolean, removal: SwipeRemoval?, pin: TransferPin, open: Boolean, width: Int,
                                     onWidth: (Int) -> Unit, modifier: Modifier, done: () -> Unit,
                                     onReview: (TransferRowReview) -> Unit) {
-    Box(modifier, contentAlignment = Alignment.CenterEnd) {
-        val room = Modifier.fillMaxHeight().onSizeChanged { onWidth(it.width) }.padding(start = 8.dp)
-        val text = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+        // Both pin labels count, so pinning moves nothing.
+        val (cell, label) = gridCell(TransferRowReview.entries.map { it.label } + tr("common.pin", "Pin") + tr("common.unpin", "Unpin"), maxWidth)
+        val grid = Modifier.onSizeChanged { onWidth(it.width) }.padding(start = GridGap).width(cell * 2 + GridGap)
+            .heightIn(max = maxOf(leastGridHeight(), 150.dp)).fillMaxHeight()
         // Asked for one revealed row only, and dropped with it.
         val target = if (removal != null && open) removal.host.target(removal.row) else null
         val files = if (removal != null && target != null) rememberFileChoice(removal.row, target, removal.host.problemWithFiles) else null
         if (removal != null) DisposableEffect(removal.row.key, open) {
             onDispose { if (open && removal.host.asking(removal.row.key)) removal.ask(false) }
         }
-        if (removal != null && open && removal.asking && width > 0) {
-            // Exactly the room of the actions it stands for, so the card stays where it is.
-            SwipeRemovalChoices(removal, target, files, stacked = text >= STACKED_TEXT, Modifier.fillMaxHeight()
-                .width(with(LocalDensity.current) { width.toDp() }).padding(start = 8.dp), close = { removal.ask(false) }, done = done)
-        } else if (text >= STACKED_TEXT) Column(room.width(IntrinsicSize.Max),
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-            TransferRowReview.entries.forEach { review ->
-                TransferRowReviewTile(review, name, stacked = false, available, modifier = Modifier.weight(1f, fill = false).fillMaxWidth(), onReview = onReview)
-            }
-        } else Row(room, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TransferRowReview.entries.forEach { review ->
-                TransferRowReviewTile(review, name, stacked = true, available, compact = text >= COMPACT_TEXT, onReview = onReview)
-            }
+        if (removal != null && open && removal.asking && width > 0)
+            SwipeRemovalChoices(removal, target, files, label, GridGap, grid, close = { removal.ask(false) }, done = done)
+        else Column(grid, verticalArrangement = Arrangement.spacedBy(GridGap)) {
+            val tile: @Composable (TransferRowReview, Modifier) -> Unit = { review, place ->
+                TransferRowReviewTile(review, name, available, label, place, onReview) }
+            GridRow { tile(TransferRowReview.MOVE, it); TransferRowPinTile(pin, name, label, it) }
+            GridRow { tile(TransferRowReview.REMOVE, it); tile(TransferRowReview.SHARE, it) }
         }
     }
 }
+
+/** One of the grid's two equal rows; its content gives each tile an equal cell. */
+@Composable
+internal fun ColumnScope.GridRow(gap: Dp = GridGap, tiles: @Composable (Modifier) -> Unit) =
+    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) { tiles(Modifier.weight(1f).fillMaxHeight()) }

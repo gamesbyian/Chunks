@@ -95,7 +95,7 @@ internal sealed interface RowRecheck {
 
 /**
  * What stands below a card's progress and rates. Collapsed that is nothing. Expanded it is the supplementary facts and at most six controls. Move,
- * Remove and Share belong to the swipe, to the card's accessibility actions and to Details, never to these controls.
+ * Pin, Remove and Share belong to the swipe, to the card's accessibility actions and to Details, never to these controls.
  */
 @Composable
 internal fun TransferRowControls(
@@ -185,9 +185,11 @@ private fun CardFact(name: String, value: String?, modifier: Modifier = Modifier
     }, modifier, color = ChunksColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
 
 /** The swipe's actions for a screen reader, on the card itself. Each opens exactly what the swipe's own tile opens. */
-internal fun Modifier.transferRowActions(enabled: Boolean, onReview: (TransferRowReview) -> Unit): Modifier =
+internal fun Modifier.transferRowActions(enabled: Boolean, pin: TransferPin, onReview: (TransferRowReview) -> Unit): Modifier =
     if (!enabled) this else semantics {
-        customActions = TransferRowReview.entries.map { CustomAccessibilityAction(it.label) { onReview(it); true } }
+        fun review(it: TransferRowReview) = CustomAccessibilityAction(it.label) { onReview(it); true }
+        customActions = listOf(review(TransferRowReview.MOVE), CustomAccessibilityAction(pinLabel(pin)) { pin.toggle(); true },
+            review(TransferRowReview.REMOVE), review(TransferRowReview.SHARE))
     }
 
 /** Whether this card's Recheck can be sent, by the same rules as the one in Details. */
