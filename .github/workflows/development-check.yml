@@ -8,6 +8,8 @@ on:
       # :app:assembleDebug does not compile instrumented test source. Use its
       # targeted installed route when actual test-source execution is needed.
       - '!app/src/androidTest/**'
+      # Compiled into the app as the :aya module, and checked against its pin here.
+      - 'third_party/aya/**'
       - 'gradle/**'
       - 'buildSrc/**'
       - '*.gradle.kts'

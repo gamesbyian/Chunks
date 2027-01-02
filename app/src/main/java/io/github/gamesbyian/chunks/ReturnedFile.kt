@@ -21,7 +21,6 @@ import io.github.gamesbyian.chunks.l10n.LanguagePack
 import io.github.gamesbyian.chunks.l10n.tr
 import io.github.gamesbyian.chunks.media.ImageFormat
 import io.github.gamesbyian.chunks.rpc.readAtMost
-import org.json.JSONObject
 
 /**
  * A file that a person chose to import, recognized by its content and never by its name or by where it was opened. It only
@@ -46,15 +45,21 @@ internal sealed interface ReturnedFile {
             return open(bytes, context.packageName)
         }
 
+        private fun utf8(bytes: ByteArray): String? = try {
+            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) { null }
+
         fun open(text: String, installedApp: String) = open(text.toByteArray(Charsets.UTF_8), installedApp)
 
         fun open(bytes: ByteArray, installedApp: String): ReturnedFile {
             if (bytes.size > MAX_BYTES) return Problem(tr("returned_file.too_large", "This file is too large to import. Nothing was changed."))
             if (ImageFormat.sniff(bytes) != null) return Problem(tr("returned_file.image",
                 "This is a picture. Open the transfer it is for, use Choose artwork, then From device. Nothing was changed."))
-            val file = AyaImportFile.fromBytes(bytes)
-            val text = file.utf8Text()?.removePrefix("\uFEFF")
-            val format = try { text?.let { JSONObject(it).opt("format") as? String } } catch (_: org.json.JSONException) { null }
+            val text = utf8(bytes)?.removePrefix("\uFEFF")
+            val format = text?.let(ReturnedFileFormat::of)
+            // The registry only chooses a route by the name found above; the file itself is read once, by its own importer.
+            val file = AyaImportFile.fromBytes(format.orEmpty().toByteArray())
             var opened: ReturnedFile? = null
             fun route(name: String, vararg formats: String, read: (String) -> ReturnedFile?) = object : AyaImportRoute {
                 override val id = formats.first()

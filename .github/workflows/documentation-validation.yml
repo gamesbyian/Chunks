@@ -12,6 +12,9 @@ on:
       - 'AGENTS.md'
       - 'assets/fonts/README.md'
       - 'tools/check_docs.py'
+      - 'tools/check_aya_pin.py'
+      - 'tools/check_credentialed_action_pins.py'
+      - 'tests/test_credentialed_action_pins.py'
       - 'tools/check_network_traffic_census.py'
       - 'tools/check_local_terminology.py'
       - 'tests/test_local_terminology.py'
@@ -227,6 +230,14 @@ jobs:
         run: |
           ruby tools/check_ci_yaml.rb
           python3 -m unittest discover -s tests -p test_ci_yaml.py
+      - name: Require exact action commits wherever a workflow can hold a credential
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          python3 tools/check_credentialed_action_pins.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_credentialed_action_pins.py
+      - name: Check the vendored AYA module against its pin
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 tools/check_aya_pin.py
       - name: Validate physical APK preflight and trigger selection (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |

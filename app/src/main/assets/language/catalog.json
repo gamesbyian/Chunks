@@ -1,4 +1,4 @@
-{"catalog":"en-9a2ff6217ad4","messages":{
+{"catalog":"en-3e09949c427e","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -4658,6 +4658,7 @@
 "exports.owned_diagnostic_export_provider.export_name_is_not_round_trip_safe":["Export name is not round-trip safe","exports/OwnedDiagnosticExportProvider",0],
 "exports.owned_diagnostic_export_provider.invalid_diagnostic_export":["Invalid diagnostic export","exports/OwnedDiagnosticExportProvider",0],
 "exports.owned_diagnostic_export_provider.pending_export_identity_could_not_be_confirmed":["Pending export identity could not be confirmed","exports/OwnedDiagnosticExportProvider",0],
+"exports.owned_diagnostic_export_provider.this_copy_has_expired":["This copy has expired. Share it from Chunks again.","exports/OwnedDiagnosticExportProvider",0],
 "exports.owned_diagnostic_share.share":["Share {label}","exports/OwnedDiagnosticShare",0,1],
 "exports.save_file.another_file_is_still_being_saved_wait":["Another file is still being saved. Wait for it to finish first.","exports/SaveFile",0],
 "exports.save_file.another_file_is_still_waiting_for_a":["Another file is still waiting for a place. Finish or cancel that first.","exports/SaveFile",0],
