@@ -1,5 +1,7 @@
 # Chunks documentation index
 
+**Owner-approved 2027-01-01:** [Functional completeness and intelligent usability expansion](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) (FI01–FI18, including concrete acceptance criteria); [decision](DECISIONS.md#d-functional-completeness-and-intelligent-usability-20270101) and [ordered proposed implementation](WORK-QUEUE.md#functional-completeness-and-intelligent-usability-expansion-2027-01-01). Read only assigned slices and linked existing feature contracts; no separate work queue.
+
 **Start:** [AGENTS](../AGENTS.md) → [active work queue](WORK-QUEUE.md) → [development handoff](DEVELOPMENT-HANDOFF.md) as needed. The [canonical outcome register](audits/V1-COMPLETION-REGISTER.md) owns functional status and scoring. Historical plans and evidence are reference material, not active assignments.
 
 **Owner-approved app-wide copyability (2026-12-07):** [Text selection and copying](TEXT-SELECTION-AND-COPYING.md) governs native selection of informational text, exact-value copying, contextual Select text mode, privacy and accessibility. C1 is binding within the unified Android product completion gate. Its functional and accessibility gates apply to the eligible screens it covers.

@@ -1,5 +1,7 @@
 # Per-transfer Android home-screen widgets
 
+**Owner direction 2027-01-01 (FI17):** [expanded device usability](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) preserves this approved future per-transfer widget contract, prerequisites and launcher limitations. Consider optional aggregate scoped summary widget separately as a supplementary convenience, never replace independent per-transfer widgets or instantiate additional pollers; same privacy, state, exact identity/scope, actions and actual launcher acceptance. Current deferral remains until appropriate dispatch.
+
 **Status:** owner-approved future UX; deferred until unified transfer identity, lifecycle observation and persistence have passed their G1/G2 gates. One independent widget instance per transfer is the primary design. This document is the canonical feature contract; work ordering remains in WORK-QUEUE.
 
 ## User journey and presentation

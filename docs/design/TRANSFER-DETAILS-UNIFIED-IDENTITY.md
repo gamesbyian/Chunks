@@ -1,5 +1,7 @@
 # Transfer Details: unified identity-first screen (owner-approved, 2026-11-15)
 
+**Owner-approved extension 2027-01-01 (FI14/FI16):** [contextual diagnosis and verified media lifecycle](../FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) expose concise actual failure/recovery evidence and downstream status/action links through existing Details owners. Do not duplicate media title, artwork, manual controls or diagnostic data, claim import from a scan ACK, or auto-mutate a transfer merely by opening Details. Preserve Batch 12 compact identity and swipe contracts.
+
 > **Compacted by the owner · 2026-12-27:** a wide banner replaces the portrait poster, media facts sit behind Media details, and the three actions are one row: **Name**, **Identification**, **Artwork**. See [everyday-use refinements](../UX.md#everyday-use-refinements-owner-2026-12-27), which wins where the hierarchy below differs.
 
 > **Terminology clarification · 2026-11-15:** Show short client name **Wood** or **Local** and its optional colour marker, never *Environment* or *Server · Wood · endpoint* in primary Details. See [client terminology contract](CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md); keep internal exact environment IDs and connection security controls.

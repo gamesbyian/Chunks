@@ -1,5 +1,7 @@
 # Transfers: compact list-first screen (owner-approved binding UI contract, 2026-11-13)
 
+**Owner-approved extension 2027-01-01 (FI13–FI15/FI17):** [direct queue reorder, proactive diagnosis, bulk usability and adaptive layout](../FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) use the existing list/filter/selection and Details owners: explicitly queue-ordered supported scope only, accessible alternatives, compact evidence-based warning/link, long-press/visible selection where appropriate; no new dashboard or replacement of Batch 12 swipe Move/Pin/Remove/Share. Optional wider split-pane presentation shares identity/state and command owner. Compare actual common tasks with equivalent apps, not screenshots.
+
 > **Client naming and summary correction (2026-11-15):** [Client terminology and included scope](CLIENT-TERMINOLOGY-AND-INCLUDED-SCOPE.md) is binding. Replace visible *environment* with *client*, retaining short scope chips **Local** and **Wood**. Summary above rows must say **N clients included** when reporting scope membership, never **N sources/environments excluded**. Inspect/repair the actual count computation rather than merely reversing the label; included clients may be offline/stale but are still selected. Preserve status truth and the All threshold. Supersedes previous count wording.
 
 

@@ -1,5 +1,7 @@
 # Technical completeness ledger — detailed product requirements annex
 
+**Owner-approved 2027-01-01 extension:** [FI01–FI18 and acceptance criteria](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) adds binding functional/user-experience outcomes and specific conditional feasibility investigations to this annex; reuse applicable existing IDs/owners, preserve exact qualification and existing future-platform conditions. Keep the 214 historical score projection plus ten assurance gates unchanged, as for LP/AY; every newly approved outcome still requires actual acceptance, no separate release gate or second backlog.
+
 **Implementation direction:** [existing-owner convergence](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) maps existing IDs to shared identity/settings/Add/receipt/policy/snapshot/publication/grant/media ownership. These are implementation directions for the enumerated behavior, not additional requirements or changes to the stable outcome denominator.
 
 **December 22 status authority:** The [post-semantic reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals) supersedes older implementation-state descriptions and dispatch triage below. Consult the assigned gate and exact variant in the register, rather than duplicating its dispatch counts here. Dispatch classes do not constitute acceptance or closure. Check current source and the affected row; retain the binding requirements and historical evidence.

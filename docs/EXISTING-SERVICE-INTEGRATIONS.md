@@ -1,5 +1,7 @@
 # Existing-service integrations: indexers and verified storage synchronization
 
+**Owner-approved extension 2027-01-01 (FI07/FI16):** [native search and transfer-to-library criteria](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) integrate supported daemon search alongside existing source registry and downstream import/library status through existing media connection/path/receipt owners. No general app-stack administration or repeat import, search plugin installation or duplicate indexer engine.
+
 > **Authority:** owner-approved niche integrations (D-NICHE-SERVICES-20261029). This contract owns connecting Chunks to existing self-managed indexer services (Prowlarr first) and separately authorized remote-storage copy/synchronization providers. [INTAKE-QUEUE-AND-POLICIES](INTAKE-QUEUE-AND-POLICIES.md) exclusively owns Discover, its master off switch and normalized search intake; [REMOTE-INTEGRATIONS-AND-PREFERENCES](REMOTE-INTEGRATIONS-AND-PREFERENCES.md) owns general credential/profile portability and media/cloud handoff boundaries; [CROSS-SEED-AND-PAYLOAD-COPY](CROSS-SEED-AND-PAYLOAD-COPY.md) owns manual actual-byte copy and immutable verification. **Status:** planned design and test requirements, no universal provider interoperability claimed.
 
 ## Product scope and exclusions

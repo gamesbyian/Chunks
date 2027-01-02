@@ -8,6 +8,12 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 # Chunks: canonical decision ledger
 
+## D-FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY-20270101 | Owner, binding product direction; implementation order proposed
+
+The owner approves [functional completeness and intelligent usability expansion](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) (FI01–FI18): the purpose is the most capable, clever, intuitive everyday torrent application for the owner's own use, regardless of adoption, not competitive advantage or market positioning. Aim for worthwhile feature/interaction parity and intelligent integration across Chunks' existing capabilities; compare actual functionality and friendliness, preserve robust safety and compact unified workflows, and keep specialist options discoverable without routine friction. Continually assess useful new features found in other clients, remotes and related utilities; determine already present, improve, adopt, explicitly defer or reject for a concrete functional/feasibility reason. Preserve feature-specific conditions, deliberate future-platform deferrals, no mandatory companion/paid or developer-run service, and owner authority for material new scope or trust/infrastructure choices.
+
+The new annex has binding acceptance outcomes and initial reconciliation candidates, not evidence that every feature was missing or that any was implemented. Track it through the existing [work queue](WORK-QUEUE.md#functional-completeness-and-intelligent-usability-expansion-2027-01-01) and existing affected owners/records, not an extra backlog, denominator or release gate. The fixed historical 214-gate score and separate assurance remain unchanged; the single approved product specification includes these new requirements and the existing LP/AY/UX additions. This approval is to document and propose execution, not an unbounded implementation dispatch, physical testing, APK build, public release or restart of reliability work. Existing independent-review correction/structural programme and O100 acceptance remain intact.
+
 <a id="d-v1-conditional-scope-and-trust-20261223"></a>
 ## D-V1-CONDITIONAL-SCOPE-AND-TRUST-20261223 | Owner, binding
 
