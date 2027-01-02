@@ -32,7 +32,7 @@ import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 private fun LocalPlaceList(rows: List<LocalPlaceShortcuts.Row>, selected: LocalDownloadPlace?, enabled: Boolean,
-    onChoose: (LocalPlaceChoice) -> Unit) {
+    recent: List<String>, onChoose: (LocalPlaceChoice) -> Unit) {
     Column(Modifier.fillMaxWidth().selectableGroup()) {
         rows.forEach { (choice, pinned) ->
             val isSelected = choice.place == selected
@@ -41,7 +41,16 @@ private fun LocalPlaceList(rows: List<LocalPlaceShortcuts.Row>, selected: LocalD
                 verticalAlignment = Alignment.CenterVertically) {
                 RadioButton("LocalDownloadPlacePicker.1", selected = isSelected, onClick = null, enabled = enabled && choice.verified)
                 Column(Modifier.padding(start = 8.dp)) {
-                    Text(choice.place.title + if (pinned) " · pinned" else "")
+                    Text(choice.place.title)
+                    if (choice.verified && !isSelected) {
+                        val reason = when {
+                            pinned -> tr("local_add_place_picker.suggested_pinned_location", "Suggested because you pinned this location.")
+                            LocalPlaceShortcuts.key(choice.place) == recent.firstOrNull() ->
+                                tr("local_add_place_picker.suggested_recent_location", "Suggested because you used this location recently.")
+                            else -> null
+                        }
+                        reason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
                     Text(choice.failure?.let { tr("local_add_place_picker.unavailable", "Unavailable: {value}", it) } ?: choice.place.detail, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -67,7 +76,7 @@ internal fun LocalAddPlaceChoices(
     val selectedRow = rows.singleOrNull { it.choice.place == resolution.selected && it.choice.verified }
     val chosen = selectedRow?.choice
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LocalPlaceList(rows, resolution.selected, enabled, onChoose)
+        LocalPlaceList(rows, resolution.selected, enabled, shortcuts.recent, onChoose)
         if (shortcuts.pinned != null && rows.singleOrNull { it.pinned && it.choice.verified } == null)
             Text(tr("local_add_place_picker.pinned_download_location_is_unavailable", "Pinned download location is unavailable."), style = small)
         resolution.notice?.let {

@@ -15,22 +15,23 @@ import io.github.gamesbyian.chunks.rpc.rTorrentAddDestinationProblem
 internal object RemoteObservedAddPlaces {
     private const val LIMIT = 8
 
-    fun from(transfers: List<RemoteTransfer>): List<String> {
-        val counts = linkedMapOf<String, Int>()
-        for (transfer in transfers) {
-            val directory = transfer.directory.trimEnd('/')
-            val suffix = "/" + transfer.name
-            val parent = if (transfer.name.isNotEmpty() &&
-                directory.endsWith(suffix) && directory.length > suffix.length)
-                directory.dropLast(suffix.length)
-            else directory
-            // Only offer paths that the existing ordinary Add validator accepts.
-            if (rTorrentAddDestinationProblem(parent) != null) continue
-            counts[parent] = (counts[parent] ?: 0) + 1
-        }
-        return counts.entries.sortedWith(
-            compareByDescending<Map.Entry<String, Int>> { it.value }
-                .thenBy { it.key }
+    fun named(transfers: List<RemoteTransfer>): List<AddFolderSuggestions.Seen> = transfers.mapNotNull { transfer ->
+        if (transfer.metadataPending == true) null
+        else pathFor(transfer)?.let { AddFolderSuggestions.Seen(it, transfer.name) }
+    }
+
+    fun from(transfers: List<RemoteTransfer>): List<String> =
+        transfers.mapNotNull(::pathFor).groupingBy { it }.eachCount().entries.sortedWith(
+            compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }
         ).take(LIMIT).map { it.key }
+
+    private fun pathFor(transfer: RemoteTransfer): String? {
+        val directory = transfer.directory.trimEnd('/')
+        val suffix = "/" + transfer.name
+        val parent = if (transfer.name.isNotEmpty() &&
+            directory.endsWith(suffix) && directory.length > suffix.length)
+            directory.dropLast(suffix.length)
+        else directory
+        return parent.takeIf { rTorrentAddDestinationProblem(it) == null }
     }
 }

@@ -100,6 +100,7 @@ internal fun VerifiedAddScreen(
     onSaveDefaultPlace: (String?) -> Boolean = { false },
     /** Read-only paths observed on this exact current server; not a writable-folder probe. */
     observedPlaces: List<String> = emptyList(),
+    namedObservedPlaces: List<AddFolderSuggestions.Seen> = emptyList(),
     /** Return whether the already-verified custom Place shortcut was persisted. */
     onCustomPlaceVerified: (String) -> Boolean = { true },
     /** A local-prepared .torrent draft (transfer export or Android file); never auto-submitted. */
@@ -836,6 +837,21 @@ internal fun VerifiedAddScreen(
                 modifier = Modifier.heightIn(min = 48.dp)
             ) { Text(tr("verified_add_screen.check_the_remote_clients_default_folder_again",
                 "Check the remote client's default folder again")) }
+            if (!alreadyAttempted && !submitting && placeCopy.current()) {
+                val preview = selectedTorrent.takeIf { useFile && sourceText.isBlank() }
+                val suggestions = remember(preview, destination, configuredDefault, savedDefaultPlace,
+                    pinnedPlace, recentPlaces, observedPlaces, namedObservedPlaces) {
+                    AddFolderSuggestions.rank(preview, destination.ifBlank { savedDefaultPlace ?: configuredDefault.orEmpty() },
+                        pinnedPlace, recentPlaces, observedPlaces, namedObservedPlaces)
+                }
+                SuggestedRemoteAddFolders(suggestions) { path ->
+                    if (placeCopy.current() && !submitting && !alreadyAttempted) {
+                        onDestination(path)
+                        awaitingConfirmation = false
+                        addDisclosures?.place?.value = false
+                    }
+                }
+            }
             // Existing choices are suggestions, never permission/write probes. Keep
             // the effective default and manually editable custom Place above.
             // Disclosing or hiding a list must not invalidate an Add review or
