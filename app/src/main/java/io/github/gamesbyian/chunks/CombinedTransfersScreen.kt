@@ -514,7 +514,9 @@ internal fun CombinedTransfersScreen(
     /** Authenticated read-only profiles for additional remote protocols. */
     protocolProfiles: List<CombinedReadOnlyProtocolProfile> = emptyList(),
     /** The host checks the captured saved record or transient session against live ownership. */
-    protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean = { true }
+    protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean = { true },
+    onClientLimitSettings: ((NativeClientSettingsTarget) -> Unit)? = null,
+    onSeedingRules: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -844,7 +846,8 @@ internal fun CombinedTransfersScreen(
             sources, sourcesByEnvironment, commands, presentation, inventory, batchControls, disclosures, removalHost,
             detailProbes, probeBinding, latestDetailScope, activityItems, ::openFor, quickStartStop)
             .CombinedDetailsPane(focusedKey, detailTarget, onOpenLocal, onAddToLocal, onConnections, showNavigationFooter,
-                onRecovery = { recoveryActivity = it }, onOperation = { protocolActionActivity = it })
+                onRecovery = { recoveryActivity = it }, onOperation = { protocolActionActivity = it },
+                onClientLimitSettings = onClientLimitSettings, onSeedingRules = onSeedingRules)
     } else {
     // The same measured Transfers / Add / Options footer as the local device and
     // rTorrent lists. Each action only moves within this view: Add leads to
