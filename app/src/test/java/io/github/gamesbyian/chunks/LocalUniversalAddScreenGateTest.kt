@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface

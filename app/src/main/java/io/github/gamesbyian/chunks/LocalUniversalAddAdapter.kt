@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import io.github.gamesbyian.chunks.engine.LocalAddResult

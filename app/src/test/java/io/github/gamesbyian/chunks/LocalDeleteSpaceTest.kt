@@ -1,5 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.LocalDeleteSpace
+import io.github.gamesbyian.chunks.storage.LocalInodeAccounting
+import io.github.gamesbyian.chunks.storage.DownloadsSpaceChange
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback

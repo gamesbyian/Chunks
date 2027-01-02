@@ -15,6 +15,7 @@ on:
       - 'tools/check_aya_pin.py'
       - 'tools/check_credentialed_action_pins.py'
       - 'tests/test_credentialed_action_pins.py'
+      - 'tests/test_package_directions.py'
       - 'tools/check_network_traffic_census.py'
       - 'tools/check_local_terminology.py'
       - 'tests/test_local_terminology.py'
@@ -238,6 +239,9 @@ jobs:
       - name: Check the vendored AYA module against its pin
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 tools/check_aya_pin.py
+      - name: Keep the engine and shared models independent of the screens
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p test_package_directions.py
       - name: Validate physical APK preflight and trigger selection (offline)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |

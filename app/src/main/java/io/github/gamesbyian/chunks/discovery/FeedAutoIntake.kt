@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.storage.ExactPreferenceRecord
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import io.github.gamesbyian.chunks.AddClientLabel
 import io.github.gamesbyian.chunks.LocalTransferConditions
 import io.github.gamesbyian.chunks.DeviceTransferConditions
@@ -7,14 +9,12 @@ import io.github.gamesbyian.chunks.DeviceTransferConditions
 import io.github.gamesbyian.chunks.CompletionHours
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
-import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.DispatchHistory
 import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches
 
 import io.github.gamesbyian.chunks.WebTraffic
 import android.content.Context
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.localFeedMagnetAllowed
 import io.github.gamesbyian.chunks.rpc.ClientAddRequest
 import io.github.gamesbyian.chunks.rpc.ClientAddSource

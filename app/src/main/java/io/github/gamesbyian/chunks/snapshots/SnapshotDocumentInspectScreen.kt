@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.snapshots
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import io.github.gamesbyian.chunks.ResponsiveActionGroup
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.withStyle
@@ -17,7 +18,6 @@ import io.github.gamesbyian.chunks.SharedTorrentDocument
 import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
 import androidx.compose.runtime.key
 import io.github.gamesbyian.chunks.LocalAddAvailability
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rememberGuardedSettingApply
 import android.content.ContentResolver

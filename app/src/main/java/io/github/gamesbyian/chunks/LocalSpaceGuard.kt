@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.ExactPreferenceRecord
 import android.content.Context
 import android.os.StatFs
 import io.github.gamesbyian.chunks.engine.LocalCommandOutcome

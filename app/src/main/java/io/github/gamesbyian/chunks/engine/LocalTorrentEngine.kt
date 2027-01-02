@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import io.github.gamesbyian.chunks.storage.PinnedRegularFile
 import kotlinx.coroutines.CompletableDeferred
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import java.io.File
 import java.math.BigInteger
@@ -8028,7 +8028,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (pendingNativeDeletions.putIfAbsent(prepared.key, pending) != null)
                     return LocalDeleteDataReceipt(LocalDeleteDataDispatch.REFUSED, reason = tr("engine.local_torrent_engine.a_prior_deletion_is_still_unresolved",
                         "A prior deletion is still unresolved"))
-                val before = io.github.gamesbyian.chunks.LocalDeleteSpace.volume(prepared.targets)
+                val before = LocalDeleteSpace.volume(prepared.targets)
                 val dispatch = retireNativeTransfer(prepared.key, prepared.handle, deletePayload = true)
                 if (dispatch == LocalDeleteDataDispatch.REFUSED || dispatch == LocalDeleteDataDispatch.NOT_FOUND)
                     pendingNativeDeletions.remove(prepared.key, pending)
@@ -8041,7 +8041,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun previewDeleteWithData(review: LocalTransferStatus): LocalDeleteDataPreview =
         when (val result = prepareReviewedDelete(review)) {
             is DeletePreparation.Ready -> LocalDeleteDataPreview.Reviewed(result.targets.size,
-                io.github.gamesbyian.chunks.LocalDeleteSpace.allocated(result.targets))
+                LocalDeleteSpace.allocated(result.targets))
             is DeletePreparation.Blocked -> LocalDeleteDataPreview.Blocked(result.reason)
         }
 

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import io.github.gamesbyian.chunks.local.rememberLocalToolReturnTargets
 import io.github.gamesbyian.chunks.local.rememberLocalOptionsNavigation
 import io.github.gamesbyian.chunks.local.LocalToolReturnTargets

@@ -1,9 +1,7 @@
-package io.github.gamesbyian.chunks
+package io.github.gamesbyian.chunks.storage
 
 import android.os.Environment
 import android.system.Os
-import io.github.gamesbyian.chunks.engine.LocalRelocationCopy
-import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval
 import io.github.gamesbyian.chunks.l10n.tr
 
 /** Owned Downloads publications are limited to the primary external volume.
@@ -26,16 +24,10 @@ internal data class DownloadsSpaceChange(
             samplePath(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath)
         } catch (_: Exception) { null }
 
-        fun originals(copy: LocalRelocationCopy): DownloadsSpaceChange? {
-            val first = copy.originals.firstOrNull()?.identity?.backing?.device ?: return null
-            if (copy.originals.any { it.identity.backing.device != first }) return null
-            return samplePath(copy.original.absolutePath)?.takeIf { it.device == first }
-        }
-
-        fun archive(found: LocalArchiveSourceCleanup.Check.Eligible): DownloadsSpaceChange? {
-            val device = found.volumes.firstOrNull()?.identity?.backing?.device ?: return null
-            if (found.volumes.any { it.identity.backing.device != device }) return null
-            return samplePath(found.origin.savePath)?.takeIf { it.device == device }
+        /** Null unless every one of [devices] is the volume that holds [folder]. */
+        fun onlyOn(devices: List<Long>, folder: String): DownloadsSpaceChange? {
+            val device = devices.distinct().singleOrNull() ?: return null
+            return samplePath(folder)?.takeIf { it.device == device }
         }
 
         fun at(folder: java.io.File): DownloadsSpaceChange? = samplePath(folder.absolutePath)

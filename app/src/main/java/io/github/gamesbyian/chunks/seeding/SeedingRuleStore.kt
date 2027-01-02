@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.storage.ConfirmedPreferenceEdits
 import android.content.Context
 import android.content.SharedPreferences
-import io.github.gamesbyian.chunks.ConfirmedPreferenceEdits
 import java.math.BigDecimal
 import org.json.JSONArray
 import org.json.JSONObject

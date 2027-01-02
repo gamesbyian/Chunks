@@ -1,4 +1,4 @@
-package io.github.gamesbyian.chunks
+package io.github.gamesbyian.chunks.storage
 
 import android.system.ErrnoException
 import android.system.Os
