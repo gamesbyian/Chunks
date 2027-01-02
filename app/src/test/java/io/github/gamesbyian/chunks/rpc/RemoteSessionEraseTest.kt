@@ -39,6 +39,8 @@ class RemoteSessionEraseTest {
         prewriteDirectory: String? = null,
         marker: String? = null,
         listed: List<String>? = null,
+        hooks: String? = null,
+        markerStatus: Int = 200,
         action: suspend (RTorrentRemote, MutableList<String>) -> Unit
     ) {
         var present = true
@@ -68,12 +70,13 @@ class RemoteSessionEraseTest {
             }
             val reply = if (method == "d.hash" && !present) unknownHashFault()
                 else if (method == "d.custom5" && marker != null) marker
+                else if (method == "method.get") hooks ?: fault(-506, "Method 'method.get' not defined")
                 else if (method == "system.listMethods") listed?.let { names -> reply("<value><array><data>" +
                     names.joinToString("") { value(it) } + "</data></array></value>") } ?: fault(-506, "Method 'system.listMethods' not defined")
                 else "<methodResponse><params><param>" + xmlBody +
                     "</param></params></methodResponse>"
             val xml = reply.toByteArray(Charsets.UTF_8)
-            exchange.sendResponseHeaders(200, xml.size.toLong())
+            exchange.sendResponseHeaders(if (method == "d.custom5") markerStatus else 200, xml.size.toLong())
             exchange.responseBody.use { it.write(xml) }
         }
         server.start()
@@ -92,6 +95,32 @@ class RemoteSessionEraseTest {
             assertEquals(SessionEraseOutcome.AlreadyAbsent(hash),
                 remote.eraseFromSession(hash, name, directory))
             assertEquals(1, methods.count { it == "d.erase" })
+        }
+    }
+
+    private fun hookMap(vararg hooks: Pair<String, String>) = reply("<value><struct>" + hooks.joinToString("") {
+        "<member><name>${it.first}</name>" + value(it.second) + "</member>" } + "</struct></value>")
+    private val builtIn = arrayOf("!_download_list" to "ui.unfocus_download=", "~_delete_tied" to "d.delete_tied=")
+
+    @Test fun aLabelInTheMarkerFieldBlocksRemovalOnlyWhileAHookCouldActOnIt() = runBlocking {
+        for (label in listOf("tv", "1")) {
+            for (ignored in listOf(hookMap(*builtIn), hookMap())) withServer(marker = reply(value(label)), hooks = ignored) { remote, methods ->
+                assertEquals(SessionEraseOutcome.VerifiedRemoved(hash), remote.eraseFromSession(hash, name, directory))
+                assertEquals(1, methods.count { it == "d.erase" })
+            }
+            for (possible in listOf(hookMap(*builtIn, "erasedata0me" to "branch=d.custom5=,d.open="),
+                hookMap(*builtIn, "mine" to "execute={/home/me/after-erase.sh}"), hookMap("mine" to "my.own.method="),
+                reply(value("unexpected")), null)) withServer(marker = reply(value(label)), hooks = possible) { remote, methods ->
+                assertTrue(runCatching { remote.eraseFromSession(hash, name, directory) }.exceptionOrNull() is ClientRefusedException)
+                assertFalse(methods.contains("d.erase"))
+            }
+        }
+    }
+
+    @Test fun anHttpFailureWhileReadingTheMarkerIsARefusalNotAnUncertainRemoval() = runBlocking {
+        for (status in listOf(403, 404, 503)) withServer(marker = reply(value("")), markerStatus = status) { remote, methods ->
+            assertTrue(runCatching { remote.eraseFromSession(hash, name, directory) }.exceptionOrNull() is ClientRefusedException)
+            assertFalse(methods.contains("d.erase"))
         }
     }
 

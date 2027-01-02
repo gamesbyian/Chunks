@@ -72,6 +72,13 @@ class RTorrentDisposableEraseMarkerTest {
             assertTrue("The control hook deleted the marked job's file", !control.file.exists())
             assertArrayEquals(bystander.payload, bystander.file.readBytes())
             assertTrue(rtorrent.listTransfers("main").any { it.hash.equals(bystander.hash, true) })
+
+            // Without the hook, the same mark is only a label and must not stop a keep-files removal.
+            rtorrent.call("method.set_key", listOf("", "event.download.erased", hook))
+            rtorrent.call("d.custom5.set", listOf(bystander.hash, "label"))
+            assertTrue(erase(bystander) is SessionEraseOutcome.VerifiedRemoved)
+            Thread.sleep(500)
+            assertArrayEquals(bystander.payload, bystander.file.readBytes())
         } finally {
             rtorrent.call("method.set_key", listOf("", "event.download.erased", hook))
             runCatching { rtorrent.call("d.erase", listOf(bystander.hash)) }
