@@ -398,8 +398,6 @@ internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel:
 ) {
     if (!client.ownsProfile(profileId)) return
     key(client, hash, profileId, generation) {
-        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = false)
-        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = true)
         for (direction in QBittorrentClient.CapDirection.entries) {
             TransferCapControl(clientLabel, direction, true, tr("q_bittorrent_run_control.the_full_v1_hash_and_current_registration",
                 "the full v1 hash and current registration"),
@@ -407,6 +405,8 @@ internal fun V1CapControls(client: QBittorrentClient, hash: String, clientLabel:
                 submit(tr("q_bittorrent_run_control.transfer_limit", "Transfer {directionLabel} limit", direction.label), ProtocolOperationKind.TRANSFER_LIMIT, change)
             }
         }
+        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = false)
+        QBitSequenceControl({ client.reviewV1Sequence(hash, it) }, ownerCurrent, submit, firstLast = true)
     }
 }
 
@@ -430,10 +430,6 @@ private fun TransferCapControl(clientLabel: String, direction: QBittorrentClient
         policy == TransferPrivacyPolicyStore.revision && lifecycle == TransferPrivacyRuntime.lifecycleRevision
     val shown = review
     if (shown == null) {
-        Text(tr("q_bittorrent_run_control.review_this_transfers_limit_on_chunks_uses",
-            "Review this transfer’s {directionLabel} limit on {clientLabel}. Chunks uses {source} to verify the transfer before " +
-            "checking the limit.",
-            direction.label, clientLabel, source))
         OutlinedButton(enabled = enabled && !reading, modifier = touch, onClick = {
             if (!current() || reading) return@OutlinedButton
             reading = true
@@ -450,9 +446,9 @@ private fun TransferCapControl(clientLabel: String, direction: QBittorrentClient
         }) { Text(if (reading) tr("q_bittorrent_run_control.checking_limit", "Checking {directionLabel} limit…", direction.label) else tr("q_bittorrent_run_control.review_limit",
             "Review {directionLabel} limit",
             direction.label)) }
-        if (failed) Text(tr("q_bittorrent_run_control.could_not_verify_this_limit_check_the",
-            "Could not verify this {directionLabel} limit. Check the transfer in qBittorrent.",
-            direction.label))
+        if (failed) Text(tr("q_bittorrent_run_control.could_not_verify_limit_with_source",
+            "Couldn’t verify the {directionLabel} limit on {clientLabel} using {source}. Check the transfer in qBittorrent.",
+            direction.label, clientLabel, source))
         return
     }
     ReportedCapForm(clientLabel, direction, shown, enabled,

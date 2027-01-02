@@ -75,6 +75,25 @@ internal object AddFolderSuggestions {
     }
 }
 
+/** A Local recommendation picks an already verified root, never an existing job's child folder. */
+internal fun localEpisodePlaceSuggestions(
+    preview: LocalMetainfoPreview?, resolution: LocalPlaceResolution?,
+    inventory: List<io.github.gamesbyian.chunks.engine.LocalTransferStatus>
+): Set<String> {
+    if (preview == null || resolution == null || inventory.isEmpty()) return emptySet()
+    val roots = resolution.choices.filter { it.verified }.map { it.place }
+    val byPath = roots.associateBy { it.root.absolutePath }
+    val matches = inventory.asSequence().filter { it.metadataKnown && !it.identityUnresolved }.take(512).mapNotNull { row ->
+        // A nested verified root owns the observation before a more general ancestor.
+        val root = byPath.keys.filter { row.savePath == it || row.savePath.startsWith(it.trimEnd('/') + "/") }
+            .maxByOrNull { it.length } ?: return@mapNotNull null
+        AddFolderSuggestions.Seen(root, row.name)
+    }.toList()
+    return AddFolderSuggestions.rank(preview, resolution.selected?.root?.absolutePath, null, emptyList(), named = matches)
+        .filter { it.reason == AddFolderSuggestions.Reason.SIMILAR_EPISODES }
+        .mapNotNull { byPath[it.path]?.let(LocalAddPlacePolicy::identity) }.toSet()
+}
+
 @Composable
 internal fun SuggestedRemoteAddFolders(
     suggestions: List<AddFolderSuggestions.Suggestion>, owner: DetailCopyOwner, draftWitness: Any?,

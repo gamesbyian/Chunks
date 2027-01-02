@@ -1190,11 +1190,16 @@ internal fun ColumnScope.LocalAddPane(
                     tr("local_engine_screen.your_saved_location_is_unavailable", " (your saved location is unavailable)") else "")
         },
         changePlace = {
+            val preview = add?.preview?.takeIf { magnet.isBlank() }
+            val suggestions = remember(preview, addPlaceResolution, transfers, inventoryStale) {
+                if (inventoryStale) emptySet() else localEpisodePlaceSuggestions(preview, addPlaceResolution, transfers)
+            }
             LocalAddPlaceShortcutsPicker(
                 resolution = addPlaceResolution,
                 enabled = !busy && !inventoryStale && !placeSaving &&
                     localAddAttemptSession?.attemptedTicket == null,
                 defaultResolution = placeResolution,
+                suggestedPlaces = suggestions,
                 onChoose = { choice -> currentAddPlaceId = LocalAddPlacePolicy.identity(choice.place) },
                 onUseDefault = { currentAddPlaceId = null },
                 onSaveDefault = { choice ->

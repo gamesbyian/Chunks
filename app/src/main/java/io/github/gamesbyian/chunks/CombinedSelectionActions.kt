@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -8,7 +10,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.selected
 import io.github.gamesbyian.chunks.l10n.tr
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -18,6 +22,28 @@ import io.github.gamesbyian.chunks.model.UnifiedTransferKey
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservation
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteTransfer
+
+/** Selection is a view action. Replace with the current shown keys so hidden rows cannot be included by this tap. */
+@Composable
+internal fun SelectVisibleTransfers(
+    controls: CombinedBatchViewControls,
+    visible: List<UnifiedTransferObservation>,
+    mayShow: () -> Boolean
+) {
+    val shown = visible.mapTo(linkedSetOf()) { it.key }
+    ResponsiveActionGroup(maxColumns = 2) { cell ->
+        OutlinedButton(onClick = {
+            if (mayShow() && controls.idle && controls.selecting) controls.selected = shown
+        }, enabled = shown.isNotEmpty() && controls.selected != shown && controls.idle, modifier = cell.heightIn(min = 48.dp)) {
+            Text(tr("combined_selection_actions.select_all_shown", "Select all shown ({count})", shown.size))
+        }
+        OutlinedButton(onClick = {
+            if (controls.idle) controls.toggleSelecting()
+        }, enabled = controls.idle, modifier = cell.heightIn(min = 48.dp)) {
+            Text(tr("combined_selection_actions.finish_selecting", "Done selecting"))
+        }
+    }
+}
 
 /** What a selection offers, docked under the list so that choosing a card never moves the cards. */
 @Composable
@@ -40,6 +66,9 @@ internal fun CombinedSelectionActions(
         onClear = { controls.selected = emptySet() },
         onRun = commands::startOrStopSelected
     )
+    if (more && controls.selecting && controls.selected.isNotEmpty()) {
+        CombinedBatchCollections(controls, scope, view, coroutines)
+    }
     if (more && serverShown) CombinedSelectionRecoveryAction(
         scope.server, scope.serverId, controls.selected, visible, !controls.batchRunning, recovery.value, { recovery.value = it }
     ) { expectedServer ->

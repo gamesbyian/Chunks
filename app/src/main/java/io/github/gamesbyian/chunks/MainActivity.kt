@@ -1222,6 +1222,11 @@ internal fun ChunksApp(
                 readingSharedTorrent = sharedTorrentReading,
                 sharedTorrentError = sharedTorrentError,
                 onConnections = { openTool(Section.SERVER, Section.COMBINED) },
+                onClientLimitSettings = { target ->
+                    catalogUi.clientSettingsRequested = target
+                    openTool(Section.SERVER, Section.COMBINED)
+                },
+                onSeedingRules = { openTool(Section.SEEDING, Section.COMBINED) },
                 onOpenServer = if (server != null) ({ section = Section.TRANSFERS }) else null,
                 onAddToRemoteClient = if (server != null) ({ add.addWaitingToSignedInClient(incomingDelivery) }) else null,
                 onOpenTransfer = { key ->

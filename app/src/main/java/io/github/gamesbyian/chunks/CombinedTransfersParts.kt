@@ -518,14 +518,14 @@ internal fun CombinedBatchSection(
     running: Boolean,
     result: List<String>,
     onClear: () -> Unit,
-    onRun: (Boolean) -> Unit,
+    onRun: (Boolean, Set<UnifiedTransferKey>) -> Unit,
     rows: () -> List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation> = { emptyList() },
     onRemove: ((List<io.github.gamesbyian.chunks.model.UnifiedTransferObservation>) -> Unit)? = null,
     /** Whether the less common actions are open. They always are where [onMore] is null. */
     more: Boolean = true,
     onMore: (() -> Unit)? = null
 ) {
-    var confirming by remember(io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision) {
+    var confirming by remember(selected, io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.lifecycleRevision) {
         mutableStateOf<Boolean?>(null)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -558,7 +558,9 @@ internal fun CombinedBatchSection(
         val confirmBroadChange = rememberBroadChangeGate()
         Text(combinedBatchPreview(wanted, selected, labels), style = MaterialTheme.typography.bodyMedium)
         ResponsiveActionGroup { actionModifier ->
-            Button(onClick = { confirmBroadChange(selected.size) { confirming = null; onRun(wanted) } }, enabled = !running,
+            Button(onClick = {
+                confirmBroadChange(selected.size) { confirming = null; onRun(wanted, selected) }
+            }, enabled = !running,
                 modifier = actionModifier) { Text(if (wanted) tr("combined_transfers_parts.start_selected", "Start selected") else tr("combined_transfers_parts.stop_selected",
                     "Stop selected")) }
             OutlinedButton(onClick = { confirming = null }, modifier = actionModifier) { Text(tr("common.cancel", "Cancel")) }
