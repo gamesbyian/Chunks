@@ -637,6 +637,25 @@ class LocalFileRelinkEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, again.resume(hash).outcome)
     }
 
+    @Test fun readingAnUnchangedPendingPromotionKeepsBothClaimsAndStillRequiresRecheck() {
+        val f = fixture()
+        val device = engine(temp.newFolder("readback-state"))
+        val hash = stoppedAfterExternalRename(device, f)
+        val index = episodeIndex(device, hash)
+        val review = requireNotNull(device.status(hash))
+        device.promotionSaveFault = { throw java.io.IOException("promotion not sent") }
+        val result = device.relinkFiles(hash, review.nativeReviewToken, review.savePath, mapOf(index to renamed),
+            checked(f, index))
+        assertTrue(result is LocalFileRelink.Relinked && !result.verified)
+        assertTrue(device.savingProblem?.canCheckLayout == true)
+        assertTrue(device.recoverSaving())
+        assertEquals(null, device.savingProblem)
+        assertBothNamesHeld(device, f, hash, removable = true)
+        device.promotionSaveFault = null
+        assertEquals(LocalCommandOutcome.VERIFIED, device.recheckStopped(hash, 60_000).outcome)
+        assertEquals(null, device.pendingReattachment(hash))
+    }
+
     /** Equal bytes, length and modification time, but a different file. */
     private fun swapForEqualBytes(f: Fixture) {
         val target = File(f.place, renamed)

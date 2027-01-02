@@ -63,9 +63,11 @@ internal class LocalResumeCheckpoints(
 
     /** Set while this device's transfer records are not being saved. */
     val problem: LocalSavingProblem? get() {
-        val needRestart = layouts.indeterminateCount
-        return recovery.problem?.copy(needRestart = needRestart)
-            ?: if (needRestart > 0) LocalSavingProblem(null, retrying = false, needRestart) else null
+        val (needRestart, canCheckLayout) = synchronized(handles) {
+            layouts.indeterminateCount to layouts.pendingReadbacks().isNotEmpty()
+        }
+        return recovery.problem?.copy(needRestart = needRestart, canCheckLayout = canCheckLayout)
+            ?: if (needRestart > 0) LocalSavingProblem(null, retrying = false, needRestart, canCheckLayout) else null
     }
 
     /** Snapshots refused because they stay above the store limit without leaf hashes. */

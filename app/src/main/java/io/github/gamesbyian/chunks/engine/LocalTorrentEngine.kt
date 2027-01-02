@@ -1496,7 +1496,42 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     internal fun checkpointChangedTransfers(): Int = checkpoints.requestChanged()
 
     /** See [LocalResumeCheckpoints.recover]. Blocking: never call it on the main thread. */
-    internal fun recoverSaving(): Boolean = checkpoints.recover()
+    internal fun recoverSaving(): Boolean {
+        if (!checkpoints.recover()) return false
+        return synchronized(this) {
+            val store = resumeEvents ?: return@synchronized false
+            recoverPendingLayoutReadbacks(store)
+            !store.uncertain
+        }
+    }
+
+    /** A failed promotion may have left the previous pending record wholly intact. Keep both claims and require Recheck. */
+    private fun recoverPendingLayoutReadbacks(store: LocalResumeStore) {
+        for ((key, owner) in layouts.pendingReadbacks()) {
+            if (store.uncertain) return
+            synchronized(handles) {
+                val handle = handles[key] ?: return@synchronized
+                val previous = layouts[key]?.takeIf { !it.verified && it.prior != null } ?: return@synchronized
+                val matches = try {
+                    val root = File(handle.savePath())
+                    val info = handle.torrentFile()?.takeIf { it.isValid } ?: return@synchronized
+                    if (!handle.isValid || nativeReviewTokens[key] != owner.token || root.path != owner.place ||
+                        owner.identity != LocalResumeIdentity.read(info) ||
+                        !handle.withBasicNativeStatus { it.runFlags().paused } ||
+                        !checkedPayloadReservations.hasReservation(key) || checkedPayloadReservations.isRebinding(key) ||
+                        !backingMatches(root, previous)) return@synchronized
+                    val saved = store.current(key) ?: return@synchronized
+                    readNativeResume(saved) { raw ->
+                        val params = AddTorrentParams(raw)
+                        val stored = params.torrentInfo?.takeIf { it.isValid } ?: return@readNativeResume false
+                        LocalResumeIdentity.read(stored) == owner.identity && params.savePath == owner.place &&
+                            retainedLayout(LocalRetainedFileMap.Fields(saved), params).getOrThrow() == previous
+                    } == true
+                } catch (_: Exception) { false }
+                if (matches) layouts.restoredPending(key, owner)
+            }
+        }
+    }
 
     /**
      * An intent whose transfer is still live was never sent to libtorrent, and its Remove was reported as refused: the
@@ -2835,10 +2870,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     /** Automatic enrollment can start writing as soon as a slot opens. Run the
      * same Place, backing and reservation checks as an immediate Start. */
     private fun admittedStartState(key: String, handle: TorrentHandle): TorrentStatus? {
-        if (layouts.isIndeterminate(key)) {
-            layouts.saveFailed(key)
-            return null
-        }
+        if (layouts.isIndeterminate(key)) return null
         if (checkedPayloadReservations.isRebinding(key)) return null
         // A reviewed layout starts only once a check confirmed it (no retained prior), and only
         // on the exact files it is bound to.
@@ -3089,13 +3121,13 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 layouts.stage(key, record.promoted())
             }
         }
-        if (!durablyRecorded(key, handle, candidate)) return settleIndeterminate(key, candidate)
+        if (!durablyRecorded(key, handle, candidate)) return settleIndeterminate(key, handle, candidate)
         // The durable record keeps its prior and both claims. It is confirmed only if the exact
         // reviewed files still hold the names now that the promotion is durable.
         val confirmed = synchronized(this) {
             synchronized(handles) {
                 if (layouts.staged(key) != candidate) return false
-                if (handles[key] != handle) return settleIndeterminate(key, candidate)
+                if (handles[key] != handle) return settleIndeterminate(key, handle, candidate)
                 val root = try { File(handle.savePath()) } catch (_: Exception) { null }
                 if (root == null || !backingMatches(root, candidate)) {
                     layouts.commitUnresolved(key, candidate)
@@ -3107,11 +3139,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // The confirmed form must itself be durable before the prior layout's claim is released:
         // a reopen must never find the promoted form, which claims both layouts, after another
         // transfer was allowed to take the prior name.
-        if (!durablyRecorded(key, handle, confirmed)) return settleIndeterminate(key, confirmed)
+        if (!durablyRecorded(key, handle, confirmed)) return settleIndeterminate(key, handle, confirmed)
         return synchronized(this) {
             synchronized(handles) {
                 if (layouts.staged(key) != confirmed) return false
-                if (handles[key] != handle) return settleIndeterminate(key, confirmed)
+                if (handles[key] != handle) return settleIndeterminate(key, handle, confirmed)
                 val root = try { File(handle.savePath()) } catch (_: Exception) { null }
                 val declared = try { declaredFiles(handle.torrentFile()!!.files()) } catch (_: Exception) { null }
                 if (root == null || !backingMatches(root, confirmed)) {
@@ -3122,7 +3154,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 // Only now is the prior layout's claim released.
                 if (declared == null ||
                     !checkedPayloadReservations.narrowTo(key, root, layoutPaths(declared, confirmed.map)))
-                    return settleIndeterminate(key, confirmed)
+                    return settleIndeterminate(key, handle, confirmed)
                 layouts.commit(key, confirmed)
                 layouts.checked(key)
                 true
@@ -3145,11 +3177,19 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * Some snapshot may hold [staged], or none may: both claims stay and nothing starts until a
      * restart reopens whichever record the store holds.
      */
-    private fun settleIndeterminate(key: String, staged: LocalRetainedFileMap.Record): Boolean = synchronized(this) {
-        synchronized(handles) {
-            layouts.saveFailed(key, staged)
+    private fun settleIndeterminate(key: String, handle: TorrentHandle, staged: LocalRetainedFileMap.Record): Boolean =
+        synchronized(this) {
+            synchronized(handles) {
+                val owner = try {
+                    val token = nativeReviewTokens[key]
+                    val info = handle.torrentFile()?.takeIf { it.isValid }
+                    if (handles[key] === handle && token != null && info != null)
+                        LocalFolderOwner(LocalResumeIdentity.read(info), token, handle.savePath())
+                    else null
+                } catch (_: Exception) { null }
+                layouts.saveFailed(key, staged, owner)
+            }
         }
-    }
 
     /** Place-relative backing path of a native file: the retained reviewed map entry, else declared. */
     private fun backingPath(key: String, files: org.libtorrent4j.FileStorage, index: Int): String =
@@ -4766,7 +4806,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (staged == null) {
             if (!saveResumeDataFor(key, 5_000L, expectedHandle = handle)) return false
         } else {
-            if (!durablyRecorded(key, handle, staged)) return settleIndeterminate(key, staged)
+            if (!durablyRecorded(key, handle, staged)) return settleIndeterminate(key, handle, staged)
             synchronized(this) {
                 synchronized(handles) {
                     if (handles[key] !== handle) {

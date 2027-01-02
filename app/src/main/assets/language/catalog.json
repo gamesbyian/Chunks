@@ -1,4 +1,4 @@
-{"catalog":"en-3150152b5c53","messages":{
+{"catalog":"en-98b7096377c1","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -7829,6 +7829,8 @@
 "local_returned_magnet_recovery.restore_unconfirmed_check_transfers_before_another_actio":["Restore unconfirmed. Check Transfers before another action. Nothing was retried.","LocalReturnedMagnetRecovery",1],
 "local_returned_magnet_recovery.restore_withheld_check_the_saved_request_and":["Restore withheld. Check the saved request and its original folder.","LocalReturnedMagnetRecovery",1],
 "local_returned_magnet_recovery.some_saved_transfers_could_not_be_restored":["Some saved transfers could not be restored. If a pending magnet's folder was offline, reconnect it and check again.","LocalReturnedMagnetRecovery",1],
+"local_saving_notice.check_saved_file_locations":["Chunks couldn’t confirm the saved file locations. Check them now. If Chunks still can’t confirm them, close and reopen the app.","LocalSavingNotice",1],
+"local_saving_notice.check_saved_locations":["Check saved locations","LocalSavingNotice",1],
 "local_saving_notice.saving_works_again_this_device_is_saving":["Saving works again. This device is now saving each transfer's current progress.","LocalSavingNotice",1],
 "local_saving_notice.this_device_is_not_saving_transfer_changes":["This device is not saving transfer changes. Running transfers continue and downloaded files are kept, but if the app closes now, recent progress may need checking again. Chunks keeps trying. Free some storage if it is low.","LocalSavingNotice",1],
 "local_saving_notice.this_device_last_saved_transfer_changes_at":["This device last saved transfer changes at {time}. Running transfers continue and downloaded files are kept, but if the app closes now, progress since then may need checking again. Chunks keeps trying. Free some storage if it is low.","LocalSavingNotice",1,1],
