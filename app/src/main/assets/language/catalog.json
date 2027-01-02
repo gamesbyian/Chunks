@@ -1,4 +1,4 @@
-{"catalog":"en-0556e9c092c3","messages":{
+{"catalog":"en-7bd27ab2f465","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -10503,7 +10503,13 @@
 "native_discovery.checking":["Checking the client…","discovery/NativeDiscoverySection",4],
 "native_discovery.disabled":["{name} · disabled","discovery/NativeDiscoverySection",4,1],
 "native_discovery.enabled":["{name} · enabled","discovery/NativeDiscoverySection",4,1],
+"native_discovery.feed_error":["The client couldn’t refresh this feed.","discovery/NativeDiscoverySection",4],
+"native_discovery.feed_updating":["The client is refreshing this feed.","discovery/NativeDiscoverySection",4],
 "native_discovery.feeds":["Feeds on the client","discovery/NativeDiscoverySection",4],
+"native_discovery.include_feed_items":["Include feed items","discovery/NativeDiscoverySection",4],
+"native_discovery.more_feed_items":["More items are available on the client.","discovery/NativeDiscoverySection",4],
+"native_discovery.no_feed_compatibility":["The client didn’t provide feed items.","discovery/NativeDiscoverySection",4],
+"native_discovery.no_feed_items":["This feed has no items.","discovery/NativeDiscoverySection",4],
 "native_discovery.no_feeds":["No feeds are set up.","discovery/NativeDiscoverySection",4],
 "native_discovery.no_plugins":["No search plug-ins are installed.","discovery/NativeDiscoverySection",4],
 "native_discovery.no_rules":["No feed rules are set up.","discovery/NativeDiscoverySection",4],
