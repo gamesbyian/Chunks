@@ -9,7 +9,7 @@ import org.junit.Test
 class QBittorrentNativeDiscoveryTest {
     private val login = RemoteCredentials("https://box.example/qbit/", "fixture", "test")
     private val plugins = """[{"name":"public","fullName":"Public fixtures","enabled":true},{"name":"off","fullName":"Inactive","enabled":false}]"""
-    private val feeds = """{"Public":"https://example.org/feed?access=concealed","Folder":{"New":"https://example.org/new"}}"""
+    private val feeds = """{"Public":"https://example.org/feed?access=concealed","Folder":{"New":{"uid":"{44aa1072-9433-4bd1-bae8-734dfabe6376}","url":"https://example.org/new"}}}"""
     private val rules = """{"Review":{"enabled":false,"unknownNativeField":true}}"""
     private fun response(body: String = "", status: Int = 200) = QBittorrentReadOnlyRpc.Response(status, body)
     private val signedIn = QBittorrentReadOnlyRpc.Response(200, "Ok.",
@@ -38,6 +38,9 @@ class QBittorrentNativeDiscoveryTest {
         assertEquals(listOf(true, false), report.plugins?.map { it.enabled })
         assertEquals(listOf("Review"), report.rules?.map { it.name })
         assertFalse(report.toString().contains("Public"))
+        assertEquals(listOf("Folder / uid", "Folder / url"), QBittorrentNativeDiscovery.parseFeeds(
+            """{"Folder":{"uid":"https://example.org/feed1","url":"https://example.org/feed2"}}"""
+        ))
     }
 
     @Test fun revocationStopsBeforeTheNextSectionAndBadSignInIsAttemptedOnce() = runBlocking {

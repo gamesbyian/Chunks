@@ -1,7 +1,7 @@
 package io.github.gamesbyian.chunks.rpc
 
-import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /** Observed daemon settings. A section is null when its exact API response could not be verified. */
 internal data class QBittorrentNativeDiscovery(
@@ -35,13 +35,22 @@ internal data class QBittorrentNativeDiscovery(
                     val label = if (path.isEmpty()) name(key) else "$path / ${name(key)}"
                     when (val item = folder.get(key)) {
                         is String -> found += label
-                        is JSONObject -> read(item, label, depth + 1)
+                        is JSONObject -> if (isFeed(item)) found += label else read(item, label, depth + 1)
                         else -> error("Unexpected native feed entry")
                     }
                 }
             }
             read(ExactRpcJson.objectBody(body), "", 0)
             return found.sorted()
+        }
+
+        private fun isFeed(item: JSONObject): Boolean {
+            // Newer qBittorrent returns feed identity and URL even with withData=false.
+            if (item.length() != 2 || item.opt("url") !is String) return false
+            val id = item.opt("uid") as? String ?: return false
+            if (id.length != 38 || id.first() != '{' || id.last() != '}') return false
+            val value = id.substring(1, id.lastIndex)
+            return runCatching { UUID.fromString(value).toString().equals(value, ignoreCase = true) }.getOrDefault(false)
         }
 
         fun parseRules(body: String): List<Switch> {
