@@ -777,8 +777,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Null is a confirmed invalid handle. The path claim still stays until
     // a deliberate same-identity Add or a fully stopped native session.
     private val retiredNativeHandles = HashMap<String, TorrentHandle?>()
-    /** Those of [retiredNativeHandles] whose Remove also deleted the files. */
-    private val retiredWithFiles = HashSet<String>()
+    /** Why each of [retiredNativeHandles] was let go, so that an Add refused meanwhile names the right cause. */
+    private val retirementCauses = HashMap<String, RetirementCause>()
+    private enum class RetirementCause { REMOVED, REMOVED_WITH_FILES, ADD_NOT_SAVED }
     // Asynchronous native confirmation is never inferred from a vanished
     // session row. Each receipt owns the exact pending flag installed before
     // submitting its single delete_files request.
@@ -1524,6 +1525,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             } else if (store.canRegister(key)) {
                 session.remove(handle)
                 retiredNativeHandles[key] = handle
+                retirementCauses[key] = RetirementCause.ADD_NOT_SAVED
                 pendingVerifiedAdds.remove(key)
                 unconfirmedVerifiedAdds.remove(key)
                 registrations.retireJob(key)
@@ -2367,7 +2369,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             LocalCheckedPayloadReservations.Result.Reserved -> Unit
             is LocalCheckedPayloadReservations.Result.Refused ->
                 // A job removed a moment ago still holds its own paths.
-                return if (key in retiredNativeHandles) previousRemoveUnfinished(key)
+                return if (key in retiredNativeHandles) retirementUnfinished(key)
                 else LocalAddResult.Refused(tr("engine.local_torrent_engine.nothing_added",
                     "{problem}. Nothing added.",
                     reservation.problem))
@@ -2432,7 +2434,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredNativeHandles) return previousRemoveUnfinished(hash)
+        if (hash in retiredNativeHandles) return retirementUnfinished(hash)
         savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
@@ -2612,7 +2614,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredNativeHandles) return previousRemoveUnfinished(hash)
+        if (hash in retiredNativeHandles) return retirementUnfinished(hash)
         savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
@@ -7923,16 +7925,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // filename merely because the retired engine handle has drained.
         if (pendingNativeDeletions.containsKey(requestedHash) || !confirmRetiredHandle(requestedHash)) return
         retiredNativeHandles.remove(requestedHash)
-        retiredWithFiles -= requestedHash
+        retirementCauses.remove(requestedHash)
         checkedPayloadReservations.release(requestedHash)
     }
 
-    private fun previousRemoveUnfinished(key: String) = LocalAddResult.Refused(
-        if (key in retiredWithFiles) tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_add_again",
-            "The previous Remove, which deletes the files, is still finishing. Nothing added. Try Add again when it settles.")
-        else tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
+    private fun retirementUnfinished(key: String) = LocalAddResult.Refused(when (retirementCauses[key]) {
+        RetirementCause.REMOVED_WITH_FILES -> tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_add_again",
+            "The previous Remove, which deletes the files, is still finishing. Nothing added. Try Add again when it settles; " +
+            "a full local-engine restart also drains old work.")
+        RetirementCause.ADD_NOT_SAVED -> tr("engine.local_torrent_engine.an_earlier_add_is_still_being_undone",
+            "An earlier Add of this torrent could not be saved and is still being undone. Nothing added. Try Add again when it " +
+            "settles; a full local-engine restart also drains old work.")
+        RetirementCause.REMOVED, null -> tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
             "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
-            "restart also drains old work. Downloaded files were kept."))
+            "restart also drains old work. Downloaded files were kept.")
+    })
 
     /**
      * Remove only the exact native identity that the user reviewed. A hash is
@@ -8269,7 +8276,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             else session.remove(handle)
         } catch (_: Exception) { return LocalDeleteDataDispatch.UNCERTAIN }
         retiredNativeHandles[key] = handle
-        if (deletePayload) retiredWithFiles += key else retiredWithFiles -= key
+        retirementCauses[key] = if (deletePayload) RetirementCause.REMOVED_WITH_FILES else RetirementCause.REMOVED
         val browser = synchronized(handles) {
             handles.remove(key)
             browserSessions.remove(key)
@@ -9479,7 +9486,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         unresolvedVerifiedRestores.clear()
         checkpoints.close()
         retiredNativeHandles.clear()
-        retiredWithFiles.clear()
+        retirementCauses.clear()
         synchronized(webSeedFailures) { webSeedFailures.clear() }
         registrations.closed()
         // The native session has stopped before its in-process path claims

@@ -95,7 +95,7 @@ Start once the affected corrective changes in A are integrated or safely isolate
 | A4 remote seeding | Each time enforcement is turned on it records the jobs already there, so jobs added while it was off are not managed | #4891 | None known |
 | A5 signal and resilience | See the [verification record](DEVELOPMENT-HANDOFF.md#post-review-programme-2027-01-02) | #4891 | See the same record |
 
-**Package B: who owns what, before and after**
+**Package B (#4895): who owns what, before and after**
 
 | Responsibility | Before | After |
 | --- | --- | --- |

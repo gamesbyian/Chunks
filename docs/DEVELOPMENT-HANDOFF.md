@@ -26,17 +26,17 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 - **Post-review programme:** both independent reviews ([#4885](https://github.com/gamesbyian/Chunks/pull/4885), [#4886](https://github.com/gamesbyian/Chunks/pull/4886)) and the work they led to are in source ([result](V1-ENGINEERING-CONSOLIDATION.md#post-review-programme-result), [checks and open items](#post-review-programme-2027-01-02)). Not in alpha.9. Alpha.9 contains all five original Batch 12 source slices, but item 3 UX is explicitly rejected/reopened; prioritize that corrective assignment when dispatched, alongside existing ordered work. Handset/commercial-provider recheck, physical profiling, release qualification and any further signed APK remain separate.
 
 <a id="post-review-programme-2027-01-02"></a>
-### Post-review programme: checks and open items (2027-01-02, #4888, #4891, PR_B)
+### Post-review programme: checks and open items (2027-01-02, #4888, #4891, #4895)
 
 What changed and who owns it now: [result](V1-ENGINEERING-CONSOLIDATION.md#post-review-programme-result).
 
 | Check | Source | Result |
 | --- | --- | --- |
-| Full JVM suite, local, in two halves | packages A and B assembled, before PR_B's last fixes | 7,381 tests: 7,038 passed, 6 failed, 337 skipped by their own conditions. The six are below |
+| Full JVM suite, local, in two halves | packages A and B assembled, before #4895's last fixes | 7,381 tests: 7,038 passed, 6 failed, 337 skipped by their own conditions. The six are below |
 | Keep-files removal on real rTorrent with a real erase hook | `2a5515c` | passed: a marked job is refused and keeps its files; a cleared one is erased once and keeps its bytes |
 | Hosted real clients 53245751325 | `6c6232b` (#4891) | passed |
 | Installed protocol lanes 53245749153 | `6c6232b` (#4891) | all three passed, including the Deluge journey that failed on main in 53168542497 |
-| DEX register and null-check guards, debug and release | PR_B | no method over its limit, no suspect |
+| DEX register and null-check guards, debug and release | #4895 | no method over its limit, no suspect |
 
 **The six failures**
 - `CreateSeedCopyAcquisitionRaceTest` (two) needs Java 17; the container has 21. Hosted runs use 17.
