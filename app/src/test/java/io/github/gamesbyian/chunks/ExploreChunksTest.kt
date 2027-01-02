@@ -6,7 +6,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,7 +33,7 @@ class ExploreChunksTest {
         rule.onNodeWithText("Aurora Panorama.jpg").assertIsDisplayed()
         rule.onNodeWithTag(ChunksSemantics.FOOTER_ADD).performClick()
         rule.onNodeWithText("Lighthouse.jpg").assertIsDisplayed()
-        rule.onNodeWithText("Add transfer", ignoreCase = true).performScrollTo().performClick()
+        rule.onNodeWithTag(ChunksSemantics.ADD_SUBMIT).performClick()
         rule.onNodeWithText("Lighthouse.jpg").assertIsDisplayed()
         rule.onNodeWithText("Return to Chunks").performClick()
         rule.onNodeWithText("Real workspace").assertIsDisplayed()
