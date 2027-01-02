@@ -19,6 +19,8 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
@@ -839,13 +843,10 @@ internal fun CombinedTransfersScreen(
     val quickStartStop: @Composable (UnifiedTransferObservation, Modifier, Boolean) -> Unit = { row, cell, compact ->
         QuickStartStop(row, cell, compact, commands, batchControls, listCommands::startOrStop)
     }
-    if (focusedKey != null) {
-        CombinedDetailsFrame(server, savedProfiles, protocolProfiles, protocolOwnerCurrent, access, privacy, protocolSources,
-            sources, sourcesByEnvironment, commands, presentation, inventory, batchControls, disclosures, removalHost,
-            detailProbes, probeBinding, latestDetailScope, activityItems, ::openFor, quickStartStop)
-            .CombinedDetailsPane(focusedKey, detailTarget, onOpenLocal, onAddToLocal, onConnections, showNavigationFooter,
-                onRecovery = { recoveryActivity = it }, onOperation = { protocolActionActivity = it })
-    } else {
+    val split = splitTransferDetails(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale)
+    Row(Modifier.fillMaxSize()) {
+    if (focusedKey == null || split) Box(Modifier.weight(if (focusedKey == null) 1f else 0.44f)
+        .fillMaxHeight().testTag("transfers-list-pane")) {
     // The same measured Transfers / Add / Options footer as the local device and
     // rTorrent lists. Each action only moves within this view: Add leads to
     // the explicit destination choices, never to an inferred environment.
@@ -1306,7 +1307,20 @@ internal fun CombinedTransfersScreen(
     }
     } // measured footer + viewport
     }
+    if (split && focusedKey != null) VerticalDivider(Modifier.fillMaxHeight())
+    if (focusedKey != null) Box(Modifier.weight(if (split) 0.56f else 1f).fillMaxHeight().testTag("transfers-detail-pane")) {
+        CombinedDetailsFrame(server, savedProfiles, protocolProfiles, protocolOwnerCurrent, access, privacy, protocolSources,
+            sources, sourcesByEnvironment, commands, presentation, inventory, batchControls, disclosures, removalHost,
+            detailProbes, probeBinding, latestDetailScope, activityItems, ::openFor, quickStartStop)
+            .CombinedDetailsPane(focusedKey, detailTarget, onOpenLocal, onAddToLocal, onConnections,
+                showNavigationFooter && !split, onRecovery = { recoveryActivity = it },
+                onOperation = { protocolActionActivity = it }, showActivityStrip = !split)
+    }
+    }
 }
+
+internal fun splitTransferDetails(widthDp: Int, fontScale: Float): Boolean =
+    widthDp >= 900 * fontScale.coerceAtLeast(1f)
 
 @Composable
 private fun combinedTransferActivity(

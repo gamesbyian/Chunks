@@ -89,7 +89,8 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
     onConnections: (() -> Unit)?,
     showNavigationFooter: Boolean,
     onRecovery: (StripItem?) -> Unit,
-    onOperation: (StripItem?) -> Unit
+    onOperation: (StripItem?) -> Unit,
+    showActivityStrip: Boolean = true
 ) {
     val context = LocalContext.current
     val latestProtocolListings = rememberUpdatedState(protocolSources.listings)
@@ -799,7 +800,7 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
         }
     )
     }
-    ActivityStrip(activityItems)
+    if (showActivityStrip) ActivityStrip(activityItems)
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         optionsOpen = null,
         onTransfers = { detailTarget.close() },
