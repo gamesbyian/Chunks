@@ -106,7 +106,7 @@ Audit the current native full Details composables and existing media-detail sect
 
 ### Batch 12 compact media identity result
 
-In source 2027-01-01, in no APK yet.
+In source 2027-01-01, first in alpha.9 (run 53226974087, source `1cfe64e`).
 
 - `TransferCoreSummary` has a place between the name and the bar, which only Details fills. `MediaMetadataSummary` gives its type and year line, its Media details tab and the joined panel to that place. The cards are unchanged.
 - `repeatsTitle` decides whether the identified title is left out. Case, equivalent characters, spacing, punctuation and the same release year at the end of the name may differ. A different number, year, accent, edition, season or episode keeps the title. It compares two strings on the phone and changes nothing.
