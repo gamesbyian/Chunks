@@ -1,5 +1,7 @@
 # Technical completeness ledger — detailed product requirements annex
 
+**Owner-approved newcomer usability (2027-01-01):** [newcomer usability standard](NEWCOMER-USABILITY.md) owns NU01, the optional actual reviewed, licensed, size-bounded Local example download using one shared Universal Add and existing engine. N1–N8 clarify existing journeys and NT01–NT10 their measurable acceptance; they do not duplicate original or FI scores. Overall E2 includes one new unit, historical O denominator unchanged.
+
 **Owner-approved 2027-01-01 extension:** [FI01–FI18 and acceptance criteria](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) adds binding functional/user-experience outcomes and specific conditional feasibility investigations to this annex; reuse applicable existing IDs/owners, preserve exact qualification and existing future-platform conditions. Keep the 214 historical score projection plus ten assurance gates unchanged, as for LP/AY; every newly approved outcome still requires actual acceptance, no separate release gate or second backlog.
 
 **Implementation direction:** [existing-owner convergence](ARCHITECTURE.md#converge-existing-product-owners-during-functional-completion-2026-12-22) maps existing IDs to shared identity/settings/Add/receipt/policy/snapshot/publication/grant/media ownership. These are implementation directions for the enumerated behavior, not additional requirements or changes to the stable outcome denominator.

@@ -1,5 +1,7 @@
 # Functional completeness and intelligent usability expansion
 
+**Owner-approved newcomer refinement (2027-01-01):** [newcomer usability standard](NEWCOMER-USABILITY.md) applies across these FI requirements. The optional NU01 *real* small lawful example uses production Local Add/engine and is distinct from FI01 offline simulation; N1/N2/N3/N4/N6/N7/N8 shape the initial usability work, N5 informs connection slices, and NT cases define measurable integrated task acceptance. Newcomer/casual/expert feedback only on separate owner authorization; no duplicate beginner mode, UI owners or scoring of existing behavior.
+
 **Owner-approved product direction, 2027-01-01; specification and acceptance target, not implementation evidence or implementation dispatch.** [Decision](DECISIONS.md#d-functional-completeness-and-intelligent-usability-20270101) and [execution order](WORK-QUEUE.md#functional-completeness-and-intelligent-usability-expansion-2027-01-01). This annex is part of the one Chunks specification, not a competitive positioning exercise, new backlog or separate release gate. The subsequent owner-authorized [measurement revision](audits/V1-COMPLETION-REGISTER.md#expanded-functional-completion-baseline-2027-01-01) unifies this approved scope with the historical 214-gate functional/decision projection and other approved additions, preserving the original score and ten assurance gates. Track actual outcomes in the existing owning PR/issue, handoff and acceptance records. Nothing here is credited as shipped by being specified.
 
 ## Product principle
