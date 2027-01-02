@@ -66,6 +66,9 @@ internal fun CombinedSelectionActions(
         onClear = { controls.selected = emptySet() },
         onRun = commands::startOrStopSelected
     )
+    if (more && controls.selecting && controls.selected.isNotEmpty()) {
+        CombinedBatchCollections(controls, scope, view, coroutines)
+    }
     if (more && serverShown) CombinedSelectionRecoveryAction(
         scope.server, scope.serverId, controls.selected, visible, !controls.batchRunning, recovery.value, { recovery.value = it }
     ) { expectedServer ->

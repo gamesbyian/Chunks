@@ -152,6 +152,45 @@ object SlowDownloadDiagnosis {
     /** A read with a conclusive state can be explained immediately. */
     fun conclusiveNow(observation: UnifiedTransferObservation): Boolean = endState(observation) != null
 
+    /** The same exact, current inventory facts used by the interactive diagnosis. */
+    internal fun contextualReason(detail: UnifiedTransferDetail, quiet: List<Sample>): String? {
+        if (detail.readState != TransferDetailReadState.CURRENT) return null
+        val row = detail.observation ?: return null
+        return when {
+            row.hasError -> EndState.ERROR.finding.text
+            row.checkingExistingData == true || row.waitingToSeed || complete(row) -> null
+            row.waitingToDownload -> tr("model.slow_download_diagnosis.waiting_for_download_slot",
+                "Waiting for a download slot.")
+            row.started != true -> null
+            row.metadataPending == true -> tr("model.slow_download_diagnosis.waiting_for_file_list",
+                "Waiting for another participant to send the file list.")
+            !enoughWatched(quiet) || !quiet.all { it.downloadBytesPerSecond == 0L } -> null
+            quiet.last() != sample(detail) -> null
+            quiet.first().completedBytes == null || quiet.any { it.completedBytes != quiet.first().completedBytes } -> null
+            quiet.any { it.received != quiet.first().received } -> null
+            row.trackers?.let { it.total > 0 && it.failing == it.total } == true ->
+                tr("model.slow_download_diagnosis.all_trackers_report_errors",
+                    "All reported trackers have errors. Check how this transfer finds other participants.")
+            (row.swarm?.connectedPeers ?: row.peers) == 0 ->
+                tr("model.slow_download_diagnosis.no_current_peer_connections",
+                    "No other participants are connected right now.")
+            else -> tr("model.slow_download_diagnosis.no_progress_cause_unknown",
+                "The download hasn’t progressed in recent checks. The cause is still unknown.")
+        }
+    }
+
+    internal fun watchContext(samples: List<Sample>, detail: UnifiedTransferDetail): List<Sample> {
+        val row = detail.observation ?: return emptyList()
+        if (row.started != true || row.hasError || row.checkingExistingData == true || row.waitingToDownload ||
+            row.waitingToSeed || row.metadataPending == true || complete(row) || row.downloadBytesPerSecond != 0L)
+            return emptyList()
+        val watched = watchDetail(samples, detail)
+        val first = watched.firstOrNull() ?: return watched
+        val last = watched.last()
+        if (first.completedBytes != last.completedBytes || first.received != last.received) return listOf(last)
+        return if (watched.size > MIN_READS) listOf(first, last) else watched
+    }
+
     private data class CounterProgress(val growth: Long, val reset: Boolean)
 
     private inline fun List<Sample>.counterProgress(value: (Sample) -> Long?): CounterProgress? {
