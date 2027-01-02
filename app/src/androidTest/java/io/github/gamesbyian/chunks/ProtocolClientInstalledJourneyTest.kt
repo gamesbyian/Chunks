@@ -1740,6 +1740,12 @@ class ProtocolClientInstalledJourneyTest {
             clickOnce(ChunksSemantics.PROTOCOL_MOVE_RETIRE, "Finish move")
             waitFor("source retired", 60_000) { runBlocking { client.torrent(second.infoHashV1) } == null }
             stage("move-source-retired-independently")
+            // Chunks confirms the removal itself as well. Leaving Details before that stops its check, and an unconfirmed
+            // removal rightly blocks a copy back to this client.
+            val retired = ProtocolOperationReceiptOwner.Key(profileId, second.infoHashV1)
+            waitFor("source removal confirmed by Chunks", 60_000) {
+                ProtocolOperationReceipts.owner.receipt(retired)?.blocksWrites != true
+            }
             assertTrue("Local copy kept after retiring the source", local.status(second.infoHashV1) != null)
 
             // And back: the Local job's own Details move-only panel → the same remote client.

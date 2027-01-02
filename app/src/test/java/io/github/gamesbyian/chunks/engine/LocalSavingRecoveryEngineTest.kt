@@ -84,7 +84,7 @@ class LocalSavingRecoveryEngineTest {
             await("the interrupted save is noticed") { engine.saveResumeData(500); engine.savingProblem != null }
             val problem = engine.savingProblem!!
             assertNotNull("The last confirmed save stays known", problem.lastConfirmedAt)
-            assertNotNull(problem.retryAt)
+            assertTrue(problem.retrying)
             // The transfers stay readable and controllable, and a new Add says why it cannot be kept.
             assertEquals(setOf(first, second), engine.baseInventory().orEmpty().map { it.infoHash }.toSet())
             assertFalse(engine.status(second)!!.identityUnresolved)
@@ -113,6 +113,20 @@ class LocalSavingRecoveryEngineTest {
             assertFalse("No resurrection", rows.any { it.infoHash == second })
             assertArrayEquals(ByteArray(40_000) { 2 }, File(payload, "second.bin").readBytes())
         }
+    }
+
+    @Test fun aRecoveryDoesNotHideATransferThatOnlyARestartCanSettle() {
+        val engine = engine()
+        val first = engine.add(torrent("first.bin", 1)).infoHash
+        val second = engine.add(torrent("second.bin", 2)).infoHash
+        interrupt("SAVED", first)
+        await("the interrupted save is noticed") { engine.saveResumeData(500); engine.savingProblem != null }
+        val layouts = LocalTorrentEngine::class.java.getDeclaredField("layouts").apply { isAccessible = true }
+        (layouts.get(engine) as LocalFileLayouts).saveFailed(second)
+        repair()
+        assertTrue(engine.recoverSaving())
+        await("the other transfer is saved afresh") { engine.savingProblem?.lastConfirmedAt == null }
+        assertEquals(LocalSavingProblem(null, retrying = false, needRestart = 1), engine.savingProblem)
     }
 
     @Test fun anInterruptedRetirementIsFinishedOnceAndItsNeighbourKeepsSaving() {

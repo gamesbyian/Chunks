@@ -7,8 +7,7 @@ identity token. Every action in it, and in the local actions and workflows it ca
 import re, sys
 from pathlib import Path
 
-CREDENTIAL = re.compile(r"\$\{\{(?:(?!\}\}).)*\bsecrets\s*[.\[]|^\s*secrets:|^\s*(?:id-token|contents|packages|actions|pull-requests|issues):\s*write\b"
-                        r"|^\s*permissions:\s*write-all\b", re.M)
+CREDENTIAL = re.compile(r"\$\{\{(?:(?!\}\}).)*\bsecrets\s*[.\[]|^\s*secrets:|\b[a-z][a-z-]*['\"]?:\s*['\"]?write(?:-all)?\b", re.M)
 USES = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)", re.M)
 COMMIT = re.compile(r"[^@]+@[0-9a-f]{40}")
 

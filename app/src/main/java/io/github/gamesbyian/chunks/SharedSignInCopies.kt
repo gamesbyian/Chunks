@@ -19,12 +19,13 @@ import kotlinx.coroutines.withContext
 internal object SharedSignInCopies {
     const val LIFETIME_MS = 60 * 60_000L
     const val JOB_ID = 4115
+    private const val CLOCK_STEP_MS = 5 * 60_000L
 
     private fun holdsSignIns(name: String) = "$SIGN_IN_SUFFIX-" in name
 
-    /** Also true for a time in the future, which a changed clock can leave behind. */
+    /** A little newer than [now] is a copy made meanwhile. Much newer is a clock set back, which could keep it for long. */
     fun expired(file: File, now: Long = System.currentTimeMillis()): Boolean =
-        holdsSignIns(file.name) && now - file.lastModified() !in 0 until LIFETIME_MS
+        holdsSignIns(file.name) && now - file.lastModified() !in -CLOCK_STEP_MS until LIFETIME_MS
 
     /** Deletes expired copies and plans the next deletion while any copy is left. Blocking. */
     fun retire(context: Context, now: Long = System.currentTimeMillis()) {

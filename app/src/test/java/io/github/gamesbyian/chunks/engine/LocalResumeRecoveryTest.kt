@@ -9,7 +9,8 @@ import org.junit.Test
 
 class LocalResumeRecoveryTest {
     private var time = 1_000L
-    private val recovery = LocalResumeRecovery { time }
+    private var wall = 1_000L
+    private val recovery = LocalResumeRecovery(now = { wall }, elapsed = { time })
 
     @Test fun eachFailureWaitsLongerUpToALimitAndOnlyAConfirmedRecoveryStartsOver() {
         val waits = listOf(recovery.interrupted()) + List(11) { recovery.failed() }
@@ -27,13 +28,14 @@ class LocalResumeRecoveryTest {
         recovery.confirmed()
         time = 5_000
         recovery.interrupted()
-        assertEquals(LocalSavingProblem(5_000, 1_000, 7_000), recovery.problem)
+        assertEquals(LocalSavingProblem(1_000, retrying = true), recovery.problem)
         assertFalse(recovery.due())
+        wall = -10_000_000 // The device's clock was set back; the wait is not longer for it.
         time = 7_000
         assertTrue(recovery.due())
         recovery.answered("a") // An answer from before the reopening settles nothing.
         recovery.reopened(listOf("a", "b", "gone"))
-        assertEquals(LocalSavingProblem(5_000, 1_000, null), recovery.problem)
+        assertEquals(LocalSavingProblem(1_000, retrying = false), recovery.problem)
         assertFalse(recovery.due())
         recovery.confirmed()
         recovery.answered("a")

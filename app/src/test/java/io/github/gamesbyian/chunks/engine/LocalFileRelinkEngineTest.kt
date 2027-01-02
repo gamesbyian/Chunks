@@ -624,6 +624,7 @@ class LocalFileRelinkEngineTest {
         assertTrue("$result", result is LocalFileRelink.Relinked && !result.verified)
         assertTrue(device.status(hash)!!.error!!.contains("Saving the reattachment did not confirm"))
         assertBothNamesHeld(device, f, hash)
+        assertEquals("Its progress is not saved until a restart", 1, device.savingProblem?.needRestart)
         assertEquals(LocalCommandOutcome.REFUSED, device.recheckStopped(hash, 5_000).outcome)
         // A restart reopens what the store holds: the pending record, checked again from scratch.
         device.close(); engines.remove(device)

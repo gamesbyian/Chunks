@@ -24,7 +24,8 @@ class CredentialedActionPinsTest(unittest.TestCase):
 
     def test_each_kind_of_credential_requires_exact_commits(self):
         for credential in ("env:\n  A: ${{ secrets.a }}\n", "env:\n  A: ${{ format('{0}', secrets['a']) }}\n",
-                           "    secrets: inherit\n", "permissions:\n  contents: write\n", "permissions:\n  id-token: write\n"):
+                           "    secrets: inherit\n", "permissions:\n  contents: write\n", "permissions:\n  id-token: write\n",
+                           "permissions:\n  deployments: write\n", "permissions: {contents: write}\n", "permissions: write-all\n"):
             with self.subTest(credential):
                 for movable in ("actions/checkout@v4", "actions/checkout@main", "actions/checkout@" + "a" * 39):
                     self.assertIn(".github/workflows/one.yml", self.check(credential + f"      - uses: {movable}\n"))

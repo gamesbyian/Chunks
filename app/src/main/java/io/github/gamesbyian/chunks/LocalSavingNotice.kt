@@ -32,7 +32,11 @@ internal const val LOCAL_SAVING_NOTICE_TAG = "chunks.local.saving-problem"
 
 /** What is at risk while this device's transfer records are not being saved, since when, and what the person can do. */
 internal fun localSavingText(problem: LocalSavingProblem, time: (Long) -> String): String = when {
-    problem.retryAt == null -> tr("local_saving_notice.saving_works_again_this_device_is_saving",
+    !problem.retrying && problem.needRestart > 0 -> tr("local_saving_notice.transfers_not_saved_until_restart",
+        "Progress is not being saved for transfers whose new file locations could not be confirmed: {count}. Downloaded files " +
+        "are kept. Close Chunks completely and open it again to settle them; their latest progress may then need checking again.",
+        problem.needRestart)
+    !problem.retrying -> tr("local_saving_notice.saving_works_again_this_device_is_saving",
         "Saving works again. This device is now saving each transfer's current progress.")
     problem.lastConfirmedAt == null -> tr("local_saving_notice.this_device_is_not_saving_transfer_changes",
         "This device is not saving transfer changes. Running transfers continue and downloaded files are kept, but if the app " +
@@ -50,9 +54,9 @@ internal fun LocalSavingNotice(problem: LocalSavingProblem?, recover: () -> Bool
     var trying by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag(LOCAL_SAVING_NOTICE_TAG), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(localSavingText(problem) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) },
-            color = if (problem.retryAt == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+            color = if (!problem.retrying && problem.needRestart == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (problem.retryAt != null) OutlinedButton(onClick = {
+        if (problem.retrying) OutlinedButton(onClick = {
             trying = true
             scope.launch {
                 try { withContext(Dispatchers.IO) { recover() } }

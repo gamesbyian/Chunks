@@ -152,6 +152,8 @@ class PortableSignInsTest {
         assertTrue(file.setLastModified(System.currentTimeMillis() - 55 * 60_000L))
         SharedSignInCopies.retire(app)
         assertFalse(SharedSignInCopies.expired(file))
+        assertFalse("made while an older copy was being deleted", SharedSignInCopies.expired(file, file.lastModified() - 1_000))
+        assertTrue("a clock set far back", SharedSignInCopies.expired(file, file.lastModified() - 60 * 60_000L))
         assertTrue("the receiving app still needs it", file.exists())
         // After that it cannot be opened, even if Android has not run the deletion yet.
         assertTrue(file.setLastModified(System.currentTimeMillis() - 61 * 60_000L))

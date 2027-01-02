@@ -19,6 +19,9 @@ internal object SeedingAddChoice {
         return SeedingRuleStore(context).load().rulesFor(environment)
     }
 
+    private val unsaved get() = tr("seeding.seeding_add_choice.last_change_to_the_rules_is_not_saved",
+        "the last change to your seeding rules is not saved yet")
+
     private fun SeedingRuleStore.Snapshot.rulesFor(environment: String): List<SeedingRule> =
         if (unreadable) emptyList() else rules.filter { it.appliesTo(environment) }
 
@@ -27,11 +30,13 @@ internal object SeedingAddChoice {
 
     /** Choices for a client that enforces the limits itself; a rule it cannot hold exactly says why. */
     fun nativeOptions(context: Context, environment: String): List<Option> {
-        val rules = rulesFor(context, environment)
+        val store = SeedingRuleStore(context)
+        val rules = store.load().rulesFor(environment)
         if (rules.isEmpty()) return emptyList()
+        val held = unsaved.takeIf { store.unconfirmed() }
         return listOf(Option(null, tr("seeding.seeding_add_choice.aria2s_own_settings", "aria2’s own settings"), tr("seeding.seeding_add_choice.aria2s_defaults_for_new_transfers_apply",
             "aria2’s defaults for new transfers apply."))) + rules.map {
-            Option(it.id, it.name, it.policy.describe(), nativeRefusal(it.policy))
+            Option(it.id, it.name, it.policy.describe(), held ?: nativeRefusal(it.policy))
         }
     }
 
@@ -49,7 +54,7 @@ internal object SeedingAddChoice {
 
     /** The limits of rule [ruleId] as aria2 takes them; null when it is gone or cannot be held exactly. */
     fun nativeLimits(context: Context, environment: String, ruleId: String): ClientSeedingLimits? =
-        rulesFor(context, environment).firstOrNull { it.id == ruleId }?.policy
+        SeedingRuleStore(context).forAutomation()?.rulesFor(environment)?.firstOrNull { it.id == ruleId }?.policy
             ?.takeIf { nativeRefusal(it) == null }?.let(::limits)
 
     internal fun nativeStore(context: Context, profileId: String) =
@@ -71,9 +76,11 @@ internal object SeedingAddChoice {
      * without one it can name only this client's saved default.
      */
     fun options(context: Context, environment: String, torrent: ByteArray? = null): List<Option> {
-        val snapshot = SeedingRuleStore(context).load()
+        val store = SeedingRuleStore(context)
+        val snapshot = store.load()
         val rules = snapshot.rulesFor(environment)
         if (rules.isEmpty()) return emptyList()
+        val held = unsaved.takeIf { store.unconfirmed() }
         val fallback = snapshot.defaults[environment] ?: SeedingPolicy()
         val resolved = torrent?.let { automatic(it, environment, rules, fallback) }
         val automatic = if (resolved == null) Option(null, tr("seeding.seeding_add_choice.automatic_saved_rules_and_default",
@@ -85,7 +92,7 @@ internal object SeedingAddChoice {
             "this client’s default")),
             resolved.policy.describe())
         return listOf(automatic) +
-            rules.map { Option(it.id, it.name, it.policy.describe()) }
+            rules.map { Option(it.id, it.name, it.policy.describe(), held) }
     }
 
     /** Null when the file's trackers cannot be read exactly; Automatic then stays general. */
@@ -129,7 +136,11 @@ internal object SeedingAddChoice {
      * key the controller reads: the local seeding identity, or a client's lower-case hash.
      */
     fun assign(context: Context, environment: String, transferKey: String?, ruleId: String): String {
-        val rule = rulesFor(context, environment).firstOrNull { it.id == ruleId }
+        val rules = SeedingRuleStore(context)
+        if (rules.unconfirmed()) return tr("seeding.seeding_add_choice.the_chosen_rule_was_not_applied_because",
+            "The chosen seeding rule was not applied, because the last change to your rules is not saved yet. No rule acts on " +
+                "this transfer until it is.")
+        val rule = rules.load().rulesFor(environment).firstOrNull { it.id == ruleId }
             ?: return tr("seeding.seeding_add_choice.the_chosen_seeding_rule_is_no_longer",
                 "The chosen seeding rule is no longer available, so your saved rules and default apply.")
         val notSaved = tr("seeding.seeding_add_choice.the_seeding_rule_was_not_saved_for",

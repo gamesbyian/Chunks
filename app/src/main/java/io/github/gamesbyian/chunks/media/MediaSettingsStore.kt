@@ -107,6 +107,9 @@ class MediaSettingsStore internal constructor(
         fun whileUnconfirmed(old: MediaPrivacySettings, new: MediaPrivacySettings) = old.copy(
             onlineLookupConsent = old.onlineLookupConsent && new.onlineLookupConsent,
             automaticLookup = old.automaticLookup && new.automaticLookup,
+            showArtwork = old.showArtwork && new.showArtwork,
+            largeListArtwork = old.largeListArtwork && new.largeListArtwork,
+            showSimilarTransfers = old.showSimilarTransfers && new.showSimilarTransfers,
             downloadArtwork = old.downloadArtwork && new.downloadArtwork,
             artworkOnMeteredNetwork = old.artworkOnMeteredNetwork && new.artworkOnMeteredNetwork,
             disabledProviders = old.disabledProviders + new.disabledProviders,

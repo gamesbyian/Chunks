@@ -32,18 +32,20 @@ class LocalSavingNoticeTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun eachStateSaysWhatIsAtRiskAndWhenItWasLastSafe() {
-        val never = localSavingText(LocalSavingProblem(1, null, 9)) { error("no time is known") }
-        val since = localSavingText(LocalSavingProblem(1, 5, 9)) { "at $it" }
-        val saving = localSavingText(LocalSavingProblem(1, 5, null)) { "at $it" }
+        val never = localSavingText(LocalSavingProblem(null, true)) { error("no time is known") }
+        val since = localSavingText(LocalSavingProblem(5, true)) { "at $it" }
+        val saving = localSavingText(LocalSavingProblem(5, false)) { "at $it" }
         assertTrue(since, "at 5" in since)
         for (text in listOf(never, since)) assertTrue(text, "downloaded files are kept" in text && "may need checking" in text)
         assertFalse(saving, "not saving" in saving)
+        val restart = localSavingText(LocalSavingProblem(5, false, needRestart = 2)) { "at $it" }
+        assertTrue(restart, "not being saved" in restart && ": 2" in restart && "open it again" in restart)
     }
 
     @Test fun tryingAgainRunsOnceAtATimeAndAFailureLeavesTheNotice() {
         val release = CountDownLatch(1)
         val tries = AtomicInteger()
-        var problem by mutableStateOf<LocalSavingProblem?>(LocalSavingProblem(1, 5, 9))
+        var problem by mutableStateOf<LocalSavingProblem?>(LocalSavingProblem(5, true))
         compose.setContent {
             ChunksTheme { LocalSavingNotice(problem) { tries.incrementAndGet(); release.await(); error("still failing") } }
         }
@@ -55,7 +57,7 @@ class LocalSavingNoticeTest {
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("Try saving again").assertExists() }.isSuccess }
         assertEquals(1, tries.get())
 
-        problem = LocalSavingProblem(1, 5, null)
+        problem = LocalSavingProblem(5, false)
         compose.onNodeWithText("Saving works again", substring = true).assertExists()
         compose.onNodeWithText("Try saving again").assertDoesNotExist()
         problem = null

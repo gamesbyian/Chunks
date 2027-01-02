@@ -26,8 +26,8 @@ class SeedingAddChoiceTest {
 
     @Test fun onlyRulesForThatEnvironmentAreOffered() {
         rules("remote:a")
-        assertTrue(SeedingAddChoice.rulesFor(context, LocalSeeding.ENVIRONMENT).isEmpty())
-        assertEquals(listOf("r1"), SeedingAddChoice.rulesFor(context, "remote:a").map { it.id })
+        assertTrue(SeedingAddChoice.options(context, LocalSeeding.ENVIRONMENT).isEmpty())
+        assertEquals(listOf(null, "r1"), SeedingAddChoice.options(context, "remote:a").map { it.id })
         assertTrue(SeedingAddChoice.assign(context, LocalSeeding.ENVIRONMENT, hash, "r1").contains("no longer available"))
         assertNull(local().get(hash))
     }
@@ -49,6 +49,24 @@ class SeedingAddChoiceTest {
         assertTrue(local().put(hash, unresolved))
         assertTrue(SeedingAddChoice.assign(context, LocalSeeding.ENVIRONMENT, hash, "r1").contains("not saved"))
         assertEquals(unresolved, local().get(hash))
+    }
+
+    @Test fun aRuleWhoseLastChangeIsNotSavedIsNotAppliedToANewTransfer() {
+        rules("remote:a")
+        val failing = io.github.gamesbyian.chunks.InterruptedPreferences(context)
+        val store = SeedingRuleStore(failing)
+        failing.failing = true
+        assertTrue(!store.update { saved ->
+            saved.copy(rules = saved.rules.map { it.copy(policy = SeedingPolicy(ratioGoal = BigDecimal("3"))) }) })
+        assertTrue(SeedingAddChoice.assign(failing, "remote:a", hash, "r1").contains("not applied"))
+        assertNull(PreferencesAssignmentStore(failing, "remote:a").get(hash))
+        assertNull(SeedingAddChoice.nativeLimits(failing, "remote:a", "r1"))
+        for (options in listOf(SeedingAddChoice.options(failing, "remote:a"), SeedingAddChoice.nativeOptions(failing, "remote:a")))
+            assertTrue(options.single { it.id == "r1" }.refusal!!.contains("not saved yet"))
+        failing.failing = false
+        assertTrue(store.retry())
+        SeedingAddChoice.assign(failing, "remote:a", hash, "r1")
+        assertEquals(BigDecimal("3"), PreferencesAssignmentStore(failing, "remote:a").get(hash)!!.policy!!.ratioGoal)
     }
 
     @Test fun eachOptionSaysWhichLimitsItWouldApply() {

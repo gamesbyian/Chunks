@@ -5,10 +5,11 @@ package io.github.gamesbyian.chunks.engine
  * [lastConfirmedAt] is the last save known to be durable in this engine session, if there was one.
  */
 internal data class LocalSavingProblem(
-    val since: Long,
     val lastConfirmedAt: Long?,
-    /** When Chunks next tries by itself; null while it waits for the reopened records to be saved afresh. */
-    val retryAt: Long?
+    /** Storage is still refusing, and Chunks tries again by itself. False once the records are only being saved afresh. */
+    val retrying: Boolean,
+    /** Transfers whose file layout has an unconfirmed save. Only the next engine start can tell which layout was saved. */
+    val needRestart: Int = 0
 )
 
 /**
@@ -19,39 +20,42 @@ internal data class LocalSavingProblem(
  *
  * It decides only timing and what is owed. The engine serializes the work itself with its own locks.
  */
-internal class LocalResumeRecovery(private val now: () -> Long = System::currentTimeMillis) {
-    private var since: Long? = null
+internal class LocalResumeRecovery(
+    private val now: () -> Long = System::currentTimeMillis,
+    /** Waits are measured here, so setting the device's clock back cannot stretch one. */
+    private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 }
+) {
+    private var interrupted = false
     private var lastConfirmedAt: Long? = null
     private var attempts = 0
     private var retryAt: Long? = null
     private val owed = LinkedHashSet<String>()
 
     @get:Synchronized val problem: LocalSavingProblem?
-        get() = since?.let { LocalSavingProblem(it, lastConfirmedAt, retryAt) }
+        get() = if (interrupted) LocalSavingProblem(lastConfirmedAt, retrying = retryAt != null) else null
 
     /** A save stopped confirming. Returns how long to wait before the next attempt. */
     @Synchronized fun interrupted(): Long {
-        val time = now()
-        if (since == null) since = time
+        interrupted = true
         owed.clear()
-        return postpone(time)
+        return postpone()
     }
 
     /** An attempt could not account for every record. */
-    @Synchronized fun failed(): Long = postpone(now())
+    @Synchronized fun failed(): Long = postpone()
 
-    private fun postpone(time: Long): Long {
+    private fun postpone(): Long {
         val wait = (FIRST_WAIT_MS shl attempts.coerceAtMost(MAX_DOUBLINGS)).coerceAtMost(LONGEST_WAIT_MS)
         attempts++
-        retryAt = time + wait
+        retryAt = elapsed() + wait
         return wait
     }
 
-    @Synchronized fun due(): Boolean = retryAt?.let { it <= now() } == true
+    @Synchronized fun due(): Boolean = retryAt?.let { it <= elapsed() } == true
 
     /** The records are readable and accounted for. [checkpoints] are the live transfers that must be saved again. */
     @Synchronized fun reopened(checkpoints: Collection<String>) {
-        if (since == null) return
+        if (!interrupted) return
         retryAt = null
         owed.clear()
         owed += checkpoints
@@ -73,12 +77,12 @@ internal class LocalResumeRecovery(private val now: () -> Long = System::current
 
     private fun settle() {
         if (owed.isNotEmpty()) return
-        since = null
+        interrupted = false
         attempts = 0
     }
 
     @Synchronized fun clear() {
-        since = null
+        interrupted = false
         lastConfirmedAt = null
         attempts = 0
         retryAt = null

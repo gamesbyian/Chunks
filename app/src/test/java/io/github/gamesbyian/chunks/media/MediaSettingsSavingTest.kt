@@ -73,6 +73,15 @@ class MediaSettingsSavingTest {
         assertTrue(store(context.restart()).load().onlineLookupConsent)
     }
 
+    @Test fun everySwitchThatWasTurnedOffStaysOffAndNoneTurnsOnUnsaved() {
+        val on = MediaPrivacySettings().copy(onlineLookupConsent = true, automaticLookup = true, showArtwork = true,
+            downloadArtwork = true, artworkOnMeteredNetwork = true, largeListArtwork = true, showSimilarTransfers = true)
+        val off = on.copy(onlineLookupConsent = false, automaticLookup = false, showArtwork = false,
+            downloadArtwork = false, artworkOnMeteredNetwork = false, largeListArtwork = false, showSimilarTransfers = false)
+        assertEquals(off, MediaSettingsStore.whileUnconfirmed(on, off))
+        assertEquals(off, MediaSettingsStore.whileUnconfirmed(off, on))
+    }
+
     @Test fun aRestartBeforeTheRetryBringsTheOldChoiceBackAsTheNoticeSays() {
         val store = store()
         assertTrue(store.setTmdbCredential(key))

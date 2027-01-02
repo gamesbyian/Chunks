@@ -671,7 +671,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     @Volatile private var resumeEvents: LocalResumeStore? = null
     private val resumeRecovery = LocalResumeRecovery()
     /** Set while this device's transfer records are not being saved. */
-    internal val savingProblem: LocalSavingProblem? get() = resumeRecovery.problem
+    internal val savingProblem: LocalSavingProblem? get() {
+        val needRestart = layouts.indeterminateCount
+        return resumeRecovery.problem?.copy(needRestart = needRestart)
+            ?: if (needRestart > 0) LocalSavingProblem(null, retrying = false, needRestart) else null
+    }
 
     // Cache flushes need the same handle-bound completion semantics as resume
     // saves. In particular, a late alert for a removed torrent must never
@@ -1617,7 +1621,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             if (resumeEvents === store) scheduleSavingRecovery(resumeRecovery.failed())
             return false
         }
-        if (resumeRecovery.problem?.retryAt == null) return true
+        if (resumeRecovery.problem?.retrying != true) return true
         synchronized(this) {
             if (!started || resumeEvents !== store) return false
             try {

@@ -1,4 +1,4 @@
-{"catalog":"en-3e09949c427e","messages":{
+{"catalog":"en-115cd24ef485","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -7745,6 +7745,7 @@
 "local_saving_notice.saving_works_again_this_device_is_saving":["Saving works again. This device is now saving each transfer's current progress.","LocalSavingNotice",1],
 "local_saving_notice.this_device_is_not_saving_transfer_changes":["This device is not saving transfer changes. Running transfers continue and downloaded files are kept, but if the app closes now, recent progress may need checking again. Chunks keeps trying. Free some storage if it is low.","LocalSavingNotice",1],
 "local_saving_notice.this_device_last_saved_transfer_changes_at":["This device last saved transfer changes at {time}. Running transfers continue and downloaded files are kept, but if the app closes now, progress since then may need checking again. Chunks keeps trying. Free some storage if it is low.","LocalSavingNotice",1,1],
+"local_saving_notice.transfers_not_saved_until_restart":["Progress is not being saved for transfers whose new file locations could not be confirmed: {count}. Downloaded files are kept. Close Chunks completely and open it again to settle them; their latest progress may then need checking again.","LocalSavingNotice",1,1],
 "local_saving_notice.try_saving_again":["Try saving again","LocalSavingNotice",1],
 "local_saving_notice.trying":["Trying…","LocalSavingNotice",1],
 "local_screen_inventory_producer.saved_transfer_records_could_not_be_restored":["{count} saved transfer record(s) could not be restored and were left untouched.","LocalScreenInventoryProducer",1,1],
@@ -15247,8 +15248,10 @@
 "seeding.seeding_add_choice.its_seeding_rule_is_saved_and_applies":["Its seeding rule is saved and applies once Smart Seeding is on for that client","seeding/SeedingAddChoice",1],
 "seeding.seeding_add_choice.its_seeding_rule_was_not_carried_the":["Its seeding rule was not carried: the copy already has its own","seeding/SeedingAddChoice",1],
 "seeding.seeding_add_choice.its_seeding_rule_was_not_saved_for":["Its seeding rule was not saved for the copy","seeding/SeedingAddChoice",1],
+"seeding.seeding_add_choice.last_change_to_the_rules_is_not_saved":["the last change to your seeding rules is not saved yet","seeding/SeedingAddChoice",1],
 "seeding.seeding_add_choice.seeding_rule_for_this_transfer":["Seeding rule for this transfer: {ruleName}.","seeding/SeedingAddChoice",1,1],
 "seeding.seeding_add_choice.seeding_rule_saved_for_this_transfer_it":["Seeding rule {ruleName} saved for this transfer. It applies once Smart Seeding is on for this client.","seeding/SeedingAddChoice",1,1],
+"seeding.seeding_add_choice.the_chosen_rule_was_not_applied_because":["The chosen seeding rule was not applied, because the last change to your rules is not saved yet. No rule acts on this transfer until it is.","seeding/SeedingAddChoice",1],
 "seeding.seeding_add_choice.the_chosen_seeding_rule_is_no_longer":["The chosen seeding rule is no longer available, so your saved rules and default apply.","seeding/SeedingAddChoice",1],
 "seeding.seeding_add_choice.the_seeding_rule_was_not_saved_for":["The seeding rule {ruleName} was not saved for this transfer. Your saved rules and default apply.","seeding/SeedingAddChoice",1,1],
 "seeding.seeding_add_choice.this_clients_default":["this client’s default","seeding/SeedingAddChoice",1],
