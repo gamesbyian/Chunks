@@ -79,6 +79,17 @@ class LocalStoppedSwarmInstrumentedTest {
         }
     }
 
+    /** Diagnostic only: the exact-case workflow asks for many plain transfers to find a rare stall. */
+    @Test fun repeatedPlainTransfersFinishInTime() {
+        val rounds = InstrumentationRegistry.getArguments().getString("chunksSwarmRounds")?.toIntOrNull() ?: 0
+        org.junit.Assume.assumeTrue(rounds in 1..200)
+        val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        repeat(rounds) {
+            val root = Files.createTempDirectory(parent.toPath(), "transfer").toFile().canonicalFile
+            try { io.github.gamesbyian.chunks.engine.PeerTransferWitness.round(root, 10_000) } finally { root.deleteRecursively() }
+        }
+    }
+
     @Test fun activeNativePeerContention() {
         val parent = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val temp = org.junit.rules.TemporaryFolder.builder().parentFolder(parent).assureDeletion().build()
@@ -503,19 +514,12 @@ class LocalStoppedSwarmInstrumentedTest {
                 LocalTorrentEngine(config.copy(stateDirectory = if (destinationIdentity == null) null else File(root, "receiver-state"))).use { receiver ->
                     receiver.start()
                     val peer = java.net.InetSocketAddress("127.0.0.1", seed.listenPort())
-                    val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
-                        else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
-                    assertTrue(added is LocalAddResult.AddedStopped)
-                    assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
-                    val end = System.nanoTime() + 30_000_000_000L
-                    while (receiver.status(hash)?.progressPpm != 1_000_000 ||
-                        (seed.status(hash)?.payloadUploadedBytes ?: 0) < bytes.size) {
-                        check(System.nanoTime() < end) {
-                            val got = receiver.status(hash); val gave = seed.status(hash)
-                            "No independent peer transfer: receiver ${got?.state} ${got?.progressPpm} ppm, received " +
-                                "${got?.payloadDownloadedBytes}; seed ${gave?.state} stopped=${gave?.stopped}, sent ${gave?.payloadUploadedBytes}"
-                        }
-                        Thread.sleep(80)
+                    io.github.gamesbyian.chunks.engine.PeerTransferWitness(seed, receiver).use { witness ->
+                        val added = if (destinationIdentity == null) receiver.addStopped(right, receive, listOf(peer))
+                            else receiver.addStoppedChecked(right, receive, destinationIdentity, listOf(peer))
+                        assertTrue(added is LocalAddResult.AddedStopped)
+                        assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
+                        witness.await(hash, bytes.size.toLong())
                     }
                     assertTrue(receiver.flushCompletedForLibraryRead(hash))
                     assertArrayEquals(bytes, File(receive, "data.bin").readBytes())

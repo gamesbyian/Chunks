@@ -78,6 +78,18 @@ def safe_storage_cap_log(lines) -> list[str]:
     return _bounded_log(lines, STORAGE_CAP_LOG, 3)
 
 
+# Counts, state names and native error numbers from two loopback engines; no address, hash or path.
+_PEER_SIDE = r" connects=\d{1,6} drops=\d{1,6} last=(none|-?\d{1,6}/-?\d{1,4}/[A-Za-z0-9_]{1,20})"
+PEER_TRANSFER_LOG = re.compile(
+    r"CHUNKS_SAFE_DIAG peer-transfer stage=(limit|late|never) ms=\d{1,7} samePort=(true|false)"
+    r" receiver=[A-Z_a-z]{1,24} ppm=(null|\d{1,7}) received=(null|\d{1,12})" + _PEER_SIDE
+    + r" seed=[A-Z_a-z]{1,24} stopped=(true|false|null) sent=(null|\d{1,12})" + _PEER_SIDE + r"\Z")
+
+
+def safe_peer_transfer_log(lines) -> list[str]:
+    return _bounded_log(lines, PEER_TRANSFER_LOG, 6)
+
+
 # Accept only the fixed disposable artwork fields even if logcat prefixes them.
 ARTWORK_LOG = re.compile(
     r"CHUNKS_SAFE_DIAG (artwork-toggle attempted=(true|false) callbacks=[0-3]"
@@ -767,6 +779,7 @@ if __name__ == "__main__":
         "--safe-discovery-open-log": safe_discovery_open_log,
         "--safe-compose-action-log": safe_compose_action_log,
         "--safe-storage-cap-log": safe_storage_cap_log,
+        "--safe-peer-transfer-log": safe_peer_transfer_log,
         "--safe-watched-picker-focus-owner-log": safe_watched_picker_focus_owner_log,
         "--safe-clipboard-focus-owner-log": safe_clipboard_focus_owner_log,
     }

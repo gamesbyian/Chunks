@@ -1,5 +1,8 @@
 {
   "runs_in": {
+    "tools/ci_exact_case_diagnostic.py": [
+      "LocalStoppedSwarmInstrumentedTest#repeatedPlainTransfersFinishInTime"
+    ],
     "tools/android10_downloads_instrumentation.sh": [
       "Android10StoragePermissionDialogInstrumentedTest#allowingTheSystemDialogSwitchesNewAddsToSharedDownloads"
     ],

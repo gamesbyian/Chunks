@@ -88,7 +88,13 @@ case "$tier" in
     [[ "$version" == "0.1.0-dev+${GITHUB_SHA:0:12}" ]]
     raw="$RUNNER_TEMP/chunks-exact-case-raw.txt"
     trap 'rm -f -- "$raw"' EXIT
-    timeout --kill-after=15s 4m adb shell am instrument --user 0 -w -r \
+    limit=4m
+    extra=()
+    if [[ "$alias_name" == peer-transfer-repeat ]]; then
+      limit=14m
+      extra=(-e chunksSwarmRounds 150)
+    fi
+    timeout --kill-after=15s "$limit" adb shell am instrument --user 0 -w -r "${extra[@]}" \
       -e class "$selector" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" > "$raw" 2>&1 || status=$?
     if [[ "$alias_name" == discovery-* ]]; then
       discovery_log="$(timeout 10s adb logcat -d -v raw -s 'ChunksFocusWitness:I' '*:S' 2>/dev/null || true)"
@@ -119,6 +125,10 @@ case "$tier" in
     if [[ "$alias_name" == local-storage-cap ]]; then
       (timeout 10s adb logcat -d -v raw -s ChunksStorageWitness:I '*:S' 2>/dev/null || true) |
         python3 tools/parse_instrumentation_stream.py --safe-storage-cap-log > "$out/storage-cap.txt"
+    fi
+    if [[ "$alias_name" == peer-transfer-repeat ]]; then
+      (timeout 10s adb logcat -d -v raw -s ChunksStorageWitness:I '*:S' 2>/dev/null || true) |
+        python3 tools/parse_instrumentation_stream.py --safe-peer-transfer-log | tee "$out/peer-transfer.txt"
     fi
     if [[ "$alias_name" == external-source-refusal ]]; then
       # The guest is disposable and this alias runs one case. Publish only the
