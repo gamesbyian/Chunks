@@ -25,6 +25,16 @@ internal class LocalFileLayouts(states: LocalRegistrationStates, private val pro
     private val indeterminate: MutableSet<String> = states.set(LocalRegistrationStates.Ends.WITH_SESSION)
     /** Confirmed by a check, and being saved and read back. Nothing else may change the transfer until then. */
     private val staged = states.map<LocalRetainedFileMap.Record>(LocalRegistrationStates.Ends.WITH_SESSION)
+    /** Only a save promotion of an already admitted pending layout can recover without replacing the native handle. */
+    private val readbackOwners = states.map<LocalFolderOwner>(LocalRegistrationStates.Ends.WITH_SESSION)
+
+    fun pendingReadbacks(): Map<String, LocalFolderOwner> = readbackOwners.toMap()
+
+    fun restoredPending(key: String, owner: LocalFolderOwner) {
+        if (problems[key] != savingUnconfirmed || !readbackOwners.remove(key, owner)) return
+        indeterminate.remove(key)
+        holdForCheck(key)
+    }
 
     operator fun get(key: String): LocalRetainedFileMap.Record? = current[key]
     fun isStaged(key: String) = staged.containsKey(key)
@@ -95,10 +105,13 @@ internal class LocalFileLayouts(states: LocalRegistrationStates, private val pro
     }
 
     /** As [saveFailed], for the exact [record] that was staged; another one is left alone. Always false, as the answer. */
-    fun saveFailed(key: String, record: LocalRetainedFileMap.Record): Boolean {
+    fun saveFailed(key: String, record: LocalRetainedFileMap.Record, owner: LocalFolderOwner? = null): Boolean {
         if (staged[key] !== record) return false
         indeterminate += key
         staged.remove(key)
+        val previous = current[key]
+        if (owner != null && previous != null && !previous.verified && previous.prior != null &&
+            previous.map == record.map && previous.identities == record.identities) readbackOwners[key] = owner
         problems[key] = savingUnconfirmed
         return false
     }

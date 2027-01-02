@@ -9,7 +9,8 @@ internal data class LocalSavingProblem(
     /** Storage is still refusing, and Chunks tries again by itself. False once the records are only being saved afresh. */
     val retrying: Boolean,
     /** Transfers whose file layout has an unconfirmed save. Only the next engine start can tell which layout was saved. */
-    val needRestart: Int = 0
+    val needRestart: Int = 0,
+    val canCheckLayout: Boolean = false
 )
 
 /**

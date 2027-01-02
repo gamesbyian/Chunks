@@ -32,6 +32,8 @@ internal const val LOCAL_SAVING_NOTICE_TAG = "chunks.local.saving-problem"
 
 /** What is at risk while this device's transfer records are not being saved, since when, and what the person can do. */
 internal fun localSavingText(problem: LocalSavingProblem, time: (Long) -> String): String = when {
+    !problem.retrying && problem.canCheckLayout -> tr("local_saving_notice.check_saved_file_locations",
+        "Chunks couldn’t confirm the saved file locations. Check them now. If Chunks still can’t confirm them, close and reopen the app.")
     !problem.retrying && problem.needRestart > 0 -> tr("local_saving_notice.transfers_not_saved_until_restart",
         "Progress is not being saved for transfers whose new file locations could not be confirmed: {count}. Downloaded files " +
         "are kept. Close Chunks completely and open it again to settle them; their latest progress may then need checking again.",
@@ -56,7 +58,7 @@ internal fun LocalSavingNotice(problem: LocalSavingProblem?, recover: () -> Bool
         Text(localSavingText(problem) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) },
             color = if (!problem.retrying && problem.needRestart == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (problem.retrying) OutlinedButton(onClick = {
+        if (problem.retrying || problem.canCheckLayout) OutlinedButton(onClick = {
             trying = true
             scope.launch {
                 try { withContext(Dispatchers.IO) { recover() } }
@@ -66,7 +68,8 @@ internal fun LocalSavingNotice(problem: LocalSavingProblem?, recover: () -> Bool
             }
         }, enabled = !trying, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (trying) tr("local_saving_notice.trying", "Trying…")
-                else tr("local_saving_notice.try_saving_again", "Try saving again"))
+                else if (problem.retrying) tr("local_saving_notice.try_saving_again", "Try saving again")
+                else tr("local_saving_notice.check_saved_locations", "Check saved locations"))
         }
     }
 }
