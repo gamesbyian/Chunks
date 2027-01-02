@@ -633,3 +633,7 @@ The combined list can sort by **Date finished** and show a **Finished date** fie
 The list can also sort by and show the amount uploaded, the last activity and the place in the client's queue, and sort by time left (2026-12-25). Time left uses the speed at that moment, so a transfer that receives nothing has none. rTorrent and aria2 record no last activity, rTorrent has no queue, and BiglyBT rows show none of these three yet. A missing value shows "Not reported" and sorts last.
 
 rTorrent rows also carry connected peers and seeds, so the Peers and Seeds sorts and fields work for it. rTorrent itself keeps no add time that survives a restart. ruTorrent and Flood record one in the custom value `addtime`; Chunks reads it and records it on its own rTorrent adds. Transfers added in another way show no added date.
+
+## Batch 12 actionable speed and limits (owner approved 2027-01-02)
+
+Apply the [binding item 6 workflow, investigation and acceptance](WORK-QUEUE.md#batch-12-item-6-actionable-transfer-speed-and-seeding-limits-owner-approved-2027-01-02): supported individual speed and seeding controls directly in Details, native controls independent of Smart Seeding, truthful unsupported/inherited states, exact-client global settings shortcut, compact history and no raw endpoint prose. Preserve existing capability, scope, rule precedence and independent readback. Source investigation and corrective implementation await dispatch; no new acceptance credit.
