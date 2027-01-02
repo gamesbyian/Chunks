@@ -1,4 +1,4 @@
-{"catalog":"en-e5bfc4808778","messages":{
+{"catalog":"en-721043fcc277","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -13340,6 +13340,9 @@
 "reviewed_queue_order_actions.copy_reviewed_queue_order":["Copy reviewed queue order","ReviewedQueueOrderActions",3],
 "reviewed_queue_order_actions.could_not_read_a_complete_native_queue":["Could not read a complete native queue of up to {queueReviewLimit} transfers. Check that native queueing is enabled and every transfer has a supported identity.","ReviewedQueueOrderActions",3,1],
 "reviewed_queue_order_actions.download_queue_position_of_stopped_seeds_outside":["Download queue · position {position} of {queueCount}. {state} {allStopped, select, yes {Stopped seeds} other {Seeds}} outside this order · {excludedSeeds}.","ReviewedQueueOrderActions",3,1],
+"reviewed_queue_order_actions.drag_current_position":["Current position {position} of {count}","ReviewedQueueOrderActions",3,1],
+"reviewed_queue_order_actions.drag_proposed_position":["Proposed position {position} of {count}","ReviewedQueueOrderActions",3,1],
+"reviewed_queue_order_actions.drag_transfer_position":["Drag up or down to move this transfer","ReviewedQueueOrderActions",3],
 "reviewed_queue_order_actions.full_client_queue_position_of":["Full client queue · position {position} of {queueCount}. {state}","ReviewedQueueOrderActions",3,1],
 "reviewed_queue_order_actions.move_one_position_earlier":["Move one position earlier…","ReviewedQueueOrderActions",3],
 "reviewed_queue_order_actions.move_one_position_later":["Move one position later…","ReviewedQueueOrderActions",3],
