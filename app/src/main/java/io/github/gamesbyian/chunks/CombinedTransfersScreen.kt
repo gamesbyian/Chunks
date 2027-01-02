@@ -19,8 +19,6 @@ import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,12 +40,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
 import io.github.gamesbyian.chunks.engine.LocalSavingProblem
@@ -518,7 +517,117 @@ internal fun CombinedTransfersScreen(
     /** Authenticated read-only profiles for additional remote protocols. */
     protocolProfiles: List<CombinedReadOnlyProtocolProfile> = emptyList(),
     /** The host checks the captured saved record or transient session against live ownership. */
-    protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean = { true }
+    protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean = { true },
+    onClientLimitSettings: ((NativeClientSettingsTarget) -> Unit)? = null,
+    onSeedingRules: (() -> Unit)? = null
+) {
+    val split = splitTransferDetails(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale)
+    Layout(modifier = Modifier.fillMaxSize(), content = {
+        CombinedTransfersContent(
+            server, savedProfiles, onOpenLocal, onOpenServer,
+            onAddToRemoteClient, onOpenTransfer, onBack, showNavigationFooter,
+            listState, searchState, initialAddSearch, onManualSearchEdited,
+            addActivityByEnvironment, onReviewAdd, appActivity, savedListingsState,
+            recentlyAddedTransfer, addReveal, onConnections, onDiscover,
+            onAddToLocal, pendingSharedMagnet, pendingSharedLink, pendingSharedTorrent,
+            readingSharedTorrent, sharedTorrentError, scopeFocusRequest, onScopeFocusConsumed,
+            returnToCatalogRevision, onDetailVisibilityChanged, showAllEnvironmentsRevision, onShowAllEnvironmentsConsumed,
+            enableFirstRunWelcome, hasRememberedRemoteLogin, onWelcomeAdd, protocolProfiles,
+            protocolOwnerCurrent, onClientLimitSettings, onSeedingRules,
+            split = split
+        )
+    }) { measurables, constraints ->
+        val width = constraints.maxWidth
+        if (measurables.size == 2 && constraints.hasBoundedWidth) {
+            val gap = 1.dp.roundToPx()
+            val listWidth = ((width - gap) * 0.44f).toInt()
+            val listing = measurables[0].measure(constraints.copy(minWidth = listWidth, maxWidth = listWidth))
+            val detailWidth = width - gap - listWidth
+            val detail = measurables[1].measure(constraints.copy(minWidth = detailWidth, maxWidth = detailWidth))
+            layout(width, maxOf(listing.height, detail.height)) {
+                listing.placeRelative(0, 0)
+                detail.placeRelative(listWidth + gap, 0)
+            }
+        } else {
+            val panes = measurables.map { it.measure(constraints) }
+            layout(panes.maxOfOrNull { it.width } ?: constraints.minWidth,
+                panes.maxOfOrNull { it.height } ?: constraints.minHeight) {
+                panes.forEach { it.placeRelative(0, 0) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CombinedTransfersContent(
+    server: CombinedServerSource?,
+    savedProfiles: List<CombinedSavedProfile>,
+    onOpenLocal: () -> Unit,
+    onOpenServer: (() -> Unit)?,
+    /** Opens the connected, verified server's existing Add review. Never targets a saved-only profile. */
+    onAddToRemoteClient: (() -> Unit)?,
+    /** Opens this exact transfer in its own environment's list; only local and the signed-in server. */
+    onOpenTransfer: (UnifiedTransferKey) -> Unit,
+    onBack: () -> Unit,
+    showNavigationFooter: Boolean,
+    /** Caller-owned list position, kept when visiting an owning list and returning. */
+    listState: androidx.compose.foundation.lazy.LazyListState?,
+    /**
+     * Caller-owned search text, kept when opening a transfer in its owning
+     * list and coming Back. It is still never written to preferences.
+     */
+    searchState: androidx.compose.runtime.MutableState<String>?,
+    initialAddSearch: String?,
+    onManualSearchEdited: () -> Unit,
+    addActivityByEnvironment: List<Pair<EnvironmentId, StripItem>>,
+    onReviewAdd: (EnvironmentId) -> Unit,
+    /** What the app itself is doing or has just done, for the strip above the footer. */
+    appActivity: List<StripItem>,
+    /**
+     * Caller-owned last read-only listings of other saved profiles, so returning
+     * from Add/Connections/Options shows last-known counts and rows instead of
+     * `?` while the next automatic read runs. Rows are still shown only when the
+     * exact profile scope and its privacy gate currently allow them; the caller
+     * must drop this state on any privacy lifecycle change.
+     */
+    savedListingsState: androidx.compose.runtime.MutableState<Map<EnvironmentId, SavedServerListing>>?,
+    /** Caller-supplied verified Add identity, never inferred from a title or an inventory delta. */
+    recentlyAddedTransfer: UnifiedTransferKey?,
+    /** The person's own Add that has just been verified, to be shown once. */
+    addReveal: AddReveal?,
+    /** The same app-wide Connections destination as local and signed-in-server lists. */
+    onConnections: (() -> Unit)?,
+    onDiscover: (() -> Unit)?,
+    /** A distinct Add callback: merely opening the local device inventory must not consume a shared source. */
+    onAddToLocal: (() -> Unit)?,
+    /** Source content remains in MainActivity process memory; only presence/status reach this list. */
+    pendingSharedMagnet: Boolean,
+    pendingSharedLink: Boolean,
+    pendingSharedTorrent: Boolean,
+    readingSharedTorrent: Boolean,
+    sharedTorrentError: String?,
+    /** A one-shot view-only request keyed to immutable saved profile ID. */
+    scopeFocusRequest: String?,
+    onScopeFocusConsumed: () -> Unit,
+    /** Root Transfers returns from full Details without changing filters or identity. */
+    returnToCatalogRevision: Long,
+    onDetailVisibilityChanged: (Boolean) -> Unit,
+    /** Explicit All environments navigation is distinct from a saved profile link. */
+    showAllEnvironmentsRevision: Long,
+    onShowAllEnvironmentsConsumed: (Long) -> Unit,
+    /** Host opt-in: genuine first-run omits all inventory-management chrome. */
+    enableFirstRunWelcome: Boolean,
+    /** True for an existing verified vault login not yet represented by a roster. */
+    hasRememberedRemoteLogin: Boolean,
+    onWelcomeAdd: (() -> Unit)?,
+    /** Authenticated read-only profiles for additional remote protocols. */
+    protocolProfiles: List<CombinedReadOnlyProtocolProfile>,
+    /** The host checks the captured saved record or transient session against live ownership. */
+    protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
+    onClientLimitSettings: ((NativeClientSettingsTarget) -> Unit)?,
+    onSeedingRules: (() -> Unit)?
+,
+    split: Boolean
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -843,10 +952,7 @@ internal fun CombinedTransfersScreen(
     val quickStartStop: @Composable (UnifiedTransferObservation, Modifier, Boolean) -> Unit = { row, cell, compact ->
         QuickStartStop(row, cell, compact, commands, batchControls, listCommands::startOrStop)
     }
-    val split = splitTransferDetails(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale)
-    Row(Modifier.fillMaxSize()) {
-    if (focusedKey == null || split) Box(Modifier.weight(if (focusedKey == null) 1f else 0.44f)
-        .fillMaxHeight().testTag("transfers-list-pane")) {
+    if (focusedKey == null || split) {
     // The same measured Transfers / Add / Options footer as the local device and
     // rTorrent lists. Each action only moves within this view: Add leads to
     // the explicit destination choices, never to an inferred environment.
@@ -925,7 +1031,7 @@ internal fun CombinedTransfersScreen(
         view = listOf(query, sessionView.collection, disclosures.showingViewOptions),
         reload = { id -> if (id == serverId) server?.refresh?.invoke()
             else if (id != EnvironmentSnapshots.LOCAL) protocolSources.reload(id) })
-    Column(Modifier.fillMaxSize().dismissesSwipe(swipedRow)) {
+    Column(Modifier.fillMaxSize().testTag("transfers-list-pane").dismissesSwipe(swipedRow)) {
     val activeListState = if (fileMode) fileListState else listState
     val showBackToTop = rememberReturnToTop(
         activeListState, result.transfers.isNotEmpty() && !firstRunVisible && !checkingFreshLocal, viewportHeightPx
@@ -1307,15 +1413,14 @@ internal fun CombinedTransfersScreen(
     }
     } // measured footer + viewport
     }
-    if (split && focusedKey != null) VerticalDivider(Modifier.fillMaxHeight())
-    if (focusedKey != null) Box(Modifier.weight(if (split) 0.56f else 1f).fillMaxHeight().testTag("transfers-detail-pane")) {
+    if (focusedKey != null) {
         CombinedDetailsFrame(server, savedProfiles, protocolProfiles, protocolOwnerCurrent, access, privacy, protocolSources,
             sources, sourcesByEnvironment, commands, presentation, inventory, batchControls, disclosures, removalHost,
             detailProbes, probeBinding, latestDetailScope, activityItems, ::openFor, quickStartStop)
-            .CombinedDetailsPane(focusedKey, detailTarget, onOpenLocal, onAddToLocal, onConnections,
-                showNavigationFooter && !split, onRecovery = { recoveryActivity = it },
-                onOperation = { protocolActionActivity = it }, showActivityStrip = !split)
-    }
+            .CombinedDetailsPane(focusedKey, detailTarget, onOpenLocal, onAddToLocal, onConnections, showNavigationFooter && !split,
+                onRecovery = { recoveryActivity = it }, onOperation = { protocolActionActivity = it },
+                onClientLimitSettings = onClientLimitSettings, onSeedingRules = onSeedingRules,
+                showActivityStrip = !split)
     }
 }
 

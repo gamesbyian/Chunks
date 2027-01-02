@@ -88,6 +88,9 @@ internal fun CanonicalRemoteFilesControls(
         RTorrentTransferPriorityControl(remote, transfer, permitted, onMutationStarted, onSettled)
     }
     if (identityMatches) InSection(DetailsSection.SPEED) {
+        Text(tr("canonical_remote_files_controls.rtorrent_shared_speed_limits",
+            "rTorrent sets speed limits for the whole client. You can use those settings to limit downloads and uploads."),
+            style = MaterialTheme.typography.bodySmall)
         RTorrentJobSettings(remote, transfer, permitted, onMutationStarted, onSettled)
     }
     if (identityMatches) InSection(DetailsSection.STORAGE) {

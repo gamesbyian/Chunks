@@ -9,6 +9,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -65,6 +68,33 @@ class ReviewedQueueOrderCopyTest {
         assertEquals(null, applied)
         rule.onNodeWithText("Confirm queue move").performScrollTo().performClick()
         rule.runOnIdle { assertEquals(2, applied) }
+    }
+
+    @Test fun draggingTheReviewedTransferOnlyProposesTheMove() {
+        val rows = (0..4).joinToString { i ->
+            """{"hashString":"${i.toString().repeat(40)}","queuePosition":$i,"id":${i+1},"status":0,"downloadDir":"/fixture"}"""
+        }
+        val client = TransmissionClient(RemoteCredentials("https://example.invalid/transmission/rpc", "", ""),
+            TransmissionReadOnlyRpc.Wire {
+                TransmissionReadOnlyRpc.Response(200, emptyMap(), """{"result":"success","arguments":{"torrents":[$rows]}}""")
+            })
+        var applied: Int? = null
+        rule.setContent {
+            ChunksTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ReviewedQueueOrderActions(client, "4".repeat(40), "fixture", true, { true }) { _, target ->
+                        applied = (target as QueuePositionTarget).position
+                    }
+                }
+            }
+        }
+        rule.onNodeWithText("Review queue order").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Review numbered position").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("reviewed-queue-drag").performScrollTo().performTouchInput { swipeUp() }
+        rule.onNodeWithText("Confirm queue move").assertExists()
+        assertEquals(null, applied)
+        rule.onNodeWithText("Confirm queue move").performScrollTo().performClick()
+        rule.runOnIdle { assertTrue(requireNotNull(applied) in 1..4) }
     }
 
     @Test fun runningOrderSaysWhatAMoveCanSetOffAndRefreshesWithoutDispatch() {
