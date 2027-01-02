@@ -8,6 +8,11 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 # Chunks: canonical decision ledger
 
+<a id="d-expanded-functional-measurement-20270101"></a>
+## D-EXPANDED-FUNCTIONAL-MEASUREMENT-20270101 | Owner-authorized measurement revision
+
+Use one current source-based functional completion projection (scope E1) in the [canonical register](audits/V1-COMPLETION-REGISTER.md#expanded-functional-completion-baseline-2027-01-01) and one existing script. Preserve the original 214-gate projection and historical records; add 60 deduplicated finite increments (31 FI, seven LP, ten AY, twelve enduring UX groups). Four explicitly future/ongoing scope entries remain visible but excluded; conditional FI08/FI10/FI11 remain included pending actual completion or evidence-based owner disposition. This supersedes the prior prohibition on adding a current-scope numerical projection for FI/LP/AY/UX but does not retrospectively change the original 214 score, approve new implementation scope, remove previous acceptance or establish a competing ledger. New discoveries or scope changes are separately documented, not presented as implementation progress. Use the existing 0–4 rubric, actual integrated source/record evidence, separate final acceptance and changed-row reconciliation only; no new CI or agent bookkeeping. Baseline: 244.5/274 (89.2%) current functional/decision projection; FI 2.25/31 (7.3%); all post-baseline additions 30.75/60 (51.3%); historical 213.75/214 (99.9%). Ten original assurance gates and 60 additional outcome acceptances remain open.
+
 <a id="d-functional-completeness-and-intelligent-usability-20270101"></a>
 ## D-FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY-20270101 | Owner, binding product direction; implementation order proposed
 
