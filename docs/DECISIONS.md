@@ -8,6 +8,11 @@ Local, authenticated rTorrent and future torrent clients are interchangeable des
 
 # Chunks: canonical decision ledger
 
+<a id="d-parallel-expansion-follow-through-20270102"></a>
+## D-PARALLEL-EXPANSION-FOLLOW-THROUGH-20270102 | Owner, implementation direction
+
+The completed A/B programme is preserved. Adopt Claude's bounded recommendations in the [engineering roadmap C1–C4](V1-ENGINEERING-CONSOLIDATION.md#post-programme-follow-through-2027-01-02) and [parallel functional assignments](WORK-QUEUE.md#parallel-expansion-and-follow-through-2027-01-02): repair genuine stale mutation-control anchors early without adding a gating campaign, meaningful separate Local Add ownership work and targeted remaining persistence liabilities, opportunistic test maintenance, physical measurement before specified optimizations with separate authorization. Prioritize owner-reported recovery/limits and approved FI/newcomer functionality concurrently, preserve exact scope and existing integration/evidence policy. No new score units, release/physical actions or open-ended audit; owner issues the actual two prompts.
+
 <a id="d-newcomer-usability-20270101"></a>
 ## D-NEWCOMER-USABILITY-20270101 | Owner, binding product direction
 
