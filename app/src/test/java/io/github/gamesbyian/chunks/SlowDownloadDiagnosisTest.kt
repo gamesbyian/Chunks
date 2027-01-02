@@ -57,6 +57,30 @@ class SlowDownloadDiagnosisTest {
     private fun run(vararg details: io.github.gamesbyian.chunks.model.UnifiedTransferDetail) =
         SlowDownloadDiagnosis.diagnose(details.last(), details.mapNotNull { SlowDownloadDiagnosis.sample(it) })
 
+    @Test fun contextualDiagnosisWaitsForSettledReadsAndClearsWhenProgressResumes() {
+        val first = detail(1_000, peers = 0)
+        val transient = detail(2_000, peers = 0)
+        val stalled = detail(12_000, peers = 0)
+        val samples = SlowDownloadDiagnosis.watchContext(emptyList(), first)
+        val two = SlowDownloadDiagnosis.watchContext(samples, transient)
+        assertEquals(null, SlowDownloadDiagnosis.contextualReason(transient, two))
+        val settled = SlowDownloadDiagnosis.watchContext(two, stalled)
+        assertTrue(SlowDownloadDiagnosis.contextualReason(stalled, settled).orEmpty().contains("connected"))
+        val recovering = detail(13_000, peers = 1, ppm = 260_000)
+        val recovered = SlowDownloadDiagnosis.watchContext(settled, recovering)
+        assertEquals(null, SlowDownloadDiagnosis.contextualReason(recovering, recovered))
+        val stale = detail(13_000, peers = 0, availability = EnvironmentAvailability.STALE)
+        assertEquals(null, SlowDownloadDiagnosis.contextualReason(stale, settled))
+        assertEquals(emptyList<SlowDownloadDiagnosis.Sample>(), SlowDownloadDiagnosis.watchContext(settled, stale))
+    }
+
+    @Test fun contextualDiagnosisSeparatesExplicitQueueFromIntentionalStop() {
+        val queued = detail(1_000, started = false, queued = true)
+        val paused = detail(1_000, started = false)
+        assertTrue(SlowDownloadDiagnosis.contextualReason(queued, emptyList()).orEmpty().contains("slot"))
+        assertEquals(null, SlowDownloadDiagnosis.contextualReason(paused, emptyList()))
+    }
+
     @Test fun receivedPayloadCanGrowBeforeCompletionButCannotCrossRegistrationsOrResets() {
         val local = UnifiedTransferKey.of(io.github.gamesbyian.chunks.model.EnvironmentSnapshots.LOCAL, key.infoHash)
         fun read(at: Long, token: String, down: Long?) = UnifiedTransferDetails.resolve(local, listOf(
