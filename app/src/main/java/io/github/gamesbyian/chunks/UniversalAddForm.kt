@@ -109,7 +109,8 @@ internal fun UniversalAddForm(
     /** Set by a screen that scrolls this form itself and shows [UniversalAddFooter] outside that scrolling. */
     footer: UniversalAddFooterHost? = null,
     /** Another source is still at hand, so the controls that switch back to it stay in view. */
-    sourceOpen: Boolean = false
+    sourceOpen: Boolean = false,
+    simulated: Boolean = false
 ) {
     val artworkOffered = capabilities.artworkChoice && rememberAddArtworkChoiceOffered()
     // Owned outside all LazyColumn items. A temporary change of Add status
@@ -153,7 +154,13 @@ internal fun UniversalAddForm(
         section("destination", destination),
         place?.takeIf { chosen != null }?.let { line -> section("save-to") { UniversalAddPlace(line, changingPlace, { changingPlace = it }, changePlace) } },
         start?.takeIf { chosen != null }?.let { section("start") {
-            UniversalAddStartChoice(it.checked, it.enabled, it.onChange, stoppedOnly = capabilities.stoppedOnly) } },
+            UniversalAddStartChoice(it.checked, it.enabled, it.onChange, stoppedOnly = capabilities.stoppedOnly)
+            if (it.checked && !capabilities.stoppedOnly && !simulated) {
+                Text(tr("universal_add_form.sharing_on_start",
+                    "The selected client may share pieces with other participants while it downloads. It can keep sharing after the download finishes."),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        } },
         section("files") { if (chosen != null) files(capabilities) },
         if (chosen == null || submit == null) null else section("options") {
             OutlinedButton(onClick = { moreOptions = !moreOptions },

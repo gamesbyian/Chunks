@@ -151,12 +151,16 @@ internal class TransferCollectionStore(context: Context) {
      * Success confirms existing memberships while holding the edit lock and
      * freshly reads back every changed set after commit.
      */
-    fun addBatch(scope: String, hashes: Collection<String>, proposedName: String): Boolean = synchronized(editLock) {
-        if (scope.isBlank() || hashes.isEmpty() || hashes.size > 512) return@synchronized false
+    fun addBatch(scope: String, hashes: Collection<String>, proposedName: String): Boolean =
+        addBatch(hashes.map { CollectionMembershipOwner(scope, it.trim()) }, proposedName)
+
+    fun addBatch(owners: Collection<CollectionMembershipOwner>, proposedName: String,
+                 authorized: () -> Boolean = { true }): Boolean = synchronized(editLock) {
+        if (owners.isEmpty() || owners.size > 512 || owners.any { it.scope.isBlank() }) return@synchronized false
         val collection = CollectionMembershipRules.cleanName(proposedName) ?: return@synchronized false
         val keys = try {
             val digest = MessageDigest.getInstance("SHA-256")
-            hashes.map { "membership_" + privateTransferRecordKey(scope, it.trim(), digest) }
+            owners.map { "membership_" + privateTransferRecordKey(it.scope, it.identity, digest) }
         } catch (_: IllegalArgumentException) {
             return@synchronized false
         }
@@ -170,6 +174,7 @@ internal class TransferCollectionStore(context: Context) {
             if (!CollectionMembershipRules.addValidatedName(after, collection)) return@synchronized false
             if (after != before) updates[key] = after
         }
+        if (!authorized()) return@synchronized false
         if (updates.isEmpty()) return@synchronized true
         commit(updates)
     }
