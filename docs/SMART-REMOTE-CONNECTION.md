@@ -124,6 +124,10 @@ Connections can look for advertised HTTPS endpoints on the current Wi-Fi or Ethe
 
 For a locally administered service, advertise an HTTPS listener using DNS-SD service type `_https._tcp` and TXT attribute `chunks-client=transmission` or `chunks-client=qbittorrent`. An optional `path` attribute supplies the exact mount, for example `/another/transmission/rpc`. The defaults are `/transmission/rpc` and `/` respectively. The reported address must be a private on-link IPv4 address, and a certificate valid for that address or the app's independently reviewed exact-endpoint trust is still required. Discovery observes the current direct network and does not traverse a VPN. Existing clients need not announce themselves to use manual setup.
 
+### Wake a computer on the local network
+
+For a saved client at a private IPv4 address, open its Connection settings and choose Wake computer. Enter the wired adapter’s MAC address while this device is on the same network. The computer and its network adapter must support Wake-on-LAN. Chunks saves the exact local subnet you reviewed. Each tap sends one wake request on that subnet only. Use **Try connecting** after giving the computer time to start. Connecting checks the client independently. Turn off wake from the same settings.
+
 ## Next implementation stages
 
 **P1: guided server identification.** Detect common provider URL

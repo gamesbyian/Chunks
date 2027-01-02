@@ -665,6 +665,15 @@ internal fun ConnectionScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 FileAccessSection(profile.id, openSection == "files", { toggleSection("files") })
                 ClientAutomationSections(profile.id, openSection, toggleSection)
+                if (pendingForget != profile.id && !loading) ClientWakeSection(profile.id, profile.credentials.endpoint,
+                    openSection == "wake", { toggleSection("wake") }, connect = {
+                        if (managingConnected) onViewConnectedTransfers()
+                        else {
+                            onSelectProfile(profile)
+                            managedProfileId = null
+                            showNewConnectionForm = true
+                        }
+                    })
                 SettingsCard {
                     // Saved profile colour belongs with the exact connection, not
                     // in the Transfers catalog. The immutable profile ID is authority.
@@ -816,6 +825,9 @@ internal fun ConnectionScreen(
                         reconnect = readOnlyConnectedProfileId != profile.id)
                 FileAccessSection(profile.id, openSection == "files", { toggleSection("files") })
                 ClientAutomationSections(profile.id, openSection, toggleSection)
+                if (pendingForget != profile.id && !loading) ClientWakeSection(profile.id, profile.credentials.endpoint,
+                    openSection == "wake", { toggleSection("wake") },
+                    connect = { onViewReadOnlyProfile(profile, BiglyAccount.Panel.INVENTORY) })
                 SettingsCard {
                     EnvironmentColourPreference(
                         id = io.github.gamesbyian.chunks.model.EnvironmentId(profile.id),
