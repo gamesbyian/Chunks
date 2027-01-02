@@ -1,5 +1,7 @@
 package io.github.gamesbyian.chunks.engine
 
+import io.github.gamesbyian.chunks.model.UnifiedTransferKey
+import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
 import io.github.gamesbyian.chunks.seeding.SeedingController
 
@@ -18,3 +20,7 @@ internal fun LocalTransferStatus.seedingFacts(owner: String) =
 internal fun legacySeedingLocator(owner: String): String? =
     if (owner.length == 64 && owner.all { it in "0123456789abcdef" }) owner.take(40)
     else TorrentIdentity.decode(owner)?.takeIf { it.v2 != null }?.legacyLocator()
+
+/** The spelling of this exact transfer that private records on the device are kept under. */
+internal fun LocalTransferStatus.localRecordIdentity(): String =
+    UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, this).storedIdentity()

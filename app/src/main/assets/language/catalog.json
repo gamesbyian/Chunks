@@ -1,4 +1,4 @@
-{"catalog":"en-ce48d0f5973d","messages":{
+{"catalog":"en-3319c2f99c7e","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -4563,6 +4563,7 @@
 "engine.local_torrent_engine.the_previous_layout_does_not_match_this":["The previous layout does not match this transfer and Place","engine/LocalTorrentEngine",2],
 "engine.local_torrent_engine.the_previous_layout_is_saved_but_was":["The previous layout is saved but was not admitted: {value}","engine/LocalTorrentEngine",2,1],
 "engine.local_torrent_engine.the_previous_layout_is_saved_restart_the":["The previous layout is saved; restart the app's engine to finish restoring it","engine/LocalTorrentEngine",2],
+"engine.local_torrent_engine.the_previous_remove_is_still_finishing_add_again":["The previous Remove, which deletes the files, is still finishing. Nothing added. Try Add again when it settles.","engine/LocalTorrentEngine",2],
 "engine.local_torrent_engine.the_previous_remove_is_still_finishing_native":["The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine restart also drains old work. Downloaded files were kept.","engine/LocalTorrentEngine",2],
 "engine.local_torrent_engine.the_previous_saved_or_removed_state_of":["The previous saved or removed state of this torrent is not ready for safe reuse. Stop local transfers and restart the app's engine before re-adding. No files were deleted.","engine/LocalTorrentEngine",2],
 "engine.local_torrent_engine.the_queue_owner_changed":["The queue owner changed","engine/LocalTorrentEngine",2],

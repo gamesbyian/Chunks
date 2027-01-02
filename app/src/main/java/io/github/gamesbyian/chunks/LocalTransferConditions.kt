@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.defaultNetworkCapabilities
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter

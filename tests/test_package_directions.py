@@ -11,11 +11,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app/src/main/java/io/github/gamesbyian/chunks"
 BELOW_THE_SCREENS = ("engine", "model")
-UPWARD = re.compile(r"\bio\.github\.gamesbyian\.chunks\.([A-Z]\w*|\*)|\bimport androidx\.compose\.")
+# A lowercase last name is a function of the root package; a lowercase name followed by a dot is another package.
+UPWARD = re.compile(r"\bio\.github\.gamesbyian\.chunks\.([A-Z]\w*|\*|[a-z]\w*(?![\w.]))|\bimport androidx\.compose\.")
 
 
 def upward_references(source):
-    return [line.strip() for line in source.splitlines() if UPWARD.search(line)]
+    return [line.strip() for line in source.splitlines() if UPWARD.search(line) and not line.startswith("package ")]
 
 
 class PackageDirectionsTest(unittest.TestCase):
@@ -31,10 +32,12 @@ class PackageDirectionsTest(unittest.TestCase):
 
     def test_every_form_of_reference_is_recognised(self):
         for line in ("import io.github.gamesbyian.chunks.MagnetDraftSummary", "import io.github.gamesbyian.chunks.*",
+                     "import io.github.gamesbyian.chunks.remoteReview", "val a = io.github.gamesbyian.chunks.remoteReview(b)",
+                     "import io.github.gamesbyian.chunks.remoteReview as review",
                      "val a = io.github.gamesbyian.chunks.LocalEngineHolder.current()",
                      "import androidx.compose.runtime.Composable"):
             self.assertEqual([line], upward_references(line))
-        self.assertEqual([], upward_references("import io.github.gamesbyian.chunks.l10n.tr\nimport io.github.gamesbyian.chunks.model.Units"))
+        self.assertEqual([], upward_references("package io.github.gamesbyian.chunks.engine\nimport io.github.gamesbyian.chunks.l10n.tr\nimport io.github.gamesbyian.chunks.model.Units"))
 
 
 if __name__ == "__main__":

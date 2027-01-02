@@ -2,7 +2,6 @@ package io.github.gamesbyian.chunks.model
 
 import android.content.Context
 import android.net.NetworkCapabilities
-import io.github.gamesbyian.chunks.defaultNetworkCapabilities
 import io.github.gamesbyian.chunks.l10n.Message
 import io.github.gamesbyian.chunks.l10n.message
 import io.github.gamesbyian.chunks.l10n.tr

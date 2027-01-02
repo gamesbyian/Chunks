@@ -902,7 +902,7 @@
       "old": "now.savePath == review.savePath && now.token == review.token) null",
       "new": "now.savePath == review.savePath) null",
       "tests": [
-        "*LocalTorrentEngineTest",
+        "*LocalDeleteAdmissionTest", "*LocalTorrentEngineTest",
         "*LocalDetailsOperations*",
         "*LocalDeleteData*",
         "*LocalRemove*"

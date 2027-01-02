@@ -22,7 +22,6 @@ import org.libtorrent4j.AnnounceEntry
 import io.github.gamesbyian.chunks.model.LocalReachability
 import io.github.gamesbyian.chunks.model.RecoveryHints
 import io.github.gamesbyian.chunks.model.TorrentIdentity
-import io.github.gamesbyian.chunks.localRecordIdentity
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TransferActionKind
 import io.github.gamesbyian.chunks.model.TransferActionLog
@@ -778,6 +777,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // Null is a confirmed invalid handle. The path claim still stays until
     // a deliberate same-identity Add or a fully stopped native session.
     private val retiredNativeHandles = HashMap<String, TorrentHandle?>()
+    /** Those of [retiredNativeHandles] whose Remove also deleted the files. */
+    private val retiredWithFiles = HashSet<String>()
     // Asynchronous native confirmation is never inferred from a vanished
     // session row. Each receipt owns the exact pending flag installed before
     // submitting its single delete_files request.
@@ -2365,8 +2366,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         when (val reservation = checkedPayloadReservations.reserve(key, saveDirectory, paths)) {
             LocalCheckedPayloadReservations.Result.Reserved -> Unit
             is LocalCheckedPayloadReservations.Result.Refused ->
-                // The removed job still holds these paths. "Delete files" keeps the plain reason: nothing was kept.
-                return if (key in retiredNativeHandles && !pendingNativeDeletions.containsKey(key)) previousRemoveUnfinished()
+                // A job removed a moment ago still holds its own paths.
+                return if (key in retiredNativeHandles) previousRemoveUnfinished(key)
                 else LocalAddResult.Refused(tr("engine.local_torrent_engine.nothing_added",
                     "{problem}. Nothing added.",
                     reservation.problem))
@@ -2431,7 +2432,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredNativeHandles) return previousRemoveUnfinished()
+        if (hash in retiredNativeHandles) return previousRemoveUnfinished(hash)
         savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
@@ -2611,7 +2612,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredNativeHandles) return previousRemoveUnfinished()
+        if (hash in retiredNativeHandles) return previousRemoveUnfinished(hash)
         savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
@@ -7922,11 +7923,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // filename merely because the retired engine handle has drained.
         if (pendingNativeDeletions.containsKey(requestedHash) || !confirmRetiredHandle(requestedHash)) return
         retiredNativeHandles.remove(requestedHash)
+        retiredWithFiles -= requestedHash
         checkedPayloadReservations.release(requestedHash)
     }
 
-    private fun previousRemoveUnfinished() = LocalAddResult.Refused(
-        tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
+    private fun previousRemoveUnfinished(key: String) = LocalAddResult.Refused(
+        if (key in retiredWithFiles) tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_add_again",
+            "The previous Remove, which deletes the files, is still finishing. Nothing added. Try Add again when it settles.")
+        else tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
             "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
             "restart also drains old work. Downloaded files were kept."))
 
@@ -8265,6 +8269,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
             else session.remove(handle)
         } catch (_: Exception) { return LocalDeleteDataDispatch.UNCERTAIN }
         retiredNativeHandles[key] = handle
+        if (deletePayload) retiredWithFiles += key else retiredWithFiles -= key
         val browser = synchronized(handles) {
             handles.remove(key)
             browserSessions.remove(key)
@@ -9474,6 +9479,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         unresolvedVerifiedRestores.clear()
         checkpoints.close()
         retiredNativeHandles.clear()
+        retiredWithFiles.clear()
         synchronized(webSeedFailures) { webSeedFailures.clear() }
         registrations.closed()
         // The native session has stopped before its in-process path claims
