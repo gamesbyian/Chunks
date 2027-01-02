@@ -3177,14 +3177,6 @@
       "source": "02-iconography-contact-sheet.png"
     },
     {
-      "id": "system/search",
-      "path": "docs/design/svg/icons/system/search.svg",
-      "category": "system",
-      "label": "search",
-      "status": "vector-draft",
-      "source": "02-iconography-contact-sheet.png"
-    },
-    {
       "id": "system/pin",
       "path": "docs/design/svg/icons/system/pin.svg",
       "category": "system",
@@ -3193,12 +3185,12 @@
       "source": "original glyph in the library style"
     },
     {
-      "id": "system/unpin",
-      "path": "docs/design/svg/icons/system/unpin.svg",
+      "id": "system/search",
+      "path": "docs/design/svg/icons/system/search.svg",
       "category": "system",
-      "label": "unpin",
+      "label": "search",
       "status": "vector-draft",
-      "source": "original glyph in the library style"
+      "source": "02-iconography-contact-sheet.png"
     },
     {
       "id": "system/share",
@@ -3207,6 +3199,14 @@
       "label": "share",
       "status": "vector-draft",
       "source": "02-iconography-contact-sheet.png"
+    },
+    {
+      "id": "system/unpin",
+      "path": "docs/design/svg/icons/system/unpin.svg",
+      "category": "system",
+      "label": "unpin",
+      "status": "vector-draft",
+      "source": "original glyph in the library style"
     },
     {
       "id": "transfers/add-torrent",
