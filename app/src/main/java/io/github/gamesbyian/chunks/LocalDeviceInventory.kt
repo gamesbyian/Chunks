@@ -13,6 +13,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
+import io.github.gamesbyian.chunks.engine.LocalSavingProblem
 import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
 import io.github.gamesbyian.chunks.engine.LocalTransferFile
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
@@ -75,6 +76,8 @@ internal class LocalDeviceInventory {
         private set
     var restoreNotice by mutableStateOf<String?>(null)
         private set
+    var savingProblem by mutableStateOf<LocalSavingProblem?>(null)
+        private set
     var observedDeltas by mutableStateOf<Map<String, LocalProgressHistory.ObservedDelta>>(emptyMap())
         private set
     var filesFor by mutableStateOf<String?>(null)
@@ -121,6 +124,7 @@ internal class LocalDeviceInventory {
         if (transfers == null) clearProgress()
         else observedDeltas = progressHistory.observe(transfers, SystemClock.elapsedRealtime())
         restoreNotice = observed.inventory.restoreNotice
+        savingProblem = observed.inventory.savingProblem
         transfers?.let { TransferProgressChunks.observeLocal(context, it) }
     }
 

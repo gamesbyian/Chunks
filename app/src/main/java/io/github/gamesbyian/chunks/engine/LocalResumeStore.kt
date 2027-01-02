@@ -18,6 +18,15 @@ internal interface LocalResumeStore : AutoCloseable {
     fun save(key: String, bytes: ByteArray)
     fun removeIntent(key: String)
     fun removeCommit(key: String)
+    /** A transaction or read did not confirm. Writes stay refused until [recover] accounts for it. */
+    val uncertain: Boolean get() = false
+    /** Called once when the store becomes [uncertain], under its own lock. Schedule work; never do it here. */
+    fun onUncertain(listener: (() -> Unit)?) {}
+    /**
+     * Reopen and read every record again. True only when what is stored is exactly the last confirmed state, or that
+     * state with the one unconfirmed transaction applied. Blocking: never call it on the main thread.
+     */
+    fun recover(): Boolean = !uncertain
     override fun close() {}
 
     companion object {

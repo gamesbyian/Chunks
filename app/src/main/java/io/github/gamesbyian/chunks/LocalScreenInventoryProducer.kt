@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.currentCoroutineContext
+import io.github.gamesbyian.chunks.engine.LocalSavingProblem
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
@@ -23,6 +24,7 @@ internal data class LocalScreenInventory(
     val transfers: List<LocalTransferStatus>?,
     val restoreNotice: String? = null,
     val checkedForSavedTransfers: Boolean = true,
+    val savingProblem: LocalSavingProblem? = null,
     val detailsRequested: LocalInventoryDetailDemand = LocalInventoryDetailDemand()
 )
 
@@ -144,7 +146,8 @@ internal object LocalScreenInventoryReader {
                 "{count} saved transfer record(s) could not be restored and were left untouched.", problems.size)
         val transfers = try { engine.screenInventory(details) } catch (_: Exception) { null }
         phase.set(if (transfers == null) "list-unavailable" else "read-complete")
-        return LocalScreenInventory(true, transfers, notice, detailsRequested = details)
+        return LocalScreenInventory(true, transfers, notice, savingProblem = engine.savingProblem,
+            detailsRequested = details)
     }
 
     /** Read-only first-failure evidence. */

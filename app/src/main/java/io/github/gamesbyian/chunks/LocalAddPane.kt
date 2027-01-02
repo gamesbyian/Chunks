@@ -1491,6 +1491,7 @@ internal fun ColumnScope.LocalAddPane(
                         LateRouteAfterAdd(it, lateCopyTargets, enabled = !busy && !inventoryStale)
                     }
                 }
+            LocalSavingNotice(inventory.savingProblem)
             inventory.restoreNotice?.let {
                 SelectableMessage(it, color = MaterialTheme.colorScheme.error)
                 LocalReturnedMagnetRecovery(!inventoryStale && !busy) { engine, review ->

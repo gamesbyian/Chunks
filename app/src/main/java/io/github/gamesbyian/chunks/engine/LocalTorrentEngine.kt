@@ -669,6 +669,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // alert must not confirm a different save generation.
     private val pendingSaves = LocalResumeSaveRequests<TorrentHandle>()
     @Volatile private var resumeEvents: LocalResumeStore? = null
+    private val resumeRecovery = LocalResumeRecovery()
+    /** Set while this device's transfer records are not being saved. */
+    internal val savingProblem: LocalSavingProblem? get() = resumeRecovery.problem
 
     // Cache flushes need the same handle-bound completion semantics as resume
     // saves. In particular, a late alert for a removed torrent must never
@@ -712,6 +715,8 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
     // registrations, but commands and ordinary checkpoints only see handles.
     private val pendingVerifiedAdds = HashMap<String, CheckedFirstStart>()
     private val unresolvedVerifiedRestores = HashSet<String>()
+    /** Paused native jobs of [pendingVerifiedAdds] whose registration was sent to storage but never confirmed. */
+    private val unconfirmedVerifiedAdds = HashMap<String, TorrentHandle>()
     // One implicit stopped-payload check per native Add. The async check may
     // finish before the next UI/worker observation, so native PAUSED/CHECKING
     // flags alone cannot distinguish a new request from a duplicate.
@@ -968,6 +973,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 if (!currentMagnetRequest(key, handle, params)) return@writeIfCurrent
                 writeResume(key, bytes)
                 persisted = true
+                resumeRecovery.confirmed()
                 bindMetadataIdentity(key, bytes, params, info)
                 // Only the accepted resume record can retire the pending magnet.
                 if (currentMagnetRequest(key, handle) && pendingMagnets.present(key) &&
@@ -977,6 +983,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         } catch (_: Exception) {
             // A failed durable transaction cannot confirm a new resume record.
         } finally {
+            if (resumeEvents?.uncertain == false) resumeRecovery.answered(key)
             if (pendingSaves.completeRequest(key, request, persisted) && request.saveAgainAfterCompletion)
                 requestCompletionResumeSave(key, handle)
         }
@@ -1467,6 +1474,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val store = if (resumeFiles != null) LocalResumeStore.open(
             requireNotNull(config.stateDirectory), resumeFiles) else null
         resumeEvents = store
+        resumeRecovery.clear()
+        store?.onUncertain {
+            // Under the store's lock, possibly on the alert thread: only schedule.
+            val wait = resumeRecovery.interrupted()
+            scheduleSavingRecovery(wait)
+        }
         sslListening = config.sslListen
         val pack = peerNetwork.initial(listenValue(peerNetwork.listenBase(config.requiredRoute)))
         if (!config.allowListenPortFallback) {
@@ -1539,7 +1552,10 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     Thread(task, "chunks-resume-checkpoint").apply { isDaemon = true }
                 }.also {
                     it.scheduleWithFixedDelay({
-                        try { checkpointChangedTransfers() } catch (_: Throwable) { }
+                        try {
+                            if (resumeRecovery.due()) recoverSaving()
+                            checkpointChangedTransfers()
+                        } catch (_: Throwable) { }
                     }, interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
             }
@@ -1563,9 +1579,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         var requested = 0
         synchronized(handles) {
             if (!started) return 0
+            // While storage refuses every save, asking would only discard what libtorrent counts as unsaved.
+            if (resumeEvents?.uncertain == true) return 0
+            val owed = resumeRecovery.owed(handles.keys)
             for ((key, handle) in handles.entries.toList()) {
                 val due = try {
-                    handle.isValid && handle.swig().need_save_resume_data(CHECKPOINT_CHANGES)
+                    handle.isValid && (key in owed || handle.swig().need_save_resume_data(CHECKPOINT_CHANGES))
                 } catch (_: Exception) { false }
                 if (!due || magnetSelectOnly.containsKey(key) || layouts.isStaged(key) ||
                     pendingSaves.pendingFor(key, handle) != null) continue
@@ -1575,6 +1594,90 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         }
         return requested
     }
+
+    private fun scheduleSavingRecovery(waitMs: Long) {
+        try {
+            checkpointTimer?.schedule({ try { if (resumeRecovery.due()) recoverSaving() } catch (_: Throwable) { } },
+                waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // The engine is stopping; its next start reads the records again.
+        }
+    }
+
+    /**
+     * Reopen interrupted resume storage without restarting the engine or touching a running transfer. Storage is read
+     * outside the engine's locks. Nothing is written until every record is accounted for; then unfinished Removes and
+     * unconfirmed registrations are settled from what storage really holds, under the same locks as Remove and every
+     * save, and each live transfer is asked for a new checkpoint. A refused snapshot is never replayed.
+     * Blocking: never call it on the main thread. False while saving still does not work.
+     */
+    internal fun recoverSaving(): Boolean {
+        val store = resumeEvents ?: return false
+        if (store.uncertain && !store.recover()) {
+            if (resumeEvents === store) scheduleSavingRecovery(resumeRecovery.failed())
+            return false
+        }
+        if (resumeRecovery.problem?.retryAt == null) return true
+        synchronized(this) {
+            if (!started || resumeEvents !== store) return false
+            try {
+                finishInterruptedRemovals(store)
+                settleUnconfirmedRegistrations(store)
+            } catch (_: Exception) {
+                // Storage failed again: its listener has already planned the next attempt.
+                if (store.uncertain) return false
+            }
+            resumeRecovery.reopened(synchronized(handles) { handles.toList() }.mapNotNull { (key, handle) ->
+                key.takeIf { !layouts.isUnsettled(key) && !magnetSelectOnly.containsKey(key) &&
+                    runCatching { handle.status(TorrentHandle.QUERY_NAME).hasMetadata() }.getOrDefault(false) }
+            })
+        }
+        // Another save can have been interrupted meanwhile; its retry must not be lost to this attempt's success.
+        if (store.uncertain) {
+            scheduleSavingRecovery(resumeRecovery.failed())
+            return false
+        }
+        checkpointChangedTransfers()
+        return true
+    }
+
+    /**
+     * An intent whose transfer is still live was never sent to libtorrent, and its Remove was reported as refused: the
+     * transfer stays, and its next checkpoint replaces the intent. Any other intent was sent, so only its record is due.
+     */
+    private fun finishInterruptedRemovals(store: LocalResumeStore) {
+        for (hash in store.pendingRemovals()) {
+            if (handles.containsKey(hash) || hash in pendingVerifiedAdds) continue
+            store.removeCommit(hash)
+            restoreProblems = restoreProblems.filterNot { it == pendingRemovalProblem(hash) }
+        }
+    }
+
+    /**
+     * Until its registration is known, a reviewed v2 Add holds back every other Add. If storage has it, the paused job
+     * is published as it would have been; if not, the job leaves the session and keeps its path claim until an Add of
+     * the same torrent. It has never started, so no downloaded bytes are involved.
+     */
+    private fun settleUnconfirmedRegistrations(store: LocalResumeStore) {
+        for ((key, handle) in unconfirmedVerifiedAdds.toList()) {
+            val saved = store.current(key)
+            if (saved != null) {
+                val identity = store.boundIdentity(key) ?: continue
+                val place = pendingVerifiedAdds[key]?.saveDirectory ?: continue
+                publishVerifiedAdd(key, handle, identity, place.absolutePath)
+            } else if (store.canRegister(key)) {
+                session.remove(handle)
+                retiredNativeHandles[key] = handle
+                pendingVerifiedAdds.remove(key)
+                unconfirmedVerifiedAdds.remove(key)
+                registrations.retireJob(key)
+            }
+        }
+    }
+
+    private fun pendingRemovalProblem(hash: String): String =
+        tr("engine.local_torrent_engine.pending_remove_completion_requires_storage_recovery",
+            "Pending Remove completion requires storage recovery: {hash}", hash)
 
     /**
      * Finalize owner-authorized Remove intents only after the previous native
@@ -1598,9 +1701,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 continue
             }
             try { store.removeCommit(hash) } catch (_: Exception) {
-                problems += tr("engine.local_torrent_engine.pending_remove_completion_requires_storage_recovery",
-                    "Pending Remove completion requires storage recovery: {hash}",
-                    hash)
+                problems += pendingRemovalProblem(hash)
                 // SQLite marks uncertain commits unhealthy until reopened.
                 // Never reinterpret or repeatedly write such a transaction.
                 break
@@ -2478,6 +2579,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
                     "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
                     "restart also drains old work. Downloaded files were kept."))
+        savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
                 tr("engine.local_torrent_engine.the_previous_saved_or_removed_state_of",
@@ -2551,6 +2653,12 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         return LocalAddResult.AddedStopped(status)
     }
 
+    /** Nothing may be added that could not be remembered. */
+    private fun savingHold(): String? = if (resumeEvents?.uncertain != true) null
+        else tr("engine.local_torrent_engine.nothing_was_added_because_this_device_is",
+            "Nothing was added, because this device is not saving transfer records right now. Chunks keeps trying. Free some " +
+            "storage if it is low, then add it again.")
+
     private fun persistVerifiedAdd(
         key: String, handle: TorrentHandle, reviewed: TorrentIdentity, original: ByteArray, store: LocalResumeDatabase
     ): LocalAddResult.AddedStopped {
@@ -2571,18 +2679,27 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 Vectors.byte_vector2bytes(buffer)
             } finally { buffer.delete() }
         } finally { params.delete() }
+        unconfirmedVerifiedAdds[key] = handle
         check(store.registerVerifiedV2(key, resume, original, admission.saveDirectory))
+        return LocalAddResult.AddedStopped(publishVerifiedAdd(key, handle, reviewed, status.savePath))
+    }
 
-        // The pre-commit snapshot necessarily lacked a durable v2 owner. Publish
-        // only a fresh observation of the committed registration and its choices.
+    /**
+     * The snapshot from before the commit necessarily lacked a durable v2 owner. Publish
+     * only a fresh observation of the committed registration and its choices.
+     */
+    private fun publishVerifiedAdd(
+        key: String, handle: TorrentHandle, reviewed: TorrentIdentity, savePath: String
+    ): LocalTransferStatus {
         val committed = checkNotNull(snapshot(key, handle))
         check(!committed.identityUnresolved && committed.verifiedV2Identity == reviewed &&
-            committed.metadataKnown && committed.stopped && committed.savePath == status.savePath)
+            committed.metadataKnown && committed.stopped && committed.savePath == savePath)
         val token = mintReviewToken()
         nativeReviewTokens[key] = token
         handles[key] = handle
         pendingVerifiedAdds.remove(key)
-        return LocalAddResult.AddedStopped(committed.copy(nativeReviewToken = token))
+        unconfirmedVerifiedAdds.remove(key)
+        return committed.copy(nativeReviewToken = token)
     }
 
     /**
@@ -2646,6 +2763,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
                     "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
                     "restart also drains old work. Downloaded files were kept."))
+        savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
                 tr("engine.local_torrent_engine.the_previous_saved_or_removed_state_of",
@@ -8303,7 +8421,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         val store = resumeEvents
         if (config.stateDirectory != null && store == null)
             return LocalDeleteDataDispatch.REFUSED
-        if (layouts.isUnsettled(key)) return LocalDeleteDataDispatch.REFUSED
+        if (layouts.isUnsettled(key) || store?.uncertain == true) return LocalDeleteDataDispatch.REFUSED
         // First, so that no crash after this point can bring a removed magnet back at restart.
         if (!currentMagnetRequest(key, handle)) return LocalDeleteDataDispatch.REFUSED
         if (pendingMagnets.present(key)) {
@@ -9534,6 +9652,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // Never join: a timer blocked on the handles monitor sees !started or no handles.
         checkpointTimer?.shutdownNow()
         checkpointTimer = null
+        if (resumeEvents?.uncertain == true) recoverSaving()
         saveResumeData()
         pendingSaves.cancelAll()
         pendingFlushes.cancelAll()
@@ -9553,9 +9672,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         pendingNativeDeletions.values.forEach { it.completion.complete(null) }
         pendingNativeDeletions.clear()
         pendingVerifiedAdds.clear()
+        unconfirmedVerifiedAdds.clear()
         unresolvedVerifiedRestores.clear()
         resumeEvents?.close()
         resumeEvents = null
+        resumeRecovery.clear()
         retiredNativeHandles.clear()
         synchronized(webSeedFailures) { webSeedFailures.clear() }
         registrations.closed()

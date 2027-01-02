@@ -26,8 +26,9 @@ import java.security.MessageDigest
  * Immutable pre-upgrade inputs are read once and never cleaned up by pathname.
  */
 internal class LocalResumeDatabase private constructor(
-    private val database: SQLiteDatabase,
-    private val states: MutableMap<String, State>
+    private val root: File,
+    private var database: SQLiteDatabase,
+    private var states: MutableMap<String, State>
 ) : LocalResumeStore {
     /** Hot identity and removal state. SQLite retains the payload itself. */
     private data class State(
@@ -40,7 +41,30 @@ internal class LocalResumeDatabase private constructor(
         val identity: TorrentIdentity? = null
     )
 
-    private var uncertain = false
+    /** The one record whose last transaction did not confirm: it holds [before] or [after], and nothing else may differ. */
+    private class Doubt(val key: String, val before: State?, val after: State?)
+
+    private var doubt: Doubt? = null
+    private var closed = false
+    private var uncertainListener: (() -> Unit)? = null
+    /**
+     * Remove intents that reached storage although the caller was told they had not. Their transfers were never
+     * removed, so a new snapshot of the live transfer, or a repeated Remove, may replace them.
+     */
+    private val undispatchedIntents = HashSet<String>()
+    /** One reopening at a time. Taken before this store's own lock, never while holding it. */
+    private val reopening = Any()
+
+    @get:Synchronized override val uncertain: Boolean get() = doubt != null
+
+    @Synchronized override fun onUncertain(listener: (() -> Unit)?) { uncertainListener = listener }
+
+    /** Every failure after the first is refused by [healthy] before it can touch storage, so one doubt is enough. */
+    private fun doubt(key: String, before: State?, after: State?) {
+        if (doubt != null) return
+        doubt = Doubt(key, before, after)
+        uncertainListener?.invoke()
+    }
 
     companion object {
         internal const val DIRECTORY = "resume-database-v1"
@@ -203,7 +227,7 @@ internal class LocalResumeDatabase private constructor(
                     }
                     syncDirectory(directory)
                 }
-                return LocalResumeDatabase(database, states)
+                return LocalResumeDatabase(root, database, states)
             } catch (failure: Exception) {
                 database.close()
                 throw failure
@@ -263,7 +287,38 @@ internal class LocalResumeDatabase private constructor(
     }
 
     private fun healthy() {
-        if (uncertain || !database.isOpen) throw IOException("Resume persistence is uncertain; reopen to reconcile")
+        if (doubt != null || !database.isOpen) throw IOException("Resume persistence is uncertain; reopen to reconcile")
+    }
+
+    /**
+     * Reading every record again can take seconds, so only the swap holds this store's lock: until then each caller is
+     * refused at once by [healthy] instead of waiting.
+     */
+    override fun recover(): Boolean = synchronized(reopening) {
+        val unsettled = synchronized(this) {
+            if (closed) return false
+            val current = doubt ?: return true
+            // SQLite rolls an interrupted transaction back from its journal when the next connection opens.
+            try { database.close() } catch (_: Exception) { }
+            current
+        }
+        val reopened = try { open(root, emptyList()) } catch (_: Exception) { return false }
+        synchronized(this) {
+            val found = reopened.states
+            val stored = found[unsettled.key]
+            val settled = (stored == unsettled.before || stored == unsettled.after) &&
+                found.filterKeys { it != unsettled.key } == states.filterKeys { it != unsettled.key }
+            if (closed || !settled) {
+                // Another writer or damaged storage: neither history is known to be this store's own.
+                reopened.close()
+                return false
+            }
+            if (stored?.phase == "REMOVE_INTENT" && stored != unsettled.before) undispatchedIntents += unsettled.key
+            database = reopened.database
+            states = found
+            doubt = null
+            return true
+        }
     }
 
     @Synchronized override fun canRegister(key: String): Boolean {
@@ -301,7 +356,7 @@ internal class LocalResumeDatabase private constructor(
                 payload
             }
         } catch (failure: Exception) {
-            uncertain = true
+            doubt(key, state, state)
             throw IOException("Resume read requires reopening", failure)
         }
     }
@@ -311,6 +366,8 @@ internal class LocalResumeDatabase private constructor(
     }
 
     @Synchronized override fun boundIdentity(key: String): TorrentIdentity? {
+        // Which torrent a confirmed record belongs to does not become unknown because another record's save failed.
+        doubt?.let { if (it.key != key && !closed) return states[key]?.identity }
         healthy(); return states[key]?.identity
     }
 
@@ -334,17 +391,17 @@ internal class LocalResumeDatabase private constructor(
         if (previous == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
         val record = State(key, "SAVED", digest(resume), "$key.resume-database",
             revision = (previous ?: 0L) + 1, identity = identity)
-        transact(key, previous) {
+        transact(key, previous, record) {
             write(database, record, resume)
             insertMetainfo(key, identity, original)
         }
-        verifyCommittedDefinition(key, record.revision, identity, resume, original)
+        verifyCommittedDefinition(record, identity, resume, original)
         states[key] = record
         return true
     }
 
     private fun verifyCommittedDefinition(
-        key: String, revision: Long, identity: TorrentIdentity, resume: ByteArray, original: ByteArray
+        committed: State, identity: TorrentIdentity, resume: ByteArray, original: ByteArray
     ) {
         // Observe both committed rows together. Compare the BLOBs in SQLite
         // so the initial resume does not need another large cursor window.
@@ -355,8 +412,8 @@ internal class LocalResumeDatabase private constructor(
                     "AND resumes.identity=? AND payload=? AND resumes.digest=? " +
                     "AND resume_metainfo.identity=? AND definition=? AND resume_metainfo.digest=?"
             ).use { statement ->
-                statement.bindString(1, key)
-                statement.bindLong(2, revision)
+                statement.bindString(1, committed.key)
+                statement.bindLong(2, committed.revision)
                 statement.bindString(3, identity.encode())
                 statement.bindBlob(4, resume)
                 statement.bindString(5, digest(resume))
@@ -367,7 +424,7 @@ internal class LocalResumeDatabase private constructor(
             }
             if (!matches) throw IOException("Verified registration readback differs")
         } catch (failure: Exception) {
-            uncertain = true
+            doubt(committed.key, states[committed.key], committed)
             throw IOException("Resume transaction outcome requires reopening", failure)
         }
     }
@@ -414,7 +471,7 @@ internal class LocalResumeDatabase private constructor(
         if (previous.identity == identity && verifiedMetainfo == null) return true
         if (previous.revision == Long.MAX_VALUE) throw IOException("Resume revision exhausted")
         val next = previous.copy(revision = previous.revision + 1, identity = identity)
-        transact(key, previous.revision) {
+        transact(key, previous.revision, next) {
             database.compileStatement("UPDATE resumes SET identity=?, revision=? WHERE hash=?").use { statement ->
                 statement.bindString(1, identity.encode())
                 statement.bindLong(2, next.revision)
@@ -423,7 +480,7 @@ internal class LocalResumeDatabase private constructor(
             }
             if (verifiedMetainfo != null) insertMetainfo(key, identity, verifiedMetainfo)
         }
-        if (verifiedMetainfo != null) verifyCommittedDefinition(key, next.revision, identity, bytes, verifiedMetainfo)
+        if (verifiedMetainfo != null) verifyCommittedDefinition(next, identity, bytes, verifiedMetainfo)
         states[key] = next
         return true
     }
@@ -437,7 +494,7 @@ internal class LocalResumeDatabase private constructor(
         healthy(); require(HASH.matches(key))
         val previousState = states[key]
         val previous = previousState?.phase
-        val allowed = when (phase) {
+        val allowed = key in undispatchedIntents && phase != "REMOVED" || when (phase) {
             "SAVED", "REMOVE_INTENT" -> previous in setOf(null, "EMPTY", "SAVED", "REMOVED") &&
                 (phase != "REMOVE_INTENT" || previous != "REMOVED")
             "REMOVED" -> previous == "REMOVE_INTENT"
@@ -454,7 +511,7 @@ internal class LocalResumeDatabase private constructor(
         val record = State(key, phase, checksum, "$key.resume-database",
             revision = (previousRevision ?: 0L) + 1, identity = identity)
         var changed = false
-        transact(key, previousRevision) {
+        transact(key, previousRevision, record) {
             if (payload == null || checksum != previousState?.checksum || !matchesPayload(key, payload)) {
                 write(database, record, payload)
                 changed = true
@@ -462,6 +519,7 @@ internal class LocalResumeDatabase private constructor(
             if (phase == "REMOVED") database.execSQL("DELETE FROM resume_metainfo WHERE hash=?", arrayOf(key))
         }
         if (changed) states[key] = record
+        undispatchedIntents -= key
     }
 
     /** Called within the revision-checked write transaction. SQLite compares exact bytes. */
@@ -472,7 +530,7 @@ internal class LocalResumeDatabase private constructor(
             statement.simpleQueryForLong() == 1L
         }
 
-    private fun transact(key: String, previousRevision: Long?, update: () -> Unit) {
+    private fun transact(key: String, previousRevision: Long?, after: State, update: () -> Unit) {
         try {
             database.beginTransaction()
             try {
@@ -484,7 +542,7 @@ internal class LocalResumeDatabase private constructor(
                 database.setTransactionSuccessful()
             } finally { database.endTransaction() }
         } catch (failure: Exception) {
-            uncertain = true
+            doubt(key, states[key], after)
             throw IOException("Resume transaction outcome requires reopening", failure)
         }
     }
@@ -492,5 +550,11 @@ internal class LocalResumeDatabase private constructor(
     @Synchronized override fun save(key: String, bytes: ByteArray) = commit(key, "SAVED", bytes)
     @Synchronized override fun removeIntent(key: String) = commit(key, "REMOVE_INTENT", null)
     @Synchronized override fun removeCommit(key: String) = commit(key, "REMOVED", null)
-    @Synchronized override fun close() = database.close()
+    override fun close() = synchronized(reopening) {
+        synchronized(this) {
+            closed = true
+            uncertainListener = null
+            database.close()
+        }
+    }
 }
