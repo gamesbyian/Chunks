@@ -625,8 +625,7 @@ private fun CombinedTransfersContent(
     /** The host checks the captured saved record or transient session against live ownership. */
     protocolOwnerCurrent: (CombinedReadOnlyProtocolProfile) -> Boolean,
     onClientLimitSettings: ((NativeClientSettingsTarget) -> Unit)?,
-    onSeedingRules: (() -> Unit)?
-,
+    onSeedingRules: (() -> Unit)?,
     split: Boolean
 ) {
     val context = LocalContext.current
@@ -1013,7 +1012,13 @@ private fun CombinedTransfersContent(
                                 detailTarget.open(row.key)
                             }) { cell -> quickStartStop(row, cell, true) }
                     }),
-                    presentation = query.rowPresentation)
+                    presentation = query.rowPresentation,
+                    onStartSelection = if (!batchControls.selecting && !batchControls.findingFiles && batchControls.idle) ({
+                        if (reviewed.mayShow() && batchControls.idle && !batchControls.selecting && !batchControls.findingFiles) {
+                            batchControls.toggleSelecting()
+                            batchControls.selected = setOf(row.key)
+                        }
+                    }) else null)
             }
             }
         }
@@ -1372,7 +1377,10 @@ private fun CombinedTransfersContent(
         FilterTooltip(highlight)
     } // scroll viewport
     // What a selection offers is docked under the list, so choosing a card never moves the cards.
-    if ((!fileMode && batchControls.selecting && batchControls.offersActions) || clientMove.working) SelectionDock { key(batchIdentity) {
+    if ((!fileMode && batchControls.selecting) || clientMove.working) SelectionDock { key(batchIdentity) {
+        if (batchControls.selecting) SelectVisibleTransfers(
+            batchControls, result.transfers.takeIf { searched != null }.orEmpty(), reviewed::mayShow
+        )
         CombinedSelectionActions(batchControls, listCommands, listScope, reviewed, result.transfers, clientMove, batchRecovery,
             sourcesByEnvironment, serverShown = serverPrivacy?.mayShow == true,
             localUsable = localPrivacy.mayShow && !(inventory.localRunning && inventory.localFrame.stale), batchScope) {

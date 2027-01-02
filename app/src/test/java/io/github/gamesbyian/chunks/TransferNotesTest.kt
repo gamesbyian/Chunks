@@ -61,6 +61,19 @@ class TransferNotesTest {
     private val remote = "https://test.invalid/RPC2\u0000account"
     private val local = TransferCollectionStore.LOCAL_ENGINE_SCOPE
 
+    @Test fun aMixedClientCollectionOnlyAddsTheReviewedMemberships() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = TransferCollectionStore(context)
+        val hash = "a".repeat(40)
+        val owners = listOf(CollectionMembershipOwner("first-account", hash), CollectionMembershipOwner("second-account", hash))
+        assertFalse(store.addBatch(owners, "Shared selection") { false })
+        assertTrue(store.forTransfer("first-account", hash).isEmpty())
+        assertTrue(store.addBatch(owners, "Shared selection") { true })
+        assertEquals(listOf("Shared selection"), store.forTransfer("first-account", hash))
+        assertEquals(listOf("Shared selection"), store.forTransfer("second-account", hash))
+        assertTrue(store.forTransfer("unselected-account", hash).isEmpty())
+    }
+
     @Test fun hybridPrivateRecordsNeverReadOrExportThroughAnAliasOrAnotherAccount() {
         val v2 = "b".repeat(64)
         val pair = TorrentIdentity(hash, v2).encode()

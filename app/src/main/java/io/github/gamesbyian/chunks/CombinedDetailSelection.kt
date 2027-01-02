@@ -67,7 +67,6 @@ internal class CombinedBatchViewControls {
     var quickResults by mutableStateOf<Map<UnifiedTransferKey, List<String>>>(emptyMap())
     val filePriority = SelectedFilePriorityRun()
     val idle get() = !batchRunning && quickRunning == null
-    val offersActions get() = selected.isNotEmpty() || !idle || batchResult.isNotEmpty()
 
     /** Leaves both ways of choosing cards. Runs nothing. */
     fun leave() {
