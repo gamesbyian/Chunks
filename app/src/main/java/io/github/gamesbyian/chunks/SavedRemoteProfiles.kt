@@ -201,6 +201,7 @@ internal class SavedRemoteProfiles private constructor(
         queueEdit(scope, {
             RemoteProfileForget.forget(rTorrentStore, vault, profile).also { removed ->
                 if (removed) {
+                    ClientWake.save(context, profile.id, null)
                     val account = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
                     RemoteProfileForget.keepNothing(context, account,
                         EnvironmentSnapshots.serverIdOfAliasScope(account))
@@ -221,9 +222,12 @@ internal class SavedRemoteProfiles private constructor(
         protocols.value = protocols.value.filterNot { it.id == profile.id }
         queueEdit(scope, {
             protocolStore.forget(profile.id).also { forgotten ->
-                if (forgotten) RemoteProfileForget.keepNothing(context,
-                    CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id),
-                    EnvironmentId(profile.id))
+                if (forgotten) {
+                    ClientWake.save(context, profile.id, null)
+                    RemoteProfileForget.keepNothing(context,
+                        CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id),
+                        EnvironmentId(profile.id))
+                }
             }
         }) { removed, _ ->
             notice.value = if (removed) tr("saved_remote_profiles.saved_connection_forgotten_on_this_device",

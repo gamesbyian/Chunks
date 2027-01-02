@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.combined.CombinedAccess
 import io.github.gamesbyian.chunks.combined.CombinedCommandGate
@@ -91,7 +92,8 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
     onRecovery: (StripItem?) -> Unit,
     onOperation: (StripItem?) -> Unit,
     onClientLimitSettings: ((NativeClientSettingsTarget) -> Unit)? = null,
-    onSeedingRules: (() -> Unit)? = null
+    onSeedingRules: (() -> Unit)? = null,
+    showActivityStrip: Boolean = true
 ) {
     val context = LocalContext.current
     val latestProtocolListings = rememberUpdatedState(protocolSources.listings)
@@ -446,7 +448,7 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
             }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().testTag("transfers-detail-pane")) {
     Box(Modifier.weight(1f)) {
     UnifiedTransferDetailPanel(
         detail = details,
@@ -820,7 +822,7 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
         }
     )
     }
-    ActivityStrip(activityItems)
+    if (showActivityStrip) ActivityStrip(activityItems)
     if (showNavigationFooter) AuthenticatedTransfersFooter(
         optionsOpen = null,
         onTransfers = { detailTarget.close() },

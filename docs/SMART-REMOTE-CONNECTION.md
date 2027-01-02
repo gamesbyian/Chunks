@@ -130,6 +130,10 @@ In the Transmission connection form, open **Proxy sign-in headers** if your admi
 
 To replace the headers, open the saved client’s **Edit proxy sign-in headers** action and connect with the replacement. Chunks saves it after a verified connection. Use the existing Forget connection action to remove its saved credentials even when the proxy refuses a connection.
 
+### Wake a computer on the local network
+
+For a saved client at a private IPv4 address, open its Connection settings and choose Wake computer. Enter the wired adapter’s MAC address while this device is on the same network. The computer and its network adapter must support Wake-on-LAN. Chunks saves the exact local subnet you reviewed. Each tap sends one wake request on that subnet only. Use **Try connecting** after giving the computer time to start. Connecting checks the client independently. Turn off wake from the same settings.
+
 ## Next implementation stages
 
 **P1: guided server identification.** Detect common provider URL

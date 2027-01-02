@@ -215,6 +215,21 @@ class TransferViewModalTest {
         return rule.onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
     }
 
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi")
+    fun wideDetailsKeepsTheSameListAndFooterVisible() {
+        list()
+        val open = hasContentDescription("Details for Big Archive on ${label.second}")
+        reveal(open)
+        rule.onNode(open).performClick()
+        rule.onNodeWithTag("transfers-list-pane").assertIsDisplayed()
+        rule.onNodeWithTag("transfers-detail-pane").assertIsDisplayed()
+        rule.onNodeWithTag(ChunksSemantics.DETAILS_SCREEN).assertIsDisplayed()
+        rule.onNodeWithTag(ChunksSemantics.FOOTER_TRANSFERS).assertIsDisplayed()
+        assertFalse(splitTransferDetails(1000, 2f))
+        assertFalse(splitTransferDetails(412, 1f))
+    }
+
     @Test fun oneTapSelectsAndTheNextLeavesWithoutRunningAnything() {
         list()
         assertEquals("Off", state(ChunksSemantics.TRANSFERS_BATCH_TOOLS))
