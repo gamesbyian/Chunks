@@ -62,7 +62,7 @@ internal fun ExploreChunksHost(incomingAdd: Boolean, realApp: @Composable () -> 
 }
 
 private enum class SampleState {
-    DOWNLOADING, WAITING, CHECKING, COMPLETE, PAUSED, OFFLINE, LOCKED, MISSING, REMOVED
+    DOWNLOADING, WAITING, CHECKING, COMPLETE, FINISHED, PAUSED, OFFLINE, LOCKED, MISSING, REMOVED
 }
 
 private data class SampleJob(val id: Int, val name: String, val client: Int, val initial: SampleState) {
@@ -70,7 +70,7 @@ private data class SampleJob(val id: Int, val name: String, val client: Int, val
 
     fun observation(state: SampleState): UnifiedTransferObservation {
         val progress = when (state) {
-            SampleState.COMPLETE -> 1_000_000
+            SampleState.COMPLETE, SampleState.FINISHED -> 1_000_000
             SampleState.WAITING, SampleState.OFFLINE, SampleState.LOCKED -> 0
             else -> 400_000
         }
@@ -95,7 +95,8 @@ private val sampleInventory = listOf(
     SampleJob(5, "Mountain Observatory.png", 1, SampleState.COMPLETE),
     SampleJob(6, "Wildflowers.jpg", 3, SampleState.OFFLINE),
     SampleJob(7, "Coastal Path.png", 4, SampleState.LOCKED),
-    SampleJob(8, "Lighthouse.jpg", 0, SampleState.REMOVED)
+    SampleJob(8, "River Crossing.jpg", 0, SampleState.FINISHED),
+    SampleJob(9, "Lighthouse.jpg", 0, SampleState.REMOVED)
 )
 
 private fun sampleClient(index: Int): String = when (index) {
@@ -112,6 +113,10 @@ private fun ExploreChunksScreen(exit: () -> Unit) {
     var selected by rememberSaveable { mutableStateOf<Int?>(null) }
     var states by rememberSaveable { mutableStateOf(ArrayList(sampleInventory.map { it.initial.name })) }
     var query by rememberSaveable { mutableStateOf("") }
+    var places by rememberSaveable { mutableStateOf(ArrayList(sampleInventory.map { it.client })) }
+    var favorites by rememberSaveable { mutableStateOf(arrayListOf<Int>()) }
+    var onlyFavorites by rememberSaveable { mutableStateOf(false) }
+    var includeFinished by rememberSaveable { mutableStateOf(true) }
     var batch by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(arrayListOf<Int>()) }
     var note by rememberSaveable { mutableStateOf<String?>(null) }
@@ -136,19 +141,35 @@ private fun ExploreChunksScreen(exit: () -> Unit) {
         Box(Modifier.weight(1f)) {
             val index = selected
             when {
-                index != null -> SampleDetails(sampleInventory[index], SampleState.valueOf(states[index]), note,
-                    back = { selected = null; note = null }, change = { change(index, it) }, report = { note = it })
+                index != null -> SampleDetails(
+                    sampleInventory[index].copy(client = places[index]), SampleState.valueOf(states[index]), note,
+                    back = { selected = null; note = null }, change = { change(index, it) }, report = { note = it },
+                    favorite = index in favorites,
+                    toggleFavorite = { favorites = ArrayList(if (index in favorites) favorites - index else favorites + index) },
+                    move = { client -> places = ArrayList(places).apply { this[index] = client } }
+                )
                 destination == FooterDestination.ADD -> SampleAdd(goBack = { go(FooterDestination.TRANSFERS) }) { start ->
                     change(sampleInventory.lastIndex, if (start) SampleState.DOWNLOADING else SampleState.PAUSED)
                     query = ""
                     go(FooterDestination.TRANSFERS)
                     selected = sampleInventory.lastIndex
                 }
-                destination == FooterDestination.CONNECTIONS -> SampleConnections()
+                destination == FooterDestination.CONNECTIONS -> SampleConnections(
+                    offline = states[5] == SampleState.OFFLINE.name,
+                    reconnect = { change(5, SampleState.PAUSED) }
+                )
                 destination == FooterDestination.OPTIONS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Text(tr("explore_chunks.reset_explains", "Reset brings back the original example transfers and clears your practice changes."))
+                    OutlinedButton({ includeFinished = !includeFinished }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (includeFinished) tr("explore_chunks.hide_finished", "Hide finished examples")
+                        else tr("explore_chunks.show_finished", "Show finished examples"))
+                    }
                     OutlinedButton({
                         states = ArrayList(sampleInventory.map { it.initial.name })
+                        places = ArrayList(sampleInventory.map { it.client })
+                        favorites = arrayListOf()
+                        onlyFavorites = false
+                        includeFinished = true
                         query = ""
                         batch = false
                         picked = arrayListOf()
@@ -159,6 +180,10 @@ private fun ExploreChunksScreen(exit: () -> Unit) {
                     item {
                         OutlinedTextField(query, { query = it.take(96) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                             label = { Text(tr("explore_chunks.find_examples", "Find an example transfer")) })
+                        OutlinedButton({ onlyFavorites = !onlyFavorites }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(if (onlyFavorites) tr("explore_chunks.show_all_examples", "Show all examples")
+                            else tr("explore_chunks.show_favorites", "Show example favorites"))
+                        }
                         OutlinedButton({
                             batch = !batch
                             picked = arrayListOf()
@@ -172,10 +197,15 @@ private fun ExploreChunksScreen(exit: () -> Unit) {
                         }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("explore_chunks.pause_selected", "Pause selected examples")) }
                     }
                     val shown = sampleInventory.indices.filter { i ->
-                        states[i] != SampleState.REMOVED.name && sampleInventory[i].name.contains(query, ignoreCase = true)
+                        states[i] != SampleState.REMOVED.name && sampleInventory[i].name.contains(query, ignoreCase = true) &&
+                            (!onlyFavorites || i in favorites) &&
+                            (includeFinished || states[i] !in setOf(SampleState.COMPLETE.name, SampleState.FINISHED.name))
+                    }
+                    if (shown.isEmpty()) item {
+                        Text(tr("explore_chunks.no_examples_match", "No examples match this view."))
                     }
                     items(shown, key = { sampleInventory[it].id }) { i ->
-                        val job = sampleInventory[i]
+                        val job = sampleInventory[i].copy(client = places[i])
                         val sample = SampleState.valueOf(states[i])
                         val row = job.observation(sample)
                         CombinedTransferRow(row, sampleClient(job.client), null, source = sampleSource(row, sample),
@@ -205,8 +235,11 @@ private fun sampleSource(row: UnifiedTransferObservation, state: SampleState): E
 }
 
 @Composable
-private fun SampleDetails(job: SampleJob, state: SampleState, note: String?, back: () -> Unit,
-                           change: (SampleState) -> Unit, report: (String) -> Unit) {
+private fun SampleDetails(
+    job: SampleJob, state: SampleState, note: String?, back: () -> Unit,
+    change: (SampleState) -> Unit, report: (String) -> Unit,
+    favorite: Boolean, toggleFavorite: () -> Unit, move: (Int) -> Unit
+) {
     val row = job.observation(state)
     val read = when (state) {
         SampleState.OFFLINE -> TransferDetailReadState.OFFLINE
@@ -227,7 +260,7 @@ private fun SampleDetails(job: SampleJob, state: SampleState, note: String?, bac
         sampleSections = {
             InSection(DetailsSection.FILES) {
                 Text(job.name)
-                if (state == SampleState.COMPLETE) OutlinedButton({
+                if (state == SampleState.COMPLETE || state == SampleState.FINISHED) OutlinedButton({
                     report(tr("explore_chunks.sample_file_opened", "In the real app, this opens the downloaded file in a viewer."))
                 }) { Text(tr("explore_chunks.open_sample_file", "Open example file")) }
                 else Text(tr("explore_chunks.sample_file_waiting", "This example file is still waiting to finish."))
@@ -247,16 +280,33 @@ private fun SampleDetails(job: SampleJob, state: SampleState, note: String?, bac
                 Text(tr("explore_chunks.example_downloads_folder", "Example Downloads folder"))
             }
             InSection(DetailsSection.PIECES) {
-                Text(if (state == SampleState.COMPLETE)
-                    tr("explore_chunks.example_all_pieces", "All 16 example pieces have been checked.")
-                else tr("explore_chunks.example_some_pieces", "6 of 16 example pieces have been checked."))
-            }
-            if (read == TransferDetailReadState.CURRENT) InSection(DetailsSection.COPY) {
-                Text(tr("explore_chunks.copy_job_explains", "Copying a transfer creates another job. Downloaded files stay where they are."))
-                OutlinedButton({ report(tr("explore_chunks.copy_example_feedback", "In Chunks, the client confirms the new job before you can remove the original one.")) }) {
-                    Text(tr("explore_chunks.copy_example", "Practice copying this job"))
+                val count = when (state) {
+                    SampleState.COMPLETE, SampleState.FINISHED -> 16
+                    SampleState.WAITING, SampleState.OFFLINE, SampleState.MISSING -> 0
+                    else -> 6
                 }
-                note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                val checked = ColourRole.ACCENT.color
+                Text(tr("explore_chunks.example_piece_count", "{count} of 16 example pieces have been checked.", count))
+                PieceGrid(job.key.infoHash, List(16) { n ->
+                    PieceCell(n, 1, if (n < count) listOf(checked to 1) else emptyList())
+                }, ColourRole.PIECE_MISSING.color)
+            }
+            if (read == TransferDetailReadState.CURRENT) {
+                InSection(DetailsSection.COPY) {
+                    val next = if (job.client == 0) 2 else 0
+                    Text(tr("explore_chunks.example_move_explains", "Move the example job to another client. This practice move leaves the example files where they are."))
+                    OutlinedButton({
+                        move(next)
+                        report(tr("explore_chunks.example_moved", "Example job moved."))
+                    }) { Text(tr("explore_chunks.example_move_to", "Move example to {client}", sampleClient(next))) }
+                    note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+                InSection(DetailsSection.COLLECTIONS) {
+                    OutlinedButton(toggleFavorite, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(if (favorite) tr("explore_chunks.remove_example_favorite", "Remove from example favorites")
+                        else tr("explore_chunks.add_example_favorite", "Add to example favorites"))
+                    }
+                }
             }
         }
     )
@@ -292,17 +342,21 @@ private fun SampleAdd(goBack: () -> Unit, submit: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun SampleConnections() {
+private fun SampleConnections(offline: Boolean, reconnect: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(tr("common.connections", "Connections"), style = MaterialTheme.typography.titleLarge)
         Text(tr("explore_chunks.connections_explain", "The example device downloads here. The example remote clients represent other machines."))
         for (index in 0..4) SettingsCard {
             Text(sampleClient(index), style = MaterialTheme.typography.titleSmall)
             Text(when (index) {
-                3 -> tr("explore_chunks.example_offline", "Simulated offline connection")
+                3 -> if (offline) tr("explore_chunks.example_offline", "Simulated offline connection")
+                    else tr("explore_chunks.example_available", "Simulated available connection")
                 4 -> tr("explore_chunks.example_locked", "Simulated locked connection")
                 else -> tr("explore_chunks.example_available", "Simulated available connection")
             })
+            if (index == 3 && offline) OutlinedButton(reconnect, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(tr("explore_chunks.reconnect_example", "Reconnect the example client"))
+            }
         }
     }
 }
