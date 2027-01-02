@@ -37,7 +37,8 @@ internal class PeerTransferWitness(private val seed: LocalTorrentEngine, private
     fun await(hash: String, bytes: Long, limitMs: Long = 30_000) {
         val began = System.nanoTime()
         fun elapsed() = (System.nanoTime() - began) / 1_000_000
-        fun finished() = receiver.status(hash)?.progressPpm == 1_000_000 && (seed.status(hash)?.payloadUploadedBytes ?: 0) >= bytes
+        fun finished() = receiver.status(hash).let {
+            it?.progressPpm == 1_000_000 && peerDelivered(it, seed.status(hash), bytes) }
         while (!finished()) {
             if (elapsed() >= limitMs) {
                 report(hash, "limit", elapsed())

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
@@ -276,8 +277,7 @@ class LocalIntakeJourneyInstrumentedTest {
                 // Require an independent exact read, bounded like the public Place fixture.
                 assertPublicBytes(target, payload, "after real UI download")
                 await("per-transfer real peer counters") {
-                    (local.status(hash)?.payloadDownloadedBytes ?: 0) >= payload.size &&
-                        (seed.status(hash)?.payloadUploadedBytes ?: 0) >= payload.size
+                    peerDelivered(local.status(hash), seed.status(hash), payload.size.toLong())
                 }
                 click("Transfers")
                 // Read-only catalog search against the actual running singleton,
@@ -433,8 +433,7 @@ class LocalIntakeJourneyInstrumentedTest {
                     "local=${local.status(hash)} receiver=${receiver.status(hash)}"
                 await("fresh peer's native payload counters prove transfer",
                     failure = { counterDetails() }) {
-                    (local.status(hash)?.payloadUploadedBytes ?: 0) - uploadedBefore >= expected.size &&
-                        (receiver.status(hash)?.payloadDownloadedBytes ?: 0) >= expected.size
+                    peerDelivered(receiver.status(hash), local.status(hash), expected.size.toLong(), uploadedBefore)
                 }
                 android.util.Log.i("ChunksIntake", "CHUNKS_INTAKE_COUNTERS kind=$kind ${counterDetails()}")
             }

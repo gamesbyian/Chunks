@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import android.os.Build
 import android.os.Environment
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -417,7 +418,7 @@ class LocalPublicDownloadsPlaceInstrumentedTest {
         assertTrue(fresh.flushCompletedForLibraryRead(again.infoHash, 20_000L))
         waitForExact(File(freshRoot, "Public place fixture/payload.bin"), payload, "fresh peer")
         waitFor("public-folder seeder upload counter") {
-            (restarted.status(leech.infoHash)?.payloadUploadedBytes ?: 0) >= payload.size
+            peerDelivered(fresh.status(again.infoHash), restarted.status(leech.infoHash), payload.size.toLong())
         }
         assertArrayEquals(payload, written.readBytes())
     }

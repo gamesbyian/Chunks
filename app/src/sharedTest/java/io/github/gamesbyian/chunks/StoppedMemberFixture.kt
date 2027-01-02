@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import io.github.gamesbyian.chunks.engine.*
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
@@ -180,7 +181,7 @@ internal object StoppedMemberFixture {
                 assertEquals(LocalCommandOutcome.VERIFIED, peer.resume(row.infoHash).outcome)
                 val end = System.nanoTime() + 30_000_000_000L
                 while (peer.status(row.infoHash)?.progressPpm != 1_000_000 ||
-                    (cold.status(row.infoHash)?.payloadUploadedBytes ?: 0) < bytes.size + other.size) {
+                    !peerDelivered(peer.status(row.infoHash), cold.status(row.infoHash), bytes.size.toLong() + other.size)) {
                     check(System.nanoTime() < end) { "Waiting for independently received mapped files" }
                     Thread.sleep(80)
                 }

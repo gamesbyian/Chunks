@@ -169,8 +169,7 @@ class LocalTorrentEngineTest {
         assertEquals(1_000_000, done.progressPpm)
         assertEquals(fixture.files.values.sumOf { it.size.toLong() }, done.doneBytes)
         // Session counters are refreshed on libtorrent's stats tick, not instantly.
-        waitFor { (leecher.status(leeching.infoHash)?.payloadDownloadedBytes ?: 0) >= done.doneBytes }
-        waitFor { (seeder.status(seeded.infoHash)?.payloadUploadedBytes ?: 0) >= done.doneBytes }
+        waitFor { peerDelivered(leecher.status(leeching.infoHash), seeder.status(seeded.infoHash), done.doneBytes) }
     }
 
     /**
@@ -2609,8 +2608,7 @@ class LocalTorrentEngineTest {
             assertArrayEquals("Independent disk readback after real tracker-discovered peer",
                 payload, File(destination, "Magnet tracker fixture/payload.bin").readBytes())
             waitFor(30_000) {
-                (leecher.status(seed.infoHash)?.payloadDownloadedBytes ?: 0) >= payload.size &&
-                    (seeder.status(seed.infoHash)?.payloadUploadedBytes ?: 0) - beforeSeedUpload >= payload.size
+                peerDelivered(leecher.status(seed.infoHash), seeder.status(seed.infoHash), payload.size.toLong(), beforeSeedUpload)
             }
             assertTrue("The magnet must make its own tracker announcement",
                 tracker.announces.get() >= 2)

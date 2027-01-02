@@ -125,8 +125,7 @@ internal object StoppedPieceImportFixture {
                 assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(hash).outcome)
                 await("real peer payload") {
                     receiver.status(hash)?.progressPpm == 1_000_000 &&
-                        (receiver.status(hash)?.payloadDownloadedBytes ?: 0) >= payload.size &&
-                        (seeder.status(hash)?.payloadUploadedBytes ?: 0) >= payload.size
+                        peerDelivered(receiver.status(hash), seeder.status(hash), payload.size.toLong())
                 }
                 assertTrue(receiver.flushCompletedForLibraryRead(hash))
                 assertArrayEquals(payload, File(receive, original.name).readBytes())

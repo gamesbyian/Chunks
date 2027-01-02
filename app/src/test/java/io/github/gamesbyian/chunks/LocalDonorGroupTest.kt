@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import io.github.gamesbyian.chunks.engine.*
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
@@ -497,7 +498,7 @@ class LocalDonorGroupTest {
                 assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(target.infoHash).outcome)
                 val end = System.nanoTime() + 30_000_000_000L
                 while (receiver.exactStatus(owner)?.progressPpm != 1_000_000 ||
-                    (engine.exactStatus(owner)?.payloadUploadedBytes ?: 0) < bytes.size) {
+                    !peerDelivered(receiver.exactStatus(owner), engine.exactStatus(owner), bytes.size.toLong())) {
                     assertTrue("Recovered seed did not deliver to the independent peer", System.nanoTime() < end)
                     Thread.sleep(80)
                 }
