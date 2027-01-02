@@ -86,8 +86,8 @@
       "id": "archive-cleanup-deletes-changed-volume",
       "invariant": "Archive cleanup refuses before deleting anything when a volume is not the exact file that was checked",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "                        return LocalOriginalRemoval.Refused(\"\\\"${file.path}\\\" changed since it was checked; nothing was deleted\")\n",
-      "new": "                        Unit\n",
+      "old": "                        return LocalOriginalRemoval.Refused(tr(\"engine.local_torrent_engine.changed_since_it_was_checked_nothing_was\",\n                            \"\\\"{path}\\\" changed since it was checked; nothing was deleted\",\n                            file.path))",
+      "new": "                        Unit",
       "tests": [
         "*LocalSkippedFileRemovalEngineTest.onlyExactSkippedFilesOfAStoppedJobAreDeletedAndTheRestIsKeptAfterRestart"
       ]
@@ -125,8 +125,8 @@
     {
       "id": "prowlarr-dispatches-after-dns-revocation",
       "invariant": "A revoked Prowlarr sign-in cannot dispatch after previously permitted DNS returns",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
-      "old": "        if (!current()) notSent(SOURCE_AUTHORITY_CHANGED)\n        if (addresses.isEmpty())",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/ServiceHttp.kt",
+      "old": "        if (!current()) notSent(message = SOURCE_AUTHORITY_CHANGED)\n        if (addresses.isEmpty())",
       "new": "        if (addresses.isEmpty())",
       "tests": ["*ProwlarrConnectTest"]
     },
@@ -195,7 +195,7 @@
     {
       "id": "tracker-check-replays-after-current-view-returns",
       "invariant": "A revoked tracker check cannot run again when the same client becomes current",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemoteTrackerStatusCheck.kt",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemoteDetailDiagnostic.kt",
       "old": "var request by remember(hash, client, current)",
       "new": "var request by remember(hash, client)",
       "tests": [
@@ -206,7 +206,7 @@
       "id": "discovery-watch-reacquires-authority-per-feed",
       "invariant": "A background pass revoked before network dispatch cannot reacquire permission for a feed",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "if (query == null) f.refresh(sub.url, ticket, sub, ::active)",
+      "old": "if (query == null) f.refresh(sub.url, ticket, sub, active = ::active)",
       "new": "if (query == null) f.refresh(sub.url)",
       "tests": [
         "*DiscoveryWatchTest.aPassRevokedWhileLoadingSubscriptionsMakesNoRequest"
@@ -216,7 +216,7 @@
       "id": "discovery-canceled-request-clears-replacement",
       "invariant": "Only the current Discover request can clear its source's job and loading state",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryRequest.kt",
-      "old": "if (jobs[jobKey] === owner) {",
+      "old": "if (jobs[sourceId] === owner) {",
       "new": "if (true) {",
       "tests": [
         "*DiscoveryRequestTest"
@@ -226,8 +226,8 @@
       "id": "discovery-reply-ignores-revoked-ticket",
       "invariant": "A reply from before Discovery was turned off cannot publish after re-enable",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryRequest.kt",
-      "old": "if (jobs[jobKey] !== owner || !gate.stillAllowed(ticket)) return@launch",
-      "new": "if (jobs[jobKey] !== owner) return@launch",
+      "old": "if (jobs[sourceId] !== owner || !allowed() || !gate.stillAllowed(ticket)) return@launch",
+      "new": "if (jobs[sourceId] !== owner || !allowed()) return@launch",
       "tests": [
         "*DiscoveryRequestTest"
       ]
@@ -235,9 +235,9 @@
     {
       "id": "readback-gate-accepts-any-read",
       "invariant": "A read that began before an uncertain write settled cannot clear the readback latch",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemoteInventoryReader.kt",
-      "old": "gate.acceptFreshRead(readbackTicket)",
-      "new": "(gate.acceptFreshRead(readbackTicket) || true)",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemoteSessionOwner.kt",
+      "old": "if (mutationGate.acceptFreshRead(readback)) {",
+      "new": "if (mutationGate.acceptFreshRead(readback) || true) {",
       "tests": [
         "*RemoteSessionRecreationTest",
         "*RemoteMutationReadbackGate*"
@@ -246,9 +246,9 @@
     {
       "id": "inventory-ignores-session-identity",
       "invariant": "A response counts only for the live session object",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemoteInventoryReader.kt",
-      "old": "if (host.currentServer === remote && fence.current(ticket) &&\n                gate.acceptFreshRead(readbackTicket)) {",
-      "new": "if (fence.current(ticket) &&\n                gate.acceptFreshRead(readbackTicket)) {",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemoteSessionOwner.kt",
+      "old": "if (server.value === remote && remoteFence.current(ticket)) {\n                    if (mutationGate.acceptFreshRead(readback))",
+      "new": "if (remoteFence.current(ticket)) {\n                    if (mutationGate.acceptFreshRead(readback))",
       "tests": [
         "*RemoteSessionRecreationTest",
         "*RemoteUiRequestFenceTest",
@@ -269,8 +269,8 @@
       "id": "post-add-focus-ignores-session",
       "invariant": "A verified server Add is shown only for its own live session",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/AddHandoffState.kt",
-      "old": "currentSession != null && currentSession === remoteSession &&",
-      "new": "currentSession != null &&",
+      "old": "currentSession != null && currentSession === session && currentAliasScope == aliasScope",
+      "new": "currentSession != null && currentAliasScope == aliasScope",
       "tests": [
         "*AddHandoffStateTest"
       ]
@@ -279,8 +279,8 @@
       "id": "handoff-survives-session-end",
       "invariant": "A server-origin handoff never outlives its session",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/AddHandoffState.kt",
-      "old": "(waiting != null && !waiting.matches(currentSession, currentAliasScope))) drop()",
-      "new": "false) drop()",
+      "old": "        preparation?.stamp?.let { if (!it.matches(currentSession, currentAliasScope)) cancelPreparation() }\n        staged?.origin?.let { if (!it.matches(currentSession, currentAliasScope)) staged = null }\n",
+      "new": "",
       "tests": [
         "*AddHandoffStateTest",
         "*RemoteSessionRecreationTest"
@@ -290,8 +290,8 @@
       "id": "policy-loop-ignores-owner-currency",
       "invariant": "A policy tick acts only while its owner (session, credential generation, privacy) is current",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePolicyLoop.kt",
-      "old": "RemoteCredentialLock.current(generation) &&",
-      "new": "",
+      "old": "val authority = PolicyAuthority(privacyScope) { RemoteCredentialLock.current(generation) }",
+      "new": "val authority = PolicyAuthority(privacyScope) { true }",
       "tests": [
         "*RemotePolicyLoopTest",
         "*RemoteSeedingTickTest"
@@ -397,7 +397,7 @@
       "id": "cold-resume-admits-native-file-map",
       "invariant": "A cold resume with effective backing names outside the declared roster must stay out of the native session",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "if (native.isEmpty() && !LocalRetainedFileMap.present(bytes)) Result.success(null)",
+      "old": "if (native.isEmpty() && !fields.hasRetainedMap) Result.success(null)",
       "new": "if (true) Result.success(null)",
       "tests": [
         "*LocalTorrentEngineTest.mappedResumeIsRetainedWithoutRegisteringItsNativeHandle"
@@ -407,16 +407,16 @@
       "id": "cold-resume-replays-lossy-native-file-map",
       "invariant": "A reviewed per-file layout is restored from Chunks' exact retained record, never from the native export that drops the torrent folder",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "record?.let { params.swig().set_renamed_files(",
-      "new": "record?.takeIf { false }?.let { params.swig().set_renamed_files(",
+      "old": "        record?.let { params.swig().replaceRenamedFiles(it.nativeOverrides) }\n",
+      "new": "",
       "tests": ["*LocalFileRelinkEngineTest.aRenamedFileIsReattachedVerifiedRestoredColdAndServedToARealPeer"]
     },
     {
       "id": "unverified-reattachment-starts",
       "invariant": "A reattached file layout cannot Start until a complete stopped check verifies every mapped file",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "                if (record.prior != null) {\n                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT",
-      "new": "                if (false) {\n                    checkedStartProblems[key] = UNCHECKED_REATTACHMENT",
+      "old": "            if (record.prior != null) {\n                layouts.holdForCheck(key)\n                return null",
+      "new": "            if (false) {\n                layouts.holdForCheck(key)\n                return null",
       "tests": ["*LocalFileRelinkEngineTest.wrongBytesStayUnverifiedAndStartStaysRefusedAcrossRestart"]
     },
     {
@@ -447,8 +447,8 @@
       "id": "file-rename-start-ignores-unresolved-intent",
       "invariant": "Start stays refused while a rename intent is unresolved",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "            if (renameJournal?.present(key) == true) {\n                checkedStartProblems[key] = UNRESOLVED_RENAME\n                return@command false",
-      "new": "            if (false) {\n                checkedStartProblems[key] = UNRESOLVED_RENAME\n                return@command false",
+      "old": "        if (renameJournal?.present(key) == true) {\n            checkedStartProblems[key] = UNRESOLVED_RENAME\n            return null",
+      "new": "        if (false) {\n            checkedStartProblems[key] = UNRESOLVED_RENAME\n            return null",
       "tests": ["*LocalFileRenameEngineTest.aColdIntentNeverMovesAnUnrelatedFileWithTheJournaledLengthAndTime"]
     },
     {
@@ -471,8 +471,8 @@
       "id": "pending-layout-admits-replaced-backing",
       "invariant": "Live and cold admission of a pending layout require the reviewed device, inode and length, not just a same-byte file at the name",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
-      "new": "            if (record.verified && !backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "old": "if (record.folderCheck || !backingMatches(root, record)) {",
+      "new": "if (record.folderCheck || (!record.verified && !backingMatches(root, record))) {",
       "tests": ["*LocalFileRelinkEngineTest.aSameBytesReplacementAfterTheCommitStaysUnresolvedThroughColdReopenUntilRestored"]
     },
     {
@@ -566,7 +566,7 @@
       "id": "original-retired-without-verified-add",
       "invariant": "The original .torrent is archived or offered for deletion only after a verified new transfer",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/OriginalSourceRetirement.kt",
-      "old": "        val verifiedNew = verifiedNewHash\n            ?: return Result(\"The original .torrent file was kept because this Add did not verify a new transfer.\", null)",
+      "old": "        val verifiedNew = verifiedNewHash\n            ?: return Result(tr(\"original_source_retirement.the_original_torrent_file_was_kept_because\",\n                \"The original .torrent file was kept because this Add did not verify a new transfer.\"), null, true)",
       "new": "        val verifiedNew = verifiedNewHash ?: \"0\".repeat(40)",
       "tests": [
         "*RemoteOriginalTorrentHandlingTest",
@@ -577,8 +577,8 @@
       "id": "original-deletion-offered-when-not-deletable",
       "invariant": "Deleting the original is requested only where its provider allows deletion",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/OriginalSourceRetirement.kt",
-      "old": "archived is SourceArchiveOutcome.ArchivedCopy && frozen.deletable)",
-      "new": "archived is SourceArchiveOutcome.ArchivedCopy)",
+      "old": "archived && frozen.deletable",
+      "new": "archived",
       "tests": [
         "*RemoteOriginalTorrentHandlingTest",
         "*OriginalTorrentHandlingTest"
@@ -635,8 +635,8 @@
       "id": "rtorrent-add-duplicates-existing-hash",
       "invariant": "An Add whose exact hash is already registered sends no load",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
-      "old": "        if (lookupName(plan.expectedInfoHash) != null) {\n            return RemoteAddOutcome.AlreadyPresent(plan.expectedInfoHash)\n        }\n        prepareLoad(plan, beforeLoad)\n        try {\n            val params: List<Any> = if (plan.useRemoteDefault) listOf(\"\", plan.source)",
-      "new": "        if (false) {\n            return RemoteAddOutcome.AlreadyPresent(plan.expectedInfoHash)\n        }\n        prepareLoad(plan, beforeLoad)\n        try {\n            val params: List<Any> = if (plan.useRemoteDefault) listOf(\"\", plan.source)",
+      "old": "if (lookupName(plan.expectedInfoHash) != null) {",
+      "new": "if (false) {",
       "tests": [
         "*RemoteHiddenDuplicateAddTest",
         "*RemoteBinaryStoppedAddTest",
@@ -706,8 +706,8 @@
       "id": "seeding-pauses-before-durable-commit",
       "invariant": "The stop attempt is durably recorded BEFORE the engine is called",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/seeding/SeedingController.kt",
-      "old": "            if (!store.put(hash, attempted)) return\n",
-      "new": "            store.put(hash, attempted)\n",
+      "old": "if (!save(attempted) || !engine.mayMutate()) return",
+      "new": "save(attempted)\n            if (!engine.mayMutate()) return",
       "tests": [
         "*SeedingController*",
         "*RemoteSeedingTickTest",
@@ -718,8 +718,8 @@
       "id": "move-retires-unverified-copy",
       "invariant": "Source retirement needs the exact verified Copy result object",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientJobTransfer.kt",
-      "old": "if (pendingRetirement !== confirmedCopy || confirmedCopy.hash != exact)",
-      "new": "if (confirmedCopy.hash != exact)",
+      "old": "if (receipt == null || receipt.receipt !== confirmedCopy || confirmedCopy.hash != exact)",
+      "new": "if (receipt == null || confirmedCopy.hash != exact)",
       "tests": [
         "*ClientJobTransferTest",
         "*BatchRemoteCopy*",
@@ -730,8 +730,8 @@
       "id": "move-retirement-replayable",
       "invariant": "A Copy result authorizes at most one retirement attempt (consumed before any source write)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientJobTransfer.kt",
-      "old": "        pendingRetirement = null\n        val connectionChanged",
-      "new": "        val connectionChanged",
+      "old": "        pendingRetirement = null\n        retire(exact, receipt.job",
+      "new": "        retire(exact, receipt.job",
       "tests": [
         "*ClientJobTransferTest",
         "*BatchRemoteCopy*",
@@ -742,8 +742,8 @@
       "id": "move-retires-when-target-gone",
       "invariant": "The source is kept unless the target still shows the exact job",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/ClientJobTransfer.kt",
-      "old": "        if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true)\n            return@withLock",
-      "new": "        if (false)\n            return@withLock",
+      "old": "        if (stillOnTarget?.hash?.equals(exact, ignoreCase = true) != true ||\n            stillOnTarget.reportedBep52 != null || !targetReviewed(stillOnTarget))",
+      "new": "        if (stillOnTarget != null && (stillOnTarget.reportedBep52 != null || !targetReviewed(stillOnTarget)))",
       "tests": [
         "*ClientJobTransferTest",
         "*BatchRemoteCopy*",
@@ -754,7 +754,7 @@
       "id": "protocol-remove-data-skips-reviewed-folder",
       "invariant": "Remove with data goes only through the reviewed-folder-bound operation",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt",
-      "old": "operations.removeReviewedPayload(hash, requireNotNull(reviewedFolder))",
+      "old": "operations.removeReviewedPayload(hash, folder)",
       "new": "operations.remove(hash, deleteData = true)",
       "tests": [
         "*ProtocolClientOperationsPanelTest",
@@ -765,8 +765,8 @@
       "id": "protocol-remove-review-keeps-earlier-delete-choice",
       "invariant": "Opening a Remove review never inherits an earlier delete-files choice",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolClientOperationsPanel.kt",
-      "old": "                    deleteData = false\n                },\n                enabled = enabled, modifier = cell.heightIn(min = 48.dp)\n                    .testTag(ChunksSemantics.PROTOCOL_REMOVE)",
-      "new": "                },\n                enabled = enabled, modifier = cell.heightIn(min = 48.dp)\n                    .testTag(ChunksSemantics.PROTOCOL_REMOVE)",
+      "old": "                    observedDownloadDirectory?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })\n                deleteData = false",
+      "new": "                    observedDownloadDirectory?.let { runCatching { ClientHashes.requireDirectory(it) }.getOrNull() })",
       "tests": [
         "*ProtocolClientOperationsPanelTest",
         "*ProtocolClientRemove*"
@@ -801,8 +801,8 @@
       "id": "privacy-foreground-return-keeps-unlock",
       "invariant": "EACH_FOREGROUND_RETURN locks on every background transition",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/privacy/TransferPrivacySession.kt",
-      "old": "                TransferLockMode.EACH_FOREGROUND_RETURN -> {\n                    gate.generation++\n                    gate.authorized = false",
-      "new": "                TransferLockMode.EACH_FOREGROUND_RETURN -> {\n                    gate.generation++",
+      "old": "                TransferLockMode.EACH_FOREGROUND_RETURN -> {\n                    revoked = revoked || gate.authorized\n                    gate.generation++\n                    gate.authorized = false",
+      "new": "                TransferLockMode.EACH_FOREGROUND_RETURN -> {\n                    revoked = revoked || gate.authorized\n                    gate.generation++\n",
       "tests": [
         "*TransferPrivacySession*",
         "*PrivacyGate*",
@@ -825,8 +825,8 @@
       "id": "snapshot-batch-restore-skips-place-check",
       "invariant": "A batch snapshot restore refuses unless the chosen Place matches the reviewed Place fingerprint",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/snapshots/SnapshotLocalBatchRestoreV1.kt",
-      "old": "            !SnapshotRestoreOnceV1.reviewedPlaceMatches(chosenPlace, verifiedPlaceFingerprint))\n            return fail",
-      "new": "            false)\n            return fail",
+      "old": "SnapshotRestoreOnceV1.reviewedCanonicalPlace(chosenPlace, verifiedPlaceFingerprint) == null)\n            return fail",
+      "new": "false)\n            return fail",
       "tests": [
         "*SnapshotRestoreOnceV1Test",
         "*SnapshotLocalBatchRestoreV1Test",
@@ -938,8 +938,8 @@
       "id": "local-delete-ignores-hardlinks",
       "invariant": "Local Remove-with-data refuses an exact payload file with multiple hardlinks even if the preceding preview was clean",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPayloadCollisionSurvey.kt",
-      "old": "                            if (links > 1)\n                                return Result.Unknown(\"A payload file has multiple hardlinks\")",
-      "new": "                            if (links > 1 && false)\n                                return Result.Unknown(\"A payload file has multiple hardlinks\")",
+      "old": "                            if (links > 1)\n                                return Result.Unknown",
+      "new": "                            if (false)\n                                return Result.Unknown",
       "tests": ["*LocalTorrentEngineTest"]
     },
     {
@@ -1028,8 +1028,8 @@
       "id": "local-add-ignores-fresh-inventory",
       "invariant": "Local Add waits for a fresh confirmed local transfer list",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddAvailability.kt",
-      "old": "        !inventoryReady -> \"Waiting",
-      "new": "        false -> \"Waiting",
+      "old": "        !inventoryReady -> tr(\"local_add_availability.waiting_for_a_fresh_confirmed_local_transfer\",\n            \"Waiting for a fresh confirmed local transfer list.\")\n        settingsSaving",
+      "new": "        false -> tr(\"local_add_availability.waiting_for_a_fresh_confirmed_local_transfer\",\n            \"Waiting for a fresh confirmed local transfer list.\")\n        settingsSaving",
       "tests": [
         "*LocalAddAvailabilityTest"
       ]
@@ -1038,8 +1038,8 @@
       "id": "local-add-ignores-verified-place",
       "invariant": "Local Add needs a verified local download location",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddAvailability.kt",
-      "old": "        !hasVerifiedPlace -> \"Choose",
-      "new": "        false -> \"Choose",
+      "old": "        !hasVerifiedPlace -> tr(\"local_add_availability.choose_a_verified_local_download_location\",",
+      "new": "        false -> tr(\"local_add_availability.choose_a_verified_local_download_location\",",
       "tests": [
         "*LocalAddAvailabilityTest"
       ]
@@ -1048,8 +1048,8 @@
       "id": "local-add-ignores-unresolved-attempt",
       "invariant": "Local Add is unavailable while a previous attempt is unresolved",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddAvailability.kt",
-      "old": "        previousAttemptUnresolved -> \"Finish",
-      "new": "        false -> \"Finish",
+      "old": "        previousAttemptUnresolved -> tr(\"common.finish_the_previous_add_before_adding_another\",\n            \"Finish the previous Add before adding another.\")\n        else",
+      "new": "        false -> tr(\"common.finish_the_previous_add_before_adding_another\",\n            \"Finish the previous Add before adding another.\")\n        else",
       "tests": [
         "*LocalAddAvailabilityTest"
       ]
@@ -1058,8 +1058,8 @@
       "id": "local-torrent-add-ignores-source-change",
       "invariant": "A reviewed .torrent whose source changed after review is not added",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddAvailability.kt",
-      "old": "!busy && reviewedMetainfoCurrent &&",
-      "new": "!busy &&",
+      "old": "!hasReviewedTorrent || !reviewedMetainfoCurrent ->",
+      "new": "!hasReviewedTorrent ->",
       "tests": [
         "*LocalAddAvailabilityTest"
       ]
@@ -1068,8 +1068,8 @@
       "id": "local-torrent-add-ignores-original-deletion",
       "invariant": "No Add while the original document is being deleted",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalAddAvailability.kt",
-      "old": "        !previousAttemptUnresolved && !originalDocumentDeleting",
-      "new": "        !previousAttemptUnresolved",
+      "old": "        originalDocumentDeleting -> tr(",
+      "new": "        false -> tr(",
       "tests": [
         "*LocalAddAvailabilityTest"
       ]
@@ -1108,8 +1108,8 @@
       "id": "protocol-add-while-busy",
       "invariant": "A typed-client Add is disabled while one is in flight",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddAvailability.kt",
-      "old": "!attemptBusy && mine",
-      "new": "mine",
+      "old": "!mine || attemptBusy ->",
+      "new": "!mine ->",
       "tests": [
         "*ProtocolAddAvailabilityTest"
       ]
@@ -1118,8 +1118,8 @@
       "id": "protocol-add-other-profile-attempt",
       "invariant": "A typed-client Add is disabled for another profile's attempt",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddAvailability.kt",
-      "old": "mine &&\n        aliasValid",
-      "new": "aliasValid",
+      "old": "!mine || attemptBusy ->",
+      "new": "attemptBusy ->",
       "tests": [
         "*ProtocolAddAvailabilityTest"
       ]
@@ -1128,8 +1128,8 @@
       "id": "protocol-add-unresolved-attempt",
       "invariant": "A typed-client Add is disabled while an earlier attempt is unresolved",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddAvailability.kt",
-      "old": "aliasValid && !unresolved &&",
-      "new": "aliasValid &&",
+      "old": "        unresolved -> tr(",
+      "new": "        false -> tr(",
       "tests": [
         "*ProtocolAddAvailabilityTest"
       ]
@@ -1138,8 +1138,8 @@
       "id": "protocol-add-original-deletion-pending",
       "invariant": "A typed-client Add is disabled while original-document deletion is pending",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddAvailability.kt",
-      "old": "!originalDeletionPending && !noFileChosen",
-      "new": "!noFileChosen",
+      "old": "        originalDeletionPending -> tr(",
+      "new": "        false -> tr(",
       "tests": [
         "*ProtocolAddAvailabilityTest"
       ]
@@ -1148,8 +1148,8 @@
       "id": "protocol-add-no-file-chosen",
       "invariant": "A typed-client Add is disabled when every file is skipped",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/ProtocolAddAvailability.kt",
-      "old": "!originalDeletionPending && !noFileChosen",
-      "new": "!originalDeletionPending",
+      "old": "        noFileChosen -> tr(",
+      "new": "        false -> tr(",
       "tests": [
         "*ProtocolAddAvailabilityTest"
       ]
@@ -1312,8 +1312,8 @@
       "id": "seeding-stops-forever-policy",
       "invariant": "A seed-forever policy never stops a transfer",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/seeding/SeedingEnforcement.kt",
-      "old": "        if (policy.seedsForever) return Decision.KeepSeeding\n",
-      "new": "",
+      "old": "if (!o.seeding || policy.seedsForever) return Decision.KeepSeeding",
+      "new": "if (!o.seeding) return Decision.KeepSeeding",
       "tests": [
         "*SeedingEnforcementTest",
         "*SeedingControllerTest"
@@ -1334,8 +1334,8 @@
       "id": "seeding-ratio-without-download",
       "invariant": "A ratio goal never triggers when nothing was downloaded here",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/seeding/SeedingEnforcement.kt",
-      "old": "                BigDecimal(o.uploadedBytes) >= goal.multiply(BigDecimal(o.downloadedBytes))\n            else null",
-      "new": "                BigDecimal(o.uploadedBytes) >= goal.multiply(BigDecimal(o.downloadedBytes))\n            else true",
+      "old": "            o.downloadedBytes == 0L -> Condition.UNKNOWN\n",
+      "new": "",
       "tests": [
         "*SeedingEnforcementTest",
         "*SeedingControllerTest"
@@ -1345,8 +1345,8 @@
       "id": "seeding-time-limit-boundary",
       "invariant": "The maximum seeding time triggers exactly when reached",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/seeding/SeedingEnforcement.kt",
-      "old": "o.seedingSeconds?.let { it >= max }",
-      "new": "o.seedingSeconds?.let { it > max }",
+      "old": "o.seedingSeconds >= policy.maxSeedSeconds",
+      "new": "o.seedingSeconds > policy.maxSeedSeconds",
       "tests": [
         "*SeedingEnforcementTest",
         "*SeedingControllerTest"
@@ -1367,8 +1367,8 @@
       "id": "seeding-stops-non-seeding",
       "invariant": "A transfer that is not seeding is never stopped by a seeding policy",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/seeding/SeedingEnforcement.kt",
-      "old": "        if (!o.seeding) return Decision.KeepSeeding\n",
-      "new": "",
+      "old": "if (!o.seeding || policy.seedsForever) return Decision.KeepSeeding",
+      "new": "if (policy.seedsForever) return Decision.KeepSeeding",
       "tests": [
         "*SeedingEnforcementTest",
         "*SeedingControllerTest"
@@ -1425,9 +1425,9 @@
     {
       "id": "routing-rule-wins-ambiguous-ids",
       "invariant": "Two candidates claiming one ID are never usable",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/model/SmartRoutingAddSuggestion.kt",
-      "old": "destinations.filter { (byId[it.environmentId]?.size ?: 0) == 1 }",
-      "new": "destinations",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/model/SmartRoutingPreview.kt",
+      "old": "destinations.singleOrNull { it.environmentId == id }",
+      "new": "destinations.firstOrNull { it.environmentId == id }",
       "tests": [
         "*SmartRoutingAddSuggestionTest",
         "*SmartRoutingPreviewTest",
@@ -1438,8 +1438,8 @@
       "id": "routing-move-while-metadata-pending",
       "invariant": "No Move suggestion while a job's metadata is pending",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/model/SmartRoutingAddSuggestion.kt",
-      "old": "if (metadataPending == true || originalName.isNullOrBlank() ||",
-      "new": "if (originalName.isNullOrBlank() ||",
+      "old": "metadataPending == true || originalName.isNullOrBlank() ||",
+      "new": "originalName.isNullOrBlank() ||",
       "tests": [
         "*SmartRoutingAddSuggestionTest",
         "*SmartRoutingPreviewTest",
@@ -1474,8 +1474,8 @@
       "id": "local-delete-data-without-metadata",
       "invariant": "Local Remove-with-data is unavailable while the file mapping is unknown (no metadata)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
-      "new": "dataReview = if (v1Route && status != null && port != null && status.infoHash.length == 40)",
+      "old": "dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
+      "new": "dataReview = if (status != null && port != null && status.infoHash.length == 40)",
       "tests": [
         "*LocalDetailsOperationsTest",
         "*LocalDetailsOperationsLargeTextTest",
@@ -1486,8 +1486,8 @@
       "id": "local-delete-data-v2-hash",
       "invariant": "Legacy Local Remove-with-data rejects a non-v1 locator. Verified pure-v2 removal requires a separate file review.",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "dataReview = if (v1Route && status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
-      "new": "dataReview = if (v1Route && status != null && port != null && status.metadataKnown)",
+      "old": "dataReview = if (status != null && port != null && status.metadataKnown && status.infoHash.length == 40)",
+      "new": "dataReview = if (status != null && port != null && status.metadataKnown)",
       "tests": [
         "*LocalDetailsOperationsTest",
         "*LocalDetailsOperationsLargeTextTest",
@@ -1640,8 +1640,8 @@
       "id": "protocol-gate-composes-locked-content",
       "invariant": "The typed-client privacy gate never composes protected content while that client's scope is locked (the Add wiring in MainActivity has no separate witness yet)",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/privacy/LocalTransferPrivacyGate.kt",
-      "old": "    TransferPrivacyGate(scope, onBack, \"$clientKind client\", \"$clientKind client\",",
-      "new": "    if (true) { content(); return }\n    TransferPrivacyGate(scope, onBack, \"$clientKind client\", \"$clientKind client\",",
+      "old": "    TransferPrivacyGate(scope, onBack, tr(\"privacy.local_transfer_privacy_gate.client\", \"{clientKind} client\", clientKind),",
+      "new": "    if (true) { content(); return }\n    TransferPrivacyGate(scope, onBack, tr(\"privacy.local_transfer_privacy_gate.client\", \"{clientKind} client\", clientKind),",
       "tests": [
         "io.github.gamesbyian.chunks.ProtocolTransferPrivacyGateTest"
       ]
@@ -1660,8 +1660,8 @@
       "id": "secure-window-flag-not-counted",
       "invariant": "One FLAG_SECURE owner's release never clears the flag while another owner still holds it",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/privacy/SecureWindowFlag.kt",
-      "old": "        if (count <= 1) {",
-      "new": "        if (true) {",
+      "old": "if (--lease.owners != 0) return",
+      "new": "if (false) return",
       "tests": [
         "io.github.gamesbyian.chunks.SecureWindowFlagTest"
       ]
@@ -1690,8 +1690,8 @@
       "id": "options-alias-keyed-to-wrong-destination",
       "invariant": "Options search aliases for Connections (endpoint, login, account) find the Connections destination",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/OptionsSettingIndex.kt",
-      "old": "\"clients client connections connection server remote local account accounts login endpoint profile profiles password authentication\"",
-      "new": "\"clients client connections connection server remote local\"",
+      "old": "            \"clients client connections connection server remote local account accounts login endpoint profile profiles password \" +\n            \"authentication\")),",
+      "new": "            \"clients client connections connection server remote local\")),",
       "tests": [
         "io.github.gamesbyian.chunks.OptionsSettingIndexTest"
       ]
@@ -1700,8 +1700,8 @@
       "id": "queued-recheck-overlaps-follow-up",
       "invariant": "A person's recheck that arrives during a background follow-up never runs alongside that follow-up's read",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/UniversalAddAttemptController.kt",
-      "old": "            queuedRechecks[environment] = QueuedRecheck(coordinator, observer, onResult)\n            note(\"manual-queued\")\n            return true\n        }\n        checking[environment] = true",
-      "new": "        }\n        checking[environment] = true",
+      "old": "            queuedRechecks[environment] = QueuedRecheck(coordinator, ticket, observer, onResult)\n            note(\"manual-queued\")\n            return true\n        }\n        checking[environment] = Check.MANUAL",
+      "new": "        }\n        checking[environment] = Check.MANUAL",
       "tests": [
         "io.github.gamesbyian.chunks.LocalNativeAddObserverTest",
         "io.github.gamesbyian.chunks.UniversalAddAttemptControllerTest"
@@ -1711,7 +1711,7 @@
       "id": "follow-up-drops-persons-recheck",
       "invariant": "A person's recheck that arrives during a background follow-up is queued, not silently dropped",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/UniversalAddAttemptController.kt",
-      "old": "            if (environment !in followUpChecking || environment in queuedRechecks)\n                return false.also { note(\"manual-refused:in-flight\") }",
+      "old": "            if (checking[environment] != Check.FOLLOW_UP || environment in queuedRechecks)\n                return false.also { note(\"manual-refused:in-flight\") }\n            queuedRechecks[environment] = QueuedRecheck(coordinator, ticket, observer, onResult)\n            note(\"manual-queued\")\n            return true",
       "new": "            return false",
       "tests": [
         "io.github.gamesbyian.chunks.UniversalAddAttemptControllerTest"
@@ -1770,8 +1770,8 @@
     {
       "id": "details-probe-queued-read-ignores-revocation",
       "invariant": "A queued read-only Details request cannot dispatch after its exact binding has been revoked",
-      "old": "                if (!current(state, ticket)) return@launch",
-      "new": "                // Mutant: ignore revocation before dispatch",
+      "old": "if (!current()) return@launch",
+      "new": "if (false) return@launch",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/CombinedDetailProbeOwner.kt",
       "tests": [
         "io.github.gamesbyian.chunks.CombinedDetailProbeOwnerTest"
@@ -1800,8 +1800,8 @@
     {
       "id": "rtorrent-search-omits-identity-readback",
       "invariant": "File search does not return rows after rTorrent's exact hash or reported count changes",
-      "old": "        if (searchFileCount(hash) != count) throw IOException(\"rTorrent file count changed during search\")",
-      "new": "        // Mutant: skip postfetch identity and count readback",
+      "old": "        if (searchFileCount(hash) != count) throw IOException(tr(\"rpc.r_torrent_remote.rtorrent_file_count_changed_during_search\",\n            \"rTorrent file count changed during search\"))\n",
+      "new": "",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
       "tests": [
         "io.github.gamesbyian.chunks.rpc.RTorrentRemoteFixtureTest.fileSearchChecksReportedCountBeforeFetchAndRejectsPartialOrChangedRoster"
@@ -1861,8 +1861,8 @@
       "id": "rtorrent-erase-swallows-cancellation",
       "invariant": "A cancelled rTorrent session-only d.erase propagates cancellation; it never becomes an Uncertain outcome or a second erase",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/rpc/RTorrentRemote.kt",
-      "old": "            call(\"d.erase\", listOf(hash), beforeWrite)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel",
-      "new": "            call(\"d.erase\", listOf(hash), beforeWrite)\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return SessionEraseOutcome.Uncertain(hash)",
+      "old": "                beforeWrite()\n                recordWrite()\n            }\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            throw cancel\n        } catch (refused: ClientRefusedException) {",
+      "new": "                beforeWrite()\n                recordWrite()\n            }\n        } catch (cancel: kotlinx.coroutines.CancellationException) {\n            return SessionEraseOutcome.Uncertain(hash)\n        } catch (refused: ClientRefusedException) {",
       "tests": [
         "io.github.gamesbyian.chunks.rpc.RTorrentWriteCancellationTest.sessionRemove"
       ]
@@ -1880,9 +1880,9 @@
     {
       "id": "local-details-cancel-keeps-fence",
       "invariant": "A cancelled or failed Local Details change releases the shared Local mutation fence",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsOperations.kt",
-      "old": "            } finally {\n                LocalMutationFence.revision.settledMutation()\n                synchronized(this@LocalDetailsRuns) { running.remove(infoHash) }",
-      "new": "            } finally {\n                synchronized(this@LocalDetailsRuns) { running.remove(infoHash) }",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDetailsRuns.kt",
+      "old": "            } finally {\n                LocalMutationFence.revision.settledMutation()\n                synchronized(this@LocalDetailsRuns) { settled() }",
+      "new": "            } finally {\n                LocalMutationFence.revision.settledMutation()\n",
       "tests": [
         "*LocalDetailsRunsCancellationTest"
       ]
@@ -1921,8 +1921,8 @@
       "id": "discovery-redirect-downgrade",
       "invariant": "A feed redirect to http:// is never followed",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryFeedFetcher.kt",
-      "old": "            if (!uri.scheme.equals(\"https\", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)\n            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {\n                is TorrentLinkCheck.Fetchable -> check\n                is TorrentLinkCheck.Problem -> return FeedFetch.Refused(\n                    if (check.message == TorrentLinkCheck.PLAIN_HTTP) DOWNGRADE else feedProblem(check.message))",
-      "new": "            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString().replaceFirst(\"http://\", \"https://\"))) {\n                is TorrentLinkCheck.Fetchable -> check\n                is TorrentLinkCheck.Problem -> return FeedFetch.Refused(feedProblem(check.message))",
+      "old": "            if (!uri.scheme.equals(\"https\", ignoreCase = true)) return FeedFetch.Refused(DOWNGRADE)\n            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString())) {",
+      "new": "            val hop = when (val check = TorrentLinkCheck.inspect(uri.toString(), allowHttp = true)) {",
       "tests": [
         "*DiscoveryFeedTest"
       ]
@@ -1971,8 +1971,8 @@
       "id": "discovery-saved-filter-in-clear",
       "invariant": "Saved Discovery filter words are sealed, never stored in clear",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryStores.kt",
-      "old": "            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit())\n            true\n        }.getOrElse {\n            prefs.edit().remove(K_RECORD).commit()\n            volatileOnly = all",
-      "new": "            check(prefs.edit().putString(K_RECORD, Base64.encodeToString(sealed, Base64.NO_WRAP)).putString(\"plain\", all.joinToString()).commit())\n            true\n        }.getOrElse {\n            prefs.edit().remove(K_RECORD).commit()\n            volatileOnly = all",
+      "old": "if (runCatching { prefs.edit().putString(K_RECORD, packed).commit() }.getOrDefault(false)) return true",
+      "new": "if (runCatching { prefs.edit().putString(K_RECORD, packed).putString(\"plain\", all.joinToString()).commit() }.getOrDefault(false)) return true",
       "tests": [
         "*DiscoveryFeedTest",
         "*DiscoverScreenTest"
@@ -2002,8 +2002,8 @@
       "id": "discovery-watch-failure-creates-a-baseline",
       "invariant": "A refused initial feed request schedules retry without establishing a baseline",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true, state?.pending.orEmpty())",
-      "new": "FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty(), state?.fullTopics == true, state?.pending.orEmpty())",
+      "old": "FeedState(now + backoff(intervalMs, failures), failures, state?.known, state?.fullTopics == true, state?.pending.orEmpty(), result.message.take(200))",
+      "new": "FeedState(now + backoff(intervalMs, failures), failures, state?.known.orEmpty(), state?.fullTopics == true, state?.pending.orEmpty(), result.message.take(200))",
       "tests": [
         "*DiscoveryWatchTest.refusalBeforeFirstSuccessDoesNotTurnFeedBacklogIntoNewItems"
       ]
@@ -2102,8 +2102,8 @@
       "id": "moved-folder-search-ignores-inner-cancel",
       "invariant": "A large flat directory observes cancellation within its listing",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalMovedFolderFinder.kt",
-      "old": "                        if (cancelled()) return Result.Unknown(\"Search stopped\")\n                        if (!iterator.hasNext()) break",
-      "new": "                        if (!iterator.hasNext()) break",
+      "old": "                        if (cancelled()) return Result.Unknown(tr(\"common.search_stopped\", \"Search stopped\"))\n",
+      "new": "",
       "tests": [
         "*LocalMovedFolderFinderTest.aFlatDirectoryWithOnlyFilesConsumesTheListingBudgetAndObservesCancellation"
       ]
@@ -2112,8 +2112,8 @@
       "id": "moved-folder-uncertain-then-checked",
       "invariant": "An uncertain moved-folder rebind is never followed by a recheck or a retry",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalMovedFolderRecovery.kt",
-      "old": "                                        is LocalMovedFolderRebind.Uncertain -> done.reason +\n                                            \". Reopen Details to see which folder the transfer uses.\"",
-      "new": "                                        is LocalMovedFolderRebind.Uncertain -> done.reason +\n                                            \". Reopen Details to see which folder the transfer uses.\" + recheckOutcomeText(true, recheck())",
+      "old": "                                        is LocalMovedFolderRebind.Uncertain -> tr(\"local_moved_folder_recovery.reopen_details_to_see_which_folder_the\",\n                                            \"{reason}. Reopen Details to see which folder the transfer uses.\",\n                                            done.reason)",
+      "new": "                                        is LocalMovedFolderRebind.Uncertain -> \"Files reattached and verified.\"",
       "tests": [
         "*LocalMovedFolderRecoveryTest"
       ]
@@ -2152,8 +2152,8 @@
       "id": "discovery-unstated-attribute-satisfies-required-term",
       "invariant": "A title that does not state a required release attribute is hidden, never treated as matching",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryResults.kt",
-      "old": "                !negated && holds == null -> \"the title does not state its ${attribute()}\"",
-      "new": "                !negated && holds == null -> null",
+      "old": "if (negated) held != true else held == true",
+      "new": "if (negated) held != true else held != false",
       "tests": [
         "*DiscoveryReleaseFilterTest"
       ]
@@ -2162,8 +2162,8 @@
       "id": "data-budget-charges-history-before-counting",
       "invariant": "Bytes a transfer moved before counting began are never charged to the data limit",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudget.kt",
-      "old": "                prev == null -> if (last != null && t.addedAtEpochMillis != null && t.addedAtEpochMillis >= last) total else 0L",
-      "new": "                prev == null -> total",
+      "old": "prev == null -> if (last != null && added != null && added in last..now) total else 0L",
+      "new": "prev == null -> total",
       "tests": [
         "*LocalDataBudgetPolicyTest"
       ]
@@ -2192,8 +2192,8 @@
       "id": "peer-block-accepts-partial-or-range-literal",
       "invariant": "A peer block accepts only one exact, complete literal address, never a shorthand that names a different or broader address",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerAddress.kt",
-      "old": "        if (!t.contains(':') && !Regex(\"\\\\d{1,3}(\\\\.\\\\d{1,3}){3}\").matches(t)) return null\n",
-      "new": "",
+      "old": "val address = NumericAddress.parse(text.trim(), allowPaddedIpv4 = true) ?: return null",
+      "new": "val address = NumericAddress.parse(text.trim(), allowPaddedIpv4 = true) ?: InetAddress.getByName(text.trim())",
       "tests": [
         "*LocalPeerBlockEngineTest"
       ]
@@ -2202,8 +2202,8 @@
       "id": "peer-block-expired-entry-stays-applied",
       "invariant": "An expired exact-address block is removed from the saved list and the engine filter",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerBlocks.kt",
-      "old": "        val active = all.filterValues { it == LocalPeerBlockStore.FOREVER || it > now }",
-      "new": "        val active = all",
+      "old": "fun active(expiry: Long) = expiry == LocalPeerBlockStore.FOREVER || expiry > now",
+      "new": "fun active(expiry: Long) = true",
       "tests": [
         "*LocalPeerBlockEngineTest"
       ]
@@ -2232,8 +2232,8 @@
       "id": "data-budget-save-uses-stale-settings",
       "invariant": "A data limit tap changes the freshly stored settings, never the copy the panel last displayed",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalDataBudgetOptions.kt",
-      "old": "s.setSettings(change(s.read().settings))",
-      "new": "s.setSettings(change(state?.settings ?: LocalDataBudgetPolicy.Settings()))",
+      "old": "{ s.updateSettings(change) to s.read() }",
+      "new": "{ s.updateSettings { change(state?.settings ?: LocalDataBudgetPolicy.Settings()) } to s.read() }",
       "tests": [
         "*LocalDataBudgetOptionsTest"
       ]
@@ -2272,8 +2272,8 @@
       "id": "blocklist-accepts-broad-range",
       "invariant": "A blocklist with a range wider than a /8 of IPv4 is refused whole, never applied",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerBlocklist.kt",
-      "old": "                        if (entry.end - entry.start + 1 > MAX_V4_SPAN)\n                            return \"This list blocks more than 16 million addresses in one range, which looks like a mistake.\"\n",
-      "new": "",
+      "old": "if (entry.end - entry.start + 1 > MAX_V4_SPAN)",
+      "new": "if (false)",
       "tests": [
         "*LocalPeerBlocklistParseTest"
       ]
@@ -2281,12 +2281,10 @@
     {
       "id": "blocklist-applies-damaged-copy",
       "invariant": "A saved blocklist copy that no longer matches its stored checksum is never read back or applied",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerBlocklists.kt",
-      "old": "            if (sha256(bytes) != meta.getString(\"stored_sha256\")) return null\n",
-      "new": "",
-      "tests": [
-        "*LocalPeerBlocklistOptionsTest"
-      ]
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/storage/DurableBinaryRecord.kt",
+      "old": "require(input.read() == -1 && MessageDigest.isEqual(checksum, digest.digest()))",
+      "new": "require(input.read() == -1)",
+      "tests": ["*LocalPeerBlocklistOptionsTest.theStoreKeepsProvenanceAndNeverAppliesADamagedCopy"]
     },
     {
       "id": "blocklist-change-drops-exact-blocks",
@@ -2302,8 +2300,8 @@
       "id": "peer-override-lifts-exact-block",
       "invariant": "An allow override lifts only the chosen blocklist for one address; an exact block always wins over it in the engine's filter",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "        allowed.values.forEach { filter.add_rule(it, it, 0) }\n        parsed.values.forEach { filter.add_rule(it, it, 1) }\n",
-      "new": "        parsed.values.forEach { filter.add_rule(it, it, 1) }\n        allowed.values.forEach { filter.add_rule(it, it, 0) }\n",
+      "old": "            for (address in allows) if (!addRange(address, address, 0)) return false\n            for (address in canonical) if (!addRange(address, address, 1)) return false",
+      "new": "            for (address in canonical) if (!addRange(address, address, 1)) return false\n            for (address in allows) if (!addRange(address, address, 0)) return false",
       "tests": [
         "*LocalPeerBlocklistEngineTest"
       ]
@@ -2352,8 +2350,8 @@
       "id": "watchdog-resends-lost-start",
       "invariant": "A Start whose result was never recorded is never sent again; only a fresh observation settles it",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalWatchdog.kt",
-      "old": "                    else w.copy(pending = false, ended = Ended.UNCERTAIN)\n",
-      "new": "                    else w.copy(pending = false)\n",
+      "old": "else w.attempted(LocalCommandOutcome.UNCERTAIN).copy(ended = Ended.UNCERTAIN)",
+      "new": "else w.copy(pending = false)",
       "tests": [
         "*LocalWatchdogTest"
       ]
@@ -2412,8 +2410,8 @@
       "id": "connection-preset-saved-without-readback",
       "invariant": "A connection preset is saved only when the engine reads back exactly its limits",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalConnectionTuning.kt",
-      "old": "        if (after != preset.limits) {\n",
-      "new": "        if (false) {\n",
+      "old": "if (after != requested) {",
+      "new": "if (false) {",
       "tests": [
         "*LocalConnectionTuningTest"
       ]
@@ -2462,8 +2460,8 @@
       "id": "peer-proxy-set-while-running",
       "invariant": "A peer proxy is refused while a transfer runs, because open connections would continue direct",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "        if (proxy != null && list().any { !it.stopped }) return false\n",
-      "new": "",
+      "old": "                if (hasRunningOrQueuedTransfers()) return LocalPeerProxyChange.ACTIVE_TRANSFERS\n                // WebRTC does not use the proxy. Block new peers and sharing while retiring it.\n                pendingPeerNetworkReadback = ticket\n                beginBrowserRetirement() ?: return LocalPeerProxyChange.REFUSED\n            }\n            if (!awaitBrowserRetirement(browserPending) { pendingPeerNetworkReadback === ticket })\n                return LocalPeerProxyChange.REFUSED\n            val wanted = checkNotNull(proxy)\n            synchronized(this) {\n                if (pendingPeerNetworkReadback !== ticket) return LocalPeerProxyChange.UNCONFIRMED\n                if (hasRunningOrQueuedTransfers()) return LocalPeerProxyChange.ACTIVE_TRANSFERS",
+      "new": "                if (false) return LocalPeerProxyChange.ACTIVE_TRANSFERS\n                // WebRTC does not use the proxy. Block new peers and sharing while retiring it.\n                pendingPeerNetworkReadback = ticket\n                beginBrowserRetirement() ?: return LocalPeerProxyChange.REFUSED\n            }\n            if (!awaitBrowserRetirement(browserPending) { pendingPeerNetworkReadback === ticket })\n                return LocalPeerProxyChange.REFUSED\n            val wanted = checkNotNull(proxy)\n            synchronized(this) {\n                if (pendingPeerNetworkReadback !== ticket) return LocalPeerProxyChange.UNCONFIRMED\n                if (false) return LocalPeerProxyChange.ACTIVE_TRANSFERS",
       "tests": [
         "*LocalPeerProxyEngineTest"
       ]
@@ -2482,8 +2480,8 @@
       "id": "peer-proxy-saved-without-readback",
       "invariant": "A peer proxy is saved only after the engine reads it back",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
-      "old": "        if (!engine.set(proxy)) {\n",
-      "new": "        if (!engine.set(proxy) && false) {\n",
+      "old": "when (engine.set(proxy)) {",
+      "new": "when (engine.set(proxy).let { LocalPeerProxyChange.VERIFIED }) {",
       "tests": [
         "*LocalPeerProxySettingsTest"
       ]
@@ -2512,8 +2510,8 @@
       "id": "signin-expired-fetches-anonymously",
       "invariant": "An expired download sign-in stops the fetch instead of fetching without it",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/TorrentLinkImport.kt",
-      "old": "            is DownloadSignInLookup.Expired -> return TorrentLinkResult.Refused(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))\n",
-      "new": "            is DownloadSignInLookup.Expired -> null\n",
+      "old": "is DownloadSignInLookup.Expired -> return TorrentLinkResult.later(TorrentLinkResult.signInExpired(start.uri.host.orEmpty()))",
+      "new": "is DownloadSignInLookup.Expired -> null",
       "tests": [
         "*DownloadSignInsTest"
       ]
@@ -2542,8 +2540,8 @@
       "id": "prowlarr-ignores-discovery-switch-midway",
       "invariant": "Turning Discovery off stops Prowlarr requests not yet sent",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/ProwlarrConnect.kt",
-      "old": "            !gate.stillAllowed(ticket) -> ProwlarrCheck.Stopped\n",
-      "new": "",
+      "old": "!active() || !gate.stillAllowed(ticket) -> ProwlarrCheck.Stopped",
+      "new": "!active() -> ProwlarrCheck.Stopped",
       "tests": [
         "*ProwlarrConnectTest"
       ]
@@ -2582,8 +2580,8 @@
       "id": "path-map-prefix-not-segment",
       "invariant": "A remote root covers a path only on whole segments, never a name prefix",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
-      "old": "parts.subList(0, rootParts.size) != rootParts",
-      "new": "!parts.subList(0, rootParts.size).zip(rootParts).all { (a, b) -> a.startsWith(b) }",
+      "old": "            (path.length == root.length || path[root.length] == '/') &&\n",
+      "new": "            true &&\n",
       "tests": [
         "*RemotePathMappingTest"
       ]
@@ -2602,8 +2600,8 @@
       "id": "path-map-names-not-bytes",
       "invariant": "Same-named files are accepted only when the torrent's piece hashes match",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
-      "old": "            if (!sha.digest().contentEquals(digests.copyOfRange(piece * 20, piece * 20 + 20)))\n                return refuse(MappingCheck.Reason.HASH_DIFFERS)\n",
-      "new": "            sha.digest()\n",
+      "old": "if (!sum.matches()) return refuse(MappingCheck.Reason.HASH_DIFFERS)",
+      "new": "if (false) return refuse(MappingCheck.Reason.HASH_DIFFERS)",
       "tests": [
         "*RemotePathMappingTest",
         "*RemoteFilesOnThisDeviceTest"
@@ -2613,26 +2611,24 @@
       "id": "path-map-samples-not-each-file",
       "invariant": "The test-read checks a piece inside each file, not only a fixed first/middle/last sample",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
-      "old": "val chosen = (listOf(0, count - 1) + middles).distinct().take(MAX_PIECES).sorted()",
-      "new": "val chosen = listOf(0, count / 2, count - 1).distinct()",
+      "old": "val chosen = ((if (whole) listOf(0, count - 1) else emptyList()) + middles).distinct().take(sampleLimit).sorted()",
+      "new": "val chosen = ((if (whole) listOf(0, count - 1) else emptyList())).distinct().take(sampleLimit).sorted()",
       "tests": [
         "*RemotePathMappingTest"
       ]
     },
     {
       "id": "path-map-incomplete-transfer",
-      "invariant": "Only a transfer complete on its client can prove a mapping",
+      "invariant": "A whole-folder mapping without a finished-file roster requires a completed transfer",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMapping.kt",
-      "old": "            torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)",
-      "new": "            false) return refuse(MappingCheck.Reason.NOT_COMPLETE)",
-      "tests": [
-        "*RemotePathMappingTest"
-      ]
+      "old": "        if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null ||\n            files == null && torrent.completedBytes != torrent.totalBytes) return refuse(MappingCheck.Reason.NOT_COMPLETE)\n        val directory = torrent.downloadDirectory ?: return refuse(MappingCheck.Reason.NO_FOLDER_REPORTED)\n        val below = RemotePaths.below(root, directory) ?: return refuse(MappingCheck.Reason.NOT_UNDER_ROOT, directory)\n        if (declare == null) return refuse(MappingCheck.Reason.NO_METAINFO)\n        val declared = declare()\n        val finished = declared != null && declared.payload == torrent.totalBytes && torrent.completedBytes == torrent.totalBytes",
+      "new": "        if (torrent.runState == ClientRunState.CHECKING || torrent.totalBytes == null)\n            return refuse(MappingCheck.Reason.NOT_COMPLETE)\n        val directory = torrent.downloadDirectory ?: return refuse(MappingCheck.Reason.NO_FOLDER_REPORTED)\n        val below = RemotePaths.below(root, directory) ?: return refuse(MappingCheck.Reason.NOT_UNDER_ROOT, directory)\n        if (declare == null) return refuse(MappingCheck.Reason.NO_METAINFO)\n        val declared = declare()\n        val finished = declared != null && declared.payload == torrent.totalBytes",
+      "tests": ["*RemotePathMappingTest.eachRefusalNamesWhatToCheckAndReadsNothingItNeedNot"]
     },
     {
       "id": "path-map-without-kept-grant",
       "invariant": "A folder whose read grant was removed maps nothing",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/SafMappedTree.kt",
       "old": "        if (!AndroidTreeReadGrants.hasRead(context, tree)) return@provider null\n",
       "new": "",
       "tests": [
@@ -2643,7 +2639,7 @@
       "id": "path-map-overlapping-rules",
       "invariant": "Two rules for one client never cover the same path",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/RemotePathMappingUi.kt",
-      "old": "if (current.size >= MAX_RULES || current.any { RemotePaths.overlaps(it.remoteRoot, rule.remoteRoot) }) return false",
+      "old": "if (current.size >= MAX_RULES || current.any { !compatibleFileAccessRoutes(it, rule.remoteRoot, rule.treeUri) }) return false",
       "new": "if (current.size >= MAX_RULES) return false",
       "tests": [
         "*RemotePathMappingAndroidTest"
@@ -2673,8 +2669,8 @@
       "id": "shared-pieces-pad-counts-as-content",
       "invariant": "Padding files hold no content, so a file-aligned torrent shares no piece between files",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
-      "old": "val real = (0 until count).filter { !layout.padFiles[it] && layout.fileSizes[it] > 0 }",
-      "new": "val real = (0 until count).filter { layout.fileSizes[it] > 0 }",
+      "old": "if (layout.padFiles[file] || bytes == 0L) continue",
+      "new": "if (bytes == 0L) continue",
       "tests": [
         "*LocalSharedPiecesTest"
       ]
@@ -2683,7 +2679,7 @@
       "id": "shared-pieces-waiting-ignores-own-missing",
       "invariant": "A file is 'waiting on shared pieces' only when none of its own unshared pieces is missing",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalSharedPieces.kt",
-      "old": "                if (unsharedMissing) waiting = 0\n",
+      "old": "                if (boundary == null) {\n                    waiting = 0\n                    break\n                }\n",
       "new": "",
       "tests": [
         "*LocalSharedPiecesTest"
@@ -2717,16 +2713,16 @@
       "id": "cold-admission-trusts-verified-binding",
       "invariant": "Cold admission binds a verified layout, promoted or confirmed, to its exact reviewed files",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "            if (!backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
-      "new": "            if (!record.verified && !backingMatches(root, record)) {\n                unresolvedBacking += key\n                checkedStartProblems[key] = UNRESOLVED_BACKING\n            } else if",
+      "old": "} else if (!backingMatches(root, confirmed)) {",
+      "new": "} else if (false) {",
       "tests": ["*LocalFileRelinkEngineTest.aReplacementWhileThePromotedRecordIsSavedIsNeverConfirmedLiveOrCold", "*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
     },
     {
       "id": "start-ignores-reviewed-binding",
       "invariant": "Start of a reviewed layout requires its exact reviewed files",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "                    !runCatching { backingMatches(File(handle.savePath()), record) }.getOrDefault(false)) {",
-      "new": "                    false) {",
+      "old": "            if (record.folderCheck || layouts.isUnresolved(key) ||\n                !mappedFilesIntact(File(handle.savePath()), record))",
+      "new": "            if (record.folderCheck || layouts.isUnresolved(key))",
       "tests": ["*LocalFileRelinkEngineTest.aConfirmedLayoutStartsOnlyOnItsExactFilesLiveAndCold"]
     },
     {
@@ -2804,8 +2800,8 @@
       "id": "file-rename-ignores-private-place",
       "invariant": "A new physical rename and cold journal recovery both refuse a Place outside Chunks' private roots",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "        return if (confined) null else \"Renaming files requires a private Chunks download folder on this device\"",
-      "new": "        return null",
+      "old": "return if (confined) null else tr(\"engine.local_torrent_engine.renaming_files_requires_a_private_chunks_download\",",
+      "new": "return if (true) null else tr(\"engine.local_torrent_engine.renaming_files_requires_a_private_chunks_download\",",
       "tests": [
         "*LocalFileRenameEngineTest.renameOutsidePrivatePlaceRefusesWithoutChangingTheFileOrWritingAnIntent",
         "*LocalFileRenameEngineTest.coldRenameIntentOutsidePrivatePlaceStaysHeldWithoutChangingTheFile"
@@ -2815,16 +2811,16 @@
       "id": "streamed-zip-member-skips-final-crc",
       "invariant": "A streamed ZIP member completes only on its declared size and CRC; a changed byte never reaches publication",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalSingleZipMediaStoreExport.kt",
-      "old": "                    if (total != entry.size || crc.value != entry.crc)\n",
-      "new": "                    if (total != entry.size)\n",
+      "old": "if (total != size || expectedCrc != null && crc.value != expectedCrc)",
+      "new": "if (total != size)",
       "tests": ["*LocalSingleZipStreamedMemberTest"]
     },
     {
       "id": "required-route-rotation-without-pause",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
       "invariant": "Changing the VPN-required route pauses the session first, so connections from the previous address end",
-      "old": "        if (appliedPeerProxy != null) return false\n        session.pause()\n",
-      "new": "        if (appliedPeerProxy != null) return false\n",
+      "old": "                pendingPeerNetworkReadback = ticket\n                session.pause()\n                // WebRTC is not bound to the VPN.",
+      "new": "                pendingPeerNetworkReadback = ticket\n                // WebRTC is not bound to the VPN.",
       "tests": ["*LocalRequiredRouteEngineTest"]
     },
     {
@@ -2837,34 +2833,34 @@
     },
     {
       "id": "required-route-listens-everywhere",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerNetworkSettings.kt",
       "invariant": "A required route listens only on its own addresses (nothing listens while held)",
-      "old": "            route?.listenInterfaces(port) ?: config.listenInterfaces)\n",
-      "new": "            config.listenInterfaces)\n",
+      "old": "route?.listenInterfaces(listenPort) ?: config.listenInterfaces",
+      "new": "config.listenInterfaces",
       "tests": ["*LocalRequiredRouteEngineTest"]
     },
     {
       "id": "required-route-with-proxy",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
       "invariant": "A peer proxy is refused while a VPN-required route is set",
-      "old": "        if (proxy != null && appliedRoute != null) return false\n",
-      "new": "",
+      "old": "if (appliedRoute != null) return if (proxy == null) LocalPeerProxyChange.VERIFIED else LocalPeerProxyChange.REFUSED",
+      "new": "if (false) return if (proxy == null) LocalPeerProxyChange.VERIFIED else LocalPeerProxyChange.REFUSED",
       "tests": ["*LocalRequiredRouteEngineTest"]
     },
     {
       "id": "required-route-held-admits-start",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
       "invariant": "A held VPN-required route refuses Start with a reason instead of admitting it",
-      "old": "config.startHold() ?: if (appliedRoute?.held == true)",
-      "new": "config.startHold() ?: if (false)",
+      "old": "appliedRoute?.held == true -> tr(\"engine.local_torrent_engine.waiting_for_a_vpn_vpn_required_is\",",
+      "new": "false -> tr(\"engine.local_torrent_engine.waiting_for_a_vpn_vpn_required_is\",",
       "tests": ["*LocalRequiredRouteEngineTest"]
     },
     {
       "id": "vpn-required-unsaved-reaches-engine",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalVpnRequiredSettings.kt",
       "invariant": "Turning VPN required on is refused before the engine changes when the choice cannot be saved",
-      "old": "        if (!journal.write(true)) return Result.Refused(\"The setting could not be saved, so nothing was changed.\")\n",
-      "new": "",
+      "old": "        if (!journal.write(true)) return Result.Refused(tr(\"local_vpn_required_settings.the_setting_could_not_be_saved_so\",\n            \"The setting could not be saved, so nothing was changed.\"))",
+      "new": "        if (!journal.write(true) && false) return Result.Refused(tr(\"local_vpn_required_settings.the_setting_could_not_be_saved_so\",\n            \"The setting could not be saved, so nothing was changed.\"))",
       "tests": ["*LocalVpnRequiredSettingsTest"]
     },
     {
@@ -2877,18 +2873,18 @@
     },
     {
       "id": "http-proxy-sent-as-socks5",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerNetworkSettings.kt",
       "invariant": "An HTTP peer proxy is configured as HTTP, not as SOCKS5",
-      "old": "            if (proxy.username != null) settings_pack.proxy_type_t.http_pw else settings_pack.proxy_type_t.http\n",
-      "new": "            if (proxy.username != null) settings_pack.proxy_type_t.socks5_pw else settings_pack.proxy_type_t.socks5\n",
+      "old": "if (proxy.username != null) proxy_type_t.http_pw else proxy_type_t.http",
+      "new": "if (proxy.username != null) proxy_type_t.socks5_pw else proxy_type_t.socks5",
       "tests": ["*LocalHttpPeerProxyEngineTest"]
     },
     {
       "id": "http-proxy-trackers-direct",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalPeerNetworkSettings.kt",
       "invariant": "Tracker announces go through the peer proxy, and UDP trackers are skipped rather than reached directly",
-      "old": "        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), true)\n",
-      "new": "        pack.setBoolean(settings_pack.bool_types.proxy_tracker_connections.swigValue(), false)\n",
+      "old": "setBoolean(bool_types.proxy_tracker_connections.swigValue(), proxy?.carries?.trackers ?: true)",
+      "new": "setBoolean(bool_types.proxy_tracker_connections.swigValue(), false)",
       "tests": ["*LocalHttpPeerProxyEngineTest"]
     },
     {
@@ -2903,8 +2899,8 @@
       "id": "network-census-panel-omits-media-managers",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/LocalPeerProxySettings.kt",
       "invariant": "The peer proxy panel names every traffic class it does not cover",
-      "old": "\"remote clients and media managers. A proxy is not anonymity on its own.\"",
-      "new": "\"remote clients. A proxy is not anonymity on its own.\"",
+      "old": "\"and media managers. A proxy is not anonymity on its own. Chunks disables",
+      "new": "\". A proxy is not anonymity on its own. Chunks disables",
       "tests": ["*NetworkTrafficCensusTest"]
     },
     {
@@ -2991,8 +2987,8 @@
       "id": "relocation-removes-claimed-originals",
       "invariant": "Original files claimed by any transfer, including a retired one, are never removed",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "                if (checkedPayloadReservations.claimedByAnyone(keys))\n                    return LocalOriginalRemoval.Refused(\"A transfer still uses",
-      "new": "                if (false)\n                    return LocalOriginalRemoval.Refused(\"A transfer still uses",
+      "old": "if (competingBackingProblem(\"\", keys) != null || checkedPayloadReservations.claimedByAnyone(keys))\n                        return false",
+      "new": "if (competingBackingProblem(\"\", keys) != null)\n                        return false",
       "tests": ["*LocalPayloadRelocationEngineTest.originalsAreRemovedOnlyWhenExactUnclaimedAndAfterAFreshVerifiedCheck"]
     },
     {
@@ -3047,8 +3043,8 @@
       "id": "watched-indexer-search-continues-after-query-removal",
       "invariant": "Removing the exact saved query during lookup prevents its watched search request from leaving the device",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/discovery/DiscoveryWatch.kt",
-      "old": "else f.refresh(url, ticket, sub) { active() && query in savedSearches() && active() }",
-      "new": "else f.refresh(url, ticket, sub, ::active)",
+      "old": "else f.refresh(url, ticket, sub, verifyBeforeRequest = { query in searches.confirmed() }) {\n                        active() && query in currentWords() && active()",
+      "new": "else f.refresh(url, ticket, sub, verifyBeforeRequest = { true }) {\n                        active()",
       "tests": [
         "*DiscoveryWatchTest.scheduledSearchUsesOnlyTheReviewedIndexerAndRetainsAnIndependentBaseline"
       ]

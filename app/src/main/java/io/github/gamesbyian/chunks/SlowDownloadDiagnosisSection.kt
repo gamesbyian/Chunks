@@ -37,6 +37,22 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.gamesbyian.chunks.l10n.tr
 
+/** A compact route from the current transfer to its existing read-only diagnosis. */
+@Composable
+internal fun ContextualTransferDiagnosis(detail: UnifiedTransferDetail, openDiagnostics: () -> Unit) {
+    val owner = detail.readContinuity?.ownerGeneration
+    val registration = detail.observation?.qbittorrentRegistration
+    var samples by remember(detail.key, owner, registration) { mutableStateOf(emptyList<SlowDownloadDiagnosis.Sample>()) }
+    LaunchedEffect(detail) {
+        samples = SlowDownloadDiagnosis.watchContext(samples, detail)
+    }
+    val reason = SlowDownloadDiagnosis.contextualReason(detail, samples) ?: return
+    Text(reason, style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = openDiagnostics, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(tr("slow_download_diagnosis_section.check_whats_happening", "Check what’s happening"))
+    }
+}
+
 private sealed interface DiagnosisRun {
     data object Idle : DiagnosisRun
     data class Watching(
