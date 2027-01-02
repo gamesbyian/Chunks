@@ -407,14 +407,13 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, action: String? 
         else -> tr("common.webdav_password", "WebDAV password")
     }, enabled = enabled, modifier = Modifier.testTag("$REMOTE_PATHS_TAG.signin.password"))
     KeepPasswordChoice(keep, enabled) { keep = it }
-    OutlinedButton(onClick = {
+    RecoverySetupAction(action ?: tr("web_folder_read_routes.sign_in_to", "Sign in to {label}", label),
+        enabled && (reuse || password.isNotEmpty())) {
         val secret = if (reuse) offered?.invoke().orEmpty() else if (web?.keyed == true) password.trim().removePrefix("?") else password
         password = ""
         // A refused saved password is not offered twice.
         own = false
         if (attempt != null) attempt(secret, keep)
         else if (signInServerRoute(route, secret) && keep) scope.launch(Dispatchers.IO) { KeptServerSignIns.keep(context, route, secret) }
-    }, enabled = enabled && (reuse || password.isNotEmpty()), modifier = button) { Text(action ?: tr("web_folder_read_routes.sign_in_to",
-        "Sign in to {label}",
-        label)) }
+    }
 }

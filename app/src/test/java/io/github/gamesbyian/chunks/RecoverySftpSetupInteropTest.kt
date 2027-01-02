@@ -133,7 +133,7 @@ class RecoverySftpSetupInteropTest {
                 .performTextInput(env("PASS"))
             if (wrongPinFirst) {
                 rule.onNodeWithTag(pinField).performScrollTo().performTextInput("SHA256:" + "A".repeat(43))
-                rule.onNodeWithTag(testButton).performScrollTo().performClick()
+                rule.onNodeWithTag(testButton).performClick()
                 until("the wrong fingerprint is refused") { status.orEmpty().startsWith("false Not saved") && shown("$REMOTE_PATHS_TAG.sftp.password") }
                 assertEquals(FileAccessAttempt(at = FileAccessStep.SERVER, failed = true), steps)
                 assertTrue("$status", "password was not sent" in status.orEmpty())
@@ -142,7 +142,7 @@ class RecoverySftpSetupInteropTest {
                 rule.onNodeWithTag(pinField).performTextClearance()
                 rule.onNodeWithTag(pinField).performTextInput(env("PIN"))
                 rule.onNodeWithTag("$REMOTE_PATHS_TAG.sftp.password").performScrollTo().performTextInput("not-the-password")
-                rule.onNodeWithTag(testButton).performScrollTo().performClick()
+                rule.onNodeWithTag(testButton).performClick()
                 until("the wrong password is refused") { "did not accept this password" in status.orEmpty() && status.orEmpty().startsWith("false") }
                 assertEquals(FileAccessAttempt(listOf(FileAccessStep.SERVER), FileAccessStep.SIGN_IN, failed = true), steps)
                 assertTrue("$attempts", attempts.isEmpty() && strip.filterNotNull().isEmpty())
@@ -151,7 +151,7 @@ class RecoverySftpSetupInteropTest {
                 rule.onNodeWithTag("$REMOTE_PATHS_TAG.sftp.password").performScrollTo().performTextInput(env("PASS"))
             }
             rule.onNodeWithTag(pinField).performScrollTo().performTextInput(env("PIN"))
-            rule.onNodeWithTag(testButton).performScrollTo().performClick()
+            rule.onNodeWithTag(testButton).performClick()
             until("the search resumes and finds the folder") { strip.lastOrNull()?.text.orEmpty().startsWith("Found files.") }
             assertEquals(env("ROOT"), attempts.last())
             val told = strip.toList().drop(first.size).flatMap { it?.details.orEmpty() }

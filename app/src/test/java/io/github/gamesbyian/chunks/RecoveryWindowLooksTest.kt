@@ -58,6 +58,7 @@ class RecoveryWindowLooksTest {
         val seedhost = RemoteCredentials("https://alice.ds1.seedhost.eu/rutorrent/plugins/httprpc/action.php", "alice", "client-secret")
         val client = TransmissionClient(seedhost)
         val directory = "/home2/alice/downloads/tv"
+        val queriedUsualFolder = java.util.concurrent.atomic.AtomicBoolean()
         val access = FileAccessState()
         val binding = TransmissionRecoveryBinding(client, hash, directory) { ByteArray(0) }
         val transfer = RemoteTransfer(hash, "Public fixture", 10, 0, false, directory)
@@ -73,7 +74,8 @@ class RecoveryWindowLooksTest {
                     val store = remember { store }
                     FileAccessRules(access, "studio", store)
                     FileAccessEditor("studio", "Studio", true, access, store, ::mappedTree, System::currentTimeMillis,
-                        rememberRemotePathFolderPicker(), "checked", { directory }, proofs = { FileProofs.None("none") },
+                        rememberRemotePathFolderPicker(), "checked", { queriedUsualFolder.set(true); directory },
+                        proofs = { FileProofs.None("none") },
                         login = { seedhost }, ready = connected, recoveryDirectory = directory) { _, _, _ -> }
                 })
         } } } }
@@ -81,6 +83,7 @@ class RecoveryWindowLooksTest {
         until { shown("Set up and search") }
         rule.onNodeWithText("Set up and search").assertIsDisplayed().performClick()
         until { shown("Contact SeedHost support") }
+        assertTrue("Recovery already knows the selected folder", !queriedUsualFolder.get())
         rule.onNodeWithText("client-secret").assertDoesNotExist()
         rule.onNodeWithText("SHA256", substring = true).assertDoesNotExist()
         for (part in listOf("Confirm this is your server", "Contact SeedHost support", "Advanced manual setup")) {

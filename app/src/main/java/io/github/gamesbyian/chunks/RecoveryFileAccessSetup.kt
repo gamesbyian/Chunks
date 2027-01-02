@@ -6,9 +6,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,6 +19,31 @@ import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.l10n.tr
 import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
 import io.github.gamesbyian.chunks.storage.SftpReadPlace
+
+internal class RecoverySetupFooter {
+    class Action(val label: String, val enabled: Boolean, val testModifier: Modifier, val run: () -> Unit)
+    var action by mutableStateOf<Action?>(null)
+}
+
+internal val LocalRecoverySetupFooter = compositionLocalOf<RecoverySetupFooter?> { null }
+
+/** The recovery window keeps the single current setup action visible while its fields and help scroll. */
+@Composable
+internal fun RecoverySetupAction(label: String, enabled: Boolean, testModifier: Modifier = Modifier, connect: () -> Unit) {
+    val footer = LocalRecoverySetupFooter.current
+    if (footer == null) {
+        OutlinedButton(connect, enabled = enabled, modifier = testModifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label) }
+    } else {
+        val liveConnect by rememberUpdatedState(connect)
+        val action = remember(footer, label, enabled, testModifier) {
+            RecoverySetupFooter.Action(label, enabled, testModifier) { liveConnect() }
+        }
+        DisposableEffect(footer, action) {
+            footer.action = action
+            onDispose { if (footer.action === action) footer.action = null }
+        }
+    }
+}
 
 /** Only use a single consistent saved identity on the exact documented server, port and account of this client. */
 internal fun savedSftpIdentity(
@@ -55,16 +83,14 @@ internal fun RecoveryFileAccessSetup(
             "Use your saved sign-in to connect and search."), style = MaterialTheme.typography.bodySmall)
         else SecretInput(password, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.password"), enabled,
             tr("recovery_file_access.file_access_password", "File access password"), 512)
-        OutlinedButton(onClick = {
-            if (!current()) return@OutlinedButton
+        RecoverySetupAction(tr("recovery_file_access.connect_and_search", "Connect and search"),
+            enabled && (useSaved || !password.isEmpty), Modifier.testTag("$REMOTE_PATHS_TAG.sftp.test")) {
+            if (!current()) return@RecoverySetupAction
             val value = if (useSaved) offered?.invoke().orEmpty() else password.use()
             useSaved = false
             password.clear()
             val route = SftpReadRoutes.encode(trusted)
             if (SftpReadRoutes.signIn(route, value)) connect(route, value)
-        }, enabled = enabled && (useSaved || !password.isEmpty),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
-            Text(tr("recovery_file_access.connect_and_search", "Connect and search"))
         }
         if (useSaved) TextButton(onClick = { useSaved = false }, enabled = enabled) {
             Text(tr("file_access_editor.use_a_different_password", "Use a different password"))

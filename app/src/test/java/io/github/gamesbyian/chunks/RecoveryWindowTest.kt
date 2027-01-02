@@ -120,6 +120,19 @@ class RecoveryWindowTest {
         assertTrue("$strip", strip.filterNotNull().isEmpty())
     }
 
+    @Test fun aFolderRefusalRemainsActionableEvenWhenTheSignInIsStillValid() {
+        connectForSearch()
+        SftpReadRoutes.visit = { _, _, _ -> FileAccessRefusal(FileAccessStep.FOLDER, "The folder could not be opened.") }
+        window { androidx.compose.material3.Text("Setup") }
+        rule.onNodeWithText("Find moved or renamed files…").performClick()
+        until { shown("Ready to search your downloads folder.") }
+        rule.onNodeWithText("Search").performClick()
+        until { shown("Set up and search") }
+        rule.onNodeWithText("The folder could not be opened.").assertExists()
+        rule.onNodeWithText("Ready to search your downloads folder.").assertDoesNotExist()
+        assertTrue(SftpReadRoutes.signedIn(route))
+    }
+
     @Test fun aRefusedSignInEndsTheSearchInThoseWordsAndBringsTheSetupBack() {
         connectForSearch()
         SftpReadRoutes.visit = { _, _, _ -> FileAccessRefusal(FileAccessStep.SIGN_IN, "The password was refused.", signIn = true) }

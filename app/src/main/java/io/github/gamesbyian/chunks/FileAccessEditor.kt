@@ -374,12 +374,12 @@ internal fun FileAccessEditor(
     val noSaved = loaded && saved.isEmpty()
     // Nothing is offered until the saved folders are read, so that no button is taken away again under a tap.
     val checking = access.rules == null || noSaved && !inspected
-    LaunchedEffect(clientId, loaded, saved, current) {
+    LaunchedEffect(clientId, loaded, saved, current, recoveryDirectory) {
         if (!loaded || !current) return@LaunchedEffect
         try {
             credentials = withContext(Dispatchers.IO) { login() }
             val own = credentials
-            if (own != null && mayDiscover(own) &&
+            if (recoveryDirectory == null && own != null && mayDiscover(own) &&
                 SeedboxFileAccess.provider(own.endpoint)?.id in SeedboxFileAccess.autoHttpsProviders) {
                 suggestion = kotlinx.coroutines.withTimeoutOrNull(12_000) {
                     suggestRoot()?.let { SeedboxFileAccess.derive(own, it) }
@@ -546,8 +546,8 @@ internal fun FileAccessEditor(
             if (serverSignedIn(searchRoute.treeUri)) {
                 Text(tr("recovery_file_access.check_saved_access", "Check your saved file access and continue the search."),
                     style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { signInAgain(searchRoute, null, false) }, enabled = enabled, modifier = button) {
-                    Text(tr("recovery_file_access.connect_and_search", "Connect and search"))
+                RecoverySetupAction(tr("recovery_file_access.connect_and_search", "Connect and search"), enabled) {
+                    signInAgain(searchRoute, null, false)
                 }
                 FileAccessProgress(access)
             } else {

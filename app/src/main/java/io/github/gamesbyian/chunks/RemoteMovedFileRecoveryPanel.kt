@@ -130,6 +130,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
     var deeperAvailable by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
     var access by remember(binding, transfer.hash, privacy) { mutableStateOf<SearchAccess>(SearchAccess.Checking) }
     var accessCheck by remember(binding, transfer.hash, privacy) { mutableIntStateOf(0) }
+    var needsAccessReview by remember(binding, transfer.hash, transfer.directory, privacy) { mutableStateOf(false) }
     /** Names the one search that setting up access may continue. Used up by starting it, and by closing the window. */
     val request = remember(binding, transfer.hash, privacy) { java.util.concurrent.atomic.AtomicInteger() }
     val alive = remember(binding, transfer.hash, privacy) { mutableStateOf(true) }
@@ -210,6 +211,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             return
         }
         terminalPublished = false
+        needsAccessReview = false
         deeperAvailable = false
         settingUp = false
         extended = thorough
@@ -247,7 +249,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                         }?.let { refusal ->
                             access.tree.close()
                             if (refusal.signIn) KeptServerSignIns.refused(app, rule.treeUri)
-                            return@withContext unavailable(refusal.why).also { missingAccess = refusal.signIn }
+                            return@withContext unavailable(refusal.why).also { missingAccess = true }
                         }
                         access.tree.use { tree ->
                             val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget,
@@ -269,7 +271,10 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                             "The search timed out. Some possible matches remain unchecked.")
                     else null
                     accessCheck++
-                    if (missingAccess) access = SearchAccess.Connect
+                    if (missingAccess) {
+                        needsAccessReview = true
+                        access = SearchAccess.Connect
+                    }
                     if (plans.isNotEmpty()) conclude(tr("remote_moved_file_recovery_panel.found_files_open_to_review",
                         "Found files. Open to review them."), problem = false, lasting = true)
                     else conclude(message ?: tr("remote_moved_file_recovery_panel.no_matching_files_were_found",
@@ -307,8 +312,8 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         }
     }
 
-    LaunchedEffect(asking, accessCheck, active == null, transfer.directory) {
-        if (!asking || active != null) return@LaunchedEffect
+    LaunchedEffect(asking, accessCheck, active == null, transfer.directory, needsAccessReview) {
+        if (!asking || active != null || needsAccessReview) return@LaunchedEffect
         val found = withContext(Dispatchers.IO) {
             val account = login(app)
             if (account == null) SearchAccess.Unavailable(tr("remote_moved_file_recovery_panel.the_saved_client_is_unavailable_reconnect_and",
@@ -406,6 +411,7 @@ private fun RecoveryWindow(
 ) {
     val verifying = applying && message?.startsWith(RecoveryVerificationWatch.PREFIX) == true
     val reviewing = !working && plans.isNotEmpty()
+    val setupFooter = remember { RecoverySetupFooter() }
     ChunksModal(tr("remote_moved_file_recovery_panel.find_missing_files", "Find missing files"), close, tall = false, footer = {
         val closing = tr("common.close", "Close")
         when {
@@ -416,8 +422,19 @@ private fun RecoveryWindow(
                 else tr("remote_moved_file_recovery_panel.search", "Search"), true) { search(deeperAvailable) }
             !working && access is SearchAccess.Connect && !settingUp -> ModalActions(tr("common.cancel", "Cancel"), close,
                 tr("remote_moved_file_recovery_panel.set_up_and_search", "Set up and search"), current, startSetup)
-            !working && access is SearchAccess.Connect -> OutlinedButton(close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(tr("common.cancel", "Cancel"))
+            !working && access is SearchAccess.Connect -> {
+                val action = setupFooter.action
+                if (action == null) OutlinedButton(close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(tr("common.cancel", "Cancel"))
+                } else {
+                    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(close, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("common.cancel", "Cancel")) }
+                        androidx.compose.material3.Button(action.run, enabled = action.enabled,
+                            modifier = action.testModifier.then(Modifier.weight(1.6f).heightIn(min = 48.dp))) {
+                            Text(action.label)
+                        }
+                    }
+                }
             }
             else -> OutlinedButton(close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(closing) }
         }
@@ -463,7 +480,9 @@ private fun RecoveryWindow(
                 else tr("remote_moved_file_recovery_panel.standard_cost", "The search can read about 9 GB of file data and take up to 3 minutes."),
                     style = MaterialTheme.typography.bodySmall)
             }
-            if (access is SearchAccess.Connect && settingUp) setup()
+            if (access is SearchAccess.Connect && settingUp) CompositionLocalProvider(LocalRecoverySetupFooter provides setupFooter) {
+                setup()
+            }
         }
     }
 }
