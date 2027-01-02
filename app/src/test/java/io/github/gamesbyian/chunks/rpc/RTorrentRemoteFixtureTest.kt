@@ -948,6 +948,8 @@ class RTorrentRemoteFixtureTest {
                     Reply(200, result("<string>/data</string>"))
                 request.contains("<methodName>d.hash</methodName>") ->
                     Reply(200, result("<string>$hash</string>"))
+                request.contains("<methodName>d.custom5</methodName>") ->
+                    Reply(200, result("<string></string>"))
                 request.contains("<methodName>system.client_version</methodName>") -> {
                     authorized.set(false)
                     Reply(401, "Write authentication challenge")
@@ -983,6 +985,7 @@ class RTorrentRemoteFixtureTest {
                     Reply(200, result("<string>/data</string>"))
                 request.contains("<methodName>d.hash</methodName>") ->
                     Reply(200, result("<string>$hash</string>"))
+                request.contains("<methodName>d.custom5</methodName>") -> Reply(200, result("<string></string>"))
                 request.contains("<methodName>d.erase</methodName>") -> {
                     erased = true
                     Reply(200, result("<int>0</int>"))
@@ -1014,6 +1017,7 @@ class RTorrentRemoteFixtureTest {
                 request.contains("<methodName>d.hash</methodName>") ->
                     if (erased) Reply(200, fault(-501, "Could not find info-hash."))
                     else Reply(200, result("<string>$hash</string>"))
+                request.contains("<methodName>d.custom5</methodName>") -> Reply(200, result("<string></string>"))
                 request.contains("<methodName>d.erase</methodName>") -> {
                     erased = true
                     Reply(200, result("<int>0</int>"))
@@ -1044,6 +1048,7 @@ class RTorrentRemoteFixtureTest {
                 request.contains("<methodName>d.hash</methodName>") ->
                     if (erased) Reply(200, fault(-503, "Server busy"))
                     else Reply(200, result("<string>$hash</string>"))
+                request.contains("<methodName>d.custom5</methodName>") -> Reply(200, result("<string></string>"))
                 request.contains("<methodName>d.erase</methodName>") -> {
                     erased = true
                     Reply(200, result("<int>0</int>"))

@@ -21,12 +21,13 @@ class BatchMoveRemovalTest {
         val completedJournalStages = mutableListOf<Stage>()
         var forgetSucceeds = true
         var loseReplyFor: String? = null
+        var refuses: String? = null
     }
 
     private fun run(w: World, moves: List<TransferMove.Record>) = runBlocking {
         BatchMoveRemoval.run(moves,
             observeTarget = { if (it in w.targetPresent) Observation.Present else Observation.Absent },
-            removeSource = { w.removals += it; if (it == w.loseReplyFor) error("lost reply") else w.sourcePresent -= it },
+            removeSource = { if (it == w.refuses) throw java.io.IOException("marked"); w.removals += it; if (it == w.loseReplyFor) error("lost reply") else w.sourcePresent -= it },
             observeSource = { if (it == w.loseReplyFor) Observation.Unknown
                 else if (it in w.sourcePresent) Observation.Present else Observation.Absent },
             save = { w.journal[it.infoHash] = it; true },
@@ -34,7 +35,7 @@ class BatchMoveRemovalTest {
                 w.completedJournalStages += it.stage
                 if (w.forgetSucceeds) w.journal -= it.infoHash
                 w.forgetSucceeds
-            })
+            }, unsent = { failure -> failure.message?.takeIf { it == "marked" } })
     }
 
     @Test fun removesOnlyWhereTargetIsReconfirmedAndJournalsFirst() {
@@ -119,5 +120,19 @@ class BatchMoveRemovalTest {
             runBlocking { BatchMoveRemoval.run(listOf(move(1).copy(stage = Stage.AWAITING_TARGET)),
                 { Observation.Present }, {}, { Observation.Absent }, { true }, { true }) }
         }
+    }
+
+    /** Nothing was sent, so that Move still waits for the person and the others go on. */
+    @Test fun aRefusalBeforeSendingKeepsThatMovePendingAndContinues() {
+        val moves = (1..3).map(::move)
+        val w = World().apply {
+            moves.forEach { sourcePresent += it.infoHash; targetPresent += it.infoHash }
+            refuses = moves[1].infoHash
+        }
+        val report = run(w, moves)
+        assertEquals(listOf(Result.REMOVED, Result.REFUSED, Result.REMOVED), report.results.map { it.second })
+        assertEquals(Stage.TARGET_VERIFIED, w.journal[moves[1].infoHash]?.stage)
+        assertTrue(moves[1].infoHash in w.sourcePresent)
+        assertEquals(listOf(moves[0].infoHash, moves[2].infoHash), w.removals)
     }
 }

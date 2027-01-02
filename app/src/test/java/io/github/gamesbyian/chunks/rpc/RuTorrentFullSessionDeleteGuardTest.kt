@@ -55,6 +55,8 @@ class RuTorrentFullSessionDeleteGuardTest {
         incompleteHooks: Boolean = false,
         advertiseAdapter: Boolean = true,
         pluginHeadStatus: Int = 200,
+        marker: String = "",
+        erases: AtomicInteger = AtomicInteger(),
         check: suspend (RTorrentRemote, AtomicInteger, AtomicInteger, AtomicInteger) -> Unit
     ) = runBlocking {
         val erased = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -89,7 +91,8 @@ class RuTorrentFullSessionDeleteGuardTest {
             }
             val value = when (method) {
                 "system.client_version" -> string("0.9.8")
-                "d.custom5" -> string("")
+                "d.custom5" -> string(marker)
+                "d.erase" -> { erases.incrementAndGet(); erased.set(true); number(0) }
                 "method.get" -> {
                     val collect = "d.open= ; branch=d.custom5=,f.multicall=,file.append=/profile/erasedata/,f.frozen_path="
                     val finish = "branch=d.custom5=,execute={/web/erasedata/fin.sh,system.pid=,d.base_path=,d.is_multi_file=}"
@@ -335,6 +338,22 @@ class RuTorrentFullSessionDeleteGuardTest {
             assertTrue(cap.reason, cap.actionable)
             assertEquals(RemoteDeleteAdapter.ERASEDATA_HTTP, cap.adapter)
             assertEquals(0, posts.get())
+        }
+    }
+
+    /** Data-integrity: the marker decides under either plugin variant, and whether or not discovery ran first. */
+    @Test fun keepFilesRemovalHonoursThePendingDeletionMarkerUnderEveryDiscoveryResult() {
+        for (legacy in listOf(true, false)) for (discover in listOf(true, false)) for (marker in listOf("1", "")) {
+            val erases = AtomicInteger()
+            fixture(listOf(selected, hidden.copy(file = "other.bin")), legacy = legacy, marker = marker, erases = erases) { remote, _, _, posts ->
+                if (discover) assertTrue(remote.discoverDeleteDataCapability().actionable)
+                val outcome = runCatching { remote.eraseFromSession(selected.hash, selected.name, selected.directory) }
+                val label = "legacy=$legacy discover=$discover marker=$marker $outcome"
+                if (marker == "1") assertTrue(label, outcome.exceptionOrNull() is ClientRefusedException)
+                else assertEquals(label, SessionEraseOutcome.VerifiedRemoved(selected.hash), outcome.getOrNull())
+                assertEquals(label, if (marker == "1") 0 else 1, erases.get())
+                assertEquals(label, 0, posts.get())
+            }
         }
     }
 }

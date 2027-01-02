@@ -227,6 +227,10 @@ internal object TransferMove {
                 "Chunks could not confirm whether the original job was removed. Check again; nothing will be retried automatically."))
     }
 
+    /** The source client refused before anything was sent, so the removal is still to be decided, not in doubt. */
+    fun onRemovalRefused(record: Record, reason: String): Next =
+        Next.Save(record.copy(stage = Stage.TARGET_VERIFIED), reason)
+
     /**
      * Resolve UNCERTAIN by observation only. If the source is still present,
      * the user may confirm removal again, because a fresh observation (not a

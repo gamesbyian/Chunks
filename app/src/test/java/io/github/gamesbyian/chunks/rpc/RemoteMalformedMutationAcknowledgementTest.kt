@@ -87,6 +87,7 @@ class RemoteMalformedMutationAcknowledgementTest {
                 "d.hash" -> if (!badAck && count == 3) broken() else value("<string>$hash</string>")
                 "d.name" -> value("<string>Sample</string>")
                 "d.directory" -> value("<string>$dir</string>")
+                "d.custom5" -> value("<string></string>")
                 "d.erase" -> if (badAck) broken() else value("<i8>0</i8>")
                 else -> error("Unexpected: $method")
             } }.use { g ->

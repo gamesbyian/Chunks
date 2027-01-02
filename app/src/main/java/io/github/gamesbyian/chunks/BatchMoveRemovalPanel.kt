@@ -104,7 +104,8 @@ internal fun BatchMoveRemovalPanel(
                             // Cancellation at this boundary still runs finally
                             // and releases the acquired gate without a write.
                             kotlinx.coroutines.yield()
-                            BatchMoveRemoval.run(pending, observeTarget, removeSource, observeSource, save, forget)
+                            BatchMoveRemoval.run(pending, observeTarget, removeSource, observeSource, save, forget,
+                                unsent = ::unsentRemovalReason)
                         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                         catch (_: Exception) { null }
                         finally {

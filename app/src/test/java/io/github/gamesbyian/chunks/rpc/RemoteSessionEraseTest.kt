@@ -27,11 +27,18 @@ class RemoteSessionEraseTest {
         <member><name>faultString</name><value><string>Could not find info-hash.</string></value></member>
         </struct></value></fault></methodResponse>"""
 
+    private fun fault(code: Int, text: String) = "<methodResponse><fault><value><struct><member><name>faultCode</name><value><int>" +
+        code + "</int></value></member><member><name>faultString</name><value><string>" + text +
+        "</string></value></member></struct></value></fault></methodResponse>"
+    private fun reply(body: String) = "<methodResponse><params><param>$body</param></params></methodResponse>"
+
     private suspend fun withServer(
         initialName: String = name,
         applyErase: Boolean = true,
         prewriteName: String? = null,
         prewriteDirectory: String? = null,
+        marker: String? = null,
+        listed: List<String>? = null,
         action: suspend (RTorrentRemote, MutableList<String>) -> Unit
     ) {
         var present = true
@@ -60,6 +67,9 @@ class RemoteSessionEraseTest {
                 else -> number(0)
             }
             val reply = if (method == "d.hash" && !present) unknownHashFault()
+                else if (method == "d.custom5" && marker != null) marker
+                else if (method == "system.listMethods") listed?.let { names -> reply("<value><array><data>" +
+                    names.joinToString("") { value(it) } + "</data></array></value>") } ?: fault(-506, "Method 'system.listMethods' not defined")
                 else "<methodResponse><params><param>" + xmlBody +
                     "</param></params></methodResponse>"
             val xml = reply.toByteArray(Charsets.UTF_8)
@@ -78,7 +88,7 @@ class RemoteSessionEraseTest {
         withServer { remote, methods ->
             assertEquals(SessionEraseOutcome.VerifiedRemoved(hash),
                 remote.eraseFromSession(hash, name, directory))
-            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.erase", "d.hash", "d.hash"), methods)
+            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.custom5", "d.erase", "d.hash", "d.hash"), methods)
             assertEquals(SessionEraseOutcome.AlreadyAbsent(hash),
                 remote.eraseFromSession(hash, name, directory))
             assertEquals(1, methods.count { it == "d.erase" })
@@ -121,7 +131,7 @@ class RemoteSessionEraseTest {
         withServer(applyErase = false) { remote, methods ->
             assertEquals(SessionEraseOutcome.PendingRemoval(hash),
                 remote.eraseFromSession(hash, name, directory))
-            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.erase", "d.hash"), methods)
+            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.custom5", "d.erase", "d.hash"), methods)
         }
     }
 
@@ -150,6 +160,7 @@ class RemoteSessionEraseTest {
                             "d.hash" -> value(hash)
                             "d.name" -> value(name)
                             "d.directory" -> value(directory)
+                            "d.custom5" -> value("")
                             else -> rows(present, name)
                         }) +
                         "</param></params></methodResponse>"
@@ -165,12 +176,12 @@ class RemoteSessionEraseTest {
             assertEquals(SessionEraseOutcome.Uncertain(hash),
                 client.eraseFromSession(hash, name, directory))
             assertEquals(1, eraseCalls)
-            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.erase"), methods)
+            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.custom5", "d.erase"), methods)
             // Only a separately initiated read-only reconciliation is safe.
             assertEquals(SessionEraseOutcome.AlreadyAbsent(hash),
                 client.eraseFromSession(hash, name, directory))
             assertEquals(1, eraseCalls)
-            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.erase", "d.multicall2", "d.hash", "d.hash"), methods)
+            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.custom5", "d.erase", "d.multicall2", "d.hash", "d.hash"), methods)
         } finally { server.stop(0) }
     }
 
@@ -196,6 +207,7 @@ class RemoteSessionEraseTest {
                         "d.hash" -> value(hash)
                         "d.name" -> value(name)
                         "d.directory" -> value(directory)
+                        "d.custom5" -> value("")
                         "d.erase" -> number(0)
                         else -> error("Unexpected request")
                     }) + "</param></params></methodResponse>"
@@ -211,7 +223,7 @@ class RemoteSessionEraseTest {
                 remote.eraseFromSession(hash, name, directory))
             assertEquals(1, eraseCalls)
             assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory",
-                "d.hash", "d.erase", "d.hash", "d.hash"), methods)
+                "d.hash", "d.custom5", "d.erase", "d.hash", "d.hash"), methods)
         } finally { server.stop(0) }
     }
 
@@ -401,6 +413,42 @@ class RemoteSessionEraseTest {
                 assertFalse("Read-only recheck must not mutate rTorrent",
                     methods.contains("d.erase"))
             } finally { server.stop(0) }
+        }
+    }
+
+    /** Data-integrity: a hook deletes the files of any marked job that is erased, so no discovery result is needed to refuse. */
+    @Test fun aMarkedOrUninspectedJobIsNeverErasedAsKeepFiles() = runBlocking {
+        val missing = fault(-506, "Method 'd.custom5' not defined")
+        val cases: List<Triple<String, String, List<String>?>> = listOf(
+            Triple("marked", reply(value("1")), null),
+            Triple("force-marked", reply(value("2")), null),
+            Triple("marked as a number", reply(number(1)), null),
+            Triple("ambiguous", reply("<value><array><data></data></array></value>"), null),
+            Triple("denied", fault(-507, "Command d.custom5 is not allowed for untrusted connections."), null),
+            Triple("busy", fault(-503, "Server busy"), null),
+            Triple("malformed", "<methodResponse>", null),
+            Triple("missing without a method list", missing, null),
+            Triple("missing but listed", missing, listOf("d.erase", "d.custom5")),
+            Triple("missing under its old name", missing, listOf("d.erase", "d.get_custom5")),
+            Triple("missing from a list that hides erase too", missing, listOf("d.name")))
+        for ((label, marker, listed) in cases) withServer(marker = marker, listed = listed) { remote, methods ->
+            val refused = runCatching { remote.eraseFromSession(hash, name, directory) }.exceptionOrNull()
+            assertTrue("$label: $refused", refused is ClientRefusedException)
+            assertEquals(label, 0, methods.count { it == "d.erase" })
+        }
+    }
+
+    @Test fun aClientThatDemonstrablyHasNoMarkerStillRemovesOnce() = runBlocking {
+        withServer(marker = fault(-506, "Method 'd.custom5' not defined"), listed = listOf("d.erase", "d.name")) { remote, methods ->
+            assertEquals(SessionEraseOutcome.VerifiedRemoved(hash), remote.eraseFromSession(hash, name, directory))
+            assertEquals(1, methods.count { it == "d.erase" })
+        }
+    }
+
+    @Test fun anExplicitlyClearedMarkerRemovesOnce() = runBlocking {
+        for (clear in listOf(value("0"), number(0))) withServer(marker = reply(clear)) { remote, methods ->
+            assertEquals(SessionEraseOutcome.VerifiedRemoved(hash), remote.eraseFromSession(hash, name, directory))
+            assertEquals(1, methods.count { it == "d.erase" })
         }
     }
 }
