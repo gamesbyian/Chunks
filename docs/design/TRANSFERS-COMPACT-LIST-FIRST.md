@@ -120,7 +120,7 @@ Numbers above are illustrative, never hardcoded. The reference is about *hierarc
 
 ### Batch 12 swipe action grid result
 
-In source 2027-01-01, in no APK yet.
+In source 2027-01-01, first in alpha.9 (run 53226974087, source `1cfe64e`).
 
 - `TransferRowSwipe` shows Move and Pin above Remove and Share in four equal tiles. An ordinary card keeps its height, and at least 56dp of it stays in sight. Where a language or text size would need wider tiles than that, all labels get the largest size that fits.
 - Pin acts at once and the tile then says Unpin, with a struck-through pin. It is the same stored pin as in Details (`TransferPins`), kept on this phone; it sends nothing to a client and does not sort or filter the list. Where it can't change, pressing it says why in the Activity Strip.
