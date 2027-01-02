@@ -6,6 +6,23 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class RemoteObservedAddPlacesTest {
+    @Test fun episodeNamesRankAnAlreadyObservedFolderBeforePinAndRecent() {
+        val preview = io.github.gamesbyian.chunks.rpc.TorrentMetainfoPreview(
+            "Example Show S01E03.mkv", "a".repeat(40), 1, 1_024L, 16_384L
+        )
+        val named = listOf(AddFolderSuggestions.Seen("/shows/example", "Example Show S01E02.mkv"))
+        val suggestions = AddFolderSuggestions.rank(preview, "/default", "/pinned",
+            listOf("/recent", "/shows/example"), named = named)
+        assertEquals(listOf("/shows/example", "/pinned", "/recent"), suggestions.map { it.path })
+        assertEquals(AddFolderSuggestions.Reason.SIMILAR_EPISODES, suggestions.first().reason)
+    }
+
+    @Test fun coldStartUsesScopedHistoryAndOmitsTheChosenDestination() {
+        val suggestions = AddFolderSuggestions.rank(null, "/default", "/pinned",
+            listOf("/default", "/recent", "/pinned"), listOf("/observed", "/recent"))
+        assertEquals(listOf("/pinned", "/recent", "/observed"), suggestions.map { it.path })
+    }
+
     private fun transfer(name: String, directory: String) = RemoteTransfer(
         hash = "a".repeat(40), name = name,
         sizeBytes = 1, completedBytes = 0, started = false,

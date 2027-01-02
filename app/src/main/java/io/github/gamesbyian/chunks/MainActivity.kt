@@ -242,7 +242,9 @@ class MainActivity : ComponentActivity() {
                     }
                 ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    InPlaceTextSelection { ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions) }
+                    ExploreChunksHost(incomingAdd = localAddAttemptOwner.incomingDelivery != null) {
+                        InPlaceTextSelection { ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions) }
+                    }
                 }
                 }
                 }
@@ -948,6 +950,9 @@ internal fun ChunksApp(
                 attemptScope = retainedAddOwner.addAttemptScope,
                 sharedAttemptController = retainedAddOwner.attempts,
                 observedPlaces = observedPlaces,
+                namedObservedPlaces = remember(aliasScope, transfers, stale) {
+                    if (aliasScope.isBlank() || stale) emptyList() else RemoteObservedAddPlaces.named(transfers)
+                },
                 initialTorrent = initialRemoteHandoff?.bytes,
                 initialTorrentDocument = initialRemoteHandoff?.originalDocument,
                 claimInitialTorrent = {
