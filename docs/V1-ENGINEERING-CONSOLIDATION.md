@@ -54,7 +54,7 @@ The [December 31 independent review](audits/ENGINEERING-QUALITY-REVIEW-2026-12-3
 
 ### Owner-approved post-review corrective and structural programme — 2027-01-01
 
-**Ready for owner dispatch.** Batch 12 and signed alpha.9 are delivered. The independent reports [#4885](https://github.com/gamesbyian/Chunks/pull/4885) ([Claude review](audits/INDEPENDENT-ENGINEERING-SECURITY-REVIEW-2027-01-01.md)) and [#4886](https://github.com/gamesbyian/Chunks/pull/4886) ([source-first review](audits/POST-CONSOLIDATION-411b2749.md)) are merged. Their reviewed revisions differ; the second agent disclosed incidental exposure to earlier findings. Both trace the rTorrent and SQLite failures in source, neither reproduced them on a device. Treat the findings as actionable leads, not evidence of actual owner data loss or a security certification. Revalidate against fresh main before correcting; recover any already-integrated work.
+**Dispatched and delivered 2027-01-02** ([result](#post-review-programme-result)). Batch 12 and signed alpha.9 are delivered. The independent reports [#4885](https://github.com/gamesbyian/Chunks/pull/4885) ([Claude review](audits/INDEPENDENT-ENGINEERING-SECURITY-REVIEW-2027-01-01.md)) and [#4886](https://github.com/gamesbyian/Chunks/pull/4886) ([source-first review](audits/POST-CONSOLIDATION-411b2749.md)) are merged. Their reviewed revisions differ; the second agent disclosed incidental exposure to earlier findings. Both trace the rTorrent and SQLite failures in source, neither reproduced them on a device. Treat the findings as actionable leads, not evidence of actual owner data loss or a security certification. Revalidate against fresh main before correcting; recover any already-integrated work.
 
 **Owner clarification:** The previous two-day consolidation was valuable, productive and proportionate to its benefits. Preserve and build on its integrated results. Substantive further consolidation, decomposition and simplification are expressly desirable when they improve the app's long-term maintainability, correctness or efficiency, even in working code. Bounded assignments give concrete outcomes and a useful stopping point; they are not an instruction to minimize valuable engineering work, avoid ambitious changes or wait for unrelated feature requests. No rewrite or arbitrary line-count/semantic-coverage target. The existing risk-proportionate checks and integration policy apply.
 
@@ -81,6 +81,42 @@ Start once the affected corrective changes in A are integrated or safely isolate
 **B acceptance:** integrate the named meaningful engine and presentation slices and at least one concrete dependency-direction improvement, or document exact blockers for a named slice. Show before/after responsibility, caller and ownership boundaries, eliminated competing authorities or mutable dependencies, concrete change-surface reduction, and risk-appropriate tests/build evidence. Substantial bounded refactoring is welcome; no obligatory LOC reduction, cosmetic file splitting, or arbitrary exhaustive-source coverage. Additional directly related seams discovered in implementation may be corrected if beneficial; record newly discovered standalone work rather than silently extending this assignment indefinitely.
 
 **Stopping point:** after A and B's deliverables are integrated or specifically blocked with evidence, reconcile this roadmap, WORK-QUEUE, development handoff and #687 to exact PRs/source/evidence and report remaining liabilities, measured results and recommendations. Do not claim completed items solely from an audit, branch or passing unrelated test. Do not automatically add another campaign, broad audit, owner APK or release qualification. The old consolidation coverage record remains useful and incomplete; this assignment is not a retroactive claim of exhaustive coverage. A fresh targeted architecture and safety follow-up can be commissioned subsequently. I5 (screen-off), I6 (rTorrent auth round trips), I11 (language startup), second-review F (RPC cancellation/first-frame) and other performance questions warrant measured profiling before optimizations. Preserve deliberately retained resume double verification absent better evidence. Physical handset/commercial-provider, accessibility, independent translation/AYA trials and release qualification remain separate authorization.
+
+<a id="post-review-programme-result"></a>
+#### Result of the post-review programme
+
+**Package A**
+
+| Item | What changed | Where | Limit that remains |
+| --- | --- | --- | --- |
+| A1 keep-files and Move | One erase guard for every path, with or without method discovery. No erase while a deletion mark cannot be ruled out | #4888 | A mark set by another program between the check and the erase is outside Chunks |
+| A2 Local saving | The store keeps one doubtful transaction, reopens, and accepts writes only when every record matches the last confirmed state. The list names the problem, the last confirmed save and a way to retry | PR_A | A transfer whose file layout is indeterminate waits for a restart, and says so. A magnet without metadata whose Remove was not confirmed has no durable record until its metadata arrives |
+| A3 choices and credentials | Withdrawals apply at once; grants wait until storage confirms them; an unconfirmed change is shown with its restart risk and a retry | PR_A | A failed disk write cannot be made durable |
+| A4 remote seeding | Each time enforcement is turned on it records the jobs already there, so jobs added while it was off are not managed | PR_A | None known |
+| A5 signal and resilience | See the [verification record](DEVELOPMENT-HANDOFF.md#post-review-programme-2027-01-02) | PR_A | See the same record |
+
+**Package B: who owns what, before and after**
+
+| Responsibility | Before | After |
+| --- | --- | --- |
+| Saving transfers, save requests, recovery after a failed write, counters | `LocalTorrentEngine` fields under several locks | `LocalResumeCheckpoints`. It has no reference to the engine's monitor |
+| Whether a reviewed "delete files" may go ahead, and which files it covers | Inside the engine's delete function, mixed with native reads | `LocalDeleteAdmission`: values in, a decision out |
+| What the combined list can do, and whether its review still holds | Closures in `CombinedTransfersScreen`, each with its own checks | `CombinedListCommands`, with one `CombinedReviewedView` |
+| How long saved-list refreshes live | Effects spread through the same screen | `rememberCombinedInventoryReads` |
+| What the on-device list can do | Closures in `LocalEngineScreen` | `LocalListCommands`; five file edits share one path |
+| Move follow-up on the on-device list | The same screen | `LocalMoveFollowUp`, `LocalMoveControl` |
+| Rules used by the engine and models | Five types in the package that draws the screens | `storage`, `model` and `engine` |
+
+- Engine and model imports of the package that draws the screens: five before, none now. `tests/test_package_directions.py` keeps it so.
+- `CombinedTransfersScreen.kt` went from 2,226 to 1,646 lines and `LocalEngineScreen.kt` from 1,705 to 1,187. The engine is 115 lines shorter; its gain is ownership, not size.
+- DEX guards on both builds: no method over its limit and no null-check suspect. The largest release method, `LocalEngineScreen`, uses 220 registers.
+- **One change that now touches less:** a new action on the combined list is a function in `CombinedListCommands` that gets its session, lock and freshness checks from `CombinedReviewedView`. It no longer adds state or checks to the screen.
+
+**Kept together on purpose**
+
+- **Alerts and the engine's monitor.** `close()` joins the alert thread while it holds the monitor, so no alert may wait for it. Saving therefore never asks for the monitor.
+- **Reading a native handle and sending a delete.** Both stay under one monitor in the engine. If a transfer were replaced between them, files nobody reviewed could be deleted.
+- **Adding a transfer.** Identity, folder claims and the native call must agree at one moment. Splitting them needs its own assignment.
 
 ### Subsequent engineering and acceptance sequence
 
