@@ -104,6 +104,25 @@ class RememberedRemoteProtocolProfilesTest {
         assertNull(RememberedRemoteLogin(context).load())
     }
 
+    @Test fun transmissionProxySignInStaysSealedAndBoundToItsExistingProfile() {
+        val original = creds()
+        val separate = creds(user = "bob")
+        val headers = requireNotNull(io.github.gamesbyian.chunks.rpc.ScopedTransmissionHeaders.of(
+            original.endpoint, original.username, listOf("X-API-Key" to "test-proxy-secret")))
+        val updated = original.copy(transmissionHeaders = headers)
+        assertTrue(remember(RemoteBackendKind.TRANSMISSION, original))
+        assertTrue(remember(RemoteBackendKind.TRANSMISSION, separate))
+        val id = identity(RemoteBackendKind.TRANSMISSION, original, null).value
+        assertTrue(remember(RemoteBackendKind.TRANSMISSION, updated))
+        val reopened = RememberedRemoteProtocolProfiles(context, keys)
+        assertEquals(updated, reopened.list().single { it.id == id }.credentials)
+        assertEquals(separate, reopened.list().single { it.id != id }.credentials)
+        assertFalse(vaultPrefs.getString("roster", "").orEmpty().contains("test-proxy-secret"))
+        assertFalse(reopened.list().toString().contains("test-proxy-secret"))
+        assertTrue(reopened.forget(id))
+        assertEquals(listOf(separate), reopened.list().map { it.credentials })
+    }
+
     @Test fun resavingOneExactAccountPreservesItsFriendlyNameAndNeverReplacesAnother() {
         val alice = creds(user = "alice")
         val bob = creds(user = "bob")

@@ -5,6 +5,7 @@ import io.github.gamesbyian.chunks.model.RemoteProtocolReadOnlyClient
 import io.github.gamesbyian.chunks.rpc.ClientRefusedException
 import io.github.gamesbyian.chunks.rpc.DelugeReadOnlyRpc
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.ScopedTransmissionHeaders
 import io.github.gamesbyian.chunks.rpc.RpcHttpStatusException
 import java.io.IOException
 import java.net.URI
@@ -81,12 +82,18 @@ internal object RemoteProtocolConnect {
         username: String,
         password: String,
         delugeDaemonDraft: String,
-        reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient()
+        reader: RemoteProtocolReadOnlyClient = RemoteProtocolReadOnlyClient(),
+        transmissionHeaders: ScopedTransmissionHeaders? = null
     ): Verified {
         require(kind != RemoteBackendKind.RTORRENT) { tr("remote_protocol_connect.rtorrent_uses_its_existing_connect",
             "rTorrent uses its existing Connect") }
         val exact = normalizeEndpoint(kind, endpoint)
-        val credentials = RemoteCredentials(exact, if (kind == RemoteBackendKind.DELUGE || kind == RemoteBackendKind.ARIA2) "" else username, password)
+        if (transmissionHeaders != null) {
+            require(kind == RemoteBackendKind.TRANSMISSION)
+            transmissionHeaders.forRequest(URI(exact), username)
+        }
+        val credentials = RemoteCredentials(exact,
+            if (kind == RemoteBackendKind.DELUGE || kind == RemoteBackendKind.ARIA2) "" else username, password, transmissionHeaders)
         val daemon = if (kind == RemoteBackendKind.DELUGE) resolveDelugeDaemon(credentials, delugeDaemonDraft) else null
         val configuration = RemoteProtocolReadOnlyClient.Configuration(kind, credentials, daemon)
         return Verified(configuration, reader.inspect(configuration))

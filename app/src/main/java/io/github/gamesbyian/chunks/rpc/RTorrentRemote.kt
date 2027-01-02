@@ -17,7 +17,13 @@ import io.github.gamesbyian.chunks.l10n.tr
  * printable through Kotlin's generated data-class toString. Endpoint paths
  * and usernames can also identify private hosted accounts.
  */
-data class RemoteCredentials(val endpoint: String, val username: String, val password: String) {
+data class RemoteCredentials(
+    val endpoint: String, val username: String, val password: String,
+    val transmissionHeaders: ScopedTransmissionHeaders?
+) {
+    // The credential upgrade witness constructs this type against both app versions.
+    constructor(endpoint: String, username: String, password: String) : this(endpoint, username, password, null)
+
     override fun toString(): String = "RemoteCredentials(<redacted>)"
 }
 

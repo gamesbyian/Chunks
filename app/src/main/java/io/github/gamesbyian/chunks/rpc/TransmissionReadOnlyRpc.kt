@@ -15,7 +15,7 @@ import io.github.gamesbyian.chunks.l10n.tr
  */
 internal class TransmissionReadOnlyRpc(
     credentials: RemoteCredentials,
-    private val wire: Wire = HttpWire(credentials.username)
+    private val wire: Wire = HttpWire(credentials.username, credentials.transmissionHeaders)
 ) {
     private val auth = credentials
     private val endpoint: URI = validateEndpoint(credentials.endpoint)
@@ -321,12 +321,15 @@ internal class TransmissionReadOnlyRpc(
         }
     }
 
-    internal open class HttpWire(private val account: String) : Wire {
+    internal open class HttpWire(
+        private val account: String, private val proxySignIn: ScopedTransmissionHeaders? = null
+    ) : Wire {
         companion object : HttpWire("")
 
         override suspend fun exchange(request: Request): Response {
-            val reply = ClientJsonPost.exchange(request.endpoint, account, request.body, request.searchBounded,
-                mapOf("Authorization" to request.authorization, "X-Transmission-Session-Id" to request.csrfSession),
+            val headers = proxySignIn?.forRequest(request.endpoint, account).orEmpty() +
+                mapOf("Authorization" to request.authorization, "X-Transmission-Session-Id" to request.csrfSession)
+            val reply = ClientJsonPost.exchange(request.endpoint, account, request.body, request.searchBounded, headers,
                 listOf("WWW-Authenticate", "X-Transmission-Session-Id"), "Transmission")
             return Response(reply.status, reply.headers, reply.body)
         }

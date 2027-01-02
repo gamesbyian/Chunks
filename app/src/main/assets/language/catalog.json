@@ -1,4 +1,4 @@
-{"catalog":"en-4c2a3695e931","messages":{
+{"catalog":"en-363b5a584a76","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -15171,6 +15171,7 @@
 "rpc.transmission_client.transmission_stores_limits_in_whole_speed_units":["Transmission stores limits in whole speed units","rpc/TransmissionClient",3],
 "rpc.transmission_client.transmission_transfer_not_found":["Transmission transfer not found","rpc/TransmissionClient",3],
 "rpc.transmission_client.transmission_version_unavailable":["Transmission version unavailable","rpc/TransmissionClient",3],
+"rpc.transmission_headers.scope_changed":["The address or account changed. Review proxy sign-in before connecting.","rpc/ScopedTransmissionHeaders",3],
 "rpc.transmission_queue_activity.a_lower_limit_can_hold_jobs_transmission":["A lower limit can hold jobs. Transmission chooses which jobs run.","rpc/TransmissionQueueActivity",3],
 "rpc.transmission_queue_activity.a_shorter_interval_may_free_slots_sooner":["A shorter interval may free slots sooner. A longer interval can delay waiting jobs.","rpc/TransmissionQueueActivity",3],
 "rpc.transmission_queue_activity.active_jobs_in_this_read":["Active {modeFirst} jobs in this read · {count}","rpc/TransmissionQueueActivity",3,1],
@@ -17612,6 +17613,13 @@
 "transfers_inline_toolbar.search_file_names_or_paths":["Search file names or paths","TransfersInlineToolbar",0],
 "transfers_inline_toolbar.search_names_or_hashes":["Search names or hashes","TransfersInlineToolbar",0],
 "transfers_inline_toolbar.select_transfers":["Select transfers","TransfersInlineToolbar (spoken)",0],
+"transmission_proxy_sign_in.clear_for_connect":["Connect without these headers","TransmissionProxySignIn",3],
+"transmission_proxy_sign_in.description":["Enter only the service credentials your proxy administrator gave you. Browser sign-in and one-time codes aren’t supported here.","TransmissionProxySignIn",3],
+"transmission_proxy_sign_in.edit":["Edit proxy sign-in headers","RemoteScreens",3],
+"transmission_proxy_sign_in.invalid":["Use a secure client address and values without spaces. Cloudflare Access needs both service token fields.","TransmissionProxySignIn",3],
+"transmission_proxy_sign_in.ready":["Headers are ready for this address and account. Connect to verify the sign-in.","TransmissionProxySignIn",3],
+"transmission_proxy_sign_in.title":["Proxy sign-in headers","TransmissionProxySignIn",3],
+"transmission_proxy_sign_in.use_when_connecting":["Use headers when connecting","TransmissionProxySignIn",3],
 "transmission_queue_position.check_queue_position":["Check queue position","TransmissionQueuePosition",3],
 "transmission_queue_position.checking_queue_position":["Checking queue position…","TransmissionQueuePosition",3],
 "transmission_queue_position.could_not_verify_this_transfers_queue_position":["Could not verify this transfer's queue position.","TransmissionQueuePosition",3],
