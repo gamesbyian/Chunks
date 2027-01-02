@@ -316,6 +316,8 @@ class RemoteCreateSeedTest {
             try {
                 val outcome = RemoteCreateSeed.run(named, made, disk.path, folder, server.upload(disk, folder),
                     ClientOperations(client, 60, 500), { true }, pollMillis = 300) { _, _ -> }
+                // The hosted log drops assertion messages, and only the client's own answer says which step stopped.
+                println("CHUNKS_DIAGNOSTIC: create_seed $kind outcome=$outcome")
                 assertEquals(RemoteCreateSeed.Outcome.Started("$disk/$folder", true), outcome)
                 val target = RemoteSeedTarget("t", kind, { true }, { true }, { ops(client) }) { created ->
                     if (kind == "RTORRENT") io.github.gamesbyian.chunks.rpc.RTorrentRemote(credentials).peerSource(made.infoHashV1)
