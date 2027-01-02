@@ -196,9 +196,11 @@ private fun CardSummary(
 
 /** The picture in its column at the left of a transfer's summary, on its card and in its Details. */
 @Composable
-internal fun ArtworkBesideSummary(density: TransferRowDensity, artwork: @Composable () -> Unit, summary: @Composable () -> Unit) {
+internal fun ArtworkBesideSummary(density: TransferRowDensity, artwork: @Composable () -> Unit, summary: @Composable () -> Unit,
+                                  /** The picture stays where it is while a part of the summary unfolds. */
+                                  steady: Boolean = false) {
     val least = leastArtworkHeight(density, largerListArtwork())
-    Layout({ artwork(); summary() }, Modifier.fillMaxWidth(), remember(least) { artworkBesideFacts(least) })
+    Layout({ artwork(); summary() }, Modifier.fillMaxWidth(), remember(least, steady) { artworkBesideFacts(least, steady) })
 }
 
 /**
@@ -210,10 +212,13 @@ internal fun TransferCoreSummary(
     row: UnifiedTransferObservation, hue: EnvironmentHue?, client: String, fresh: Boolean,
     spacing: Dp = cardSpacing(TransferRowDensity.STANDARD), reserveTitle: Boolean = true,
     /** Details always says which client; the cards can hide it. */
-    nameClient: Boolean = DisplayOption.CLIENT_NAME.on, title: @Composable () -> Unit
+    nameClient: Boolean = DisplayOption.CLIENT_NAME.on,
+    /** Details says what the media is between the name and the bar. */
+    belowTitle: (@Composable () -> Unit)? = null, title: @Composable () -> Unit
 ) {
     val all: @Composable () -> Unit = {
         title()
+        belowTitle?.invoke()
         CardProgress(row, fresh)
         CardStatistics(row, hue, client, fresh, nameClient)
     }
@@ -247,7 +252,7 @@ private fun roomForTwoTitleLines(spacing: Dp) = object : MeasurePolicy {
  * The picture beside the facts, as tall as they are and at least [least], at its own proportions. A wide one is held to
  * a third of the card and is then as much shorter.
  */
-private fun artworkBesideFacts(least: Dp) = MeasurePolicy { (artwork, facts), constraints ->
+private fun artworkBesideFacts(least: Dp, steady: Boolean) = MeasurePolicy { (artwork, facts), constraints ->
     val gap = 10.dp.roundToPx()
     val width = constraints.maxWidth
     val most = minOf(width * .32f, 112.dp.toPx(), (width - 164.dp.toPx()).coerceAtLeast(48.dp.toPx()))
@@ -260,7 +265,7 @@ private fun artworkBesideFacts(least: Dp) = MeasurePolicy { (artwork, facts), co
     val words = facts.measure(Constraints.fixedWidth(width - across - gap).copy(minHeight = height))
     val picture = artwork.measure(Constraints.fixed(across, minOf(height, (across / proportion).roundToInt()).coerceAtLeast(1)))
     layout(width, words.height) {
-        picture.placeRelative(0, (words.height - picture.height) / 2)
+        picture.placeRelative(0, ((if (steady) height else words.height) - picture.height) / 2)
         words.placeRelative(across + gap, 0)
     }
 }

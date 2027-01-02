@@ -10,7 +10,7 @@
   },
   "totals": {
     "approved": 1,
-    "vectorDraft": 827,
+    "vectorDraft": 829,
     "planned": 0,
     "aliases": 20
   },
@@ -3177,6 +3177,14 @@
       "source": "02-iconography-contact-sheet.png"
     },
     {
+      "id": "system/pin",
+      "path": "docs/design/svg/icons/system/pin.svg",
+      "category": "system",
+      "label": "pin",
+      "status": "vector-draft",
+      "source": "original glyph in the library style"
+    },
+    {
       "id": "system/search",
       "path": "docs/design/svg/icons/system/search.svg",
       "category": "system",
@@ -3191,6 +3199,14 @@
       "label": "share",
       "status": "vector-draft",
       "source": "02-iconography-contact-sheet.png"
+    },
+    {
+      "id": "system/unpin",
+      "path": "docs/design/svg/icons/system/unpin.svg",
+      "category": "system",
+      "label": "unpin",
+      "status": "vector-draft",
+      "source": "original glyph in the library style"
     },
     {
       "id": "transfers/add-torrent",

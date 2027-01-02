@@ -3,7 +3,7 @@
   "purpose": "Technical inventory completeness, NOT final optical approval",
   "counts": {
     "approved": 1,
-    "vectorDraft": 827,
+    "vectorDraft": 829,
     "planned": 0,
     "aliases": 20
   },
@@ -6308,6 +6308,22 @@
       "notes": []
     },
     {
+      "id": "system/pin",
+      "category": "system",
+      "inventoryStatus": "vector-draft",
+      "source": "original glyph in the library style",
+      "path": "docs/design/svg/icons/system/pin.svg",
+      "aliasOf": null,
+      "svgBytes": 383,
+      "liveSvgText": false,
+      "usesFilter": false,
+      "usesClipOrMask": false,
+      "nestedSvg": false,
+      "provenanceClass": "illustrative-vector-draft",
+      "opticalApproval": "not-verified",
+      "notes": []
+    },
+    {
       "id": "system/search",
       "category": "system",
       "inventoryStatus": "vector-draft",
@@ -6331,6 +6347,22 @@
       "path": "docs/design/svg/icons/system/share.svg",
       "aliasOf": null,
       "svgBytes": 474,
+      "liveSvgText": false,
+      "usesFilter": false,
+      "usesClipOrMask": false,
+      "nestedSvg": false,
+      "provenanceClass": "illustrative-vector-draft",
+      "opticalApproval": "not-verified",
+      "notes": []
+    },
+    {
+      "id": "system/unpin",
+      "category": "system",
+      "inventoryStatus": "vector-draft",
+      "source": "original glyph in the library style",
+      "path": "docs/design/svg/icons/system/unpin.svg",
+      "aliasOf": null,
+      "svgBytes": 496,
       "liveSvgText": false,
       "usesFilter": false,
       "usesClipOrMask": false,
@@ -13737,14 +13769,14 @@
     "canonical-launcher": 1,
     "exploratory-letter-glyph": 306,
     "font-outline-interpretation": 16,
-    "illustrative-vector-draft": 333,
+    "illustrative-vector-draft": 335,
     "master-alias": 20,
     "native-ui-design-specimen": 96,
     "palette-experiment": 32,
     "raster-contour-draft": 28,
     "vector-recomposition": 3
   },
-  "unverifiedOpticalEntries": 847,
+  "unverifiedOpticalEntries": 849,
   "fontDependentSvgCount": 10,
   "fontDependentIds": [
     "brand/compact-horizontal-lockup",

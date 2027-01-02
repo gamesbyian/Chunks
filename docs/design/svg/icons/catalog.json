@@ -643,6 +643,22 @@
       "reference": "02-iconography-contact-sheet.png"
     },
     {
+      "id": "system/pin",
+      "path": "icons/system/pin.svg",
+      "label": "pin",
+      "kind": "system",
+      "status": "vector-draft",
+      "reference": "original glyph in the library style"
+    },
+    {
+      "id": "system/unpin",
+      "path": "icons/system/unpin.svg",
+      "label": "unpin",
+      "kind": "system",
+      "status": "vector-draft",
+      "reference": "original glyph in the library style"
+    },
+    {
       "id": "system/share",
       "path": "icons/system/share.svg",
       "label": "share",

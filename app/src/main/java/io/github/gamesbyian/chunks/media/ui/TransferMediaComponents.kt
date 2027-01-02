@@ -164,16 +164,18 @@ internal fun candidateSubtitle(c: MediaCandidate): String = listOfNotNull(
 internal const val DETAIL_BANNER_RATIO = 3.2f
 
 /**
- * The small media header above the transfer's own name: a wide image when there is one, then one line with the
- * recognized title, type and year. Without a wide image a small cover stands beside that line instead; a
- * poster is never stretched into the banner. "Media details" stands to the right of the type and year, and
- * unfolds everything else directly below them.
+ * The media part of one transfer: a wide image when there is one, and one line with the recognized title, type and year.
+ * Without a wide image a small cover stands beside that line instead; a poster is never stretched into the banner.
+ * "Media details" stands to the right of the type and year, and unfolds everything else directly below them.
+ *
+ * In Details, [summary] is the transfer's own summary. It is given that line to place between its name and its bar.
+ * [visibleName] is the name it shows, so the recognized title isn't said twice.
  */
 @Composable
 fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modifier,
                          showArtwork: Boolean = true, onRequestBanner: (() -> Unit)? = null,
-                         summary: (@Composable () -> Unit)? = null, artwork: (@Composable () -> Unit)? = null,
-                         onEditArtwork: (() -> Unit)? = null) {
+                         summary: (@Composable (media: @Composable () -> Unit) -> Unit)? = null, artwork: (@Composable () -> Unit)? = null,
+                         onEditArtwork: (() -> Unit)? = null, visibleName: String? = null) {
     val match = state.artMatch
     val real = showArtwork && state.mayShowRealArt
     // A match can gain a wide image later, so the request follows the images as well as the identity.
@@ -192,19 +194,22 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
             if (onEditArtwork == null) picture()
             else ArtworkEditReveal(state.key.value to banner, onEditArtwork, labelled = true, picture = picture)
         }
+        // The title line and the panel under it are one column, so the disclosure meets its panel without a gap.
+        val identity: @Composable (Modifier) -> Unit = { place ->
+            MediaDisclosure(state, match, facts, open && more, place, if (more) ({ open = !open }) else null, visibleName)
+        }
         if (summary != null) {
+            val words: @Composable () -> Unit = { summary { identity(Modifier.fillMaxWidth()) } }
             if (banner == null && artwork != null) io.github.gamesbyian.chunks.ArtworkBesideSummary(
                 io.github.gamesbyian.chunks.model.TransferRowDensity.STANDARD, {
                     val bitmap = state.artwork?.takeIf { real }
                     if (onEditArtwork == null || bitmap == null) artwork()
                     else ArtworkEditReveal(state.key.value to bitmap, onEditArtwork, labelled = false, picture = artwork)
-                }, summary)
-            else summary()
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (banner == null && summary == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
-            // The title line and the panel under it are one column, so the disclosure meets its panel without a gap.
-            MediaDisclosure(state, match, facts, open && more, Modifier.weight(1f), if (more) ({ open = !open }) else null)
+                }, words, steady = true)
+            else words()
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (banner == null) TransferMediaArtwork(state, 56.dp, showArtwork = showArtwork)
+            identity(Modifier.weight(1f))
         }
     }
 }
@@ -215,23 +220,22 @@ fun MediaMetadataSummary(state: TransferMediaUiState, modifier: Modifier = Modif
  */
 @Composable
 private fun MediaDisclosure(state: TransferMediaUiState, match: MediaCandidate?, facts: String?, open: Boolean,
-                            modifier: Modifier, toggle: (() -> Unit)?) {
+                            modifier: Modifier, toggle: (() -> Unit)?, visibleName: String?) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val motion = io.github.gamesbyian.chunks.ReturnToTopPolicy.animationsEnabled(context)
     val panel = remember(state.key) { androidx.compose.animation.core.MutableTransitionState(open) }
     panel.targetState = open
     val joined = open || panel.currentState
-    var tabAtEnd by remember { mutableStateOf(true) }
+    // Which of the panel's upper corners the tab stands on. Across a whole narrow line it is both.
+    var tab by remember { mutableStateOf(false to true) }
     Column(modifier) {
-        MediaTitleLine(state, Modifier.fillMaxWidth(), disclosure = if (toggle == null) null else ({ atEnd ->
-            tabAtEnd = atEnd
-            MediaDetailsToggle(open, joined, toggle)
-        }))
-        androidx.compose.animation.AnimatedVisibility(panel,
+        MediaTitleLine(state, Modifier.fillMaxWidth(), visibleName, { if (tab != it) tab = it },
+            disclosure = if (toggle == null) null else ({ MediaDetailsToggle(open, joined, toggle) }))
+        androidx.compose.animation.AnimatedVisibility(panel, Modifier.besidesIntrinsicHeight(),
             enter = if (motion) androidx.compose.animation.expandVertically() else androidx.compose.animation.EnterTransition.None,
             exit = if (motion) androidx.compose.animation.shrinkVertically() else androidx.compose.animation.ExitTransition.None) {
             Box(Modifier.fillMaxWidth().background(ChunksColors.SurfaceRaised,
-                remember(state.key, tabAtEnd) { mediaDetailsMould(state).joined(topStart = !tabAtEnd, topEnd = tabAtEnd) })
+                remember(state.key, tab) { mediaDetailsMould(state).joined(topStart = tab.first, topEnd = tab.second) })
                 .testTag("media-details-panel").padding(12.dp)) {
                 MediaDetailsBody(state, match, facts)
             }
@@ -243,11 +247,12 @@ private fun mediaDetailsMould(state: TransferMediaUiState) =
     io.github.gamesbyian.chunks.MouldedShape("media-details\u0000" + state.key.value, io.github.gamesbyian.chunks.ChunksMoulds.Button)
 
 @Composable
-private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier, disclosure: (@Composable (atEnd: Boolean) -> Unit)?) {
+private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier, visibleName: String?, onSide: (Pair<Boolean, Boolean>) -> Unit,
+                           disclosure: (@Composable () -> Unit)?) {
     val match = state.artMatch
     val r = state.recognition
-    // Unidentified, the only title is a guess from the name that stands just below.
-    val title = match?.title
+    // Unidentified, the only title is a guess from the transfer's own name.
+    val title = remember(match, visibleName) { match?.title?.takeUnless { visibleName != null && repeatsTitle(visibleName, it, match.year) } }
     val facts = if (match != null) candidateFacts(match) else listOfNotNull(
         state.displayKind.takeIf { it != MediaKind.UNKNOWN }?.label, r.year?.toString(),
         if (r.season != null && r.episode != null) "S%02dE%02d".format(r.season, r.episode) else null).joinToString(" · ")
@@ -262,7 +267,7 @@ private fun MediaTitleLine(state: TransferMediaUiState, modifier: Modifier, disc
         Column {
             if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, color = ChunksColors.Text, fontWeight = FontWeight.Bold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            MediaFactsRow(disclosure) { if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary) }
+            MediaFactsRow(disclosure, onSide) { if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary) }
         }
     }
     Box(modifier.testTag("media-title-line")) {
@@ -280,16 +285,81 @@ private fun candidateFacts(c: MediaCandidate): String = listOfNotNull(c.kind.lab
         it) },
     c.episodeTitle?.let { "“$it”" }).joinToString(" · ")
 
-/** [facts] at the left and the disclosure at the right (told so as atEnd), or below them where one line has no room for both. */
+/**
+ * Whether a transfer named [visible] already says [title], the recognized one, so that showing it too adds nothing. Only
+ * case, equivalent characters, spacing and punctuation may differ, and the name may end with the same release year. Any other
+ * difference, such as another year, a number, an accent or an edition, keeps the title in sight.
+ */
+internal fun repeatsTitle(visible: String, title: String, year: Int?): Boolean {
+    fun words(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC).lowercase(java.util.Locale.ROOT)
+        .replace(Regex("['\u2019\u02BC]"), "").replace(Regex("[\\p{P}\\p{Z}\\s]+"), " ").trim()
+    val name = words(visible)
+    val known = words(title)
+    return if (known.isEmpty()) visible.trim() == title.trim() else name == known || year != null && name == "$known $year"
+}
+
+/** Left out of the intrinsic height, so the picture beside a summary keeps its size while this part unfolds. */
+private fun Modifier.besidesIntrinsicHeight(): Modifier = this then object : androidx.compose.ui.layout.LayoutModifier {
+    override fun androidx.compose.ui.layout.MeasureScope.measure(measurable: androidx.compose.ui.layout.Measurable,
+            constraints: androidx.compose.ui.unit.Constraints): androidx.compose.ui.layout.MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicHeight(
+        measurable: androidx.compose.ui.layout.IntrinsicMeasurable, width: Int) = 0
+    override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurable: androidx.compose.ui.layout.IntrinsicMeasurable, width: Int) = 0
+}
+
+/**
+ * [facts] at the left and the disclosure at the right, or below them where one line has no room for both. [onSide] is told
+ * whether the disclosure reaches the start and the end. A plain layout, because the summary around it asks for its height beforehand.
+ */
 @Composable
-private fun MediaFactsRow(disclosure: (@Composable (atEnd: Boolean) -> Unit)?, facts: @Composable () -> Unit) {
+private fun MediaFactsRow(disclosure: (@Composable () -> Unit)?, onSide: (Pair<Boolean, Boolean>) -> Unit, facts: @Composable () -> Unit) {
     if (disclosure == null) return facts()
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale < 220.dp) Column { facts(); disclosure(false) }
-        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) { facts() }
-            disclosure(true)
+    androidx.compose.ui.layout.Layout({ Box { facts() }; Box { disclosure() } }, Modifier.fillMaxWidth(),
+        remember(onSide) { FactsBesideDisclosure(onSide) })
+}
+
+private class FactsBesideDisclosure(private val onSide: (Pair<Boolean, Boolean>) -> Unit) : androidx.compose.ui.layout.MeasurePolicy {
+    /** Beside each other while the facts keep room for their longest word, and most of a short line. */
+    private fun beside(width: Int, facts: androidx.compose.ui.layout.IntrinsicMeasurable, tab: Int, gap: Int, line: Int): Boolean {
+        val unbounded = androidx.compose.ui.unit.Constraints.Infinity
+        return width - tab - gap >= maxOf(facts.minIntrinsicWidth(unbounded), minOf(facts.maxIntrinsicWidth(unbounded), line))
+    }
+
+    override fun androidx.compose.ui.layout.MeasureScope.measure(measurables: List<androidx.compose.ui.layout.Measurable>,
+            constraints: androidx.compose.ui.unit.Constraints): androidx.compose.ui.layout.MeasureResult {
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val tab = measurables[1].measure(loose)
+        val gap = GAP.roundToPx()
+        val atEnd = beside(constraints.maxWidth, measurables[0], tab.width, gap, LINE.roundToPx())
+        val words = measurables[0].measure(if (atEnd) loose.copy(maxWidth = constraints.maxWidth - tab.width - gap) else loose)
+        val height = if (atEnd) maxOf(words.height, tab.height) else words.height + tab.height
+        return layout(constraints.maxWidth, height) {
+            onSide(!atEnd to (atEnd || tab.width >= constraints.maxWidth))
+            words.placeRelative(0, if (atEnd) (height - words.height) / 2 else 0)
+            tab.placeRelative(if (atEnd) constraints.maxWidth - tab.width else 0, height - tab.height)
         }
+    }
+
+    override fun androidx.compose.ui.layout.IntrinsicMeasureScope.minIntrinsicHeight(
+            measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>, width: Int): Int {
+        val (facts, disclosure) = measurables
+        val tab = disclosure.maxIntrinsicWidth(androidx.compose.ui.unit.Constraints.Infinity).coerceAtMost(width)
+        val gap = GAP.roundToPx()
+        return if (beside(width, facts, tab, gap, LINE.roundToPx()))
+            maxOf(facts.minIntrinsicHeight(width - tab - gap), disclosure.minIntrinsicHeight(tab))
+        else facts.minIntrinsicHeight(width) + disclosure.minIntrinsicHeight(width)
+    }
+
+    override fun androidx.compose.ui.layout.IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurables: List<androidx.compose.ui.layout.IntrinsicMeasurable>, width: Int) = minIntrinsicHeight(measurables, width)
+
+    private companion object {
+        val GAP = 8.dp
+        val LINE = 84.dp
     }
 }
 
@@ -316,8 +386,8 @@ private fun MediaDetailsToggle(open: Boolean, joined: Boolean, toggle: () -> Uni
 @Composable
 private fun MediaDetailsBody(state: TransferMediaUiState, match: MediaCandidate?, facts: String?) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Without a match, the line above already says it is not identified.
-        if (match != null) MediaStateChip(state.state)
+        // How it was identified stands in Identification. Here only what isn't settled is said.
+        if (match != null && state.state == MediaAssignmentState.SUGGESTED) MediaStateChip(state.state)
         state.automaticMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary) }
         val guess = state.recognition.title
         if (match == null && guess != null) Text(tr("ui.transfer_media_components.looks_like_from_the_name_unverified",
@@ -454,21 +524,14 @@ private fun MediaMatchFacts(m: MediaCandidate) {
     val lines = remember(m) { matchFactLines(m) }
     val overview = m.overview?.trim()?.takeIf { it.isNotEmpty() }
     if (lines.isEmpty() && overview == null) return
-    val identity = m.ref
-    var expanded by rememberSaveable(identity.provider, identity.entityType, identity.externalId) { mutableStateOf(false) }
-    val long = (overview?.length ?: 0) > 240
     val clipboard = io.github.gamesbyian.chunks.rememberInformationClipboard(m, sensitive = true) { true }
     Column(Modifier.fillMaxWidth().testTag("media-match-facts")) {
-        // C1: media descriptions support native selection; the expand control stays outside it.
+        // C1: media descriptions support native selection. The whole synopsis shows, and the page scrolls.
         io.github.gamesbyian.chunks.SelectableInformation(clipboard) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (line in lines) Text(line, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
-                if (overview != null) Text(overview, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text,
-                    maxLines = if (expanded || !long) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+                if (overview != null) Text(overview, style = MaterialTheme.typography.bodySmall, color = ChunksColors.Text)
             }
-        }
-        if (long) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (expanded) tr("ui.transfer_media_components.show_less", "Show less") else tr("ui.transfer_media_components.show_full_summary", "Show full summary"))
         }
     }
 }

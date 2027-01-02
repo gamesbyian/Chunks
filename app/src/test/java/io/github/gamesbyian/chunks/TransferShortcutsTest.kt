@@ -256,4 +256,33 @@ class TransferShortcutsTest {
         rule.onNodeWithText(id).performScrollTo().performClick()
         rule.runOnIdle { assertEquals(remote, opened) }
     }
+
+    /** One stored pin of one exact transfer, whoever changes it, and a reason where it can't be changed. */
+    @Test fun thePinFollowsTheStoreAndNamesWhyItCannotChange() {
+        val store = TransferShortcuts(context)
+        val twin = UnifiedTransferKey.of(EnvironmentId("other"), local.infoHash)
+        val said = mutableListOf<String>()
+        var allowed = true
+        lateinit var pins: TransferPins
+        rule.setContent { pins = rememberTransferPins() }
+        fun pin(key: UnifiedTransferKey) = rule.runOnIdle { pins.of(row(key, "Fixture"), { allowed }) { said += it } }
+        fun waitPinned(key: UnifiedTransferKey, on: Boolean) = rule.waitUntil(10_000) { pin(key).let { it.pinned == on && !it.busy } }
+        waitPinned(local, false)
+        pin(local).toggle()
+        waitPinned(local, true)
+        assertEquals(listOf(local), store.read()?.pins)
+        assertEquals("the same torrent on another client", false, pin(twin).pinned)
+        assertTrue(store.setPinned(local, false) { true }.saved)
+        waitPinned(local, false)
+        allowed = false
+        pin(local).toggle()
+        rule.waitForIdle()
+        assertEquals(emptyList<UnifiedTransferKey>(), store.read()?.pins)
+        allowed = true
+        repeat(TransferShortcuts.MAX_PINS) { assertTrue(store.setPinned(UnifiedTransferKey.of(local.environment, "%040x".format(it + 1)), true) { true }.saved) }
+        rule.waitUntil(10_000) { pin(local).problem != null }
+        pin(local).toggle()
+        assertEquals(listOf("The pinned transfer list is full."), said)
+        assertEquals(TransferShortcuts.MAX_PINS, store.read()?.pins?.size)
+    }
 }
