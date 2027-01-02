@@ -21,11 +21,14 @@ EXCLUDED = {"O123", "O124", "O125", "O126", "O127", "O192", "O193",
 
 EXP_START = "<!-- expanded-functional-score:start -->"
 EXP_END = "<!-- expanded-functional-score:end -->"
-# E1 fixed scope; changes require documented owner authorization.
-EXP_EXPECTED = {
+# E1 historical fixed scope; E2 adds one owner-authorized distinct outcome.
+EXP_EXPECTED_E1 = {
     "FI01a", "FI01b", "FI02a", "FI02b", "FI03a", "FI03b", "FI03c", "FI03d", "FI04a", "FI05a", "FI06a", "FI06b", "FI06c", "FI07a", "FI07b", "FI08a", "FI08b", "FI09a", "FI10a", "FI10b", "FI11a", "FI11b", "FI12a", "FI12b", "FI13a", "FI14a", "FI15a", "FI15b", "FI16a", "FI16b", "FI16c", "FI17a", "FI17b", "FI17c", "FI18a", "LP1", "LP2", "LP3", "LP4", "LP5", "LP6", "LP7", "AY1", "AY2", "AY3", "AY3a", "AY3b", "AY3c", "AY4", "AY5", "AY6", "AY7", "UX01", "UX02", "UX03", "UX04", "UX05", "UX06", "UX07", "UX08", "UX09", "UX10", "UX11", "UX12"
 }
 EXP_EXCLUDED = {"FI09a", "FI17b", "FI17c", "FI18a"}
+EXP_EXPECTED_E2 = EXP_EXPECTED_E1 | {"NU01"}
+EXP_SCOPE_PREFIX = "<!-- expanded-functional-scope:"
+EXP_SCOPE_E2 = "<!-- expanded-functional-scope:E2 -->"
 
 
 def read_register(ref: str | None) -> str:
@@ -98,9 +101,14 @@ def scope(basis: str) -> str:
 
 
 def parse_expansion(document: str) -> dict[str, tuple[int, int, str, str]]:
-    """Historical refs predate E1; malformed current tables must fail."""
+    """Historical refs predate E1; E1 tables are unmarked, E2 is explicit."""
     if EXP_START not in document and EXP_END not in document:
+        if EXP_SCOPE_PREFIX in document:
+            raise ValueError("expansion scope marker without table")
         return {}
+    if EXP_SCOPE_PREFIX in document and (document.count(EXP_SCOPE_PREFIX) != 1 or document.count(EXP_SCOPE_E2) != 1):
+        raise ValueError("invalid expansion scope marker")
+    expected = EXP_EXPECTED_E2 if EXP_SCOPE_E2 in document else EXP_EXPECTED_E1
     if document.count(EXP_START) != 1 or document.count(EXP_END) != 1:
         raise ValueError("expected one canonical expansion-score table")
     start = document.index(EXP_START) + len(EXP_START)
@@ -116,9 +124,9 @@ def parse_expansion(document: str) -> dict[str, tuple[int, int, str, str]]:
             raise ValueError(f"invalid expansion-score row: {line[:100]}")
         gate, group, points, acceptance, outcome, reason, evidence = cols
         gate = gate.strip("`")
-        if gate in result or gate not in EXP_EXPECTED:
+        if gate in result or gate not in expected:
             raise ValueError(f"duplicate or invalid expansion outcome {gate}")
-        if group not in {"FI", "LP", "AY", "UX"} or not gate.startswith(group):
+        if group not in {"FI", "LP", "AY", "UX", "NU"} or not gate.startswith(group):
             raise ValueError(f"{gate}: invalid group")
         if not re.fullmatch(r"\d+/\d+", points) or not outcome or not reason or not evidence:
             raise ValueError(f"{gate}: missing score/outcome/rationale/evidence")
@@ -131,8 +139,8 @@ def parse_expansion(document: str) -> dict[str, tuple[int, int, str, str]]:
         elif acceptance == "accepted" and earned != possible:
             raise ValueError(f"{gate}: acceptance requires full functional credit")
         result[gate] = (earned, possible, group, acceptance)
-    if set(result) != EXP_EXPECTED:
-        raise ValueError(f"missing expansion IDs: {sorted(EXP_EXPECTED - set(result))}")
+    if set(result) != expected:
+        raise ValueError(f"missing expansion IDs: {sorted(expected - set(result))}")
     return result
 
 
@@ -151,10 +159,13 @@ def percent_text(score: Fraction, count: int) -> str:
 
 def show_expansion(rows: dict[str, tuple[int, int, str, str]], old_score: Fraction, old_count: int) -> None:
     score, count = expanded_coverage(rows)
-    print(f"Current product functional completion (scope E1): {percent_text(old_score + score, old_count + count)}")
+    scope_name = "E2" if "NU01" in rows else "E1"
+    print(f"Current product functional completion (scope {scope_name}): {percent_text(old_score + score, old_count + count)}")
     print(f"Current earned: {float(old_score + score):.6f}/{old_count + count} functional/decision outcomes")
     print(f"All added outcomes: {percent_text(score, count)} ({float(score):.6f}/{count})")
-    for group in ("FI", "LP", "AY", "UX"):
+    for group in ("FI", "LP", "AY", "UX", "NU"):
+        if not any(row[2] == group for row in rows.values()):
+            continue
         sub = {key: row for key, row in rows.items() if row[2] == group}
         earned, possible = expanded_coverage(sub)
         full = sum(p > 0 and e == p for e, p, _, _ in sub.values())
@@ -193,8 +204,8 @@ def main() -> None:
     document = read_register(args.ref)
     rows = parse_register(document)
     expansion = parse_expansion(document)
-    if args.ref is None and not expansion:
-        raise ValueError("current register lacks the approved E1 scope")
+    if args.ref is None and set(expansion) != EXP_EXPECTED_E2:
+        raise ValueError("current register lacks the approved E2 scope")
     score, count = coverage(rows)
     full = sum(p > 0 and e == p for e, p, _ in rows.values())
     partial = sum(0 < e < p for e, p, _ in rows.values())
@@ -231,6 +242,8 @@ def main() -> None:
             prior_ids = {k for k, (_, p, _, _) in prior_expansion.items() if p}
             if current_ids == prior_ids and expanded_count == prior_count:
                 print(f"Current product change: {float((score + expanded_score - old_score - prior_score) * 100 / (count + expanded_count)):+.2f} percentage points")
+            else:
+                print("No overall percentage-point comparison across scope revisions; original projection remains comparable.")
         elif bool(expansion) != bool(prior_expansion):
             print("No overall percentage-point comparison across scope revisions; original projection remains comparable.")
     print("Not release readiness, accepted gate count, or an estimate of engineering hours.")

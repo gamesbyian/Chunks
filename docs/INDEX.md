@@ -1,6 +1,8 @@
 # Chunks documentation index
 
-**Current progress measurement:** [expanded functional baseline E1](audits/V1-COMPLETION-REGISTER.md#expanded-functional-completion-baseline-2027-01-01) and `python3 tools/v1_functional_progress.py` report overall, FI-only, all-added and historical functional coverage with acceptance open separately; one canonical register and existing release scope.
+**Owner-approved newcomer usability (2027-01-01):** [newcomer usability standard](NEWCOMER-USABILITY.md) specifies N1–N8, NU01 optional real example, NT01–NT10 measurable acceptance and a bounded human-evaluation protocol. Use alongside existing FI/UX and source-specific contracts; research rationale and source links are in the same document. Implementation remains separately dispatched.
+
+**Current progress measurement:** [expanded functional baseline E2](audits/V1-COMPLETION-REGISTER.md#expanded-functional-completion-baseline-2027-01-01) and `python3 tools/v1_functional_progress.py` report overall, FI-only, all-added and historical functional coverage with acceptance open separately; one canonical register and existing release scope.
 
 **Owner-approved 2027-01-01:** [Functional completeness and intelligent usability expansion](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) (FI01–FI18, including concrete acceptance criteria); [decision](DECISIONS.md#d-functional-completeness-and-intelligent-usability-20270101) and [ordered proposed implementation](WORK-QUEUE.md#functional-completeness-and-intelligent-usability-expansion-2027-01-01). Read only assigned slices and linked existing feature contracts; no separate work queue.
 

@@ -1,5 +1,7 @@
 # Feature experience contract
 
+**Owner-approved newcomer standard (2027-01-01):** [newcomer usability standard](NEWCOMER-USABILITY.md) applies to each relevant visible experience, including N1–N8 and NT01–NT10. Use directly affected evidence and existing PR/issue outcomes; consolidated installed and optional human testing later, not extra CI, procedural forms, release gates or mandatory per-feature volunteer participation.
+
 **Active owner direction (2026-12-15):** [Accelerated functional development](ACCELERATED-DEVELOPMENT.md) governs intermediate integration, evidence timing, dispatch and testing. The full product requirements and final qualification below remain binding for the finished app; execute their comprehensive evidence at consolidated checkpoints/hardening rather than automatically per ordinary PR. Retain affected safety tests and truthful evidence.
 
 **Product/accessibility requirements remain binding; the detailed experience procedure is an optional reference during functional development and a consolidated review method.** [PRODUCT](PRODUCT.md) and [UX](UX.md) define the behavior and intended experience; feature-specific approved designs govern their details. This contract defines how agents turn those requirements into implementation and evidence. It adds no second backlog, fixed agent role, automatic emulator job or new owner-approval step.
