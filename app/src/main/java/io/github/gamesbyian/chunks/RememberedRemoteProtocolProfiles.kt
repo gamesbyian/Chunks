@@ -11,6 +11,7 @@ import io.github.gamesbyian.chunks.model.EnvironmentTransferSnapshot
 import io.github.gamesbyian.chunks.model.RemoteBackendIdentity
 import io.github.gamesbyian.chunks.model.RemoteBackendKind
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.ScopedTransmissionHeaders
 import java.net.URI
 import org.json.JSONArray
 import org.json.JSONObject
@@ -85,7 +86,7 @@ internal class RememberedRemoteProtocolProfiles(
                 val row = entries.opt(i) as? JSONArray
                     ?: throw IllegalArgumentException(tr("remembered_remote_protocol_profiles.invalid_saved_client_row",
                         "Invalid saved client row"))
-                require(row.length() == 8)
+                require(row.length() in 8..9)
                 val id = strictString(row, 0)
                 val kind = RemoteBackendKind.valueOf(strictString(row, 1))
                 require(kind != RemoteBackendKind.RTORRENT && EnvironmentId.isRemoteProfileKey(id))
@@ -102,7 +103,18 @@ internal class RememberedRemoteProtocolProfiles(
                 require(password.length in 1..4096)
                 val exact = RemoteBackendIdentity.of(kind, endpoint, username, daemon).value
                 require(id == exact && seen.add(id))
-                Profile(id, kind, label, RemoteCredentials(endpoint, username, password), daemon, time)
+                val headers = if (row.length() == 8) null else {
+                    require(kind == RemoteBackendKind.TRANSMISSION)
+                    val values = row.getJSONArray(8)
+                    require(values.length() in 1..4)
+                    val entries = (0 until values.length()).map { index ->
+                        val pair = values.getJSONArray(index)
+                        require(pair.length() == 2)
+                        strictString(pair, 0) to strictString(pair, 1)
+                    }
+                    requireNotNull(ScopedTransmissionHeaders.of(endpoint, username, entries))
+                }
+                Profile(id, kind, label, RemoteCredentials(endpoint, username, password, headers), daemon, time)
             }
         } catch (_: Exception) {
             unreadableRoster = true
@@ -208,10 +220,20 @@ internal class RememberedRemoteProtocolProfiles(
         return try {
             val rows = JSONArray()
             profiles.forEach { item ->
-                rows.put(JSONArray().put(item.id).put(item.backend.name).put(item.label)
+                val row = JSONArray().put(item.id).put(item.backend.name).put(item.label)
                     .put(item.credentials.endpoint).put(item.credentials.username)
                     .put(item.credentials.password).put(item.delugeDaemonHostId ?: JSONObject.NULL)
-                    .put(item.lastVerifiedAtMillis))
+                    .put(item.lastVerifiedAtMillis)
+                item.credentials.transmissionHeaders?.let { headers ->
+                    require(item.backend == RemoteBackendKind.TRANSMISSION)
+                    val scope = java.net.URI(item.credentials.endpoint)
+                    val values = JSONArray()
+                    headers.forRequest(scope, item.credentials.username).forEach { (name, secret) ->
+                        values.put(JSONArray().put(name).put(secret))
+                    }
+                    row.put(values)
+                }
+                rows.put(row)
             }
             val raw = JSONArray().put(1).put(rows).toString().toByteArray(Charsets.UTF_8)
             require(raw.size <= MAX_RAW)

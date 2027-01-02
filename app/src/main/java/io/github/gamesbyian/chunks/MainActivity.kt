@@ -1421,6 +1421,9 @@ internal fun ChunksApp(
                 onConnectReadOnlyBackend = { showDaemons ->
                     connection.connectChosenClient(context, showDaemons) { inventoryAccount = it }
                 },
+                onConnectTransmission = { headers ->
+                    connection.connectChosenClient(context, {}, transmissionHeaders = headers) { inventoryAccount = it }
+                },
                 readOnlySavedProfiles = savedProtocolProfiles,
                 connectedTransientProtocolProfile = transientReadOnlyProfile,
                 readOnlyConnectedProfileId = verifiedReadOnlyProfileId,

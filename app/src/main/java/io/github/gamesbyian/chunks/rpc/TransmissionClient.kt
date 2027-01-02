@@ -26,7 +26,7 @@ import io.github.gamesbyian.chunks.l10n.tr
  */
 internal class TransmissionClient(
     credentials: RemoteCredentials,
-    private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username)
+    private val wire: TransmissionReadOnlyRpc.Wire = TransmissionReadOnlyRpc.HttpWire(credentials.username, credentials.transmissionHeaders)
 ) : TorrentClient, NumberedQueueClient, ReviewedAdmissionClient, PieceMapClient, TransferSettingsClient, PeerFilterClient, PeerBindingClient, AdvancedSettingsClient, AssignedClientLabels {
     override val kind = TorrentClientKind.TRANSMISSION
     override fun reviewsStarts(version: String?) = version in admissionVersions

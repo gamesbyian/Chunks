@@ -90,6 +90,7 @@ import io.github.gamesbyian.chunks.organize.Classifier
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteReadAuthEvidence
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.ScopedTransmissionHeaders
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
 import io.github.gamesbyian.chunks.rpc.verifiedSavedProfileMainInventory
 import io.github.gamesbyian.chunks.rpc.RemoteProviderCatalog
@@ -187,6 +188,7 @@ internal fun ConnectionScreen(
     delugeDaemonHostId: String = "",
     onDelugeDaemonHostId: (String) -> Unit = {},
     onConnectReadOnlyBackend: ((List<String>) -> Unit) -> Unit = {},
+    onConnectTransmission: ((ScopedTransmissionHeaders?) -> Unit)? = null,
     readOnlyBackendError: String? = null,
     readOnlySavedProfiles: List<RememberedRemoteProtocolProfiles.Profile> = emptyList(),
     connectedTransientProtocolProfile: CombinedReadOnlyProtocolProfile? = null,
@@ -223,12 +225,24 @@ internal fun ConnectionScreen(
         io.github.gamesbyian.chunks.privacy.TransferPrivacyRuntime.visibilityRevision) {
         mutableStateOf(emptyList<String>())
     }
+    var editingTransmissionProxy by remember { mutableStateOf<RememberedRemoteProtocolProfiles.Profile?>(null) }
+    val exactTransmissionEndpoint = if (chosenBackend == RemoteBackendKind.TRANSMISSION)
+        RemoteProtocolConnect.normalizeEndpoint(chosenBackend, endpoint) else ""
+    var transmissionHeaders by remember(endpoint, username, chosenBackend, editingTransmissionProxy) {
+        val saved = editingTransmissionProxy?.credentials?.takeIf {
+            it.endpoint == exactTransmissionEndpoint && it.username == username
+        }
+        mutableStateOf(saved?.transmissionHeaders)
+    }
     val submitConnect: () -> Unit = {
         connectKeyboard?.hide()
         connectFocus.clearFocus()
         if (!loading && validName && connectedSessionName == null && canSubmitConnection) {
             daemonChoices.value = emptyList()
-            if (isRTorrentForm) onConnect() else onConnectReadOnlyBackend { ids ->
+            if (isRTorrentForm) onConnect()
+            else if (chosenBackend == RemoteBackendKind.TRANSMISSION && onConnectTransmission != null)
+                onConnectTransmission(transmissionHeaders)
+            else onConnectReadOnlyBackend { ids ->
                 if (needsDaemonId) daemonChoices.value = ids
             }
         }
@@ -277,6 +291,8 @@ internal fun ConnectionScreen(
     var openSection by rememberSaveable(managedProfileId) { mutableStateOf<String?>(null) }
     val toggleSection: (String) -> Unit = { openSection = if (openSection == it) null else it }
     val openNewConnection = {
+        editingTransmissionProxy = null
+        transmissionHeaders = null
         onAddConnection()
         addingNewConnection = true
         offerFileAccessFor = null
@@ -294,6 +310,8 @@ internal fun ConnectionScreen(
         signIn?.secret?.let(secret::useSupplied)
     }
     fun returnToRoster() {
+        editingTransmissionProxy = null
+        transmissionHeaders = null
         tool = null
         addLogin?.abandon()
         managedProfileId = null
@@ -322,6 +340,8 @@ internal fun ConnectionScreen(
                 offerFileAccessFor = connectedProfileId
             addingNewConnection = false
             showNewConnectionForm = false
+            editingTransmissionProxy = null
+            transmissionHeaders = null
         }
     }
     LaunchedEffect(showNewConnectionForm, managedProfileId, tool) { connectionList.scrollToItem(0) }
@@ -744,6 +764,19 @@ internal fun ConnectionScreen(
                         Text(if (profile.backend == RemoteBackendKind.BIGLYBT) tr("common.read_inventory", "Read inventory") else tr("remote_screens.view_transfers",
                             "View transfers"))
                     }
+                    if (profile.backend == RemoteBackendKind.TRANSMISSION && onConnectTransmission != null && pendingForget != profile.id) {
+                        OutlinedButton(onClick = {
+                            openNewConnection()
+                            onChosenBackend(RemoteBackendKind.TRANSMISSION)
+                            onEndpoint(profile.credentials.endpoint)
+                            onUsername(profile.credentials.username)
+                            onConnectionName(profile.label)
+                            secret.useSaved(profile.credentials.password)
+                            editingTransmissionProxy = profile
+                        }, enabled = !loading, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(tr("transmission_proxy_sign_in.edit", "Edit proxy sign-in headers"))
+                        }
+                    }
                     if (pendingForget == profile.id) {
                         Text(tr("remote_screens.forget_this_connections_saved_login_torrents_are",
                             "Forget this connection's saved login? Torrents are unchanged."),
@@ -958,6 +991,12 @@ internal fun ConnectionScreen(
                 // Go runs the same read-only Connect as the button, under its rules.
                 onGo = { if (!loading && canSubmitConnection) submitConnect() }
             )
+        }
+        if (!isRTorrentForm && chosenBackend == RemoteBackendKind.TRANSMISSION && onConnectTransmission != null) {
+            item(key = "transmission-proxy-sign-in") {
+                TransmissionProxySignIn(exactTransmissionEndpoint, username, transmissionHeaders,
+                    editingTransmissionProxy != null, !loading) { transmissionHeaders = it }
+            }
         }
         if (needsDaemonId) item {
             OutlinedTextField(

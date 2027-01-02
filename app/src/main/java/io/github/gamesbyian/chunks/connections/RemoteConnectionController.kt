@@ -38,6 +38,7 @@ import io.github.gamesbyian.chunks.readableFailure
 import io.github.gamesbyian.chunks.remote.RemoteListViewState
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
+import io.github.gamesbyian.chunks.rpc.ScopedTransmissionHeaders
 import io.github.gamesbyian.chunks.rpc.RemoteSmartConnect
 import io.github.gamesbyian.chunks.rpc.connectVerifiedRTorrent
 import io.github.gamesbyian.chunks.shell.AppNavigation
@@ -405,7 +406,10 @@ internal class RemoteConnectionController(
         }
     }
 
-    fun connectChosenClient(context: Context, showDaemons: (List<String>) -> Unit, openInventory: (BiglyAccount) -> Unit) {
+    fun connectChosenClient(
+        context: Context, showDaemons: (List<String>) -> Unit, transmissionHeaders: ScopedTransmissionHeaders? = null,
+        openInventory: (BiglyAccount) -> Unit
+    ) {
         val connectWitness = TypedConnectStageWitness.begin(context)
         if (!loading && server == null && chosenBackend != RemoteBackendKind.RTORRENT) {
             connectWitness?.mark(TypedConnectStageWitness.Phase.ACCEPTED)
@@ -447,7 +451,7 @@ internal class RemoteConnectionController(
                     val verified = withContext(Dispatchers.IO) {
                         kotlinx.coroutines.withTimeout(60_000) {
                             RemoteProtocolConnect.connect(kind, draftEndpoint, draftUser,
-                                draftPassword, draftDaemon)
+                                draftPassword, draftDaemon, transmissionHeaders = transmissionHeaders)
                         }
                     }
                     if (ui.readOnlyConnectJob !== job || !credentialChanges.isLatest(uiRevision)) {

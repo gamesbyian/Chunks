@@ -124,6 +124,12 @@ Connections can look for advertised HTTPS endpoints on the current Wi-Fi or Ethe
 
 For a locally administered service, advertise an HTTPS listener using DNS-SD service type `_https._tcp` and TXT attribute `chunks-client=transmission` or `chunks-client=qbittorrent`. An optional `path` attribute supplies the exact mount, for example `/another/transmission/rpc`. The defaults are `/transmission/rpc` and `/` respectively. The reported address must be a private on-link IPv4 address, and a certificate valid for that address or the app's independently reviewed exact-endpoint trust is still required. Discovery observes the current direct network and does not traverse a VPN. Existing clients need not announce themselves to use manual setup.
 
+### Service credentials for a Transmission reverse proxy
+
+In the Transmission connection form, open **Proxy sign-in headers** if your administrator supplied service credentials. Chunks accepts the Cloudflare Access service token pair, `X-API-Key` or `X-Auth-Token`. Select **Use headers when connecting**, then connect normally. These headers are sent only to that Transmission HTTPS address and account. Browser challenges and interactive single sign-on need an administrator-provided RPC route. Chunks keeps the headers encrypted when you choose to remember the connection and omits them from exports.
+
+To replace the headers, open the saved client’s **Edit proxy sign-in headers** action and connect with the replacement. Chunks saves it after a verified connection. Use the existing Forget connection action to remove its saved credentials even when the proxy refuses a connection.
+
 ## Next implementation stages
 
 **P1: guided server identification.** Detect common provider URL
