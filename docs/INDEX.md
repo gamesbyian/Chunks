@@ -1,5 +1,7 @@
 # Chunks documentation index
 
+**Current progress measurement:** [expanded functional baseline E1](audits/V1-COMPLETION-REGISTER.md#expanded-functional-completion-baseline-2027-01-01) and `python3 tools/v1_functional_progress.py` report overall, FI-only, all-added and historical functional coverage with acceptance open separately; one canonical register and existing release scope.
+
 **Owner-approved 2027-01-01:** [Functional completeness and intelligent usability expansion](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) (FI01–FI18, including concrete acceptance criteria); [decision](DECISIONS.md#d-functional-completeness-and-intelligent-usability-20270101) and [ordered proposed implementation](WORK-QUEUE.md#functional-completeness-and-intelligent-usability-expansion-2027-01-01). Read only assigned slices and linked existing feature contracts; no separate work queue.
 
 **Start:** [AGENTS](../AGENTS.md) → [active work queue](WORK-QUEUE.md) → [development handoff](DEVELOPMENT-HANDOFF.md) as needed. The [canonical outcome register](audits/V1-COMPLETION-REGISTER.md) owns functional status and scoring. Historical plans and evidence are reference material, not active assignments.
