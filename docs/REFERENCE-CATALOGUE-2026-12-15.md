@@ -4,6 +4,8 @@
 
 ## Deliberate reference lookup
 
+- [Chunks Server and Companion](CHUNKS-SERVER-DEFERRED.md) — owner-deferred 2027-01-01 concept, architecture/reuse assessment, prior art, estimates, adoption and future acceptance; no dispatch or Android scope change.
+
 - [Paused CI reliability campaign and exact observations](WORK-QUEUE-REFERENCE-2026-12-15.md#ci-reliability-hardening-campaign) (#2716; 10/14 verified at transition, R03/R05/R06/R14 unresolved).
 - [Forensic and engineering audit dispositions](WORK-QUEUE-REFERENCE-2026-12-15.md#r0-forensic-follow-through-owner-authorized-2026-11-23).
 - [Final assembled QA/release](WORK-QUEUE-REFERENCE-2026-12-15.md#r4-assembled-qa-release-and-distribution) and [later expansions](WORK-QUEUE-REFERENCE-2026-12-15.md#r6-later-expansions-never-silently-discard).
