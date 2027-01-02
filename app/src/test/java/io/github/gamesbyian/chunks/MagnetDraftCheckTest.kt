@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import io.github.gamesbyian.chunks.discovery.FeedParser
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics
 import io.github.gamesbyian.chunks.rpc.ClientHashes

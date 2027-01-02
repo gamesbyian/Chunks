@@ -141,13 +141,14 @@ class LocalRequiredRouteEngineTest {
         assertTrue("moved bytes before and after rotation", beforeRotation > 0 && verified > beforeRotation)
 
         // The held device is released onto a route and completes from that address alone.
-        seeder.setRateLimits(LocalRateLimits())
+        // Still slowed down: at full speed the whole file can arrive between two looks at the connected addresses.
+        seeder.setRateLimits(LocalRateLimits(uploadBytesPerSecond = 2 * 1024 * 1024))
         assertTrue(held.setRequiredRoute(route("127.0.0.9")))
         assertEquals(LocalCommandOutcome.VERIFIED, held.resume(heldHash).outcome)
         wait(60_000, { "state=${held.status(heldHash)?.state}" }) {
             held.connectPeer(heldHash, peer); seen(); held.status(heldHash)?.state == LocalTransferState.SEEDING
         }
-        assertTrue("127.0.0.9" in everSeen)
+        assertTrue("came from the route address: $everSeen", "127.0.0.9" in everSeen)
         assertFalse("the physical address was never used: $everSeen", "127.0.0.1" in everSeen)
 
         // Holding a running transfer stops every byte at once.

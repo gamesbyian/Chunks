@@ -1,9 +1,9 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import android.util.Xml
 import io.github.gamesbyian.chunks.LocalTorrentLink
 import io.github.gamesbyian.chunks.AddSourceScheme
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.engine.LocalPeerDefinition
 import io.github.gamesbyian.chunks.TorrentLinkCheck
 import io.github.gamesbyian.chunks.model.TorrentMagnetTopics

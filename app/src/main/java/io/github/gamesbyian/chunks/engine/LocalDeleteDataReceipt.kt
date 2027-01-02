@@ -1,7 +1,6 @@
 package io.github.gamesbyian.chunks.engine
 
-import io.github.gamesbyian.chunks.DownloadsSpaceChange
-import io.github.gamesbyian.chunks.LocalDeleteSpace
+import io.github.gamesbyian.chunks.storage.DownloadsSpaceChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

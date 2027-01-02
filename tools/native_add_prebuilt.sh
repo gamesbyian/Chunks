@@ -47,6 +47,8 @@ safe_focus_diagnostics() {
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-storage-cap-log || true
   printf '%s\n' "$raw" |
+    python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-peer-transfer-log || true
+  printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-clipboard-focus-owner-log || true
   printf '%s\n' "$raw" |
     python3 "$(dirname "${BASH_SOURCE[0]}")/parse_instrumentation_stream.py" --safe-watched-picker-focus-owner-log || true

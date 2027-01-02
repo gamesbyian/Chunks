@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.localRecordIdentity
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.TorrentIdentity
@@ -12,9 +13,6 @@ import io.github.gamesbyian.chunks.l10n.tr
 internal fun localTransferKey(transfer: LocalTransferStatus): UnifiedTransferKey? =
     if (!transfer.metadataKnown || transfer.identityUnresolved) null
     else runCatching { UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, transfer) }.getOrNull()
-
-internal fun LocalTransferStatus.localRecordIdentity(): String =
-    UnifiedTransferKey.fromLocal(EnvironmentSnapshots.LOCAL, this).storedIdentity()
 
 /** Policy journals keep the existing v1 spelling. An unresolved registration
  * cannot own a digest or inherit a bound transfer's counters or Resume override. */

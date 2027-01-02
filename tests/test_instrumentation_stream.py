@@ -11,7 +11,7 @@ from tools.parse_instrumentation_stream import (
     failure_locations, interrupted_case_sha256, interrupted_stream_witness, parse_stream,
     safe_clipboard_focus_owner_log, safe_compose_action_log, safe_discovery_comparison_log,
     safe_discovery_open_log, safe_stopped_magnet_failure,
-    safe_storage_cap_log, safe_watched_picker_focus_owner_log, write_junit,
+    safe_peer_transfer_log, safe_storage_cap_log, safe_watched_picker_focus_owner_log, write_junit,
 )
 
 
@@ -60,6 +60,12 @@ class DiscoveryComparisonLogTests(unittest.TestCase):
 
 
 class StorageCapLogTests(unittest.TestCase):
+    def test_only_counts_and_codes_of_a_slow_peer_transfer_leave_the_guest(self):
+        line = ("CHUNKS_SAFE_DIAG peer-transfer stage=limit ms=30012 samePort=true receiver=DOWNLOADING ppm=0 received=0"
+                " connects=1 drops=1 last=104/6/TCP seed=SEEDING stopped=false sent=0 connects=0 drops=0 last=none")
+        rejected = [line + " 127.0.0.1", line.replace("104/6/TCP", "/data/secret"), line.replace("DOWNLOADING", "a b")]
+        self.assertEqual([line], safe_peer_transfer_log(["I/Storage " + line, *rejected]))
+
     def test_only_bounded_storage_cap_stages_leave_the_guest(self):
         before = "CHUNKS_SAFE_DIAG storage-cap stage=before-save draft=true ready=true"
         after = "CHUNKS_SAFE_DIAG storage-cap stage=after-save persisted=false refused=true"

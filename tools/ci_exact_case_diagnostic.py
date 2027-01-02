@@ -61,6 +61,7 @@ CASES = {
         "local-v1-snapshot": PKG + "engine.LocalFullSnapshotPrioritiesInstrumentedTest#v1SnapshotReadsOnlyTheCurrentSavedDatabaseRegistration",
         "local-file-inspection": PKG + "LocalFileInspectionInstrumentedTest#canonicalLocalDetailsInspectsRealCompletedNativeFileWithoutChangingSeedingBytes",
         "local-video-preview": PKG + "InstalledLocalMediaChoiceTest#platformVideoPreviewRetainsTheFirstFrameOfAFlatVideo",
+        "peer-transfer-repeat": PKG + "LocalStoppedSwarmInstrumentedTest#repeatedPlainTransfersFinishInTime",
         "local-share-mode": PKG + "engine.LocalFolderIdentityInstrumentedTest#interruptedShareExitKeepsExactChoicesAcrossColdHybridRestarts",
         "local-capacity": PKG + "InstalledLocalCapacityTest#allFiveMixedAtDoubleTextAndSeparateDeletionConsent",
         "local-capacity-pure-v2": PKG + "InstalledLocalCapacityTest#mixedPureV2DeletionUsesWholeTopicAndSeparateConsent",

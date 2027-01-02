@@ -1,4 +1,4 @@
-package io.github.gamesbyian.chunks
+package io.github.gamesbyian.chunks.model
 
 import android.content.Context
 import android.net.ConnectivityManager

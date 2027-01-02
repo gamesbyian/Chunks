@@ -1,11 +1,11 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.storage.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.model.NumericAddress
 import io.github.gamesbyian.chunks.CompletionWebhook.Delivery
 import io.github.gamesbyian.chunks.normalServiceBase
 import io.github.gamesbyian.chunks.MAX_DISPATCHES
 import io.github.gamesbyian.chunks.fullDispatchHistories
-import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.DispatchHistory
 import io.github.gamesbyian.chunks.encodeDispatchIds
 import io.github.gamesbyian.chunks.retainDispatches

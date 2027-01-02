@@ -209,7 +209,7 @@ class LocalUploadOnlyEngineTest {
         assertEquals(LocalCommandOutcome.VERIFIED, leecher.resume(leech).outcome)
         assertTrue(leecher.connectPeer(leech, InetSocketAddress("127.0.0.1", seeder.listenPort())))
         assertDownloads(leecher, leech, shared, destination)
-        waitFor(15_000) { (seeder.status(hash)?.payloadUploadedBytes ?: 0) >= shared.bytes.size }
+        waitFor(15_000) { peerDelivered(leecher.status(leech), seeder.status(hash), shared.bytes.size.toLong()) }
         assertEquals(true to true, seeder.uploadOnlyFlags(hash))
         assertEquals("the seed's payload is untouched", shared.bytes.toList(),
             File(shared.root, "video.bin").readBytes().toList())

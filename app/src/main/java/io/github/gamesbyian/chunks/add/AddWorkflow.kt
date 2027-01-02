@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.add
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import android.content.ContentResolver
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -10,7 +11,6 @@ import io.github.gamesbyian.chunks.ExternalAddSource
 import io.github.gamesbyian.chunks.ExternalIntakeDelivery
 import io.github.gamesbyian.chunks.IncomingDocumentSelectionWitness
 import io.github.gamesbyian.chunks.LocalAddAttemptOwner
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.PendingLocalAdd
 import io.github.gamesbyian.chunks.RemoteAddSession
 import io.github.gamesbyian.chunks.RemoteSessionOwner

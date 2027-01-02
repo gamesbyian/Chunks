@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.DownloadsSpaceChange
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Outcome
 import io.github.gamesbyian.chunks.storage.OwnedMediaStoreCopyRemoval.Result
 import org.junit.Assert.*

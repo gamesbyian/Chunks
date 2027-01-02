@@ -15,7 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -303,6 +303,36 @@ class RemoteFilesOnThisDeviceTest {
             assertEquals(1, requests)
             assertFalse(retained.current())
         }
+    }
+
+    /** A button offered before the saved folders are read was taken away again, and a tap on it could be lost. */
+    @Test fun setupIsOfferedOnlyOnceTheSavedFoldersAreRead() {
+        val read = java.util.concurrent.CountDownLatch(1)
+        val slow = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences {
+                val saved = super.getSharedPreferences(name, mode)
+                return object : android.content.SharedPreferences by saved {
+                    override fun getString(key: String?, default: String?) = saved.getString(key, default)
+                        .also { check(read.await(30, java.util.concurrent.TimeUnit.SECONDS)) }
+                }
+            }
+        }
+        val client = Client(ClientTorrent("a".repeat(40), "Show", ClientRunState.SEEDING, 1, 1, 0, 0, "/downloads/tv"), ByteArray(0))
+        rule.setContent {
+            ChunksTheme {
+                RemoteFilesOnThisDevice("a".repeat(40), "Studio", "qb-studio", current = true, client = client,
+                    storeFactory = { RemotePathRuleStore(slow) })
+            }
+        }
+        try {
+            rule.onNodeWithText("Checking file access options…").assertExists()
+            rule.onNodeWithTag("$tag.setup").assertDoesNotExist()
+        } finally { read.countDown() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.setup").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Checking file access options…").assertDoesNotExist()
+        rule.onNodeWithTag("$tag.setup").performClick()
+        rule.onNodeWithTag("$tag.others").assertExists()
     }
 
     @Test fun aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain() {

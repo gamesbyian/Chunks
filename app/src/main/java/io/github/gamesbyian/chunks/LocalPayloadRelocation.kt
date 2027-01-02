@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.DownloadsSpaceChange
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -222,7 +223,7 @@ internal fun LocalPayloadRelocation(
                                         "Another change to this device's transfers is in progress. Nothing was removed.")
                                 else try {
                                     withContext(Dispatchers.IO) {
-                                        val before = DownloadsSpaceChange.originals(made)
+                                        val before = originalsSpace(made)
                                         when (val done = removeOriginals(made)) {
                                             null -> tr("local_payload_relocation.this_transfer_is_no_longer_on_this",
                                                 "This transfer is no longer on this device. Nothing was removed.")
@@ -238,7 +239,7 @@ internal fun LocalPayloadRelocation(
                                                     "({doneBytes}). The transfer uses only the new copy.{detail}\n{before}",
                                                     done.files, Units.bytes(done.bytes), (if (done.keptFolders > 0) tr("local_payload_relocation.folders_were_kept_because_they_hold_other",
                                                         " {keptFolders} folders were kept because they hold other files.",
-                                                        done.keptFolders) else ""), DownloadsSpaceChange.describe(before, DownloadsSpaceChange.originals(made), "source"))
+                                                        done.keptFolders) else ""), DownloadsSpaceChange.describe(before, originalsSpace(made), "source"))
                                             }
                                         }
                                     }
@@ -276,3 +277,6 @@ internal fun copyOutcomeText(result: LocalPayloadCopy.Result): String = when (re
         "original files were not changed.",
         result.reason, result.cleaned)
 }
+
+private fun originalsSpace(copy: LocalRelocationCopy): DownloadsSpaceChange? =
+    DownloadsSpaceChange.onlyOn(copy.originals.map { it.identity.backing.device }, copy.original.absolutePath)

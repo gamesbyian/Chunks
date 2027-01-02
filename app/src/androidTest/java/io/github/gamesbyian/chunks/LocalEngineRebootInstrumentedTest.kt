@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import android.Manifest
 import android.app.ActivityManager
 import android.app.NotificationManager
@@ -199,8 +200,7 @@ class LocalEngineRebootInstrumentedTest {
                 assertEquals("Receiver payload size differs", original.length(), receiverPayload.length())
                 assertEquals("Fresh independent receiver SHA differs", digest, sha(receiverPayload))
                 waitFor("actual post-reboot payload upload counters", 30) {
-                    (engine.status(hash)?.payloadUploadedBytes ?: 0L) - uploadedBefore >= original.length() &&
-                        (receiver.status(hash)?.payloadDownloadedBytes ?: 0L) >= original.length()
+                    peerDelivered(receiver.status(hash), engine.status(hash), original.length(), uploadedBefore)
                 }
             }
             assertEquals(LocalCommandOutcome.VERIFIED, engine.pause(hash).outcome)

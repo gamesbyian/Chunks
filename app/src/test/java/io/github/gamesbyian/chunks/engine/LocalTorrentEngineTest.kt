@@ -169,8 +169,7 @@ class LocalTorrentEngineTest {
         assertEquals(1_000_000, done.progressPpm)
         assertEquals(fixture.files.values.sumOf { it.size.toLong() }, done.doneBytes)
         // Session counters are refreshed on libtorrent's stats tick, not instantly.
-        waitFor { (leecher.status(leeching.infoHash)?.payloadDownloadedBytes ?: 0) >= done.doneBytes }
-        waitFor { (seeder.status(seeded.infoHash)?.payloadUploadedBytes ?: 0) >= done.doneBytes }
+        waitFor { peerDelivered(leecher.status(leeching.infoHash), seeder.status(seeded.infoHash), done.doneBytes) }
     }
 
     /**
@@ -367,6 +366,32 @@ class LocalTorrentEngineTest {
         assertNull(instance.status(review.infoHash))
         assertTrue(Files.isSameFile(payload.toPath(), outside.toPath()))
         assertArrayEquals(source.files.getValue("episode.bin"), outside.readBytes())
+    }
+
+    /** libtorrent lets go of a removed job a moment later, and only a few rounds in a hundred meet that moment. */
+    @Test fun addingAgainRightAfterARemoveGivesThatRemoveAsTheReason() {
+        val source = fixture(v1Only = true)
+        val place = source.root.parentFile
+        val instance = engine()
+        var status = added(instance.addStoppedChecked(source.torrent, place))
+        for (round in 0 until 80) {
+            val withFiles = round % 2 == 1
+            for ((name, bytes) in source.files) File(source.root, name).apply { parentFile.mkdirs() }.writeBytes(bytes)
+            status = requireNotNull(instance.status(status.infoHash))
+            if (withFiles) assertEquals(LocalDeleteDataDispatch.REQUESTED, instance.removeWithDataIfMatching(status.infoHash,
+                status.name, status.savePath, status.nativeReviewToken).dispatch)
+            else assertTrue(instance.removeKeepingDataIfMatching(status.infoHash, status.name, status.savePath, status.nativeReviewToken))
+            val deadline = System.currentTimeMillis() + 20_000
+            var again = instance.addStoppedChecked(source.torrent, place)
+            while (again is LocalAddResult.Refused && System.currentTimeMillis() < deadline) {
+                assertTrue("$round ${again.reason}", again.reason.startsWith("The previous Remove"))
+                assertEquals("$round", !withFiles, "files were kept" in again.reason)
+                Thread.sleep(5)
+                again = instance.addStoppedChecked(source.torrent, place)
+            }
+            status = added(again)
+            assertEquals("$round", !withFiles, File(source.root, "episode.bin").exists())
+        }
     }
 
     /** Invariant control `local-delete-ignores-unsafe-path`: a payload path that cannot be proven contained is never deleted. */
@@ -2583,8 +2608,7 @@ class LocalTorrentEngineTest {
             assertArrayEquals("Independent disk readback after real tracker-discovered peer",
                 payload, File(destination, "Magnet tracker fixture/payload.bin").readBytes())
             waitFor(30_000) {
-                (leecher.status(seed.infoHash)?.payloadDownloadedBytes ?: 0) >= payload.size &&
-                    (seeder.status(seed.infoHash)?.payloadUploadedBytes ?: 0) - beforeSeedUpload >= payload.size
+                peerDelivered(leecher.status(seed.infoHash), seeder.status(seed.infoHash), payload.size.toLong(), beforeSeedUpload)
             }
             assertTrue("The magnet must make its own tracker announcement",
                 tracker.announces.get() >= 2)

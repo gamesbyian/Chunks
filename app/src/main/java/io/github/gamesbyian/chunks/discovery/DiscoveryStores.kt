@@ -1,8 +1,8 @@
 package io.github.gamesbyian.chunks.discovery
 
+import io.github.gamesbyian.chunks.storage.ExactPreferenceRecord
 import io.github.gamesbyian.chunks.normalServiceBase
 import android.content.Context
-import io.github.gamesbyian.chunks.ExactPreferenceRecord
 import android.util.Base64
 import androidx.compose.runtime.mutableIntStateOf
 import io.github.gamesbyian.chunks.AndroidKeystoreSealingKeys

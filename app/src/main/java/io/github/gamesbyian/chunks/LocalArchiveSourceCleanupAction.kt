@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.storage.DownloadsSpaceChange
 import io.github.gamesbyian.chunks.privacy.rememberSensitiveActionGate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -171,7 +172,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                 else try {
                                     withContext(Dispatchers.IO) {
                                         val task = currentCoroutineContext()
-                                        val before = DownloadsSpaceChange.archive(found)
+                                        val before = sourceSpace(found)
                                         when (val done = engine()?.removeArchiveVolumes(app, found) { !task.isActive }) {
                                             null -> tr("local_archive_source_cleanup_action.this_transfer_is_no_longer_on_this",
                                                 "This transfer is no longer on this device. Nothing was deleted.")
@@ -186,7 +187,7 @@ internal fun LocalArchiveSourceCleanupAction(origin: LocalArchiveSourceCleanup.O
                                                     "and stays stopped. The extracted files are kept.\n{before}",
                                                     (if (zip) tr("local_archive_source_cleanup_action.deleted_the_zip", "Deleted the ZIP") else tr("local_archive_source_cleanup_action.deleted_archive_volumes",
                                                     "Deleted {files} archive volumes",
-                                                    done.files)), Units.bytes(done.bytes), zip, DownloadsSpaceChange.describe(before, DownloadsSpaceChange.archive(found), tr("local_archive_source_cleanup_action.archive_source",
+                                                    done.files)), Units.bytes(done.bytes), zip, DownloadsSpaceChange.describe(before, sourceSpace(found), tr("local_archive_source_cleanup_action.archive_source",
                                                         "archive source")))
                                         }
                                     }
@@ -259,3 +260,6 @@ private fun archiveAllocation(found: LocalArchiveSourceCleanup.Check.Eligible): 
     catch (_: Exception) { return null }
     return total.takeIf { seen.isNotEmpty() }
 }
+
+private fun sourceSpace(found: LocalArchiveSourceCleanup.Check.Eligible): DownloadsSpaceChange? =
+    DownloadsSpaceChange.onlyOn(found.volumes.map { it.identity?.backing?.device ?: return null }, found.origin.savePath)

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.add
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -10,7 +11,6 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.gamesbyian.chunks.AddRouting
 import io.github.gamesbyian.chunks.CombinedReadOnlyProtocolProfile
 import io.github.gamesbyian.chunks.LocalAddAttemptOwner
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.RemoteSessionOwner
 import io.github.gamesbyian.chunks.Section
 import io.github.gamesbyian.chunks.UniversalAddRouteTarget

@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.create
 
+import io.github.gamesbyian.chunks.rpc.TorrentClientKind
 import io.github.gamesbyian.chunks.rpc.recordedRule
 import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionKind
@@ -32,8 +33,8 @@ import io.github.gamesbyian.chunks.l10n.tr
 
 /**
  * Seeds a newly created torrent from a connected client: its files go into a new folder on that client's server, the
- * torrent is added there stopped, the client checks every piece, and only a complete result is started. The job never
- * runs while anything is missing, so it cannot download over the upload.
+ * torrent is added there stopped, the client checks every piece, and only a complete result is started. Chunks never
+ * starts a job that misses anything; a few clients run one themselves for a moment around their check.
  */
 internal object RemoteCreateSeed {
     enum class Step { UPLOADING, ADDING, CHECKING, STARTING }
@@ -134,11 +135,13 @@ internal object RemoteCreateSeed {
         /** The client's own folder, and the new folder's name inside it. */
         clientRoot: String, name: String, connect: () -> SeedUpload, operations: ClientOperations,
         current: () -> Boolean, pollMillis: Long = 2_000, checkLimitMillis: Long = 6 * 3_600_000L,
+        /** How long a client in [RUNS_TO_CHECK] may leave a job running after its check. */
+        runOnLimitMillis: Long = 10_000,
         progress: (Step, Long) -> Unit
     ): Outcome {
         var step: Step? = null
         return try {
-            attempt(request, created, clientRoot, name, connect, operations, current, pollMillis, checkLimitMillis) { next, count ->
+            attempt(request, created, clientRoot, name, connect, operations, current, pollMillis, checkLimitMillis, runOnLimitMillis) { next, count ->
                 step = next
                 progress(next, count)
             }
@@ -164,7 +167,8 @@ internal object RemoteCreateSeed {
     private suspend fun attempt(
         request: TorrentMetainfoBuilder.Request, created: TorrentMetainfoBuilder.Created,
         clientRoot: String, name: String, connect: () -> SeedUpload, operations: ClientOperations,
-        current: () -> Boolean, pollMillis: Long, checkLimitMillis: Long, progress: (Step, Long) -> Unit
+        current: () -> Boolean, pollMillis: Long, checkLimitMillis: Long,
+        runOnLimitMillis: Long, progress: (Step, Long) -> Unit
     ): Outcome = withContext(Dispatchers.IO + RemoteWriteOwnerFence(current) + ClientOperationWriteBoundary {
         if (!current()) throw ClientRefusedException(tr("create.remote_create_seed.the_connection_changed_or_you_stopped_it",
             "The connection changed or you stopped it."))
@@ -220,19 +224,31 @@ internal object RemoteCreateSeed {
         val began = System.nanoTime()
         var checked = false
         var settled = 0
+        val runsToCheck = client.kind in RUNS_TO_CHECK
+        var runningSince: Long? = null
         while (true) {
             val row = read(job)
             if (!here(row)) return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_changed_on_the_client_during",
                 "The torrent changed on the client during its check."))
             requireNotNull(row)
-            if (row.runState == ClientRunState.CHECKING) { checked = true; settled = 0 } else {
-                if (row.runState.started == true)
+            if (row.runState == ClientRunState.CHECKING) { checked = true; settled = 0; runningSince = null }
+            else if (row.runState.started == true) {
+                val since = runningSince ?: System.nanoTime().also { runningSince = it }
+                if (!runsToCheck || System.nanoTime() - since >= runOnLimitMillis * 1_000_000)
                     return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_was_started_by_something_else",
                         "The torrent was started by something else before its check finished."))
+                // It was checked to be running at all. Once stopped, its figures get their own reads to settle.
+                checked = true
+                settled = 0
+            } else {
+                runningSince = null
                 if (whole(row, created)) break
                 // A client may answer before its queued check begins, so a short wait proves nothing.
                 if (++settled >= if (checked) SETTLED else UNSTARTED) return@withContext Outcome.Review(folder,
-                    tr("create.remote_create_seed.the_client_did_not_confirm_every_piece",
+                    if (runsToCheck || row.runState != ClientRunState.STOPPED)
+                        tr("create.remote_create_seed.the_client_did_not_confirm_every_piece_only",
+                            "The client did not confirm every piece. Look at the torrent there before you start it.")
+                    else tr("create.remote_create_seed.the_client_did_not_confirm_every_piece",
                         "The client did not confirm every piece. The torrent is stopped there and nothing was downloaded."))
             }
             progress(Step.CHECKING, row.completedBytes ?: 0)
@@ -266,6 +282,8 @@ internal object RemoteCreateSeed {
 
     private val NEEDED = setOf(ClientCapability.ADD_TORRENT_FILE, ClientCapability.ADD_STOPPED,
         ClientCapability.ADD_TO_DIRECTORY, ClientCapability.RECHECK, ClientCapability.START_STOP)
+    /** These start a stopped job to check it, and stop it again only a moment after the check (`force_recheck` in both). */
+    private val RUNS_TO_CHECK = setOf(TorrentClientKind.DELUGE, TorrentClientKind.QBITTORRENT)
     private const val SETTLED = 3
     private const val READS = 5
     private const val READ_GAP_MILLIS = 3_000L

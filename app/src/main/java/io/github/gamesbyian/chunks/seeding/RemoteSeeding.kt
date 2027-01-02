@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.seeding
 
+import io.github.gamesbyian.chunks.storage.ConfirmedPreferenceEdits
 import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.BackgroundFaults
 import io.github.gamesbyian.chunks.rpc.receiptHash
@@ -12,7 +13,6 @@ import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.TransferActionRule
 import android.content.Context
 import android.content.SharedPreferences
-import io.github.gamesbyian.chunks.ConfirmedPreferenceEdits
 import io.github.gamesbyian.chunks.ProtocolOperationKind
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.ProtocolOperationReceipts

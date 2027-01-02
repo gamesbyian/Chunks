@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import android.content.Intent
 import android.net.Uri
 import io.github.gamesbyian.chunks.l10n.tr

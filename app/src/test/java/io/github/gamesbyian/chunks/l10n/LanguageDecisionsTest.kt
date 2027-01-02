@@ -1,10 +1,10 @@
 package io.github.gamesbyian.chunks.l10n
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import android.content.Context
 import io.github.gamesbyian.chunks.FINISH_ORDER_USER_PAUSE
 import io.github.gamesbyian.chunks.LanguageImport
 import io.github.gamesbyian.chunks.LocalCompletionWatches
-import io.github.gamesbyian.chunks.MagnetDraftCheck
 import io.github.gamesbyian.chunks.PortableNativeSettings
 import io.github.gamesbyian.chunks.RemoteStandingCopies
 import io.github.gamesbyian.chunks.ServiceHttp

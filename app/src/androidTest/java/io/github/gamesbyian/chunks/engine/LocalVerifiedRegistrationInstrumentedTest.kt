@@ -361,8 +361,7 @@ class LocalVerifiedRegistrationInstrumentedTest {
                     for (piece in 0 until 3) assertEquals(true, receiver.hasVerifiedPiece(fixture.key, piece))
                     assertArrayEquals(fixture.bytes, File(destination, fixture.payload.name).readBytes())
                     awaitTransfer {
-                        (receiver.status(fixture.key)?.payloadDownloadedBytes ?: 0) >= observed.doneBytes &&
-                            (seeder.status(fixture.key)?.payloadUploadedBytes ?: 0) >= observed.doneBytes
+                        peerDelivered(receiver.status(fixture.key), seeder.status(fixture.key), observed.doneBytes)
                     }
                 }
             }

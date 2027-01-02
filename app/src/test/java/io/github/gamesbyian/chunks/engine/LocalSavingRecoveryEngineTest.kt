@@ -129,6 +129,19 @@ class LocalSavingRecoveryEngineTest {
         assertEquals(LocalSavingProblem(null, retrying = false, needRestart = 1), engine.savingProblem)
     }
 
+    /** Stopping the engine joins the alert thread while it holds the engine's lock, so a save may never want that lock. */
+    @Test fun aSaveIsStoredWhileAnotherCommandHoldsTheEngine() {
+        val engine = engine()
+        val hash = engine.add(torrent("first.bin", 1)).infoHash
+        assertEquals(1, engine.saveResumeData())
+        val before = stored(hash)!!.second
+        synchronized(engine) {
+            engine.recheckRegistration(engine.status(hash)!!)
+            assertTrue("nothing to save", engine.saveResumeDataFor(hash, 10_000))
+        }
+        assertTrue(stored(hash)!!.second > before)
+    }
+
     @Test fun anInterruptedRetirementIsFinishedOnceAndItsNeighbourKeepsSaving() {
         engine().also { engine ->
             val removed = engine.add(torrent("removed.bin", 1)).infoHash
@@ -163,8 +176,16 @@ class LocalSavingRecoveryEngineTest {
             assertNull(stored(key))
             assertNull(engine.status(key))
             assertTrue(engine.addStoppedChecked(torrent("other.bin", 5), payload) is LocalAddResult.AddedStopped)
-            await("the withdrawn native job drains") { engine.retiredNativeHandleDrained(key) }
-            assertTrue(engine.addStoppedChecked(bytes, payload, identity) is LocalAddResult.AddedStopped)
+            // Nobody removed anything here, so a refusal before libtorrent lets go must not say so.
+            await("the withdrawn native job drains") {
+                when (val again = engine.addStoppedChecked(bytes, payload, identity)) {
+                    is LocalAddResult.AddedStopped -> true
+                    is LocalAddResult.Refused -> false.also {
+                        assertTrue(again.reason, again.reason.startsWith("An earlier Add of this torrent could not be saved"))
+                    }
+                    else -> error("$again")
+                }
+            }
             assertArrayEquals(ByteArray(40_000) { 4 }, File(payload, "hybrid.bin").readBytes())
         }
     }

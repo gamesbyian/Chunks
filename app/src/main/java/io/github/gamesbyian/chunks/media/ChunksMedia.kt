@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks.media
 
+import io.github.gamesbyian.chunks.model.defaultNetworkCapabilities
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.os.PowerManager
@@ -15,7 +16,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import io.github.gamesbyian.chunks.defaultNetworkCapabilities
 import io.github.gamesbyian.chunks.media.artwork.ArtworkDiskCache
 import io.github.gamesbyian.chunks.media.artwork.ArtworkRepository
 import io.github.gamesbyian.chunks.media.providers.AniListProvider

@@ -1,16 +1,18 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import io.github.gamesbyian.chunks.local.rememberLocalToolReturnTargets
 import io.github.gamesbyian.chunks.local.rememberLocalOptionsNavigation
-import io.github.gamesbyian.chunks.local.LocalToolReturnTargets
 import io.github.gamesbyian.chunks.local.LocalSourceRead
 import io.github.gamesbyian.chunks.local.LocalSnapshotReviews
 import io.github.gamesbyian.chunks.local.LocalScrollTargets
 import io.github.gamesbyian.chunks.local.LocalOptionsRoutes
 import io.github.gamesbyian.chunks.local.LocalOptionsPane
-import io.github.gamesbyian.chunks.local.LocalOptionsNavigation
 import io.github.gamesbyian.chunks.local.LocalDeviceSettings
 import io.github.gamesbyian.chunks.local.LocalActionState
+import io.github.gamesbyian.chunks.local.LocalListCommands
+import io.github.gamesbyian.chunks.local.LocalMoveControl
+import io.github.gamesbyian.chunks.local.LocalMoveFollowUp
 import android.Manifest
 import android.content.Context
 import android.net.Uri
@@ -18,35 +20,23 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,85 +49,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import io.github.gamesbyian.chunks.engine.LocalAddResult
-import io.github.gamesbyian.chunks.model.LocalSearchQuery
 import io.github.gamesbyian.chunks.model.EnvironmentId
 import io.github.gamesbyian.chunks.model.TransferMove
-import io.github.gamesbyian.chunks.engine.LocalCommandOutcome
 import io.github.gamesbyian.chunks.engine.LocalDefinitionBinding
 import io.github.gamesbyian.chunks.engine.seedingIdentity
-import io.github.gamesbyian.chunks.engine.LocalDeleteDataDispatch
 import io.github.gamesbyian.chunks.engine.LocalDeleteDataPreview
-import io.github.gamesbyian.chunks.engine.LocalDeleteDataReadback
-import io.github.gamesbyian.chunks.engine.LocalDeleteDataReceipt
-import io.github.gamesbyian.chunks.engine.LocalEpisodeFocusPlanner
-import io.github.gamesbyian.chunks.engine.LocalFileBatchOutcome
-import io.github.gamesbyian.chunks.engine.LocalRateLimits
-import io.github.gamesbyian.chunks.engine.LocalTrackerRepairOutcome
-import io.github.gamesbyian.chunks.engine.LocalTorrentEngine
-import io.github.gamesbyian.chunks.engine.LocalTransferState
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.engine.canRepairMissingTrackers
-import io.github.gamesbyian.chunks.engine.matchesTrackerRepair
-import io.github.gamesbyian.chunks.model.Units
-import io.github.gamesbyian.chunks.model.UniversalAddDisplayProjector
-import io.github.gamesbyian.chunks.snapshots.LocalInventorySnapshotPanel
-import io.github.gamesbyian.chunks.snapshots.SnapshotFilePriorities
-import io.github.gamesbyian.chunks.snapshots.applyLocalSnapshotAlias
-import io.github.gamesbyian.chunks.snapshots.SnapshotSettingsCapture
-import io.github.gamesbyian.chunks.model.CollectionNameRegistryRules
 import io.github.gamesbyian.chunks.model.ManualCollectionPager
 import io.github.gamesbyian.chunks.model.LocalQueueFilter
 import io.github.gamesbyian.chunks.model.LocalQueueOrder
 import io.github.gamesbyian.chunks.model.TransferSortOrdering
 import io.github.gamesbyian.chunks.model.UnifiedSortDirection
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotRestorePreviewPanel
-import io.github.gamesbyian.chunks.snapshots.LocalBep52Restore
-import io.github.gamesbyian.chunks.snapshots.SnapshotRestorePreviewV1
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotPriorityRestore
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotStoppedRestoreDraft
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotStoppedRestoreReview
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotBatchStoppedRestoreDraft
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotBatchStoppedRestoreReview
-import io.github.gamesbyian.chunks.snapshots.SnapshotLocalBatchRestoreV1
-import io.github.gamesbyian.chunks.snapshots.SnapshotLocalBatchRecoveryV1
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotBatchRecoveryDraft
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotBatchRecoveryReview
-import io.github.gamesbyian.chunks.snapshots.LocalSnapshotRestoreFingerprint
-import io.github.gamesbyian.chunks.snapshots.SnapshotManifestV1
-import io.github.gamesbyian.chunks.snapshots.SnapshotVerifiedTorrentDocumentV1
-import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreJournalV1
-import io.github.gamesbyian.chunks.snapshots.AndroidSnapshotRestoreJournalStore
-import io.github.gamesbyian.chunks.snapshots.SnapshotRestoreOnceV1
-import io.github.gamesbyian.chunks.rpc.TorrentMetainfoReader
-import io.github.gamesbyian.chunks.model.LocalBatchLifecycle
-import java.io.ByteArrayOutputStream
-import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.gamesbyian.chunks.l10n.tr
@@ -402,6 +336,8 @@ internal fun LocalEngineScreen(
     var message by actions.messageState
     var problemOutcome by actions.problemOutcomeState
     var busy by actions.busyState
+    val commands = remember { LocalListCommands(context, { latestScope }, inventory, actions, finishInOrderStore, moveStore,
+        aliasStore, movesChanged = { moveRevision++ }, aliasesChanged = { aliasRevision++ }) }
     val originalAddDocument = localAddAttemptSession?.originalDocument ?: remember { OriginalAddDocumentState() }
     // Parent-owned private source is available to all intake callbacks, including
     // the asynchronous picker. Keep it in RAM rather than Android SavedState.
@@ -881,61 +817,10 @@ internal fun LocalEngineScreen(
 
         if (pane == LocalPane.TRANSFERS) {
         moveServer?.let { server ->
-            val digest = remember(server.aliasScope) { TransferMoveStore.scopeDigest(server.aliasScope) }
-            val moveRecords = rememberMoveJournal(moveStore, TransferMove.Direction.LOCAL_TO_SERVER, digest)
-            val pending = remember(transfers, moveRecords) {
-                reviewedMoveRecords(moveRecords, transfers, { it.infoHash }) { record, row ->
-                    record.stage == TransferMove.Stage.TARGET_VERIFIED && row.exportIdentity()?.v1 != null &&
-                        row.verifiedV2Identity == null &&
-                        TransferMove.sourceIdentityMatches(record, row.name, row.nativeReviewToken)
-                }
+            LocalMoveFollowUp(server, moveStore, transfers, busy || inventoryStale, recordsConfirmed = inventory.confirmed) { text ->
+                message = text
+                moveRevision++
             }
-            BatchMoveRemovalPanel(
-                pending = pending, serverScopeDigest = digest,
-                serverLabel = TransferMoveStore.hostLabel(server.aliasScope),
-                busy = busy || inventoryStale,
-                observeTarget = { hash -> server.observe(hash) },
-                removeSource = { hash ->
-                    withContext(Dispatchers.IO) {
-                        val original = pending.singleOrNull {
-                            it.infoHash.equals(hash, ignoreCase = true)
-                        } ?: error(tr("local_engine_screen.original_move_journal_missing", "Original Move journal missing"))
-                        val engine = LocalEngineHolder.current() ?: error(tr("local_engine_screen.local_engine_unavailable",
-                            "Local engine unavailable"))
-                        val live = engine.status(hash) ?: error(tr("local_engine_screen.original_local_job_absent",
-                            "Original local job absent"))
-                        if (!TransferMove.sourceIdentityMatches(
-                                original, live.name, live.nativeReviewToken))
-                            error(tr("local_engine_screen.the_original_local_generation_was_replaced",
-                                "The original local generation was replaced"))
-                        if (!engine.removeKeepingDataIfMatching(
-                                hash, original.name, live.savePath,
-                                requireNotNull(original.sourceReviewToken)))
-                            error(tr("local_engine_screen.the_original_local_job_could_not_be",
-                                "The original local job could not be removed safely"))
-                    }
-                },
-                observeSource = { hash -> TransferMoveObservations.local(hash) },
-                save = { record -> moveStore.save(record) },
-                forget = { record -> moveStore.remove(record) },
-                onFinished = { text -> message = text; moveRevision++ }
-            )
-            OrphanMoveRecoveryPanel(
-                store = moveStore,
-                direction = TransferMove.Direction.LOCAL_TO_SERVER,
-                scopeDigest = digest,
-                records = moveRecords,
-                visibleSourceHashes = remember(transfers, moveRecords.isEmpty()) {
-                    if (moveRecords.isEmpty()) emptyList() else transfers.map { it.infoHash }
-                },
-                enabled = !busy && !inventoryStale && inventory.confirmed,
-                observeSource = { hash -> TransferMoveObservations.local(hash) },
-                onChanged = {
-                    message = tr("common.only_the_resolved_local_move_reminder_was",
-                        "Only the resolved local Move reminder was cleared. Torrent jobs and downloaded files were not changed.")
-                    moveRevision++
-                }
-            )
         }
         // Batch selection acts on the list itself, so it sits with the list (as on
         // rTorrent) and near the outcome/confirmation area above it. With no
@@ -950,150 +835,10 @@ internal fun LocalEngineScreen(
             },
             copyServerLabel = serverCopy?.hostLabel,
             onBatchCopyToServer = serverCopy?.let { link ->
-                { ids ->
-                    val items = transfers.filter { it.infoHash in ids }
-                        .map { io.github.gamesbyian.chunks.model.BatchRemoteCopy.Item(it.infoHash, it.name) }
-                    actions.mutate {
-                        val problem = io.github.gamesbyian.chunks.model.BatchRemoteCopy.validate(items)
-                        message = if (problem != null) problem else try {
-                            val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
-                                exportTorrent = { hash ->
-                                    withContext(Dispatchers.IO) {
-                                        transfers.singleOrNull { it.infoHash == hash }?.let { source ->
-                                            LocalEngineHolder.current()?.remoteReview(source, true)?.definition
-                                        }
-                                    }
-                                },
-                                addStopped = link.addStoppedAtDefault)
-                            report.summary() + report.results
-                                .filter { it.second != io.github.gamesbyian.chunks.model.BatchRemoteCopy.Result.ADDED }
-                                .take(10).joinToString("") { (item, result) ->
-                                    "\n• " + item.name.take(80) + ": " + result.label
-                                }
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {
-                            throw cancel
-                        } catch (_: Exception) {
-                            tr("local_engine_screen.the_batch_copy_stopped_unexpectedly_check_the",
-                                "The batch copy stopped unexpectedly. Check the remote list before copying again; nothing is retried " +
-                                "automatically.")
-                        }
-                    }
-                }
+                { ids -> commands.copyToServer(transfers, ids, link) }
             },
-            onBatchMoveToServer = if (serverCopy == null || moveServer == null) null else { ids ->
-                val link = serverCopy
-                val server = moveServer
-                val items = transfers.filter { it.infoHash in ids }
-                    .map { io.github.gamesbyian.chunks.model.BatchRemoteCopy.Item(it.infoHash, it.name) }
-                actions.mutate {
-                    val problem = io.github.gamesbyian.chunks.model.BatchRemoteCopy.validate(items)
-                    message = if (problem != null) problem else try {
-                        val report = io.github.gamesbyian.chunks.model.BatchRemoteCopy.run(items,
-                            exportTorrent = { hash ->
-                                withContext(Dispatchers.IO) {
-                                        transfers.singleOrNull { it.infoHash == hash }?.let { source ->
-                                            LocalEngineHolder.current()?.remoteReview(source, true)?.definition
-                                        }
-                                    }
-                            },
-                            addStopped = link.addStoppedAtDefault)
-                        // Only destination jobs verified by readback (or already present) start a Move.
-                        val verified = report.results.filter {
-                            it.second == io.github.gamesbyian.chunks.model.BatchRemoteCopy.Result.ADDED ||
-                                it.second == io.github.gamesbyian.chunks.model.BatchRemoteCopy.Result.ALREADY_ON_REMOTE_CLIENT
-                        }
-                        var aliasCopied = 0
-                        var aliasFailed = 0
-                        var missingReadback = 0
-                        val journaled = withContext(Dispatchers.IO) {
-                            var confirmed = 0
-                            for ((item, result) in verified) {
-                                // The Add adapter's classification does not by
-                                // itself prove the exact remote account still
-                                // owns this job. Read back independently before
-                                // persisting any source-retirement authority.
-                                val observed = try {
-                                    server.observe(item.infoHash)
-                                } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    TransferMove.Observation.Unknown
-                                }
-                                if (!io.github.gamesbyian.chunks.model.BatchRemoteCopy
-                                        .observedDestinationForMove(result, observed)) {
-                                    missingReadback++
-                                    continue
-                                }
-                                val original = transfers.singleOrNull {
-                                    it.infoHash.equals(item.infoHash, ignoreCase = true) &&
-                                        it.name == item.name && it.nativeReviewToken.isNotBlank()
-                                } ?: continue
-                                val saved = moveStore.saveBatchTarget(TransferMove.start(
-                                    TransferMove.Direction.LOCAL_TO_SERVER,
-                                    item.infoHash, item.name, TransferMoveStore.scopeDigest(server.aliasScope),
-                                    TransferMoveStore.hostLabel(server.aliasScope),
-                                    sourceReviewToken = original.nativeReviewToken
-                                ).copy(stage = TransferMove.Stage.TARGET_VERIFIED))
-                                if (!saved) continue
-                                confirmed++
-                                when (aliasStore.carryVerifiedMoveAlias(
-                                    TransferCollectionStore.LOCAL_ENGINE_SCOPE,
-                                    server.aliasScope, item.infoHash)) {
-                                    TransferAliasStore.MoveAliasCarry.COPIED -> aliasCopied++
-                                    TransferAliasStore.MoveAliasCarry.FAILED -> aliasFailed++
-                                    else -> Unit
-                                }
-                            }
-                            confirmed
-                        }
-                        moveRevision++
-                        if (aliasCopied > 0) aliasRevision++
-                        tr("local_engine_screen.ready_to_finish_moving_review_removal_of",
-                            "{summary} {journaled} ready to finish moving: review removal of the original local jobs " +
-                            "below.{detail}{detail2}{detail3}",
-                            report.summary(), journaled, (if (aliasCopied > 0) tr("local_engine_screen.display_aliases_carried_to_the_client_view",
-                                " {aliasCopied} display aliases carried to the client view.",
-                                aliasCopied) else ""), (if (aliasFailed > 0) tr("local_engine_screen.display_aliases_could_not_be_carried_edit",
-                                " {aliasFailed} display aliases could not be carried; edit them on the client view.",
-                                aliasFailed) else ""), (if (missingReadback > 0) tr("local_engine_screen.destination_jobs_could_not_be_independently_confirmed",
-                                " {missingReadback} destination jobs could not be independently confirmed on this exact remote " +
-                                "client. Their original local jobs were kept; check the destination before a new Move review.",
-                                missingReadback) else ""))
-                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        tr("local_engine_screen.the_batch_move_stopped_before_removal_check",
-                            "The batch move stopped before removal. Check the remote list; nothing was removed and nothing is retried " +
-                            "automatically.")
-                    }
-                }
-            },
-            onBatchLifecycle = { ids, start ->
-                val reviewed = transfers.filter { it.infoHash in ids }
-                actions.mutate {
-                    val results = withContext(Dispatchers.IO) {
-                        val engine = LocalEngineHolder.get(context)
-                        if (start && !LocalEngineHolder.verifySpeedForStart(context, engine)) return@withContext null
-                        engine.runReviewedBatch(reviewed, ids, start)
-                    }
-                    if (results == null) {
-                        actions.noteProblem(tr("common.the_local_speed_limits_could_not_be",
-                            "The Local speed limits could not be verified. Review Speed limits before starting."))
-                        return@mutate
-                    }
-                    val (report, unconfirmedStops) = results
-                    message = if (report == null) tr("local_engine_screen.this_selection_cannot_be_changed_as_a",
-                        "This selection cannot be changed as a batch. Nothing changed.")
-                    else LocalBatchLifecycle.describe(report) +
-                        io.github.gamesbyian.chunks.model.LocalStoppedCheckpointBudget.warning(unconfirmedStops)
-                    if (start && (report?.verified ?: 0) > 0) {
-                        try { LocalEngineService.start(context) } catch (_: Exception) {
-                            message += tr("local_engine_screen.android_refused_the_background_service_keep_chunks",
-                                " Android refused the background service; keep Chunks open.")
-                        }
-                    }
-                }
-            }
+            onBatchMoveToServer = if (serverCopy == null || moveServer == null) null else { ids -> commands.moveToServer(transfers, ids, serverCopy, moveServer) },
+            onBatchLifecycle = { ids, start -> commands.startOrStop(transfers, ids, start) }
         )
         // Search, batch and filter/sort controls have no targets on genuine first use.
         // Retain them whenever inventory is unknown, filtered, stale or populated.
@@ -1219,28 +964,7 @@ internal fun LocalEngineScreen(
             val displayedAlias = record?.let(localAliases::get)
             val remoteSource = transfer.exportIdentity()
             val prepareRemoteHandoff: (() -> Unit)? = onPrepareRemote?.takeIf { remoteSource?.v1 != null }?.let { send ->
-                {
-                    val engine = LocalEngineHolder.current()
-                    val generation = LocalMutationFence.revision.snapshot()
-                    scope.launch {
-                        val review = withContext(Dispatchers.IO) {
-                            engine?.remoteReview(transfer, onPrepareRemoteTorrent != null)
-                        }
-                        val document = review?.definition
-                        when {
-                            review == null || engine !== LocalEngineHolder.current() || busy || inventory.frame.stale ||
-                                !LocalMutationFence.revision.isCurrent(generation) ->
-                                message = tr("local_engine_screen.cannot_confirm_this_source_for_remote_review",
-                                    "Cannot confirm this source for remote review. Check the transfer and its privacy.")
-                            document != null && onPrepareRemoteTorrent != null -> {
-                                if (!onPrepareRemoteTorrent(document, null))
-                                    message = tr("common.finish_the_current_add_review_before_preparing",
-                                        "Finish the current Add review before preparing another source.")
-                            }
-                            else -> send(review.magnet)
-                        }
-                    }
-                }
+                { commands.prepareRemote(transfer, send, onPrepareRemoteTorrent) }
             }
             Box(Modifier.transferCardSpacing(12.dp)) {
                 LocalTransferCard(transfer, busy || inventoryStale, dhtEnabled = deviceSettings.dht,
@@ -1301,61 +1025,7 @@ internal fun LocalEngineScreen(
                             PackageManager.PERMISSION_GRANTED) {
                             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
-                        actions.mutate {
-                            try {
-                                val result = withContext(Dispatchers.IO) {
-                                    val engine = LocalEngineHolder.get(context)
-                                    if (transfer.stopped && !LocalEngineHolder.verifySpeedForStart(context, engine))
-                                        return@withContext null
-                                    val result = engine.toggleReviewed(transfer)
-                                    val saved = if (!transfer.stopped && result.outcome == LocalCommandOutcome.VERIFIED)
-                                        result.status?.let { engine.saveReviewedStop(it) } == true else null
-                                    result to saved
-                                }
-                                if (result == null) {
-                                    actions.noteProblem(tr("common.the_local_speed_limits_could_not_be",
-                                        "The Local speed limits could not be verified. Review Speed limits before starting."))
-                                    return@mutate
-                                }
-                                val (outcome, stoppedCheckpoint) = result
-                                var serviceProblem: String? = null
-                                if (transfer.stopped && outcome.outcome in setOf(
-                                        LocalCommandOutcome.VERIFIED, LocalCommandOutcome.UNCERTAIN)) {
-                                    try { LocalEngineService.start(context) } catch (_: Exception) {
-                                        serviceProblem = tr("local_engine_screen.android_did_not_allow_background_running_keep",
-                                            "Android did not allow background running; keep Chunks open.")
-                                    }
-                                }
-                                message = when (outcome.outcome) {
-                                    LocalCommandOutcome.VERIFIED ->
-                                        if (stoppedCheckpoint == false)
-                                            tr("local_engine_screen.stopped_on_this_device_but_its_recovery",
-                                                "Stopped on this device, but its recovery checkpoint could not be confirmed. Keep Chunks " +
-                                                "open for the next save; downloaded files remain untouched.")
-                                        else serviceProblem
-                                    LocalCommandOutcome.REFUSED -> outcome.refusalReason ?:
-                                        if (transfer.stopped) tr("local_engine_screen.start_was_refused_check_the_registration_and",
-                                            "Start was refused. Check the registration and destination files before another review.")
-                                        else tr("local_engine_screen.stop_was_refused_refresh_the_transfer_before",
-                                            "Stop was refused. Refresh the transfer before another review.")
-                                    LocalCommandOutcome.UNCERTAIN -> {
-                                        inventory.markStale()
-                                        tr("local_engine_screen.the_engine_has_not_confirmed_the_change",
-                                            "The engine has not confirmed the change yet. Wait for fresh status before trying again.")
-                                    }
-                                    LocalCommandOutcome.NOT_FOUND -> tr("local_engine_screen.this_transfer_is_no_longer_in_the",
-                                        "This transfer is no longer in the local device engine.")
-                                }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                // The command may have reached libtorrent before the read or JNI call failed.
-                                // Do not invite another write until a successful inventory read.
-                                inventory.markStale()
-                                actions.noteProblem(tr("local_engine_screen.start_stop_was_not_confirmed_wait_for",
-                                    "Start/Stop was not confirmed. Wait for fresh local torrent status before trying again."))
-                            }
-                        }
+                        commands.toggle(transfer)
                     },
                     files = inventory.files.takeIf { inventory.filesFor == transfer.infoHash },
                     filesShown = inventory.filesFor == transfer.infoHash,
@@ -1363,152 +1033,21 @@ internal fun LocalEngineScreen(
                         inventory.files = null
                         inventory.filesFor = if (inventory.filesFor == transfer.infoHash) null else transfer.infoHash
                     },
-                    onFileWanted = { reviewed, wanted ->
-                        actions.mutate {
-                            try {
-                                val outcome = withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.setFileWanted(transfer.infoHash, reviewed, wanted)
-                                        ?: LocalCommandOutcome.NOT_FOUND
-                                }
-                                if (outcome != LocalCommandOutcome.VERIFIED) {
-                                    inventory.markStale()
-                                }
-                                message = localFileWantedFeedback(outcome)
-                                inventory.files = withContext(Dispatchers.IO) { LocalEngineHolder.current()?.files(transfer.infoHash) }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                inventory.markStale()
-                                inventory.files = null
-                                actions.noteProblem(tr("local_engine_screen.file_selection_or_readback_failed_wait_for",
-                                    "File selection or readback failed. Wait for fresh status before trying again."))
-                            }
-                        }
-                    },
+                    onFileWanted = { reviewed, wanted -> commands.setFileWanted(transfer, reviewed, wanted) },
                     finishInOrder = { shownFiles ->
                         FinishInOrderPanel(transfer.infoHash, shownFiles, busy || inventoryStale, registration = transfer,
-                            onPrioritiesChanged = {
-                                scope.launch {
-                                    inventory.files = try {
-                                        withContext(Dispatchers.IO) {
-                                            LocalEngineHolder.current()?.files(transfer.infoHash)
-                                        }
-                                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                        throw cancel
-                                    } catch (_: Exception) { null }
-                                }
-                            })
+                            onPrioritiesChanged = { commands.refreshFiles(transfer) })
                     },
                     // The one-time focus would fight a rolling policy, so it is
                     // only offered while Finish in Order is off for this transfer.
                     onFocusEpisodes = if (record == null || finishInOrderStore.get(record) != null) null
-                        else { reviewedPlan ->
-                        actions.mutate {
-                            try {
-                                val result = withContext(Dispatchers.IO) {
-                                    FinishInOrderController.focusOnce(finishInOrderStore, reviewedPlan) {
-                                        LocalEngineHolder.current()?.focusEpisodesOnce(
-                                            transfer.infoHash, reviewedPlan, checkpoint = true) ?: LocalFileBatchOutcome.NOT_FOUND
-                                    }
-                                }
-                                if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
-                                        LocalFileBatchOutcome.UNCHANGED)) {
-                                    inventory.markStale()
-                                }
-                                message = localEpisodeFocusFeedback(result)
-                                inventory.files = withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.files(transfer.infoHash)
-                                }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                inventory.markStale()
-                                inventory.files = null
-                                actions.noteProblem(tr("local_engine_screen.episode_priority_change_is_uncertain_refresh_first",
-                                    "Episode-priority change is uncertain. Refresh first."))
-                            }
-                        }
-                    },
-                    onFilePriority = { reviewed, newPriority ->
-                        actions.mutate {
-                            try {
-                                val outcome = withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.setFilePriority(
-                                        transfer.infoHash, reviewed, newPriority, checkpoint = true)
-                                        ?: LocalFileBatchOutcome.NOT_FOUND
-                                }
-                                if (outcome !in setOf(LocalFileBatchOutcome.VERIFIED,
-                                        LocalFileBatchOutcome.UNCHANGED)) {
-                                    inventory.markStale()
-                                }
-                                message = localFilePriorityFeedback(outcome)
-                                inventory.files = withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.files(transfer.infoHash)
-                                }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                inventory.markStale()
-                                inventory.files = null
-                                actions.noteProblem(tr("local_engine_screen.file_priority_outcome_is_uncertain_refresh_before",
-                                    "File priority outcome is uncertain. Refresh before another change."))
-                            }
-                        }
-                    },
-                    onBatchFileWanted = { reviewed, want ->
-                        actions.mutate {
-                            try {
-                                val result = withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.setFilesWantedBatch(
-                                        transfer.infoHash, reviewed, want, checkpoint = true)
-                                        ?: LocalFileBatchOutcome.NOT_FOUND
-                                }
-                                if (result !in setOf(LocalFileBatchOutcome.VERIFIED,
-                                        LocalFileBatchOutcome.UNCHANGED)) {
-                                    inventory.markStale()
-                                }
-                                message = localFileBatchFeedback(result)
-                                inventory.files = withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.files(transfer.infoHash)
-                                }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                inventory.markStale()
-                                inventory.files = null
-                                actions.noteProblem(tr("local_engine_screen.native_batch_file_selection_was_not_confirmed",
-                                    "Native batch file selection was not confirmed. Wait for fresh status before trying again."))
-                            }
-                        }
-                    },
+                        else { reviewedPlan -> commands.focusEpisodes(transfer, reviewedPlan) },
+                    onFilePriority = { reviewed, newPriority -> commands.setFilePriority(transfer, reviewed, newPriority) },
+                    onBatchFileWanted = { reviewed, want -> commands.setFilesWanted(transfer, reviewed, want) },
                     onPrepareRemote = prepareRemoteHandoff,
                     move = {
-                        if (remoteSource != null && remoteSource.v2 == null) TransferMoveControl(
-                            direction = TransferMove.Direction.LOCAL_TO_SERVER,
-                            infoHash = transfer.infoHash, name = transfer.name,
-                            sourceReviewToken = transfer.nativeReviewToken,
-                            serverAliasScope = moveServer?.aliasScope?.takeIf { prepareRemoteHandoff != null },
-                            busy = busy || inventoryStale,
-                            ports = TransferMovePorts(
-                                observeTarget = moveServer?.let { server -> { server.observe(transfer.infoHash) } },
-                                observeSource = { TransferMoveObservations.local(transfer.infoHash) },
-                                removeSource = {
-                                    withContext(Dispatchers.IO) {
-                                        val confirmed = LocalEngineHolder.current()?.removeKeepingDataIfMatching(
-                                            transfer.infoHash, transfer.name, transfer.savePath,
-                                            transfer.nativeReviewToken
-                                        )
-                                        if (confirmed != true)
-                                            error(tr("local_engine_screen.the_reviewed_original_local_session_no_longer",
-                                                "The reviewed original local session no longer matches"))
-                                    }
-                                },
-                                targetUnavailableReason = tr("local_engine_screen.connect_to_the_remote_account_to_check",
-                                    "Connect to the remote account to check it.")
-                            ),
-                            onStartMove = { prepareRemoteHandoff?.invoke() },
-                            revision = moveRevision
-                        )
+                        if (remoteSource != null && remoteSource.v2 == null)
+                            LocalMoveControl(transfer, moveServer, prepareRemoteHandoff, busy || inventoryStale, moveRevision)
                     },
                     previewRemoveData = if (transfer.metadataKnown && transfer.infoHash.length == 40 &&
                         !inventoryStale) { reviewed ->
@@ -1519,65 +1058,8 @@ internal fun LocalEngineScreen(
                         }
                     } else null,
                     onRemoveData = if (transfer.metadataKnown && transfer.infoHash.length == 40 &&
-                        !inventoryStale) { {
-                        actions.mutate {
-                            message = tr("local_engine_screen.requesting_removal_of_the_reviewed_transfer_and",
-                                "Requesting removal of the reviewed transfer and its data...")
-                            val receipt = try {
-                                withContext(Dispatchers.IO) {
-                                    LocalEngineHolder.current()?.removeReviewedPayload(transfer)
-                                        ?: LocalDeleteDataReceipt(LocalDeleteDataDispatch.NOT_FOUND)
-                                }
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                LocalDeleteDataReceipt(LocalDeleteDataDispatch.UNCERTAIN)
-                            }
-                            val deletion = receipt.awaitReadback()
-                            message = localDeleteDataFeedback(receipt, deletion)
-                            inventory.markStale()
-                        }
-                    } } else null,
-                    onRemove = {
-                        actions.mutate {
-                            try {
-                                // The native call can remove its handle but fail its final
-                                // persistence commit. Observe this exact hash without sending
-                                // another mutation, and keep the two facts distinct.
-                                val (removed, stillPresent) = withContext(Dispatchers.IO) {
-                                    val engine = LocalEngineHolder.current()
-                                    // A native or persistence exception can happen after
-                                    // the session already removed this handle. Still perform
-                                    // the read-only exact-hash observation; never replay Remove.
-                                    val acknowledged = try {
-                                        engine?.removeKeepingDataIfMatching(
-                                            transfer.infoHash, transfer.name, transfer.savePath,
-                                            transfer.nativeReviewToken
-                                        )
-                                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                        throw cancel
-                                    } catch (_: Exception) { null }
-                                    val observed = try {
-                                        engine?.let { it.status(transfer.infoHash) != null }
-                                    } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                        throw cancel
-                                    } catch (_: Exception) { null }
-                                    acknowledged to observed
-                                }
-                                message = localRemoveReadbackFeedback(removed, stillPresent)
-                                if (removed != true || stillPresent != false)
-                                    inventory.markStale()
-                            } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                // Session removal may have succeeded before the exception.
-                                inventory.markStale()
-                                actions.noteProblem(tr("local_engine_screen.session_removal_was_not_confirmed_wait_for",
-                                    "Session removal was not confirmed. Wait for fresh status before trying again. Downloaded files were " +
-                                    "not requested for deletion."))
-                            }
-                        }
-                    })
+                        !inventoryStale) { { commands.removeWithData(transfer) } } else null,
+                    onRemove = { commands.remove(transfer) })
             }
             if (record != null) TransferCollectionEditor(
                 infoHash = record,

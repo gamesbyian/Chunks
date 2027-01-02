@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import io.github.gamesbyian.chunks.engine.*
 import io.github.gamesbyian.chunks.model.EnvironmentSnapshots
 import io.github.gamesbyian.chunks.model.UnifiedTransferObservations
@@ -497,7 +498,7 @@ class LocalDonorGroupTest {
                 assertEquals(LocalCommandOutcome.VERIFIED, receiver.resume(target.infoHash).outcome)
                 val end = System.nanoTime() + 30_000_000_000L
                 while (receiver.exactStatus(owner)?.progressPpm != 1_000_000 ||
-                    (engine.exactStatus(owner)?.payloadUploadedBytes ?: 0) < bytes.size) {
+                    !peerDelivered(receiver.exactStatus(owner), engine.exactStatus(owner), bytes.size.toLong())) {
                     assertTrue("Recovered seed did not deliver to the independent peer", System.nanoTime() < end)
                     Thread.sleep(80)
                 }
@@ -1094,7 +1095,7 @@ class LocalDonorGroupTest {
         val file = File(targetRoot, "wanted.bin").apply { writeBytes(bytes.copyOf(32768)) }
         fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
-        val donor = definition(folder)
+        val donor = v1FolderDefinition(folder, 16384)
         val receiver = definition(file)
         val partial = bytes.copyOf(32768).apply { fill(0, 0, 16384) }
         file.writeBytes(partial)

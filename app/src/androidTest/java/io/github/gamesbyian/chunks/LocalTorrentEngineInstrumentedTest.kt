@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.engine.peerDelivered
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.gamesbyian.chunks.engine.LocalAddResult
@@ -200,7 +201,7 @@ class LocalTorrentEngineInstrumentedTest {
         // A mismatch AFTER the native flush is more consequential than an
         // asynchronous pre-flush read. Exact bytes remain a hard requirement.
         waitForVerifiedReadback(completedPayload, payload, "after-native-cache-flush")
-        waitFor { (seeder.status(seed.infoHash)?.payloadUploadedBytes ?: 0) >= payload.size }
+        waitFor { peerDelivered(leecher.status(leech.infoHash), seeder.status(seed.infoHash), payload.size.toLong()) }
 
         // Session-only removal keeps the downloaded bytes.
         assertTrue(leecher.removeKeepingData(leech.infoHash))
@@ -301,7 +302,7 @@ class LocalTorrentEngineInstrumentedTest {
             assertTrue(leecher.flushCompletedForLibraryRead(key, 20_000L))
             assertArrayEquals(first, File(place, "fixture/a.bin").readBytes())
             assertArrayEquals(second, File(place, "fixture/b.bin").readBytes())
-            waitFor { (seeder.status(key)?.payloadUploadedBytes ?: 0) >= first.size + second.size }
+            waitFor { peerDelivered(leecher.status(key), seeder.status(key), first.size.toLong() + second.size) }
             assertEquals(LocalCommandOutcome.VERIFIED, leecher.pause(key).outcome)
             assertTrue(leecher.saveResumeDataFor(key, 10_000L))
         }

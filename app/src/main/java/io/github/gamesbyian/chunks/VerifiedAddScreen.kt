@@ -1,5 +1,6 @@
 package io.github.gamesbyian.chunks
 
+import io.github.gamesbyian.chunks.model.MagnetDraftCheck
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.ui.platform.testTag
 import androidx.activity.result.contract.ActivityResultContracts

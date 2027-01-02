@@ -46,7 +46,8 @@ class SeedingEngineAdapterTest {
             listOf(InetSocketAddress("127.0.0.1", seeder.listenPort()))) as LocalAddResult.AddedStopped).status.infoHash
         leecher.resume(leechHash)
         waitFor { leecher.status(leechHash)?.state == LocalTransferState.SEEDING }
-        waitFor { (seeder.seedingObservation(seedHash)?.uploadedBytes ?: 0) >= 600_000 }
+        // The exact total is the receiver's to prove, below. See peerDelivered.
+        waitFor { (seeder.seedingObservation(seedHash)?.uploadedBytes ?: 0) > 0 }
 
         val seederSeen = requireNotNull(seeder.seedingObservation(seedHash))
         assertEquals("the original seeder downloaded nothing", 0L, seederSeen.downloadedBytes)
