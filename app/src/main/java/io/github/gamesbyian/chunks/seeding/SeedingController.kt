@@ -109,6 +109,8 @@ class SeedingController(private val engine: EnginePort, private val store: Assig
                     Assignment(r.policy, r.source, r.ruleId, r.reasons, r.conflicts)
                 }
                 currentCoroutineContext().ensureActive()
+                // Reading the job can outlive the permission this tick began with. Nothing is chosen for it then.
+                if (!engine.mayMutate()) return
                 if (!store.replace(facts.infoHash, null, assignment)) continue
             }
             val policy = assignment.policy ?: continue

@@ -176,6 +176,123 @@ class LocalResumeDatabaseTest {
         }
     }
 
+    private fun failWrites(root: File, phase: String = "SAVED") = sql(root).use {
+        it.execSQL("CREATE TRIGGER fail_save BEFORE INSERT ON resumes WHEN NEW.phase='$phase' " +
+            "BEGIN SELECT RAISE(ABORT, 'injected interruption'); END")
+    }
+    private fun allowWrites(root: File) = sql(root).use { it.execSQL("DROP TRIGGER fail_save") }
+
+    @Test fun anInterruptedSaveIsReconciledInPlaceWithoutReplayingItOrTouchingOtherRecords() {
+        val root = root()
+        val other = "b".repeat(40)
+        open(root).use { store ->
+            var noticed = 0
+            store.onUncertain { noticed++ }
+            store.save(hash, "durable".toByteArray())
+            store.save(other, "unrelated".toByteArray())
+            assertTrue("Nothing to recover", store.recover())
+            failWrites(root)
+            refused { store.save(hash, "not committed".toByteArray()) }
+            refused { store.save(other, "refused before it is tried".toByteArray()) }
+            refused { store.removeIntent(other) }
+            assertEquals("One incident", 1, noticed)
+            assertTrue(store.uncertain)
+            assertFalse("An unrecognised schema is never adopted", store.recover())
+            refused { store.save(other, "still refused".toByteArray()) }
+            allowWrites(root)
+            assertTrue(store.recover())
+            assertFalse(store.uncertain)
+            assertArrayEquals("durable".toByteArray(), store.current(hash))
+            assertArrayEquals("unrelated".toByteArray(), store.current(other))
+            store.save(hash, "a new checkpoint".toByteArray())
+            store.save(other, "another one".toByteArray())
+            assertEquals(1, noticed)
+        }
+        open(root).use { restored ->
+            assertArrayEquals("a new checkpoint".toByteArray(), restored.current(hash))
+            assertArrayEquals("another one".toByteArray(), restored.current(other))
+        }
+    }
+
+    @Test fun aFullVolumeIsRecoveredOnceSpaceReturns() {
+        val root = root()
+        open(root).use { store ->
+            store.save(hash, "durable".toByteArray())
+            val full = LocalResumeDatabase::class.java.getDeclaredField("database").apply { isAccessible = true }
+            val connection = full.get(store) as SQLiteDatabase
+            connection.rawQuery("PRAGMA max_page_count=1", null).use { it.moveToFirst() }
+            refused { store.save(hash, ByteArray(512 * 1024) { 7 }) }
+            assertTrue(store.uncertain)
+            assertTrue(store.recover())
+            assertArrayEquals("durable".toByteArray(), store.current(hash))
+            store.save(hash, ByteArray(512 * 1024) { 9 })
+            assertArrayEquals(ByteArray(512 * 1024) { 9 }, store.current(hash))
+        }
+    }
+
+    /** The commit landed and only its answer was lost: the store must adopt it, not report or repeat it. */
+    @Test fun anInterruptedRemoveThatReachedStorageCanBeRepeatedOrReplacedByTheLiveTransfer() {
+        for (repeat in listOf(true, false)) {
+            val root = root()
+            open(root).use { store ->
+                store.save(hash, "durable".toByteArray())
+                failAfterCommit(store) { store.removeIntent(hash) }
+                assertTrue(store.recover())
+                assertNull(store.current(hash))
+                assertEquals(listOf(hash), store.pendingRemovals())
+                assertFalse(store.canRegister(hash))
+                if (repeat) {
+                    store.removeIntent(hash)
+                    store.removeCommit(hash)
+                } else {
+                    store.save(hash, "live transfer".toByteArray())
+                    store.removeIntent(hash)
+                    refused { store.save(hash, "after a real intent".toByteArray()) }
+                }
+            }
+            open(root).use {
+                assertTrue(it.restorableKeys().isEmpty())
+                assertEquals(repeat, it.canRegister(hash))
+            }
+        }
+    }
+
+    private fun failAfterCommit(store: LocalResumeDatabase, write: () -> Unit) {
+        write()
+        // What is left after a commit whose answer was lost: storage is one revision ahead of the last confirmation.
+        val states = LocalResumeDatabase::class.java.getDeclaredField("states").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST") val live = states.get(store) as MutableMap<String, Any>
+        val after = live.getValue(hash)
+        val copy = after.javaClass.declaredMethods.single { it.name == "copy" }.apply { isAccessible = true }
+        val before = copy.invoke(after, hash, "SAVED", MessageDigest.getInstance("SHA-256")
+            .digest("durable".toByteArray()).joinToString("") { "%02x".format(it) }, "$hash.resume-database", null, 1L, null)
+        live[hash] = before
+        LocalResumeDatabase::class.java.declaredMethods.single { it.name == "doubt" && it.parameterCount == 3 }
+            .apply { isAccessible = true }.invoke(store, hash, before, after)
+    }
+
+    @Test fun damagedOrForeignRecordsAreNeverAdoptedByRecovery() {
+        val root = root()
+        val other = "b".repeat(40)
+        open(root).use { store ->
+            store.save(hash, "durable".toByteArray())
+            store.save(other, "unrelated".toByteArray())
+            failWrites(root)
+            refused { store.save(hash, "not committed".toByteArray()) }
+            allowWrites(root)
+            // Someone else changed a record that has nothing to do with the failure.
+            sql(root).use { it.execSQL("UPDATE resumes SET revision=9 WHERE hash='$other'") }
+            assertFalse(store.recover())
+            assertTrue(store.uncertain)
+            refused { store.save(hash, "never".toByteArray()) }
+            assertEquals("Who owns a record is still known", null, store.boundIdentity(other))
+            sql(root).use { it.execSQL("UPDATE resumes SET revision=1, payload=X'00' WHERE hash='$other'") }
+            assertFalse("A damaged record stays refused", store.recover())
+            store.close()
+            assertFalse("A closed store never reopens", store.recover())
+        }
+    }
+
     @Test fun staleWriterCannotOverwriteRetirementOrIndependentReAdd() {
         val root = root()
         open(root).use { first ->

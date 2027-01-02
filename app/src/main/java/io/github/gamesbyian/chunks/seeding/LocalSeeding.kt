@@ -53,14 +53,13 @@ class LocalSeedingPort(
     }
 }
 
-/** One controller step for the local device, from the foreground service poll. Unreadable rules mean no change. */
+/** One controller step for the local device, from the foreground service poll. Unreadable or unconfirmed rules mean no change. */
 object LocalSeeding {
     const val ENVIRONMENT = EnvironmentId.LOCAL_VALUE
 
     suspend fun tick(context: Context, engine: LocalTorrentEngine, rows: List<LocalTransferStatus>, current: () -> Boolean,
                      nowMs: Long = System.currentTimeMillis()) {
-        val snapshot = SeedingRuleStore(context).load()
-        if (snapshot.unreadable) return
+        val snapshot = SeedingRuleStore(context).forAutomation() ?: return
         SeedingController(LocalSeedingPort(engine, { rows }, current), PreferencesAssignmentStore(context))
             .tick(ENVIRONMENT, snapshot.rules, snapshot.defaults[ENVIRONMENT] ?: SeedingPolicy(), nowMs)
     }

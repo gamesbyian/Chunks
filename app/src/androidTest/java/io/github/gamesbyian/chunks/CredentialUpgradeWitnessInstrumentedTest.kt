@@ -98,7 +98,7 @@ class CredentialUpgradeSeedInstrumentedTest {
         val media = MediaSettingsStore::class.java.getConstructor(Context::class.java).newInstance(context)
         assertTrue("media credential must be Keystore-sealed, not memory-only",
             media.setTmdbCredential(CredentialUpgradeWitness.MEDIA_CREDENTIAL))
-        // The store persists with apply(); a commit on the same file writes the
+        // An older release persists with apply(); a commit on the same file writes the
         // whole in-memory map synchronously before this process is replaced.
         assertTrue(context.getSharedPreferences("chunks_media_settings", Context.MODE_PRIVATE).edit().commit())
     }

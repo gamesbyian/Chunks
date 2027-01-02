@@ -92,10 +92,10 @@ jobs:
             shipped_sha256: e0221f211189489c2c8676693b7575232dc7c284d0ef4111823da6d8b84e20e4
             lock_key: linux_x86_64_sha256
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: chunks
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ${{ env.UPSTREAM_REPO }}
           ref: ${{ env.UPSTREAM_TAG }}
@@ -219,7 +219,7 @@ jobs:
           test -n "$pinned"
           echo "${pinned}  upstream/swig/${{ matrix.out }}/libtorrent4j.so" | sha256sum -c -
           mkdir out && cp upstream/swig/${{ matrix.out }}/libtorrent4j.so upstream/swig/${{ matrix.out }}/libtorrent4j.so.debug receipt.txt out/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: libtorrent4j-security-rebuild-${{ matrix.abi }}
           path: out/
@@ -236,10 +236,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: chunks
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: libtorrent4j-security-rebuild-*
           path: built

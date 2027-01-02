@@ -6,6 +6,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import io.github.gamesbyian.chunks.SharedSignInCopies
 import io.github.gamesbyian.chunks.storage.IndependentReadbackWitness
 import io.github.gamesbyian.chunks.storage.PinnedReadOnlyShare
 import io.github.gamesbyian.chunks.storage.PrivateShareFiles
@@ -57,7 +58,7 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
             }
             val root = PrivateShareFiles.prepare(folder(context))
             // A process can live for days, so app start alone would leave an old copy with passwords here.
-            io.github.gamesbyian.chunks.retireSharedSignIns(context)
+            SharedSignInCopies.retire(context)
             // The random suffix prevents misleading reuse across simultaneous
             // exports, while CREATE_NEW is the actual no-replace protection.
             // The provider also validates the *generated* basename on every
@@ -90,6 +91,7 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
                                 "Export bytes failed independent descriptor readback"))
                     }
                     syncDirectory(root)
+                    SharedSignInCopies.prepared(context, unique)
                     return requireNotNull(prepared)
                 } catch (failure: IOException) {
                     try { prepared?.close() } catch (cleanup: IOException) { failure.addSuppressed(cleanup) }
@@ -132,9 +134,15 @@ class OwnedDiagnosticExportProvider : ContentProvider() {
 
     private fun ownedFile(uri: Uri): File {
         val ctx = requireNotNull(context)
-        return PrivateShareFiles.file(uri, authority(ctx), folder(ctx)) {
+        val file = PrivateShareFiles.file(uri, authority(ctx), folder(ctx)) {
             VALID_NAME.matches(it) && mime(it) != null
         }
+        if (SharedSignInCopies.expired(file)) {
+            file.delete()
+            throw FileNotFoundException(tr("exports.owned_diagnostic_export_provider.this_copy_has_expired",
+                "This copy has expired. Share it from Chunks again."))
+        }
+        return file
     }
 
     override fun onCreate() = true

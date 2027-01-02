@@ -22,6 +22,9 @@ class PreferencesAssignmentStore(
         private val remoteActivationLock = Any()
         private val v1Hash = Regex("[0-9a-f]{40}")
         private const val REMOTE_FULL_BASELINE = "remote_full_identity_baseline_v1"
+        /** Which activation each baseline belongs to. Absent: the one from before activations were named. */
+        private const val REMOTE_ACTIVATION = "remote_baseline_activation_v1"
+        private const val REMOTE_FULL_ACTIVATION = "remote_full_baseline_activation_v1"
         private val fullDigest = Regex("[0-9a-f]{64}")
         /** A stable, non-reversible file/key name for an environment ID (no endpoint or user in storage names). */
         internal fun digest(environment: String): String =
@@ -45,23 +48,31 @@ class PreferencesAssignmentStore(
         } catch (_: RuntimeException) { false }
     }
 
-    internal fun remoteBaselineComplete(): Boolean = try {
-        prefs.getBoolean(REMOTE_BASELINE, false) && epoch() != null
+    /** Whether the jobs already present when [activation] began have been recorded as not to be managed. */
+    internal fun remoteBaselineComplete(activation: String): Boolean =
+        baselineComplete(REMOTE_BASELINE, REMOTE_ACTIVATION, activation) && epoch() != null
+
+    private fun baselineComplete(done: String, owner: String, activation: String): Boolean = try {
+        prefs.getBoolean(done, false) &&
+            (prefs.getString(owner, null) ?: RemoteSeeding.EnforcementSwitch.UNNAMED_ACTIVATION) == activation
     } catch (_: RuntimeException) { false }
 
     /**
-     * Preserve every occupied assignment, including unreadable records and
+     * Each activation applies only to jobs that arrive after it. Every job present now and never recorded before is
+     * kept unmanaged. Preserve every occupied assignment, including unreadable records and
      * unresolved Stop markers. Publish the exact baseline and epoch together.
      */
-    internal fun establishRemoteBaseline(ms: Long, roster: List<String>, ownerCurrent: () -> Boolean): Boolean {
+    internal fun establishRemoteBaseline(ms: Long, roster: List<String>, activation: String, ownerCurrent: () -> Boolean): Boolean {
         if (ms < 0L || !ownerCurrent() || roster.any { !v1Hash.matches(it) } ||
             roster.toSet().size != roster.size) return false
         return synchronized(remoteActivationLock) {
             try {
-                if (prefs.contains(REMOTE_BASELINE) || !ownerCurrent()) return@synchronized false
+                // An earlier baseline that cannot be read throws here and is never replaced.
+                prefs.getBoolean(REMOTE_BASELINE, false)
+                if (remoteBaselineComplete(activation) || !ownerCurrent()) return@synchronized false
                 val now = epoch()
                 if (now == null && prefs.contains("epoch")) return@synchronized false
-                val transaction = prefs.edit().putBoolean(REMOTE_BASELINE, true)
+                val transaction = prefs.edit().putBoolean(REMOTE_BASELINE, true).putString(REMOTE_ACTIVATION, activation)
                 if (now == null) transaction.putLong("epoch", ms)
                 val unmanaged = encode(SeedingController.Assignment(null, null, null))
                 for (hash in roster) {
@@ -73,22 +84,22 @@ class PreferencesAssignmentStore(
         }
     }
 
-    internal fun fullBaselineComplete(): Boolean = try {
-        prefs.getBoolean(REMOTE_FULL_BASELINE, false)
-    } catch (_: RuntimeException) { false }
+    internal fun fullBaselineComplete(activation: String): Boolean =
+        baselineComplete(REMOTE_FULL_BASELINE, REMOTE_FULL_ACTIVATION, activation)
 
     /**
-     * v2 and hybrid jobs present when Smart Seeding first sees them stay unmanaged.
+     * v2 and hybrid jobs present when Smart Seeding first sees them in [activation] stay unmanaged.
      * This needs no clock, and also covers accounts whose v1 baseline is older.
      */
-    internal fun establishFullBaseline(roster: List<String>, ownerCurrent: () -> Boolean): Boolean {
+    internal fun establishFullBaseline(roster: List<String>, activation: String, ownerCurrent: () -> Boolean): Boolean {
         if (!ownerCurrent() || roster.toSet().size != roster.size || roster.any {
                 io.github.gamesbyian.chunks.model.TorrentIdentity.decode(it)?.storedIdentity() != it &&
                     !fullDigest.matches(it) }) return false
         return synchronized(remoteActivationLock) {
             try {
-                if (prefs.contains(REMOTE_FULL_BASELINE) || !ownerCurrent()) return@synchronized false
-                val transaction = prefs.edit().putBoolean(REMOTE_FULL_BASELINE, true)
+                prefs.getBoolean(REMOTE_FULL_BASELINE, false)
+                if (fullBaselineComplete(activation) || !ownerCurrent()) return@synchronized false
+                val transaction = prefs.edit().putBoolean(REMOTE_FULL_BASELINE, true).putString(REMOTE_FULL_ACTIVATION, activation)
                 val unmanaged = encode(SeedingController.Assignment(null, null, null))
                 for (hash in roster) if (!prefs.contains("a:$hash")) transaction.putString("a:$hash", unmanaged)
                 ownerCurrent() && transaction.commit()

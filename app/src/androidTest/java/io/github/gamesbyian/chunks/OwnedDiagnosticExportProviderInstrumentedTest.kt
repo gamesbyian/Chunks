@@ -54,6 +54,21 @@ class OwnedDiagnosticExportProviderInstrumentedTest {
         } catch (_: Exception) { }
     }
 
+    @Test fun aCopyWithReadablePasswordsCanBeReadForAnHourAndNotAfterwards() {
+        val uri = publishOwnedExportFixture(context, "chunks-setup-with-passwords.json", "{}".toByteArray())
+        val file = File(root, requireNotNull(uri.lastPathSegment))
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java)
+        assertTrue("its deletion is planned", jobs.getPendingJob(SharedSignInCopies.JOB_ID) != null)
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 55 * 60_000L))
+        context.contentResolver.openInputStream(uri).use { assertEquals(2, requireNotNull(it).readBytes().size) }
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 61 * 60_000L))
+        try {
+            context.contentResolver.openInputStream(uri)?.close()
+            fail("An expired copy was readable")
+        } catch (_: FileNotFoundException) { }
+        assertTrue(!file.exists())
+    }
+
     @Test fun maximumAcceptedNameAlwaysReturnsReadableUniqueContentUri() {
         // Before the bounded-name fix a valid 160-character stem + UUID made
         // a file which the same provider refused to reopen.

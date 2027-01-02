@@ -28,7 +28,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: python3 -m py_compile tools/seedhost_magnet_readonly_forensics.py tools/seedhost_magnet_twoarg_control_once.py tools/seedhost_magnet_rutorrent_form_once.py
 
   live-rutorrent-reference:
@@ -41,7 +41,7 @@ jobs:
       CHUNKS_LIVE_RTORRENT_USER: ${{ secrets.rtorrent_user }}
       CHUNKS_LIVE_RTORRENT_PASS: ${{ secrets.rtorrent_pass }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Compile fixed-scope safe runner
         run: python3 -m py_compile tools/seedhost_magnet_readonly_forensics.py tools/seedhost_magnet_twoarg_control_once.py tools/seedhost_magnet_rutorrent_form_once.py
       - name: ruTorrent live magnet reference with exact-hash peer and piece evidence

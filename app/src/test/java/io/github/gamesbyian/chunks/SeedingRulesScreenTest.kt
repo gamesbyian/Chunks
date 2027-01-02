@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -56,6 +57,11 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("New rule").assertExists()
     }
 
+    /** Saving runs off the main thread; the screen says "Saved." once the store has it. */
+    private fun awaitSaved(ready: (SeedingRuleStore.Snapshot) -> Boolean) = rule.waitUntil(5_000) {
+        ready(SeedingRuleStore(context).load()) && rule.onAllNodesWithText("Saved.").fetchSemanticsNodes().isNotEmpty()
+    }
+
     @Test fun createAScopedRuleWithExactUnitsAndItPersists() {
         rule.setContent { ChunksTheme { Surface(color = ChunksColors.Background) { SeedingRulesScreen(environments) {} } } }
         rule.onNodeWithText("What these rules do today").assertExists()
@@ -71,6 +77,7 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText(box.label).performScrollTo().performClick()
         rule.onRoot().captureRoboImage("build/chunks-visual/seeding-editor.png")
         rule.onNodeWithText("Save rule").performScrollTo().assertIsEnabled().performClick()
+        awaitSaved { it.rules.size == 1 }
         rule.onNodeWithText("1. Iptorrents · Ratio 1.00 · 24 kbit/s").assertExists()
         rule.onNodeWithText("Applies to: On this device").assertExists()
         rule.onNodeWithText("Local: matching future additions only").assertExists()
@@ -149,7 +156,7 @@ class SeedingRulesScreenTest {
         assertTrue(store.load().defaults.containsKey(SeedingEnvironment.LOCAL_ID))
         rule.onNodeWithText("Reset to automatic").performScrollTo().performClick()
         rule.onNodeWithText("Confirm reset").performClick()
-        assertFalse(store.load().defaults.containsKey(SeedingEnvironment.LOCAL_ID))
+        awaitSaved { !it.defaults.containsKey(SeedingEnvironment.LOCAL_ID) }
     }
 
     @Test
@@ -203,12 +210,13 @@ class SeedingRulesScreenTest {
         rule.onNodeWithText("Save rule").performScrollTo().assertIsNotEnabled()
         field("Upload limit").performScrollTo().performTextReplacement("")
         rule.onNodeWithText("Save rule").performScrollTo().performClick()
+        awaitSaved { it.rules.size == 1 }
         rule.onNodeWithText("Delete…").performScrollTo().performClick()
         rule.onNodeWithText("Keep").performClick()
         assertEquals(1, SeedingRuleStore(context).load().rules.size)
         rule.onNodeWithText("Delete…").performScrollTo().performClick()
         rule.onNodeWithText("Delete rule").performClick()
-        assertTrue(SeedingRuleStore(context).load().rules.isEmpty())
+        awaitSaved { it.rules.isEmpty() }
     }
 
     @Test fun tryingARuleShowsWhichSavedRuleWinsWhereTheyOverlapBeforeSaving() {
@@ -406,8 +414,8 @@ class SeedingRulesScreenTest {
         assertEquals("reviewing changes nothing", ratio2, assignments.getValue("a").policy)
         rule.onNodeWithText("Save this rule and change the limits of 2 existing transfers on $local?").performScrollTo().assertExists()
         rule.onNodeWithText("Save and apply").performScrollTo().performClick()
-        rule.waitUntil(10_000) { assignments.getValue("a").policy != ratio2 }
-        rule.waitForIdle()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Changed the limits of 2 existing transfers on $local", substring = true)
+            .fetchSemanticsNodes().isNotEmpty() }
         val saved = SeedingRuleStore(context).load().rules.single()
         assertEquals(java.math.BigDecimal("1"), saved.policy.ratioGoal)
         listOf("a", "b").forEach {

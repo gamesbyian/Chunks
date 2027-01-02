@@ -24,7 +24,7 @@ class ChunksApplication : Application() {
         java.net.Authenticator.setDefault(io.github.gamesbyian.chunks.rpc.ProxySignIns.authenticator)
         io.github.gamesbyian.chunks.model.TransferActionLog.sink = TransferActionStore.shared(this)
         configureSelectionToolbar(resources.configuration)
-        Thread { retireSharedSignIns(this) }.start()
+        Thread { SharedSignInCopies.retire(this) }.start()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

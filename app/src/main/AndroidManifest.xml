@@ -30,6 +30,7 @@
     <application
         android:name=".ChunksApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:requestLegacyExternalStorage="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:label="@string/chunks_app_name"
@@ -56,6 +57,11 @@
         <!-- O097: opt-in, per-client background reads of saved remote clients. Never changes a transfer. -->
         <service
             android:name=".RemoteBackgroundMonitorJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Deletes the private copy of a shared file with readable passwords when its hour is over. -->
+        <service
+            android:name=".SharedSignInCopiesJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- O043: the end of a timed switch to a saved client's alternative limits, only after the person chose a time. -->

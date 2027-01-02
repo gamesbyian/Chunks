@@ -45,6 +45,9 @@ class ChunksMedia private constructor(context: Context) {
     val settingsStore = MediaSettingsStore(app)
     private val loadedSettings = MutableStateFlow<MediaPrivacySettings?>(null)
     internal val observedSettings = loadedSettings.asStateFlow()
+    private val unsaved = MutableStateFlow(false)
+    /** True while storage has not confirmed the last settings or key change, so a restart would undo it. */
+    internal val settingsUnsaved = unsaved.asStateFlow()
     private val settingsLock = Any()
     private val settingsDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val settingsEdits = CoroutineScope(SupervisorJob() + settingsDispatcher)
@@ -131,8 +134,9 @@ class ChunksMedia private constructor(context: Context) {
     }
     private fun lazyDisk() = artworkDisk
 
-    private fun currentSettings(): MediaPrivacySettings = synchronized(settingsLock) {
-        loadedSettings.value ?: settingsStore.load().also { loadedSettings.value = it }
+    // Saving holds the lock; a loaded snapshot already has whatever that save turns off.
+    private fun currentSettings(): MediaPrivacySettings = loadedSettings.value ?: synchronized(settingsLock) {
+        loadedSettings.value ?: settingsStore.load().also { loadedSettings.value = it; unsaved.value = settingsStore.unconfirmed() }
     }
 
     /** Call off the main thread. */
@@ -143,36 +147,57 @@ class ChunksMedia private constructor(context: Context) {
         changeSettings(edit)
     }
 
-    internal suspend fun enableOnlineLookup() {
+    /** False when it stays off because the choice could not be saved. */
+    internal suspend fun enableOnlineLookup(): Boolean =
         withContext(settingsDispatcher) { changeSettings { it.copy(onlineLookupConsent = true) } }
+
+    /** Tries again to save the last settings or key change exactly as it was asked for. */
+    internal suspend fun retryUnsavedSettings(): Boolean = withContext(settingsDispatcher) {
+        var saved = false
+        applyChange { settingsStore.retry().also { saved = it } }
+        if (saved) providerKeyChanged(TmdbProvider.ID)
+        saved
     }
 
     internal suspend fun updateReviewedSettings(expected: MediaPrivacySettings, target: MediaPrivacySettings): Boolean =
-        withContext(settingsDispatcher) {
-            changeSettings { prior -> target.takeIf { prior == expected } } && settingsStore.load() == target
-        }
+        withContext(settingsDispatcher) { changeSettings { prior -> target.takeIf { prior == expected } } }
 
     fun updateSettings(s: MediaPrivacySettings) {
         changeSettings { s }
     }
 
-    private fun changeSettings(edit: (MediaPrivacySettings) -> MediaPrivacySettings?): Boolean {
+    /** Blocking. True when the edit was accepted and durably saved. */
+    private fun changeSettings(edit: (MediaPrivacySettings) -> MediaPrivacySettings?): Boolean = applyChange { prior ->
+        val next = edit(prior) ?: return@applyChange false
+        // Withdrawals hold from here, however long storage takes; permissions wait for it.
+        loadedSettings.value = MediaSettingsStore.whileUnconfirmed(prior, next)
+        settingsStore.save(next)
+    }
+
+    private fun applyChange(save: (MediaPrivacySettings) -> Boolean): Boolean {
         // Initial lazy disk loading and revocable-consent writes are atomic with
         // respect to each other. A racing first reader must never restore an
         // older, already-revoked online provider consent snapshot in memory.
+        val saved: Boolean
         val (old, s) = synchronized(settingsLock) {
             val prior = loadedSettings.value ?: settingsStore.load()
-            val next = edit(prior) ?: return false
-            settingsStore.save(next)
-            loadedSettings.value = next
-            prior to next
+            saved = save(prior)
+            val now = settingsStore.load()
+            loadedSettings.value = now
+            unsaved.value = settingsStore.unconfirmed()
+            prior to now
         }
+        if (saved || s != old) announce(old, s)
+        return saved
+    }
+
+    private fun announce(old: MediaPrivacySettings, s: MediaPrivacySettings) {
         // A display-only change must not trigger artwork downloads or automatic provider lookups.
         if (s != old && old.copy(showSimilarTransfers = s.showSimilarTransfers,
                 similarSameEnvironmentOnly = s.similarSameEnvironmentOnly,
                 similarPreviewCount = s.similarPreviewCount) == s) {
             if (controllerLazy.isInitialized()) controller.onSimilarDisplayChanged()
-            return true
+            return
         }
         val withdrawn = old.onlineLookupConsent && !s.onlineLookupConsent
         val newlyAvailableArtwork = (!old.downloadArtwork && s.downloadArtwork) ||
@@ -188,17 +213,23 @@ class ChunksMedia private constructor(context: Context) {
             else controller.onSettingsChanged()
         }
         refreshInventorySessions()
-        return true
     }
 
-    fun setProviderKey(provider: String, value: String?) {
-        if (provider == TmdbProvider.ID) {
-            settingsStore.setTmdbCredential(value)
-            service.resetProviderPause(provider)
-            // A newly configured provider can fill artwork on already-confirmed assignments.
-            if (controllerLazy.isInitialized()) controller.onProviderConfigurationChanged()
-            refreshInventorySessions()
+    /** Blocking. True when a new key was durably saved; see [settingsUnsaved] for a removal storage did not confirm. */
+    fun setProviderKey(provider: String, value: String?): Boolean {
+        if (provider != TmdbProvider.ID) return false
+        val saved = synchronized(settingsLock) {
+            settingsStore.setTmdbCredential(value).also { unsaved.value = settingsStore.unconfirmed() }
         }
+        providerKeyChanged(provider)
+        return saved
+    }
+
+    private fun providerKeyChanged(provider: String) {
+        service.resetProviderPause(provider)
+        // A newly configured provider can fill artwork on already-confirmed assignments.
+        if (controllerLazy.isInitialized()) controller.onProviderConfigurationChanged()
+        refreshInventorySessions()
     }
 
     // The service serializes cache deletion with cache commits, independently of provider I/O.

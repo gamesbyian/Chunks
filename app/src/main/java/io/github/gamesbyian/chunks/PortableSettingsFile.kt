@@ -546,7 +546,7 @@ private fun SeedingPart(entries: List<PortableSeedingRules.Entry>) {
                         saved.unreadable -> tr("portable_settings_file.the_saved_seeding_rules_could_not_be",
                             "The saved seeding rules could not be read, so nothing was added.")
                         added.isEmpty() -> tr("portable_settings_file.these_rules_are_already_saved", "These rules are already saved.")
-                        store.save(saved.copy(rules = saved.rules + added)) ->
+                        store.update { now -> now.takeUnless { it.unreadable }?.copy(rules = now.rules + added) } ->
                             tr("portable_settings_file.added_rules_that_apply_to_no_client",
                                 "Added {addedCount} rules that apply to no client yet. Edit each one in Smart Seeding to choose " +
                                 "clients.",

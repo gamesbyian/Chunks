@@ -245,6 +245,18 @@ class CiDispatchRelevance(unittest.TestCase):
                 self.assertFalse(dispatches_for_changed_paths(dev, (path,)))
                 self.assertTrue(dispatches_for_changed_paths(docs, (path,)))
 
+    def test_vendored_aya_code_builds_the_app_and_its_checker_runs_offline(self):
+        dev = workflow("development-check.yml")
+        docs = workflow("documentation-validation.yml")
+        self.assertIn('project(":aya").projectDir = file("third_party/aya")', (WORKFLOWS.parents[1] / "settings.gradle.kts").read_text())
+        for path in ("third_party/aya/src/main/java/dev/aya/android/AyaOutputImport.kt", "third_party/aya/build.gradle.kts",
+                     "third_party/aya/PIN.md"):
+            with self.subTest(path=path):
+                self.assertTrue(dispatches_for_changed_paths(dev, (path,)))
+        self.assertTrue(dispatches_for_changed_paths(docs, ("tools/check_aya_pin.py",)))
+        for source in (dev, docs):
+            self.assertIn("python3 tools/check_aya_pin.py", source)
+
     def test_cancellation_review_precedes_expensive_parallel_qualification(self):
         command = ("run: time python3 tools/check_coroutine_cancellation.py "
                    "--reviews tools/coroutine_cancellation_reviews.json")

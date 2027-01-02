@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.gamesbyian.chunks.engine.LocalInventoryDetailDemand
+import io.github.gamesbyian.chunks.engine.LocalSavingProblem
 import io.github.gamesbyian.chunks.engine.LocalTransferStatus
 import io.github.gamesbyian.chunks.model.EnvironmentAvailability
 import io.github.gamesbyian.chunks.model.EnvironmentId
@@ -1148,6 +1149,9 @@ internal fun CombinedTransfersScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(top = 4.dp))
         }
+        if (localPrivacy.mayShow && inventory.savingProblem != null) item(key = "local-saving-problem") {
+            LocalSavingNotice(inventory.savingProblem)
+        }
         // One compact row: live search plus disclosure controls, following
         // the environment chips. Batch and filter panels are still the same
         // exact-account safety-gated sections; these icons only reveal them.
@@ -2169,6 +2173,8 @@ internal class CombinedLocalInventory {
     var localObservedAt by mutableStateOf<Long?>(null)
     var detailsRequested by mutableStateOf(LocalInventoryDetailDemand())
         private set
+    var savingProblem by mutableStateOf<LocalSavingProblem?>(null)
+        private set
     val untouched get() = !localRunning && !localConfirmed
     fun read() = CombinedLocalRead(localFrame, localConfirmed, localRunning, localObservedAt)
 
@@ -2186,6 +2192,7 @@ internal class CombinedLocalInventory {
         val fence = LocalMutationFence.revision
         if (!fence.isCurrent(observation.revision)) return
         localRunning = observation.inventory.enginePresent
+        savingProblem = observation.inventory.savingProblem
         if (!localRunning) {
             // The engine went away: nothing here is live any more.
             localConfirmed = false

@@ -228,7 +228,7 @@ internal class LiveSeedingDryRunSource(
         // This exact account's own assignment store, read for exactly the transfers checked.
         val assignment = frozen(context, environment, listed.transfers.map { it.infoHash })
         val store = PreferencesAssignmentStore(context, environment)
-        val enforced = RemoteSeeding.EnforcementSwitch(context).enabled(environment) && store.remoteBaselineComplete()
+        val enforced = RemoteSeeding.EnforcementSwitch(context).activation(environment)?.let(store::remoteBaselineComplete) == true
         return SeedingDryRunRead.Ready(SeedingDryRunSnapshot(listed.transfers, listed.listed, listed.unreadable,
             if (enforced) store else null, assignment))
     }

@@ -142,10 +142,26 @@ class PortableSignInsTest {
         val file = OwnedDiagnosticExportProvider.folder(app).listFiles()!!.single()
         assertTrue(file.name, file.name.startsWith("chunks-setup-with-passwords-"))
         assertEquals(expected(Triple(1, "bob", "bob-secret")), file.readText())
-        retireSharedSignIns(app)
+        val uri = io.github.gamesbyian.chunks.storage.PrivateShareFiles.uri(OwnedDiagnosticExportProvider.authority(app), file.name)
+        val provider = org.robolectric.Robolectric.setupContentProvider(OwnedDiagnosticExportProvider::class.java)
+        val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
+        val planned = requireNotNull(jobs.getPendingJob(SharedSignInCopies.JOB_ID))
+        assertEquals(60 * 60_000L, planned.minLatencyMillis)
+        assertTrue("A reboot does not lose it", planned.isPersisted)
+        // A receiving app that is slow, but inside the hour, still gets the whole file.
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 55 * 60_000L))
+        SharedSignInCopies.retire(app)
+        assertFalse(SharedSignInCopies.expired(file))
+        assertFalse("made while an older copy was being deleted", SharedSignInCopies.expired(file, file.lastModified() - 1_000))
+        assertTrue("a clock set far back", SharedSignInCopies.expired(file, file.lastModified() - 60 * 60_000L))
         assertTrue("the receiving app still needs it", file.exists())
+        // After that it cannot be opened, even if Android has not run the deletion yet.
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 61 * 60_000L))
+        assertTrue(runCatching { provider.getType(uri) }.exceptionOrNull() is java.io.FileNotFoundException)
+        assertFalse(file.exists())
+        file.writeText("{}")
         File(file.parentFile, "chunks-setup-other.json").writeText("{}")
-        retireSharedSignIns(app, now = System.currentTimeMillis() + 3 * 60 * 60_000L)
+        SharedSignInCopies.retire(app, now = System.currentTimeMillis() + 3 * 60 * 60_000L)
         assertEquals(listOf("chunks-setup-other.json"), file.parentFile!!.list()!!.toList())
         // A long-lived process also retires an old copy when it prepares the next export.
         val old = File(file.parentFile, "chunks-setup-with-passwords-0.json").apply { writeText("{}") }

@@ -36,6 +36,9 @@ internal class LocalFileLayouts(states: LocalRegistrationStates, private val pro
     /** No transfer has a layout in doubt, so the files of all of them are known. */
     val allSettled: Boolean get() = unresolved.isEmpty() && indeterminate.isEmpty() && staged.isEmpty()
 
+    /** Transfers that save nothing until a restart reads which layout is theirs. */
+    val indeterminateCount: Int get() = indeterminate.size
+
     /** Why [key]'s layout forbids a start or a change, before its files are looked at. */
     fun problem(key: String): String? = when {
         isUnsettled(key) -> savingUnconfirmed

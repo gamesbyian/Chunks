@@ -170,11 +170,5 @@ internal fun SuppliedSignInsNote(setup: PortableSetup.Parsed.Ok) {
 /** Names of files that hold readable secrets, so that a person can tell them apart. */
 internal fun signInFileName(name: String, secrets: Int) = if (secrets == 0) name else name.removeSuffix(".json") + SIGN_IN_SUFFIX + ".json"
 
-/** A receiving app reads a shared file soon after it opens. Copies with secrets do not stay in the private cache after that. */
-internal fun retireSharedSignIns(context: Context, olderThanMillis: Long = 60 * 60_000L, now: Long = System.currentTimeMillis()) {
-    OwnedDiagnosticExportProvider.folder(context).listFiles { file -> "$SIGN_IN_SUFFIX-" in file.name && now - file.lastModified() >= olderThanMillis }
-        ?.forEach { it.delete() }
-}
-
-private const val SIGN_IN_SUFFIX = "-with-passwords"
+internal const val SIGN_IN_SUFFIX = "-with-passwords"
 private const val TAG = "portable.sign_ins"

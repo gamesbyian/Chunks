@@ -11,6 +11,8 @@ import io.github.gamesbyian.chunks.model.TransferActionOrigin
 import io.github.gamesbyian.chunks.model.TransferActionResult
 import io.github.gamesbyian.chunks.model.TransferActionRule
 import android.content.Context
+import android.content.SharedPreferences
+import io.github.gamesbyian.chunks.ConfirmedPreferenceEdits
 import io.github.gamesbyian.chunks.ProtocolOperationKind
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
 import io.github.gamesbyian.chunks.ProtocolOperationReceipts
@@ -168,21 +170,9 @@ internal class ProtocolSeedingPort(
 
     fun holdFull() { fullHeld = true }
 
-    /**
-     * A v2 magnet's rule was chosen before its metadata could show the v1 topic of a hybrid. The same v2 topic
-     * then carries that explicit choice to the complete identity; no other record moves.
-     */
+    /** Records under a job's complete identity, following it from the one known before its metadata. */
     fun assignments(store: SeedingController.AssignmentStore) = object : SeedingController.AssignmentStore by store {
-        override fun get(infoHash: String): SeedingController.Assignment? {
-            val saved = store.get(infoHash)
-            if (saved != null && saved != SeedingController.Assignment(null, null, null)) return saved
-            val topic = full[infoHash]?.identity?.takeIf { it.v1 != null }?.v2 ?: return saved
-            val chosen = store.get(topic)?.takeIf {
-                it.source == SeedingResolution.Source.OVERRIDE && it.stopAttemptedReason == null &&
-                    it.stoppedByRule == null && !it.capPending
-            } ?: return saved
-            return if (store.replace(infoHash, saved, chosen)) chosen else saved
-        }
+        override fun get(infoHash: String) = completeIdentityAssignment(store, infoHash, full[infoHash]?.identity)
         override fun replace(infoHash: String, expected: SeedingController.Assignment?, next: SeedingController.Assignment) =
             store.replace(infoHash, expected, next)
     }
@@ -288,6 +278,31 @@ internal class ProtocolSeedingPort(
 }
 
 /**
+ * A v2 magnet's rule was chosen before its metadata could show the v1 topic of a hybrid. The same v2 topic
+ * then carries that explicit choice to the complete identity; no other policy moves.
+ *
+ * The complete identity is not a new job either: when Chunks left the job alone, or may already have acted on it,
+ * under the identity known before, it stays unmanaged under this one.
+ */
+internal fun completeIdentityAssignment(
+    store: SeedingController.AssignmentStore, infoHash: String, identity: io.github.gamesbyian.chunks.model.TorrentIdentity?
+): SeedingController.Assignment? {
+    val unmanaged = SeedingController.Assignment(null, null, null)
+    val saved = store.get(infoHash)
+    if (saved != null && saved != unmanaged) return saved
+    val topics = listOf(identity?.v2 ?: return saved, identity.v1 ?: return saved)
+    val chosen = store.get(topics[0])?.takeIf {
+        it.source == SeedingResolution.Source.OVERRIDE && it.stopAttemptedReason == null &&
+            it.stoppedByRule == null && !it.capPending
+    }
+    if (chosen != null) return if (store.replace(infoHash, saved, chosen)) chosen else saved
+    if (saved != null || topics.mapNotNull(store::get).none {
+            it.policy == null || it.stopAttemptedReason != null || it.stoppedByRule != null || it.capPending }) return saved
+    store.replace(infoHash, null, unmanaged)
+    return unmanaged
+}
+
+/**
  * Remote Smart Seeding for one exact authenticated rTorrent account, while
  * Chunks is open and connected. Off unless the person explicitly enables it
  * for that server; nothing runs (not even a read) otherwise.
@@ -301,28 +316,74 @@ internal object RemoteSeeding {
     class EnforcementSwitch(context: Context) {
         private val prefs = context.applicationContext
             .getSharedPreferences("chunks_remote_seeding_enforcement", Context.MODE_PRIVATE)
-        fun enabled(environment: String): Boolean = enabledKey(key(environment))
+
+        fun enabled(environment: String): Boolean = activation(environment) != null
+
+        /**
+         * Names the time [environment] was last turned on, or null while it is off. Turning it off and on again gives a
+         * new name, so work begun before cannot continue and the jobs present then are recorded afresh.
+         */
+        fun activation(environment: String): String? = activationOf(key(environment))
+        private fun activationOf(key: String): String? = saved()[key].takeIf { it == true }
+            ?.let { saved()[ACTIVATION + key] as? String ?: UNNAMED_ACTIVATION }
+
+        /** True only while the exact activation that is current now still is. */
         fun currentPreference(environment: String): () -> Boolean {
-            val preference = key(environment)
-            return { enabledKey(preference) }
+            val key = key(environment)
+            val activation = activationOf(key)
+            return { activation != null && activationOf(key) == activation }
         }
-        private fun enabledKey(preference: String): Boolean =
-            runCatching { prefs.getBoolean(preference, false) }.getOrDefault(false)
-        fun set(environment: String, on: Boolean): Boolean =
-            runCatching { prefs.edit().putBoolean(key(environment), on).commit() }.getOrDefault(false)
+
+        /**
+         * Blocking. True when durably saved. Turning off applies at once even if it is not; turning on never does.
+         * Saving the state it already has keeps its activation.
+         */
+        fun set(environment: String, on: Boolean): Boolean {
+            val key = key(environment)
+            return change { saved ->
+                when {
+                    !on -> saved - (ACTIVATION + key) + (key to false)
+                    saved[key] == true -> saved
+                    else -> saved + (key to true) + (ACTIVATION + key to java.util.UUID.randomUUID().toString())
+                }
+            }
+        }
+
         /** A new grant cannot manage jobs that arrived while enforcement was off. */
-        fun ariaActivation(authority: String): String? = try {
-            prefs.getString("aria:" + key(authority), null)?.takeIf { java.util.UUID.fromString(it).toString() == it }
+        fun ariaActivation(authority: String): String? = (saved()["aria:" + key(authority)] as? String)
+            ?.takeIf { try { java.util.UUID.fromString(it).toString() == it } catch (_: IllegalArgumentException) { false } }
+
+        /** Blocking. See [set]. */
+        fun setAriaCaps(authority: String, on: Boolean): Boolean {
+            val key = "aria:" + key(authority)
+            return change { if (on) it + (key to java.util.UUID.randomUUID().toString()) else it - key }
+        }
+
+        /** True while storage has not confirmed a change: after a restart a switch turned off could be on again. */
+        fun unconfirmed(): Boolean = edits.unconfirmed(prefs) != null
+
+        private fun saved(): Map<String, Any> = edits.read(prefs, ::decode).orEmpty()
+
+        private fun change(update: (Map<String, Any>) -> Map<String, Any>): Boolean = edits.edit(prefs, ::decode, update) { _, next ->
+            for (key in decode(prefs).orEmpty().keys - next.keys) remove(key)
+            for ((key, value) in next) if (value is Boolean) putBoolean(key, value) else putString(key, value as String)
+        }.saved
+
+        private fun decode(prefs: SharedPreferences): Map<String, Any>? = try {
+            prefs.all.mapNotNull { (key, value) -> value?.takeIf { it is Boolean || it is String }?.let { key to it } }.toMap()
         } catch (_: RuntimeException) { null }
 
-        fun setAriaCaps(authority: String, on: Boolean): Boolean = try {
-            val key = "aria:" + key(authority)
-            val edit = prefs.edit()
-            if (on) edit.putString(key, java.util.UUID.randomUUID().toString()) else edit.remove(key)
-            edit.commit().also { saved -> if (!saved && on) prefs.edit().remove(key).apply() }
-        } catch (_: RuntimeException) { false }
-
         private fun key(environment: String) = "on:" + PreferencesAssignmentStore.digest(environment)
+
+        internal companion object {
+            /** Turned on before activations were named. Its existing baseline still holds. */
+            const val UNNAMED_ACTIVATION = ""
+            private const val ACTIVATION = "activation:"
+            /** Until a change is saved, only what it leaves exactly as before still applies. */
+            private val edits = ConfirmedPreferenceEdits<Map<String, Any>> { before, after ->
+                before.filter { (key, value) -> after[key] == value }
+            }
+        }
     }
 
     enum class Tick {
@@ -378,7 +439,9 @@ internal object RemoteSeeding {
         val switch = EnforcementSwitch(context)
         val scope = "$authority:$activation:${read.policyScope(profileId)}"
         return run(context, protocolEnvironment(profileId), now, scope,
-            enabled = { switch.ariaActivation(authority) == activation }) { _, enabled ->
+            enabled = { switch.ariaActivation(authority) == activation },
+            // [scope] already names this activation.
+            activation = EnforcementSwitch.UNNAMED_ACTIVATION) { _, enabled ->
             Aria2SeedingPort(read, now, { ownerCurrent() && enabled() },
                 SeedingAddChoice.nativeStore(context, profileId), environment = profileId) { hash ->
                 receipts.reservePolicy(profileId, hash, ProtocolOperationKind.SMART_SEEDING)
@@ -389,23 +452,23 @@ internal object RemoteSeeding {
     private suspend fun run(context: Context, environment: String, nowMs: Long,
                     assignmentScope: String = environment,
                     enabled: () -> Boolean = EnforcementSwitch(context).currentPreference(environment),
+                    activation: String? = EnforcementSwitch(context).activation(environment),
                     port: (activationBaseline: Boolean, enabled: () -> Boolean) -> StopTrackingPort): Tick {
-        if (!enabled()) return Tick.NOT_RUN
-        val snapshot = SeedingRuleStore(context).load()
-        if (snapshot.unreadable) return Tick.NOT_RUN
+        if (activation == null || !enabled()) return Tick.NOT_RUN
+        val snapshot = SeedingRuleStore(context).forAutomation() ?: return Tick.NOT_RUN
         val store = PreferencesAssignmentStore(context, assignmentScope)
-        val needsBaseline = !store.remoteBaselineComplete()
+        val needsBaseline = !store.remoteBaselineComplete(activation)
         val engine = port(needsBaseline, enabled)
         try {
             if (needsBaseline) {
                 if (!engine.mayMutate()) return Tick.NOT_RUN
                 val roster = engine.transfers().map { it.infoHash }
-                if (!store.establishRemoteBaseline(nowMs, roster, engine::mayMutate)) return Tick.NOT_RUN
+                if (!store.establishRemoteBaseline(nowMs, roster, activation, engine::mayMutate)) return Tick.NOT_RUN
                 return Tick.NO_WRITE
             }
-            // Until this account's v2 and hybrid jobs have been recorded once, none of them is managed.
-            if (engine is ProtocolSeedingPort && !store.fullBaselineComplete()) engine.fullRoster()?.let {
-                if (engine.mayMutate()) store.establishFullBaseline(it, engine::mayMutate)
+            // Until this activation has recorded the v2 and hybrid jobs it found, none of them is managed.
+            if (engine is ProtocolSeedingPort && !store.fullBaselineComplete(activation)) engine.fullRoster()?.let {
+                if (engine.mayMutate()) store.establishFullBaseline(it, activation, engine::mayMutate)
                 engine.holdFull()
             }
             SeedingController(engine, when (engine) {
