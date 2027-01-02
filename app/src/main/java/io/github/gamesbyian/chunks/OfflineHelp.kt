@@ -215,6 +215,7 @@ internal fun OfflineHelpPanel() {
                 .semantics { stateDescription = if (open) tr("common.expanded", "Expanded") else tr("common.collapsed", "Collapsed") }
         ) { Text(if (open) tr("offline_help.hide_help", "Hide help") else tr("offline_help.help_on_this_device", "Help on this device")) }
         if (!open) return@Column
+        ExploreChunksEntry()
         AskYourAgent(tr("offline_help.help_on_this_device", "Help on this device"))
         var query by remember { mutableStateOf("") }
         OutlinedTextField(query, { query = it.take(128); topic = null }, singleLine = true,
