@@ -58,7 +58,10 @@ class LocalV2DiskCheckTest {
     @get:Rule val temp = TemporaryFolder()
     private val engines = ArrayList<LocalTorrentEngine>()
 
-    @Before fun native() = DesktopLibtorrent.ensureLoaded()
+    @Before fun native() {
+        DesktopLibtorrent.ensureLoaded()
+        io.github.gamesbyian.chunks.clearLocalMutationFence()
+    }
     @After fun stop() { engines.forEach { runCatching { it.close() } } }
 
     private fun engine(state: File? = null) = LocalTorrentEngine(LocalEngineConfig(listenInterfaces = "127.0.0.1:0",

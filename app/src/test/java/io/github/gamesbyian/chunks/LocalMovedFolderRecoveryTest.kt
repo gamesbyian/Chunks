@@ -148,6 +148,6 @@ class LocalMovedFolderRecoveryTest {
             rule.onNodeWithTag(ChunksSemantics.DETAILS_MOVED_FOLDER_OUTCOME)
                 .assertTextContains("Another change to this device's transfers is in progress", substring = true)
             assertEquals(listOf("find"), calls.toList())
-        } finally { fence.settledMutation() }
+        } finally { clearLocalMutationFence() }
     }
 }

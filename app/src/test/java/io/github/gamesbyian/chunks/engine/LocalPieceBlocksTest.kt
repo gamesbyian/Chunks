@@ -15,12 +15,7 @@ class LocalPieceBlocksTest {
 
     @Test fun aSingleNativePeerSuppliesBlocksBeforeThePieceVerifies() {
         DesktopLibtorrent.ensureLoaded()
-        // The fence is process-wide and refuses this read while held. An earlier test in the same JVM may
-        // have settled a change without ever listing afterwards, so start from an observed, clear fence.
-        io.github.gamesbyian.chunks.LocalMutationFence.revision.let {
-            it.settledMutation()
-            it.acceptObservation(it.snapshot(), emptyList<LocalTransferStatus>())
-        }
+        io.github.gamesbyian.chunks.clearLocalMutationFence()
         val original = temp.newFile("blocks.bin").apply { writeBytes(kotlin.random.Random(12).nextBytes(524288)) }
         val torrent = TorrentBuilder().path(original).pieceSize(262144)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
