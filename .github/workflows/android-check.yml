@@ -21,6 +21,7 @@ on:
       - "*.gradle.kts"
       - "gradle.properties"
       - "tools/ci_jvm_two_forks.init.gradle"
+      - "tools/ci_stalled_test_stacks.sh"
       - "tools/ci_foundation_dependency_witness.init.gradle"
       - "tools/refresh_foundation_dependency_cache.sh"
       - "tools/retry_gradle_maven_central_429.sh"
@@ -140,6 +141,10 @@ jobs:
           # still allow both existing JVM test forks without competing with extra build work.
           free -m
           nproc
+          # A hung test otherwise ends at the job's limit with no trace of where it stood. Only stack frames are printed.
+          bash tools/ci_stalled_test_stacks.sh 2400 &
+          watch=$!
+          trap 'pkill -P "$watch" || true; kill "$watch" 2>/dev/null || true' EXIT
           if ! bash tools/retry_gradle_maven_central_429.sh --no-daemon \
             -Pkotlin.daemon.jvmargs=-Xmx6g --max-workers=2 \
             --init-script tools/ci_jvm_two_forks.init.gradle :app:testDebugUnitTest :app:assembleDebug; then

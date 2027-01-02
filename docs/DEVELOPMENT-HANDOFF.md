@@ -43,13 +43,15 @@ What changed and who owns it now: [result](V1-ENGINEERING-CONSOLIDATION.md#post-
 - `LocalTorrentClientTest.replacingAnIdenticalStoppedJob…` also failed on a hosted runner. Its fixture added a job again before libtorrent had let go of the removed one. Fixed in the test. It also showed that Add gave the wrong reason at that moment; that is corrected.
 - `LocalZipPasswordPanelTest.aFoldersZipsCanBeOpenedAsOneArchive` did not wait for the second ZIP's review. Fixed in the test.
 - `LateRouteFullIdentityTest` takes about 17 seconds for each metadata exchange, on main too, against a 30-second limit, so a busy machine can exceed it. Not changed; the cause of the 17 seconds is unknown.
-- `RemoteFilesOnThisDeviceTest.aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain` timed out once under load and passes alone. Cause unknown.
+- `RemoteFilesOnThisDeviceTest.aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain` sometimes waits out its 10 seconds, though it normally takes under one. Probably the older Compose test rule (below): 1 of 40 fresh starts failed with it, none of 40 with the newer one, which it now uses. That is too few to be sure.
 
 **Open**
 - `RemoteCreateSeedTest.delugeSeedsTheUploadAndAnswersAsAPeer` failed twice on a hosted runner (53235564961), then passed there on main and on #4891, and passes locally. Cause unknown; the log now names what Deluge answered.
 - `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once more on a hosted runner (#4888). They pass locally, in the full run too. Cause unknown.
 - `LocalStoppedSwarmInstrumentedTest.reorderedV1DonorRepairs…` failed once on a hosted emulator (53254530968): the second peer did not finish within 30 seconds. The same app code had passed there an hour before. The same exchange on a desktop took at most half a second in 82 and 83 tries, on main and on #4895. Cause unknown; the test now reports both sides when it times out.
-- 88 test files still use Compose's older test rule. It can resume a coroutine on a network thread, which the app never does. That made `RememberedReconnectTest` fail (4 of 40 fresh starts; none of 60 with the newer rule). Move others when they are touched or fail the same way.
+- A hosted JVM run (53264615663, first attempt) was stopped at the 45-minute limit without a failure; passing runs take 29 to 37. Cause unknown. The second attempt finished, and no test stalled locally. CI now prints where test threads stand after 40 minutes (`tools/ci_stalled_test_stacks.sh`).
+- `LocalRequiredRouteEngineTest` failed once on a hosted runner and 1 of 16 times locally, because the file could arrive between two looks at the connected addresses. It did not show use of a wrong route. The test now slows that transfer down, as its earlier steps do.
+- 87 test files still use Compose's older test rule. It can resume a coroutine on a network thread, which the app never does. That made `RememberedReconnectTest` fail (4 of 40 fresh starts; none of 60 with the newer rule). Move others when they are touched or fail the same way.
 - 96 of the 300 anchors in `tools/invariant_controls.json` no longer match the source. None were broken by this work, and those controls do not run until they are repaired.
 - Measured profiling comes first for screen-off work (I5), rTorrent sign-in round trips (I6), language start-up (I11) and RPC cancellation and first frame (F).
 
