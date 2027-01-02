@@ -1,4 +1,4 @@
-{"catalog":"en-76c6658e4fdb","messages":{
+{"catalog":"en-c13edfbf4bb1","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -1064,6 +1064,8 @@
 "combined_selected_file_search.select_all_shown":["Select all {allCount} shown","CombinedSelectedFileSearch",0,1],
 "combined_selected_file_search.some_selected_transfers_are_hidden_clear_the":["Some selected transfers are hidden. Clear the selection before finding files.","CombinedSelectedFileSearch",0],
 "combined_selected_file_search.unable_to_verify_both_remote_file_observations":["Unable to verify both remote file observations","CombinedSelectedFileSearch",0],
+"combined_selection_actions.finish_selecting":["Done selecting","CombinedSelectionActions",0],
+"combined_selection_actions.select_all_shown":["Select all shown ({count})","CombinedSelectionActions",0,1],
 "combined_transfer_card.collapse_transfer":["Collapse transfer","CombinedTransferCard",0],
 "combined_transfer_card.details":["Details","CombinedTransferCard",0],
 "combined_transfer_card.details_for":["Details for {spoken}","CombinedTransferCard (spoken)",0,1],
@@ -1073,6 +1075,7 @@
 "combined_transfer_card.open":["Open {spoken}","CombinedTransferCard",0,1],
 "combined_transfer_card.open_full_transfer_details":["Open full transfer details","CombinedTransferCard",0],
 "combined_transfer_card.select":["Select {spoken}","CombinedTransferCard (spoken)",0,1],
+"combined_transfer_card.select_for_batch":["Select transfer for a batch","CombinedTransferCard",0],
 "combined_transfer_grouping.shown":["{name} · {count} shown","CombinedTransferGrouping",0,1],
 "combined_transfer_grouping.status_needs_refresh":["Status needs refresh","CombinedTransferGrouping",0],
 "combined_transfers_parts.1_client_included":["1 client included","CombinedTransfersParts",0],
