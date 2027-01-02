@@ -121,6 +121,8 @@ class LocalZipPasswordPanelTest {
             settle("ZIP 1 of 3")
             assertTrue("one ZIP alone in its folder", rule.onAllNodesWithTag("chunks.local.zip.pack").fetchSemanticsNodes().isEmpty())
             rule.onNodeWithText("Next ZIP").performScrollTo().performClick()
+            // The offer comes with the second ZIP's own review, which is read off the main thread.
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag("chunks.local.zip.pack").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("chunks.local.zip.pack").performScrollTo().performClick()
         }
         openSecond()

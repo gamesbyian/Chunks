@@ -2365,7 +2365,9 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         when (val reservation = checkedPayloadReservations.reserve(key, saveDirectory, paths)) {
             LocalCheckedPayloadReservations.Result.Reserved -> Unit
             is LocalCheckedPayloadReservations.Result.Refused ->
-                return LocalAddResult.Refused(tr("engine.local_torrent_engine.nothing_added",
+                // The removed job still holds these paths. "Delete files" keeps the plain reason: nothing was kept.
+                return if (key in retiredNativeHandles && !pendingNativeDeletions.containsKey(key)) previousRemoveUnfinished()
+                else LocalAddResult.Refused(tr("engine.local_torrent_engine.nothing_added",
                     "{problem}. Nothing added.",
                     reservation.problem))
         }
@@ -2429,11 +2431,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredNativeHandles)
-            return LocalAddResult.Refused(
-                tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
-                    "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
-                    "restart also drains old work. Downloaded files were kept."))
+        if (hash in retiredNativeHandles) return previousRemoveUnfinished()
         savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
@@ -2613,11 +2611,7 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         // A prior removed handle is safe to reuse only after libtorrent has
         // retired all old native tasks. Never clear this guard by elapsed time.
         releaseDrainedNativeRetirement(hash)
-        if (hash in retiredNativeHandles)
-            return LocalAddResult.Refused(
-                tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
-                    "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
-                    "restart also drains old work. Downloaded files were kept."))
+        if (hash in retiredNativeHandles) return previousRemoveUnfinished()
         savingHold()?.let { return LocalAddResult.Refused(it) }
         if (resumeEvents?.canRegister(hash) == false)
             return LocalAddResult.Refused(
@@ -7930,6 +7924,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         retiredNativeHandles.remove(requestedHash)
         checkedPayloadReservations.release(requestedHash)
     }
+
+    private fun previousRemoveUnfinished() = LocalAddResult.Refused(
+        tr("engine.local_torrent_engine.the_previous_remove_is_still_finishing_native",
+            "The previous Remove is still finishing native file I/O. Try Add again when it settles; a full local-engine " +
+            "restart also drains old work. Downloaded files were kept."))
 
     /**
      * Remove only the exact native identity that the user reviewed. A hash is

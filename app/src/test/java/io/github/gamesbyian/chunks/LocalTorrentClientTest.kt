@@ -126,7 +126,15 @@ class LocalTorrentClientTest {
             override fun begin(): Boolean {
                 val before = requireNotNull(live.status(p.hash))
                 check(live.removeKeepingData(p.hash))
-                check(add().nativeReviewToken != before.nativeReviewToken)
+                // The engine refuses the same torrent until libtorrent has let go of the removed one's files.
+                val deadline = System.currentTimeMillis() + 20_000
+                var added = live.addStoppedChecked(p.torrent, place)
+                while (added is LocalAddResult.Refused && System.currentTimeMillis() < deadline) {
+                    assertTrue(added.reason, "still finishing" in added.reason)
+                    Thread.sleep(20)
+                    added = live.addStoppedChecked(p.torrent, place)
+                }
+                check((added as LocalAddResult.AddedStopped).status.nativeReviewToken != before.nativeReviewToken)
                 replacements++
                 return true
             }
