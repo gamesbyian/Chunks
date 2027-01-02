@@ -220,6 +220,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
         message = tr("remote_moved_file_recovery_panel.checking_the_reported_location", "Checking the reported location…")
         val budget = if (thorough) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         var missingAccess = false
+        var scanning = false
         begin {
             val job = coroutineContext[Job]
             try {
@@ -252,6 +253,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                             return@withContext unavailable(refusal.why).also { missingAccess = true }
                         }
                         access.tree.use { tree ->
+                            scanning = true
                             val result = RemoteMovedFileRecovery(binding, transfer.hash, transfer.name, transfer.sizeBytes, rule.remoteRoot, tree, budget,
                                 clues(app, files, transfer, rule), listings?.view(listOf(files.clientId, rule, ticket, privacy, lifecycle, policy),
                                     transfer.hash, access.current)) {
@@ -265,7 +267,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                 if (authorized()) {
                     route = found?.first
                     plans = found?.second?.plans.orEmpty()
-                    deeperAvailable = !thorough && plans.isEmpty() && (found == null || found.second.moreDataMayHelp)
+                    deeperAvailable = !thorough && plans.isEmpty() && (found?.second?.moreDataMayHelp ?: scanning)
                     message = found?.second?.message ?: if (found == null)
                         tr("remote_moved_file_recovery_panel.the_search_timed_out_some_possible_matches",
                             "The search timed out. Some possible matches remain unchecked.")
