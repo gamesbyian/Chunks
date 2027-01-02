@@ -99,7 +99,9 @@ internal fun UnifiedTransferDetailPanel(
     removing: Boolean = false,
     /** Exact owner for device-local Details preferences, authorized by the caller. */
     privateOwnerScope: String? = null,
-    limitOptions: (@Composable () -> Unit)? = null
+    limitOptions: (@Composable () -> Unit)? = null,
+    /** Sample content is isolated from the production record, media, history and storage readers. */
+    sampleSections: (@Composable () -> Unit)? = null
 ) = androidx.compose.runtime.key(detail.key) {
     // Binding a pending Local row starts a new review, including every remembered dialog.
     val hidden = detail.readState == TransferDetailReadState.LOCKED
@@ -143,7 +145,15 @@ internal fun UnifiedTransferDetailPanel(
             TransferRowReviewNotice(detail.key)
             val transfer = detail.observation.takeUnless { hidden }
             if (transfer != null) OnDetailsDashboard(12.dp) {
-                TransferDetailHeader(detail, transfer, environmentLabel, environmentHue, copyOwner, naming?.invoke(transfer))
+                if (sampleSections == null) {
+                    TransferDetailHeader(detail, transfer, environmentLabel, environmentHue, copyOwner, naming?.invoke(transfer))
+                } else {
+                    TransferCoreSummary(transfer, environmentHue, environmentLabel, current,
+                        reserveTitle = false, nameClient = true) {
+                        Text(transfer.displayName, style = TransferTitleStyle, modifier = Modifier.semantics { heading() })
+                    }
+                    TransferDetailStatus(transfer, current)
+                }
                 if (startStop != null) DashboardAction(DetailsAction.START_STOP, Modifier) { startStop(transfer, it) }
                 DetailsActionRow(nav, removing, removal?.let { control -> { cell -> control(transfer, cell) } })
                 DetailsMoreActions(nav)
@@ -162,12 +172,15 @@ internal fun UnifiedTransferDetailPanel(
             if (!hidden && transfer == null) Text(tr("unified_transfer_detail_panel.no_currently_displayable_details_from_this_exact",
                 "No currently displayable details from this exact client."),
                 style = MaterialTheme.typography.bodySmall)
-            if (!hidden && onOpenOwningList == null && transfer != null) OnDetailsDashboard {
+            if (!hidden && onOpenOwningList == null && transfer != null && sampleSections == null) OnDetailsDashboard {
                 Text(tr("unified_transfer_detail_panel.this_transfer_is_listed_here_for_reference",
                     "This transfer is listed here for reference. Sign in to its own client to change it."),
                     style = MaterialTheme.typography.bodyMedium)
             }
-            if (transfer != null) TransferDetailRecords(detail, transfer, connection, copyOwner, privateOwnerScope, collections, similar)
+            if (transfer != null && sampleSections == null) {
+                TransferDetailRecords(detail, transfer, connection, copyOwner, privateOwnerScope, collections, similar)
+            }
+            if (!hidden) sampleSections?.invoke()
             if (!hidden && onInspectStall != null) InSection(DetailsSection.DIAGNOSTICS) {
                 TransferStallCheck(detail, environmentLabel, copyOwner, onInspectStall, stallCheckInProgress, stallReport, stallCheckError)
             }
@@ -183,16 +196,16 @@ internal fun UnifiedTransferDetailPanel(
             if (!hidden) localOperations?.invoke()
             if (transfer != null && limitOptions != null) InSection(DetailsSection.SPEED) { limitOptions() }
             // Below the limits, which are what a person comes to this view to change. Observed whichever view is shown.
-            if (transfer != null) InSection(DetailsSection.SPEED, always = true) {
+            if (transfer != null && sampleSections == null) InSection(DetailsSection.SPEED, always = true) {
                 TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
                 transfer.localPayloadTraffic?.let { LocalPayloadTrafficSection(detail, it, copyOwner) }
             }
-            if (!hidden) InSection(DetailsSection.DIAGNOSTICS) {
+            if (!hidden && sampleSections == null) InSection(DetailsSection.DIAGNOSTICS) {
                 TransferTechnicalDetails(detail, environmentLabel, exactEnvironmentLabel, copyOwner, onCheckCapabilities,
                     capabilityCheckInProgress, capabilityCheckError)
                 if (current) OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList)
             }
-            if (transfer != null) InSection(DetailsSection.PIECES, always = true) { PiecesNotRead(nav, detail, transfer, environmentLabel, onOpenOwningList != null) }
+            if (transfer != null && sampleSections == null) InSection(DetailsSection.PIECES, always = true) { PiecesNotRead(nav, detail, transfer, environmentLabel, onOpenOwningList != null) }
             if (!hidden) OnDetailsDashboard(4.dp) { DetailsInlineSections(nav, environmentLabel) }
             if (section != null) EmptyPart(nav, section, environmentLabel)
         }
