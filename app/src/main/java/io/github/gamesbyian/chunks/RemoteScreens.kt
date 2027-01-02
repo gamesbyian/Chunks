@@ -431,6 +431,14 @@ internal fun ConnectionScreen(
                 }
                 }
             }
+            if (enableAdditionalProtocols) item(key = "lan-client-discovery") {
+                LanClientDiscoveryEntry(!loading, readOnlySavedProfiles, openNewConnection) { candidate ->
+                    openNewConnection()
+                    onChosenBackend(candidate.kind)
+                    onEndpoint(candidate.endpoint.toString())
+                    onConnectionName(candidate.name)
+                }
+            }
             val setupProfile = savedProfiles.singleOrNull { profile ->
                 profile.id == offerFileAccessFor && profile.id == connectedProfileId && connectedSessionVerified &&
                     SeedboxFileAccess.provider(profile.credentials.endpoint)?.id in SeedboxFileAccess.autoHttpsProviders

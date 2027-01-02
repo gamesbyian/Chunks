@@ -69,8 +69,8 @@ internal class CombinedListCommands(
         }
     }
 
-    fun startOrStopSelected(start: Boolean) {
-        val chosen = controls.selected
+    fun startOrStopSelected(start: Boolean, chosen: Set<UnifiedTransferKey> = controls.selected) {
+        if (!controls.idle || !view.mayAct() || controls.selected != chosen || chosen.isEmpty()) return
         val typed = scope.typedProfiles(chosen.mapTo(mutableSetOf()) { it.environment })
         beginBatch()
         launch(typed, finished = ::finishBatch) {

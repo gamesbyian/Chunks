@@ -2345,27 +2345,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                     "Verified resume storage is unavailable"))
             torrentBytes.copyOf()
         }
-        val info = try { TorrentInfo.bdecode(bytes) } catch (_: Exception) { null }
-        if (info?.isValid != true)
-            return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_metadata_is_invalid", "Torrent metadata is invalid"))
-        if (reviewedIdentity != null && LocalResumeIdentity.verifyV2Definition(bytes, info)?.identity != reviewedIdentity)
-            return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_torrent_definition_differs_from_the_reviewed",
-                "The torrent definition differs from the reviewed identity or files"))
-        val paths = try {
-            val files = info.files()
-            val count = files.numFiles()
-            if (!LocalPayloadCollisionSurvey.supportsNativeFileCount(count))
-                return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_payload_path_count_is_unsupported_nothing",
-                    "Torrent payload path count is unsupported. Nothing added."))
-            (0 until count).asSequence()
-                .filterNot { files.padFileAt(it) }
-                .map { files.filePath(it) }.toList()
-        } catch (_: Exception) {
-            return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_file_paths_could_not_be_inspected",
-                "Torrent file paths could not be inspected. Nothing added."))
+        val definition = when (val reviewed = LocalAddMetainfo.review(bytes, reviewedIdentity)) {
+            is LocalAddMetainfo.Review.Valid -> reviewed
+            is LocalAddMetainfo.Review.Invalid -> return LocalAddResult.Refused(reviewed.reason)
         }
-        if (paths.isEmpty()) return LocalAddResult.Refused(tr("engine.local_torrent_engine.torrent_has_no_inspectable_payload",
-            "Torrent has no inspectable payload"))
+        val (info, paths) = definition
         when (val survey = LocalPayloadCollisionSurvey.inspect(saveDirectory, paths)) {
             is LocalPayloadCollisionSurvey.Result.ClearAtObservation -> Unit
             is LocalPayloadCollisionSurvey.Result.ExistingPaths -> Unit
@@ -2662,23 +2646,11 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
         if (checkedPayloadReservations.hasReservation(hash))
             return LocalAddResult.Refused(tr("engine.local_torrent_engine.a_previous_download_still_reserves_this_destination",
                 "A previous download still reserves this destination until the engine restarts"))
-        // A malformed selection must never leave an untracked native handle or
-        // silently turn a reviewed subset into a full download after restart.
-        val selection = LocalMagnetSelection.parse(magnet)
-            ?: return LocalAddResult.Refused(LocalMagnetSelection.PROBLEM)
-        val params = try { AddTorrentParams.parseMagnetUri(magnet) } catch (_: RuntimeException) {
-            return LocalAddResult.Refused(tr("engine.local_torrent_engine.this_magnet_link_could_not_be_read",
-                "This magnet link could not be read"))
+        // Native admission still follows the exact source/selection review, never the other way round.
+        val (params, selection) = when (val reviewed = LocalAddMetainfo.reviewMagnet(magnet, hash)) {
+            is LocalAddMetainfo.MagnetReview.Valid -> reviewed
+            is LocalAddMetainfo.MagnetReview.Invalid -> return LocalAddResult.Refused(reviewed.reason)
         }
-        // Compare the native parser with the reviewed topics before recording a
-        // pending magnet or entering libtorrent. This does not prove their association.
-        val agreed = try {
-            val topics = TorrentMagnetTopics.parse(magnet)
-            val parsed = LocalResumeIdentity.read(params.infoHashes)
-            parsed.v1 == hash && topics.btih == hash && topics.btmh == parsed.v2
-        } catch (_: RuntimeException) { false }
-        if (!agreed) return LocalAddResult.Refused(tr("engine.local_torrent_engine.the_magnets_exact_topics_could_not_be",
-            "The magnet's exact topics could not be confirmed"))
         admitNativeTrackersOnly(params)
         params.setSavePath(saveDirectory.absolutePath)
         params.setFlags(torrent_flags_t().or_(org.libtorrent4j.TorrentFlags.UPLOAD_MODE)

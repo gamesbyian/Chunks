@@ -89,7 +89,9 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
     onConnections: (() -> Unit)?,
     showNavigationFooter: Boolean,
     onRecovery: (StripItem?) -> Unit,
-    onOperation: (StripItem?) -> Unit
+    onOperation: (StripItem?) -> Unit,
+    onClientLimitSettings: ((NativeClientSettingsTarget) -> Unit)? = null,
+    onSeedingRules: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val latestProtocolListings = rememberUpdatedState(protocolSources.listings)
@@ -102,7 +104,18 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
             EnvironmentCapabilities.local() else detailProbes.capabilitySnapshot,
         System.currentTimeMillis()
     )
+    val shortClientLabel = when (focusedKey.environment) {
+        EnvironmentSnapshots.LOCAL -> tr("common.this_device_2", "This device")
+        else -> savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel
+            ?: rowLabels[focusedKey.environment]?.withoutRemotePrefix() ?: tr("common.remote_client", "Remote client")
+    }
     val verifiedOwner = verifiedCombinedLifecycleOwner(server, serverId)
+    val limitSettingsTarget = when {
+        focusedKey.environment == serverId && verifiedOwner != null -> NativeClientSettingsTarget.RTorrent(verifiedOwner)
+        protocolProfiles.any { it.environment == focusedKey.environment && it.environment in protocolAllowed } ->
+            NativeClientSettingsTarget.Saved(focusedKey.environment.value)
+        else -> null
+    }
     // An Android picker temporarily backgrounds this Activity. The privacy
     // read deliberately hides Details controls while its new epoch loads.
     // Keep the in-flight chooser at the exact route above those controls.
@@ -338,7 +351,7 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
                         }
                     }
                     InSection(DetailsSection.SPEED) {
-                        ProtocolSeedingExplanation(registration.identity.storedIdentity(), profile.label, profile.id) {
+                        ProtocolSeedingExplanation(registration.identity.storedIdentity(), shortClientLabel, profile.id) {
                             val client = profile.operations?.invoke()?.client
                                 as? io.github.gamesbyian.chunks.rpc.QBittorrentClient ?: return@ProtocolSeedingExplanation null
                             loadReportedSeedingFacts(context, profile.id, registration, client)
@@ -426,7 +439,7 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
                         createClient = { createOperations().client }) { protocolOwnerCurrent(profile) }
                 }
                 InSection(DetailsSection.SPEED) {
-                    ProtocolSeedingExplanation(focusedKey.infoHash, profile.label, profile.id) {
+                    ProtocolSeedingExplanation(focusedKey.infoHash, shortClientLabel, profile.id) {
                         loadProtocolSeedingFacts(context, profile.id, focusedKey.infoHash, createOperations().client)
                     }
                 }
@@ -453,9 +466,17 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
                 },
                 identifiedSuggestions = identifiedMediaNameSuggestions(media.assignment, transfer.originalName))
         }),
-        environmentLabel = if (focusedKey.environment == EnvironmentSnapshots.LOCAL) tr("common.local", "Local")
-            else savedProfiles.firstOrNull { it.id == focusedKey.environment.value }?.shortLabel
-                ?: rowLabels[focusedKey.environment]?.withoutRemotePrefix() ?: tr("common.remote_client", "Remote client"),
+        environmentLabel = shortClientLabel,
+        limitOptions = {
+            TransferLimitOptions(
+                local = focusedKey.environment == EnvironmentSnapshots.LOCAL,
+                clientLabel = shortClientLabel,
+                onClientSettings = limitSettingsTarget?.let { target ->
+                    onClientLimitSettings?.let { open -> { open(target) } }
+                },
+                onSeedingRules = onSeedingRules
+            )
+        },
         environmentHue = hueFor(focusedKey.environment),
         exactEnvironmentLabel = labels[focusedKey.environment]?.withoutRemotePrefix(),
         onBack = { detailTarget.close() },
@@ -770,7 +791,7 @@ internal fun CombinedDetailsFrame.CombinedDetailsPane(
                 if (seedingEnvironment != null && focusedKey.infoHash.matches(V1_TRANSFER_HASH)) {
                     InSection(DetailsSection.SPEED) {
                         ProtocolSeedingExplanation(focusedKey.infoHash,
-                            labels[requireNotNull(serverId)]?.withoutRemotePrefix() ?: "rTorrent", seedingEnvironment) {
+                            shortClientLabel, seedingEnvironment) {
                             loadSeedingFacts(context, seedingEnvironment, focusedKey.infoHash,
                                 io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter(boundRemote), limitsSupported = false)
                         }
