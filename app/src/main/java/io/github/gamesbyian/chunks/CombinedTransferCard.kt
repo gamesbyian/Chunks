@@ -3,6 +3,7 @@ package io.github.gamesbyian.chunks
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -102,7 +103,8 @@ internal fun CombinedTransferRow(
     controls: (@Composable (Boolean) -> Unit)? = null,
     /** The swipe's actions for a screen reader. */
     actions: Modifier = Modifier,
-    presentation: TransferRowPresentation = TransferRowPresentation()
+    presentation: TransferRowPresentation = TransferRowPresentation(),
+    onStartSelection: (() -> Unit)? = null
 ) {
     val spacing = cardSpacing(presentation.density)
     val frame = remember(row.key) { TransferShapes.card(row.key) }
@@ -115,7 +117,9 @@ internal fun CombinedTransferRow(
     CompositionLocalProvider(LocalContentColor provides ChunksColors.Text) {
     Column(Modifier.fillMaxWidth().clip(frame).background(ChunksColors.Surface).clientStripe(hue).then(choose)) {
         val open = if (selection != null) Modifier else Modifier
-            .clickable(role = Role.Button, onClickLabel = if (onToggleExpanded == null) tr("combined_transfer_card.open_full_transfer_details",
+            .combinedClickable(role = Role.Button, onLongClick = onStartSelection,
+                onLongClickLabel = onStartSelection?.let { tr("combined_transfer_card.select_for_batch", "Select transfer for a batch") },
+                onClickLabel = if (onToggleExpanded == null) tr("combined_transfer_card.open_full_transfer_details",
                 "Open full transfer details")
                 else if (expanded) tr("combined_transfer_card.collapse_transfer", "Collapse transfer") else tr("combined_transfer_card.expand_transfer_controls",
                     "Expand transfer controls"), onClick = onToggleExpanded ?: onDetails)
