@@ -305,6 +305,36 @@ class RemoteFilesOnThisDeviceTest {
         }
     }
 
+    /** A button offered before the saved folders are read was taken away again, and a tap on it could be lost. */
+    @Test fun setupIsOfferedOnlyOnceTheSavedFoldersAreRead() {
+        val read = java.util.concurrent.CountDownLatch(1)
+        val slow = object : android.content.ContextWrapper(context) {
+            override fun getApplicationContext() = this
+            override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences {
+                val saved = super.getSharedPreferences(name, mode)
+                return object : android.content.SharedPreferences by saved {
+                    override fun getString(key: String?, default: String?) = saved.getString(key, default)
+                        .also { check(read.await(30, java.util.concurrent.TimeUnit.SECONDS)) }
+                }
+            }
+        }
+        val client = Client(ClientTorrent("a".repeat(40), "Show", ClientRunState.SEEDING, 1, 1, 0, 0, "/downloads/tv"), ByteArray(0))
+        rule.setContent {
+            ChunksTheme {
+                RemoteFilesOnThisDevice("a".repeat(40), "Studio", "qb-studio", current = true, client = client,
+                    storeFactory = { RemotePathRuleStore(slow) })
+            }
+        }
+        try {
+            rule.onNodeWithText("Checking file access options…").assertExists()
+            rule.onNodeWithTag("$tag.setup").assertDoesNotExist()
+        } finally { read.countDown() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("$tag.setup").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Checking file access options…").assertDoesNotExist()
+        rule.onNodeWithTag("$tag.setup").performClick()
+        rule.onNodeWithTag("$tag.others").assertExists()
+    }
+
     @Test fun aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain() {
         val files = linkedMapOf("e1.mkv" to ByteArray(60_000).also(Random(1)::nextBytes), "e1.srt" to ByteArray(4_321).also(Random(2)::nextBytes))
         val fx = TorrentMetainfoBuilder.build(TorrentMetainfoBuilder.Request("Show",

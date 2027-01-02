@@ -72,9 +72,10 @@ class AliasBatchReviewInstrumentedTest {
                 )
             }
         }
-        // The first screen after a fresh emulator boot can take longer than five seconds to open.
+        // The first screen after a fresh emulator boot can be late. Until it opens there is no root, which must not throw here.
         rule.waitUntil(20_000) {
-            rule.onAllNodesWithText("2 suggestions ready for review").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("2 suggestions ready for review")
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         rule.onNodeWithContentDescription(
             "Select proposed display name for Celebrity.Jeopardy.S04E02.720p.HEVC.x265-MeGusta.mkv"
@@ -126,7 +127,8 @@ class AliasBatchReviewInstrumentedTest {
             }
         }
         rule.waitUntil(20_000) {
-            rule.onAllNodesWithText("1 suggestions ready for review").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithText("1 suggestions ready for review")
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         }
         rule.onNodeWithText("Select shown").performClick()
         rule.onNode(hasSetTextAction()).performTextReplacement("My chosen title")

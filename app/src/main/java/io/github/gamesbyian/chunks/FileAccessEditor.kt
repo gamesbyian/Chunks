@@ -374,6 +374,8 @@ internal fun FileAccessEditor(
     var inputPassword by remember(clientId) { mutableStateOf("") }
     val loaded = access.rules is RemotePathRuleStore.Read.Rules
     val noSaved = loaded && saved.isEmpty()
+    // Nothing is offered until the saved folders are read, so that no button is taken away again under a tap.
+    val checking = access.rules == null || noSaved && !inspected
     LaunchedEffect(clientId, loaded, saved, current) {
         if (!loaded || !current) return@LaunchedEffect
         try {
@@ -643,7 +645,7 @@ internal fun FileAccessEditor(
         else TextButton(onClick = ::start, enabled = current) { Text(tr("file_access_editor.manual_setup", "Manual setup")) }
     } else if (shownRecovery) {
         // The SFTP fields above are the setup.
-    } else if (noSaved && !inspected && !draft.expanded) {
+    } else if (checking && !draft.expanded) {
         Text(tr("file_access_editor.checking_file_access_options", "Checking file access options…"), style = MaterialTheme.typography.bodySmall)
     } else if (!draft.expanded) {
         credentials?.let { SeedboxFileAccess.provider(it.endpoint)?.files?.guidance }?.let {
@@ -651,7 +653,7 @@ internal fun FileAccessEditor(
         }
     }
 
-    if (!draft.expanded && !shownDiscovery && !shownRecovery && (!noSaved || inspected)) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
+    if (!draft.expanded && !shownDiscovery && !shownRecovery && !checking) OutlinedButton(onClick = ::start, enabled = current, modifier = button.testTag("$REMOTE_PATHS_TAG.setup")) {
         Text(if (saved.isEmpty()) tr("file_access_editor.set_up_file_access", "Set up file access…") else tr("file_access_editor.add_a_file_access_route", "Add a file access route…"))
     } else if (draft.expanded) key(draft.editing) {
         val editing = draft.editing

@@ -1,4 +1,4 @@
-{"catalog":"en-a0010f023900","messages":{
+{"catalog":"en-76c6658e4fdb","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -2834,6 +2834,7 @@
 "create.remote_create_seed.every_piece_matched_but_the_client_did":["Every piece matched, but the client did not confirm Start.","create/RemoteCreateSeed",2],
 "create.remote_create_seed.the_client_could_not_be_read":["The client could not be read.","create/RemoteCreateSeed",2],
 "create.remote_create_seed.the_client_did_not_confirm_every_piece":["The client did not confirm every piece. The torrent is stopped there and nothing was downloaded.","create/RemoteCreateSeed",2],
+"create.remote_create_seed.the_client_did_not_confirm_every_piece_only":["The client did not confirm every piece. Look at the torrent there before you start it.","create/RemoteCreateSeed",2],
 "create.remote_create_seed.the_client_did_not_confirm_the_torrent":["The client did not confirm the torrent in this folder.{registered, select, yes { Some clients take no torrent without trackers while DHT is off.} other {}}","create/RemoteCreateSeed",2,1],
 "create.remote_create_seed.the_client_is_still_checking_start_the":["The client is still checking. Start the torrent there once it is complete.","create/RemoteCreateSeed",2],
 "create.remote_create_seed.the_clients_reply_was_lost_so_the":["The client's reply was lost, so the torrent may be there.","create/RemoteCreateSeed",2],

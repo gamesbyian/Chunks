@@ -53,8 +53,8 @@ class RemoteCreateSeedTest {
         TorrentMetainfoBuilder.Entry(listOf("Extras", "empty"), 0) { ByteArray(0).inputStream() }), pieceLength = 32768)
 
     /** Its folder is [disk]; a check hashes whatever is there. */
-    private inner class DiskClient(val seen: String, val disk: File) : TorrentClient {
-        override val kind = TorrentClientKind.TRANSMISSION
+    private inner class DiskClient(val seen: String, val disk: File,
+                                   override val kind: TorrentClientKind = TorrentClientKind.TRANSMISSION) : TorrentClient {
         override val actionEnvironment = "profile"
         override val verifiesPayloadDeletionOnReturn = false
         override val provesNoSharedPayloadBeforeDelete = false
@@ -196,24 +196,45 @@ class RemoteCreateSeedTest {
         }
     }
 
-    /** Deluge runs a stopped job to check it, and stops it again only after the check has finished. */
-    @Test fun aJobStillRunningFromItsOwnCheckIsNotTakenForOneSomebodyStarted() = runBlocking {
+    /** Deluge and qBittorrent run a stopped job to check it, and stop it again only after the check has finished. */
+    @Test fun onlyAClientThatRunsAJobToCheckItMayLeaveAJobRunningFromItsOwnCheckAndOnlyForAMoment() = runBlocking {
         LocalOpenSsh(temp.root).use { server ->
             val disk = temp.newFolder("disk")
             server.untilReady { server.upload(disk, "probe")().close() }
             val made = TorrentMetainfoBuilder.build(request())
-            val client = DiskClient("/downloads", disk).apply { runsToCheck = true }
-            suspend fun run(name: String, stopsAgain: Boolean) = RemoteCreateSeed.run(request(), made, "/downloads", name,
-                server.upload(disk, name), ops(client), { true }, pollMillis = 5) { step, _ ->
-                if (stopsAgain && step == RemoteCreateSeed.Step.CHECKING)
-                    client.row = client.row?.copy(runState = ClientRunState.STOPPED)
+            val stopped = ClientRunState.STOPPED
+            val seeding = ClientRunState.SEEDING
+            var folder = 0
+            /** The job runs after its check. [then] is what each later read says, and whether it is complete; the last one stays. */
+            suspend fun run(kind: TorrentClientKind, limit: Long, vararg then: Pair<ClientRunState, Boolean>): Pair<RemoteCreateSeed.Outcome, Int> {
+                val client = DiskClient("/downloads", disk, kind).apply { runsToCheck = true }
+                val name = "run${folder++}"
+                var reads = 0
+                val outcome = RemoteCreateSeed.run(request(), made, "/downloads", name, server.upload(disk, name), ops(client),
+                    { true }, pollMillis = 5, runOnLimitMillis = limit) { step, _ ->
+                    // The first report precedes the check; each later one follows a read.
+                    if (step == RemoteCreateSeed.Step.CHECKING && reads++ > 0) {
+                        val (state, whole) = then[minOf(reads - 2, then.size - 1)]
+                        client.row = client.row?.let { it.copy(runState = state, completedBytes = if (whole) it.totalBytes else 1) }
+                    }
+                }
+                return outcome to client.starts
             }
-            assertEquals(RemoteCreateSeed.Outcome.Started("/downloads/brief", true), run("brief", stopsAgain = true))
-            assertEquals(1, client.starts)
-            client.row = null
-            val kept = run("kept", stopsAgain = false)
-            assertTrue("$kept", kept is RemoteCreateSeed.Outcome.Review && "started by something else" in kept.reason)
-            assertEquals("Chunks sent no Start", 1, client.starts)
+            fun reason(result: Pair<RemoteCreateSeed.Outcome, Int>): String {
+                assertEquals("no Start was sent", 0, result.second)
+                return (result.first as RemoteCreateSeed.Outcome.Review).reason
+            }
+            val deluge = TorrentClientKind.DELUGE
+            for (kind in listOf(deluge, TorrentClientKind.QBITTORRENT)) {
+                val started = RemoteCreateSeed.Outcome.Started("/downloads/run$folder", true) to 1
+                assertEquals("many quick reads are still only a moment, and late figures are waited for", started, run(kind, 60_000,
+                    seeding to true, seeding to true, seeding to true, seeding to true, stopped to false, stopped to false, stopped to true))
+            }
+            assertTrue("started by something else" in reason(run(deluge, 50, seeding to true)))
+            val incomplete = reason(run(deluge, 60_000, ClientRunState.DOWNLOADING to false, stopped to false))
+            assertTrue(incomplete, "did not confirm every piece" in incomplete && "nothing was downloaded" !in incomplete && "is stopped" !in incomplete)
+            assertTrue("no other client runs a job to check it",
+                "started by something else" in reason(run(TorrentClientKind.TRANSMISSION, 60_000, stopped to true)))
         }
     }
 
