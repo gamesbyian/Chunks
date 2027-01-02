@@ -2736,6 +2736,27 @@ internal class QBittorrentClient(
         form("torrents/setUploadLimit", "hashes" to exact, "limit" to bytesPerSecond.toString(), reauthenticate = false) { owner.requireCurrent() }
     }
 
+    /** Inspect the settings the user's qBittorrent already owns. None of these endpoints starts a search or edits a rule. */
+    suspend fun nativeDiscovery(current: () -> Boolean): QBittorrentNativeDiscovery =
+        withContext(RemoteWriteOwnerFence(current)) {
+            RemoteWriteOwnerFence.check()
+            cookie = cookie ?: login()
+            suspend fun <T> read(path: String, parse: (String) -> T): T? = try {
+                RemoteWriteOwnerFence.check()
+                if (cookie == null) null
+                else parse(request("GET", path, maxResponseBytes = 512 * 1024, reauthenticate = false))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            QBittorrentNativeDiscovery(
+                read("search/plugins") { QBittorrentNativeDiscovery.parsePlugins(it) },
+                read("rss/items?withData=false") { QBittorrentNativeDiscovery.parseFeeds(it) },
+                read("rss/rules") { QBittorrentNativeDiscovery.parseRules(it) }
+            )
+        }
+
     private suspend fun form(
         method: String, vararg fields: Pair<String, String>, reauthenticate: Boolean = true, beforeWrite: () -> Unit = {}
     ) {

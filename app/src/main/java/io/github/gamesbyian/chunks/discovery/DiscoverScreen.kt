@@ -91,7 +91,8 @@ internal fun DiscoverScreen(
     searchStoreFactory: (android.content.Context) -> DiscoverySavedFilterStore = DiscoveryRuntime::searches,
     syncWatch: (android.content.Context) -> Unit = { DiscoveryWatch.sync(it) },
     clock: () -> Long = System::currentTimeMillis,
-    prowlarrFactory: (DiscoveryGate) -> ProwlarrClient = { ProwlarrClient(it) }
+    prowlarrFactory: (DiscoveryGate) -> ProwlarrClient = { ProwlarrClient(it) },
+    qBittorrentProfiles: List<io.github.gamesbyian.chunks.RememberedRemoteProtocolProfiles.Profile> = emptyList()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -437,6 +438,9 @@ internal fun DiscoverScreen(
                     tr("discovery.discover_screen.discovery_is_off_chunks_makes_no_feed",
                         "Discovery is off. Chunks makes no feed or search requests. Saved feeds stay saved but are not read."),
                     style = MaterialTheme.typography.bodyMedium)
+                if (!enabled && qBittorrentProfiles.isNotEmpty()) Text(tr("native_discovery.rules_continue",
+                    "Rules you set up on qBittorrent can still run there. Change them on that client to stop them."),
+                    style = MaterialTheme.typography.bodySmall)
                 notice?.let {
                     Text(it, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -444,6 +448,9 @@ internal fun DiscoverScreen(
             }
         }
         if (!sourcesLoaded) { item(key = "section:loading") { Text(tr("common.loading", "Loading…")) }; return@LazyColumn }
+        if (enabled && !changingEnabled && activeSelection == null && qBittorrentProfiles.isNotEmpty()) {
+            item(key = "section:native-discovery") { gate?.let { NativeDiscoverySection(it, qBittorrentProfiles) } }
+        }
         if (enabled && !changingEnabled && activeSelection == null) item(key = "section:release") {
             gate?.let { PublicReleaseReview(it, onReviewAdd) }
         }
