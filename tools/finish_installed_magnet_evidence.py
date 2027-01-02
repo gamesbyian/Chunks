@@ -106,7 +106,7 @@ _SAFE_UI_STAGES = frozenset((
     "runner-ready", "connect-click-attempt", "connect-submitted", "queue",
     "add-open-requested", "add-open", "magnet-entered", "place-ready",
     "native-default-ready", "native-place-awaits-metadata",
-    "artwork-heading", "artwork-choice", "review-click", "review-open",
+    "additional-options", "artwork-heading", "artwork-choice", "review-click", "review-open",
     "add-review", "add-submitted", "add-registered", "metadata-already-resolved",
     "read-only-exhausted",
 ))

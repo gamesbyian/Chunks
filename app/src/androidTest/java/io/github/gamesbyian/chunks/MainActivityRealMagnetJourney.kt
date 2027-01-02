@@ -423,7 +423,6 @@ internal class MainActivityRealMagnetJourney(
             report("chunks_real_add_app_stage", "place-ready")
             if (disposable) {
                 val artworkChoice = "Automatically identify and fetch artwork & metadata"
-                report("chunks_real_add_app_stage", "artwork-heading")
                 // The disclosure is saveable across Add visits. A blind click
                 // can COLLAPSE an already-expanded second Add, hiding the exact
                 // opt-out. Probe only semantics/scroll before choosing whether
@@ -432,7 +431,15 @@ internal class MainActivityRealMagnetJourney(
                 // The disclosure states its own state ("Expanded"/"Collapsed"), so read that instead
                 // of inferring it from whether the lazy option happens to be composed or visible:
                 // a blind click on an already-expanded disclosure would collapse the opt-out.
+                // The form has no Additional options until it can offer Add, and the helper skips a
+                // disclosure that is not there. Wait for it, then open it once.
+                report("chunks_real_add_app_stage", "additional-options")
+                rule.waitUntil(60_000) {
+                    LazyComposeActions.reveal(rule, hasTestTag(ADD_MORE_OPTIONS))
+                    hasTag(ADD_MORE_OPTIONS)
+                }
                 AddFormActions.options(rule)
+                report("chunks_real_add_app_stage", "artwork-heading")
                 val disclosure = "Artwork & metadata"
                 val disclosureAction = hasText(disclosure) and hasClickAction()
                 rule.waitUntil(60_000) {
