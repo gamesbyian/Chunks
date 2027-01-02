@@ -100,7 +100,7 @@ Numbers above are illustrative, never hardcoded. The reference is about *hierarc
 
 ## Batch 12 swipe action grid
 
-**Owner approved 2027-01-01, item 5; pending implementation dispatch.** The owner handset screenshot shows the existing horizontal Move, Remove, Share swipe panel. Replace it with four compact equally sized, moulded chunk controls in a two-column, two-row grid, reading order:
+**Owner approved 2027-01-01, item 5; implemented in source 2027-01-01 ([result](#batch-12-swipe-action-grid-result)); the owner's handset check is outstanding.** The owner handset screenshot shows the existing horizontal Move, Remove, Share swipe panel. Replace it with four compact equally sized, moulded chunk controls in a two-column, two-row grid, reading order:
 
 | | |
 |---|---|
@@ -117,3 +117,14 @@ Numbers above are illustrative, never hardcoded. The reference is about *hierarc
 - Native-render ordinary Local and remote/combined transfer cards in both themes, collapsed and expanded, pinned and unpinned, actual artwork and no artwork. Verify row-major 2×2 order Move/Pin, Remove/Share; equal dimensions, coherent chunk shapes/colours, readable label/icon, unchanged unswiped geometry, card header/footer and no redundant expanded controls. At 320/412dp and 200% font, long translated/RTL and TalkBack/keyboard states, verify all four targets reachable, appropriate semantic reading order, no clipping/overlap/horizontal scrolling, visible focus and minimum touch target.
 - Pin and unpin from swipe for exact registration (including the same torrent on different clients), from Details, and via accessible non-gesture action; verify state synchronization, persistence across recreation and normal sort/filter/reposition behavior without stale row targeting. Swiping/canceling or opening/closing the panel alone never changes pin state or dispatches any operation. Preserve Move and Share journeys and private/unsupported capability handling.
 - Open Remove from the grid and check equal in-place keep-data/delete-data controls, fuchsia/yellow and explicitly labeled choices, pending/disabled state without geometry jump, Cancel restoring the same grid, dismiss/close with no mutation, authorized removal paths and directly affected negative safety cases. Repeat taps, switching rows, row updates and scrolling must not misroute operations. Use focused native and interaction checks; handset visual acceptance remains separate.
+
+### Batch 12 swipe action grid result
+
+In source 2027-01-01, in no APK yet.
+
+- `TransferRowSwipe` shows Move and Pin above Remove and Share in four equal tiles. An ordinary card keeps its height, and at least 56dp of it stays in sight. Where a language or text size would need wider tiles than that, all labels get the largest size that fits.
+- Pin acts at once and the tile then says Unpin, with a struck-through pin. It is the same stored pin as in Details (`TransferPins`), kept on this phone; it sends nothing to a client and does not sort or filter the list. Where it can't change, pressing it says why in the Activity Strip.
+- Remove's two choices stand where Move and Pin were, and Cancel stands below them, in the same room. So a second tap where Remove was pressed meets Cancel.
+- A screen reader has Move, Pin or Unpin, Remove and Share as actions of the card itself.
+
+Evidence is JVM rendering and interaction tests (`TransferRowSwipeTest`, `TransferCardInteractionTest`, `TransferShortcutsTest`), at 100% to 200% text on 320dp. TalkBack and the owner's own view of it are not proven.
