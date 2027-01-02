@@ -2737,7 +2737,7 @@ internal class QBittorrentClient(
     }
 
     /** Inspect the settings the user's qBittorrent already owns. None of these endpoints starts a search or edits a rule. */
-    suspend fun nativeDiscovery(current: () -> Boolean): QBittorrentNativeDiscovery =
+    suspend fun nativeDiscovery(includeFeedItems: Boolean = false, current: () -> Boolean): QBittorrentNativeDiscovery =
         withContext(RemoteWriteOwnerFence(current)) {
             RemoteWriteOwnerFence.check()
             cookie = cookie ?: login()
@@ -2752,7 +2752,7 @@ internal class QBittorrentClient(
             }
             QBittorrentNativeDiscovery(
                 read("search/plugins") { QBittorrentNativeDiscovery.parsePlugins(it) },
-                read("rss/items?withData=false") { QBittorrentNativeDiscovery.parseFeeds(it) },
+                read("rss/items?withData=$includeFeedItems") { QBittorrentNativeDiscovery.parseFeeds(it, includeFeedItems) },
                 read("rss/rules") { QBittorrentNativeDiscovery.parseRules(it) }
             )
         }
