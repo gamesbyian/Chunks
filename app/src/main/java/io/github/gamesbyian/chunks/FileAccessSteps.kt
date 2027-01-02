@@ -54,7 +54,7 @@ internal enum class FileAccessStep {
     }
 
     fun done() = when (this) {
-        SERVER -> tr("file_access_steps.server_done", "Server reached; its fingerprint matches")
+        SERVER -> tr("file_access_steps.server_identity_confirmed", "Server identity confirmed")
         SIGN_IN -> tr("file_access_steps.sign_in_done", "Password accepted")
         FOLDER -> tr("file_access_steps.folder_done", "Folder can be searched")
         FILES -> tr("file_access_steps.files_done", "Files match")

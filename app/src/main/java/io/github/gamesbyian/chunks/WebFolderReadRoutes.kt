@@ -369,7 +369,7 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, action: String? 
                                /** This client's own saved password, where the provider documents it for this server. Never shown. */
                                offered: (() -> String?)? = null,
                                /** Signs in, asks the server, and keeps the password if chosen. Null only signs in. */
-                               attempt: ((password: String, keep: Boolean) -> Unit)? = null) {
+                               attempt: ((password: String, keep: Boolean) -> Unit)? = null, passwordLabel: String? = null) {
     val label = serverRouteLabel(route) ?: return
     val web = WebFolder.of(route)
     if (web?.needsSecret == false) return
@@ -400,21 +400,20 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, action: String? 
         TextButton(onClick = { own = false }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(tr("file_access_editor.use_a_different_password", "Use a different password"))
         }
-    } else SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = when {
+    } else SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = passwordLabel ?: when {
         web?.keyed == true -> tr("web_folder_read_routes.access_key_the_part_after_in_the", "Access key (the part after ? in the address)")
         web != null -> tr("common.password", "Password")
         SftpReadRoutes.isSftp(route) -> tr("common.sftp_password", "SFTP password")
         else -> tr("common.webdav_password", "WebDAV password")
     }, enabled = enabled, modifier = Modifier.testTag("$REMOTE_PATHS_TAG.signin.password"))
     KeepPasswordChoice(keep, enabled) { keep = it }
-    OutlinedButton(onClick = {
+    RecoverySetupAction(action ?: tr("web_folder_read_routes.sign_in_to", "Sign in to {label}", label),
+        enabled && (reuse || password.isNotEmpty())) {
         val secret = if (reuse) offered?.invoke().orEmpty() else if (web?.keyed == true) password.trim().removePrefix("?") else password
         password = ""
         // A refused saved password is not offered twice.
         own = false
         if (attempt != null) attempt(secret, keep)
         else if (signInServerRoute(route, secret) && keep) scope.launch(Dispatchers.IO) { KeptServerSignIns.keep(context, route, secret) }
-    }, enabled = enabled && (reuse || password.isNotEmpty()), modifier = button) { Text(action ?: tr("web_folder_read_routes.sign_in_to",
-        "Sign in to {label}",
-        label)) }
+    }
 }

@@ -217,16 +217,14 @@ internal fun SftpReadSetup(remoteRoot: String, enabled: Boolean, saved: SftpRead
             !reuse && secret.isEmpty -> tr("sftp_read_routes.enter_the_password", "Enter the SFTP password to continue.")
             else -> null
         }
-        OutlinedButton(onClick = {
+        val valid = enabled && place != null && (reuse || !secret.isEmpty) && remoteRoot.isNotBlank()
+        RecoverySetupAction(action, valid, Modifier.testTag("$REMOTE_PATHS_TAG.sftp.test")) {
             val route = place?.let(SftpReadRoutes::encode)
             val password = if (reuse) savedSignIn?.invoke().orEmpty() else secret.use()
             // A refused saved password is not offered twice.
             if (reuse) typing = true
             if (route != null && SftpReadRoutes.signIn(route, password)) test(route, password)
             secret.clear()
-        }, enabled = enabled && place != null && (reuse || !secret.isEmpty) && remoteRoot.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$REMOTE_PATHS_TAG.sftp.test")) {
-            Text(action)
         }
         if (enabled && missing != null) Text(missing, style = MaterialTheme.typography.bodySmall)
         afterAction()

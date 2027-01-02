@@ -2,7 +2,7 @@ package io.github.gamesbyian.chunks
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -43,8 +43,7 @@ class RemoteRecoverySearchDialogTest {
                 accountMatches = { true }, login = { login })
         } } } }
         rule.onNodeWithText("Find moved or renamed files…").performClick()
-        rule.waitUntil(30_000) { rule.onAllNodesWithText("Standard search").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("Extended search").performClick()
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("Ready to search your downloads folder.").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(published.filterNotNull().isEmpty())
         rule.onNodeWithText("Search").performClick()
         rule.waitForIdle()
