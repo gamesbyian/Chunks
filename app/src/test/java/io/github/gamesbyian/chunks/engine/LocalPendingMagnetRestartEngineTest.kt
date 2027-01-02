@@ -2,6 +2,10 @@ package io.github.gamesbyian.chunks.engine
 
 import io.github.gamesbyian.chunks.LocalCapacityStartReview
 import io.github.gamesbyian.chunks.ProtocolOperationReceiptOwner
+import io.github.gamesbyian.chunks.model.TransferActionKind
+import io.github.gamesbyian.chunks.model.TransferActionLog
+import io.github.gamesbyian.chunks.model.TransferActionOrigin
+import io.github.gamesbyian.chunks.model.TransferActionResult
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.Random
@@ -522,6 +526,40 @@ class LocalPendingMagnetRestartEngineTest {
         engine = restart(engine, state)
         assertNull(engine.status(hash))
         assertTrue(engine.restoreProblems.isEmpty())
+    }
+
+    @Test fun removalRecordsOnlyAConfirmedV1PendingRequest() {
+        val state = temp.newFolder("pending-removal")
+        val place = temp.newFolder("remove-destination")
+        val device = engine(state)
+        val first = "cd".repeat(20)
+        val hybrid = "ef".repeat(20)
+        val v2 = "12".repeat(32)
+        assertTrue(device.addMagnet("magnet:?xt=urn:btih:$first", place) is LocalAddResult.FetchingMetadata)
+        assertTrue(device.addMagnet("magnet:?xt=urn:btih:$hybrid&xt=urn:btmh:1220$v2", place) is LocalAddResult.FetchingMetadata)
+        val previous = TransferActionLog.sink
+        val requested = mutableListOf<String>()
+        val settled = mutableListOf<TransferActionResult>()
+        TransferActionLog.sink = object : TransferActionLog.Sink {
+            override fun requested(environment: String, identity: String, kind: TransferActionKind,
+                                   origin: TransferActionOrigin): Long? {
+                if (kind != TransferActionKind.REMOVE) return null
+                requested += identity
+                return 1
+            }
+            override fun settled(id: Long, result: TransferActionResult) { settled += result }
+        }
+        try {
+            for (hash in listOf(first, hybrid)) {
+                val row = requireNotNull(device.status(hash))
+                assertFalse(row.metadataKnown)
+                assertTrue(device.removeKeepingDataIfMatching(hash, row.name, row.savePath, row.nativeReviewToken))
+            }
+            assertEquals(listOf(first), requested)
+            assertEquals(listOf(TransferActionResult.ACCEPTED), settled)
+        } finally {
+            TransferActionLog.sink = previous
+        }
     }
 
     @Test fun aRestoredMagnetWhoseFolderIsGoneIsReportedAndItsRecordKept() {

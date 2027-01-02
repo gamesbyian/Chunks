@@ -571,12 +571,11 @@ internal class LocalTorrentClient(
                     "The copied Local registration changed. Source kept."))
             if (!deleteData) {
                 beforeWrite()
-                if (!running.removeKeepingDataIfMatching(
-                        exact, reviewed.name, reviewed.savePath, reviewed.nativeReviewToken)) {
-                    if (running.status(exact)?.nativeReviewToken != reviewed.nativeReviewToken)
-                        throw ClientWriteUncertainException(tr("local_torrent_client.local_remove_not_confirmed",
-                            "Local Remove not confirmed"))
-                    throw ClientRefusedException(tr("local_torrent_client.the_local_engine_refused_remove",
+                when (running.removeKeepingDataReviewed(exact, reviewed.name, reviewed.savePath, reviewed.nativeReviewToken)) {
+                    LocalDeleteDataDispatch.REQUESTED -> Unit
+                    LocalDeleteDataDispatch.UNCERTAIN, LocalDeleteDataDispatch.NOT_FOUND ->
+                        throw ClientWriteUncertainException(tr("local_torrent_client.local_remove_not_confirmed", "Local Remove not confirmed"))
+                    LocalDeleteDataDispatch.REFUSED -> throw ClientRefusedException(tr("local_torrent_client.the_local_engine_refused_remove",
                         "The local engine refused Remove"))
                 }
                 return@write
