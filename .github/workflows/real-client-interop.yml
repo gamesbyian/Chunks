@@ -347,7 +347,7 @@ jobs:
                   ("TEST-io.github.gamesbyian.chunks.rpc.DelugeVersionedJourneysInteropTest.xml", 1,
                    "CHUNKS_DELUGE_VERSIONED:"),
                   # O160: each daemon verifies and seeds a created torrent uploaded over real SFTP, then answers as a whole seed.
-                  ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 8, "CHUNKS_CREATE_SEED:"),
+                  ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedTest.xml", 9, "CHUNKS_CREATE_SEED:"),
                   # O160: a real qBittorrent 5.1 checks and seeds v2-only and hybrid uploads, and leaves damaged ones stopped.
                   ("TEST-io.github.gamesbyian.chunks.create.RemoteCreateSeedFormatsTest.xml", 1,
                    "CHUNKS_CREATE_SEED_FULL: v2_only=true damaged=false seeding=true"),

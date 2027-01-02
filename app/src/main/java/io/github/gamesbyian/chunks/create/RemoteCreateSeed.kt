@@ -220,16 +220,20 @@ internal object RemoteCreateSeed {
         val began = System.nanoTime()
         var checked = false
         var settled = 0
+        var running = 0
         while (true) {
             val row = read(job)
             if (!here(row)) return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_changed_on_the_client_during",
                 "The torrent changed on the client during its check."))
             requireNotNull(row)
-            if (row.runState == ClientRunState.CHECKING) { checked = true; settled = 0 } else {
-                if (row.runState.started == true)
+            if (row.runState == ClientRunState.CHECKING) { checked = true; settled = 0; running = 0 } else {
+                // Deluge runs a stopped job to check it and stops it again a moment after the check, so one
+                // running answer does not mean that someone started it.
+                running = if (row.runState.started == true) running + 1 else 0
+                if (running >= SETTLED)
                     return@withContext Outcome.Review(folder, tr("create.remote_create_seed.the_torrent_was_started_by_something_else",
                         "The torrent was started by something else before its check finished."))
-                if (whole(row, created)) break
+                if (running == 0 && whole(row, created)) break
                 // A client may answer before its queued check begins, so a short wait proves nothing.
                 if (++settled >= if (checked) SETTLED else UNSTARTED) return@withContext Outcome.Review(folder,
                     tr("create.remote_create_seed.the_client_did_not_confirm_every_piece",

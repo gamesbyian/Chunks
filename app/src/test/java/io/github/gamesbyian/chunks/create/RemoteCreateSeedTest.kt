@@ -62,6 +62,7 @@ class RemoteCreateSeedTest {
         var row: ClientTorrent? = null
         var add: (ClientAddRequest) -> Unit = {}
         var starts = 0
+        var runsToCheck = false
         private lateinit var torrent: ClientAddSource.TorrentFile
         override suspend fun session() = ClientSessionInfo(kind, "1", seen, ClientCapability.entries.toSet(), ClientFilePriority.entries.toSet())
         override suspend fun torrents() = listOfNotNull(row)
@@ -81,7 +82,8 @@ class RemoteCreateSeedTest {
             val good = TorrentMetainfoBuilder.build(request()).torrent.contentEquals(torrent.bytes) &&
                 MessageDigest.isEqual(MessageDigest.getInstance("SHA-1").digest(bytes),
                     MessageDigest.getInstance("SHA-1").digest(first + second))
-            row = now.copy(completedBytes = if (good) now.totalBytes else 1)
+            row = now.copy(completedBytes = if (good) now.totalBytes else 1,
+                runState = if (runsToCheck) ClientRunState.SEEDING else now.runState)
         }
         override suspend fun setStarted(hash: String, started: Boolean) {
             starts++
@@ -191,6 +193,27 @@ class RemoteCreateSeedTest {
             assertArrayEquals(first, File(disk, "lost/My show/a.mkv").readBytes())
             assertEquals(1, client.starts)
             assertEquals("someone else's", kept.readText())
+        }
+    }
+
+    /** Deluge runs a stopped job to check it, and stops it again only after the check has finished. */
+    @Test fun aJobStillRunningFromItsOwnCheckIsNotTakenForOneSomebodyStarted() = runBlocking {
+        LocalOpenSsh(temp.root).use { server ->
+            val disk = temp.newFolder("disk")
+            server.untilReady { server.upload(disk, "probe")().close() }
+            val made = TorrentMetainfoBuilder.build(request())
+            val client = DiskClient("/downloads", disk).apply { runsToCheck = true }
+            suspend fun run(name: String, stopsAgain: Boolean) = RemoteCreateSeed.run(request(), made, "/downloads", name,
+                server.upload(disk, name), ops(client), { true }, pollMillis = 5) { step, _ ->
+                if (stopsAgain && step == RemoteCreateSeed.Step.CHECKING)
+                    client.row = client.row?.copy(runState = ClientRunState.STOPPED)
+            }
+            assertEquals(RemoteCreateSeed.Outcome.Started("/downloads/brief", true), run("brief", stopsAgain = true))
+            assertEquals(1, client.starts)
+            client.row = null
+            val kept = run("kept", stopsAgain = false)
+            assertTrue("$kept", kept is RemoteCreateSeed.Outcome.Review && "started by something else" in kept.reason)
+            assertEquals("Chunks sent no Start", 1, client.starts)
         }
     }
 

@@ -122,19 +122,23 @@ class SeedingRulesScreenTest {
             ChunksTheme { Surface(color = ChunksColors.Background) { SeedingRulesScreen(environments) {} } }
         }
         rule.onNodeWithText("Review defaults", substring = true).performClick()
-        rule.onNodeWithText("Off: nothing is sent to this remote client.").performScrollTo().assertExists()
         val toggle = rule.onNode(androidx.compose.ui.test.hasTestTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT))
+        // The saved value is read, and each change saved, off the main thread. The switch is disabled meanwhile.
+        fun awaitToggle() = rule.waitUntil(10_000) { rule.onAllNodes(isEnabled() and
+            androidx.compose.ui.test.hasTestTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT)).fetchSemanticsNodes().isNotEmpty() }
+        awaitToggle()
+        rule.onNodeWithText("Off: nothing is sent to this remote client.").performScrollTo().assertExists()
         toggle.performScrollTo().assertIsEnabled()
             .assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.ToggleableState,
                 androidx.compose.ui.state.ToggleableState.Off))
         toggle.performClick()
-        rule.waitForIdle()
+        awaitToggle()
         assertTrue("persisted for this exact server only", switch.enabled(box.id))
         assertFalse(switch.enabled(SeedingEnvironment.LOCAL_ID))
         rule.onNodeWithText("Transfers added to this remote client from now on follow these rules", substring = true).assertExists()
         toggle.performClick()
-        rule.waitForIdle()
+        awaitToggle()
         assertFalse(switch.enabled(box.id))
     }
 
