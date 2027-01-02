@@ -58,6 +58,7 @@ import io.github.gamesbyian.chunks.rpc.ReviewedQueueClient
 import io.github.gamesbyian.chunks.rpc.QueuePositionTarget
 import io.github.gamesbyian.chunks.rpc.QueueOrderMove
 import io.github.gamesbyian.chunks.rpc.TransmissionClient
+import io.github.gamesbyian.chunks.rpc.TransferSettingsClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -579,8 +580,18 @@ internal fun ProtocolClientOperationsPanel(
                 isOwnerCurrent, remember { mutableStateOf(null) }, priorityOnly = true, run = ::run)
         }
         if (!moveOnly && current) InSection(DetailsSection.SPEED) {
-            TransferPolicyControls(operations.client, pieceMapVersion, enabled, hash,
-                clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, ::run)
+            when {
+                busy -> Text(tr("protocol_client_operations_panel.checking_previous_change",
+                    "Checking the previous change before you can edit limits…"))
+                latched -> Text(tr("protocol_client_operations_panel.check_previous_change_before_limits",
+                    "Check the previous request before changing this transfer’s limits."))
+                activeSession == null -> Text(if (sessionError == null)
+                    tr("protocol_client_operations_panel.checking_supported_limits", "Checking which limits this client supports…")
+                else tr("protocol_client_operations_panel.limits_could_not_be_checked",
+                    "Couldn’t check which limits this client supports. Reopen transfer details to try again."))
+                else -> TransferPolicyControls(operations.client, pieceMapVersion, hash,
+                    clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, ::run)
+            }
         }
         val reviewAria = aria?.needsQueueReview == true
         var pauseResults by remember(sourceClientId, sourceGeneration, hash) { mutableStateOf(emptyList<String>()) }
@@ -1434,21 +1445,25 @@ private fun BiglySequentialPanel(client: io.github.gamesbyian.chunks.rpc.BiglyBt
 }
 
 @Composable
-private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.TorrentClient, version: String?, enabled: Boolean,
+private fun TransferPolicyControls(client: io.github.gamesbyian.chunks.rpc.TorrentClient, version: String?,
     hash: String, clientLabel: String, sourceClientId: String, sourceGeneration: String, isOwnerCurrent: () -> Boolean,
     run: (String, ProtocolOperationKind, suspend () -> ClientOperationOutcome) -> Unit
 ) {
     // A write retires all live controls. Only the validated numbers survive a fresh review
     // in the same current Details session, never the target, draft or permission.
     val comparison = rememberTransferComparison(client, sourceClientId, sourceGeneration, hash)
-    if (!enabled) return
+    val settings = client as? TransferSettingsClient
+    val qbit = (client as? QBittorrentClient)?.takeIf { version in QBittorrentClient.v1TransferSettingsVersions }
+    val limits = (client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner)?.takeIf { it.supportsLimits(hash) }
+    if (settings?.changesTransferSettings(version) != true && qbit == null && limits == null) {
+        Text(tr("protocol_client_operations_panel.no_individual_speed_editor",
+            "Chunks can’t change individual download or upload speed limits for this transfer."),
+            style = MaterialTheme.typography.bodySmall)
+    }
     ClientTransferLimitsPanel(client, version, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent,
         comparison, run = run)
-    if (client is QBittorrentClient && version in QBittorrentClient.v1TransferSettingsVersions) {
-        V1CapControls(client, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
-    }
-    val limits = client as? io.github.gamesbyian.chunks.rpc.Aria2LimitOwner
-    if (limits != null && limits.supportsLimits(hash)) {
+    if (qbit != null) V1CapControls(qbit, hash, clientLabel, sourceClientId, sourceGeneration, isOwnerCurrent, run)
+    if (limits != null) {
         key(limits, sourceClientId, sourceGeneration, TransferPrivacyPolicyStore.revision, TransferPrivacyRuntime.visibilityRevision) {
             Aria2TransferLimitPanel(limits, clientLabel, isOwnerCurrent, comparison) { before, field, target ->
                 val kind = if (limits is io.github.gamesbyian.chunks.rpc.Aria2Rpc.HeldSelection)
