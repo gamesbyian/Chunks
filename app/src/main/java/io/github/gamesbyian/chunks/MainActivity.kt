@@ -242,7 +242,9 @@ class MainActivity : ComponentActivity() {
                     }
                 ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    InPlaceTextSelection { ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions) }
+                    ExploreChunksHost(incomingAdd = localAddAttemptOwner.incomingDelivery != null) {
+                        InPlaceTextSelection { ChunksApp(localAddAttemptOwner, remoteSessionOwner, credentialActions) }
+                    }
                 }
                 }
                 }
