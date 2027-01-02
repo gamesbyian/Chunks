@@ -1,5 +1,7 @@
 # Android TV and multi-backend remote control: binding future product contract
 
+**Owner direction 2027-01-01:** [FI09/FI17/FI18](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) retains the existing future Android TV and additional qualified backend contracts; adaptive tablet/foldable presentation and remote control of another Chunks Local client are worthwhile outcomes with distinct identity, device and capability prerequisites. TV remains a future supported form factor with separate owner dispatch, not a prerequisite to current handset acceptance.
+
 > **2026-11-05 owner clarification:** The authoritative **detailed** multi-client remote interface, reference-implementation research, compatibility matrix, common UI/rules/job-only routing integration and rollout/acceptance plan now live in [REMOTE-BACKEND-ADAPTERS](REMOTE-BACKEND-ADAPTERS.md). This document retains the platform-level roadmap and TV presentation requirements. Existing rTorrent reliability **and the active universal UX/architecture campaign** outrank new adapters. rTorrent may be incrementally restructured after those foundations; never six independently rebuilt apps. The owner's free-distribution/credit intent is documented in [LICENSING-AND-ATTRIBUTION](LICENSING-AND-ATTRIBUTION.md). Deluge Web JSON-RPC is the preferred first Deluge route, not an assumed native daemon connection.
 
 

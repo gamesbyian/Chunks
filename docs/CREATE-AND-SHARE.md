@@ -1,5 +1,7 @@
 # Create & Share: torrent creation and publication contract
 
+**Owner-approved extension 2027-01-01 (FI09/FI11):** [optional Local remote control and native WebTorrent criteria](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) identify separately scoped capabilities distinct from the existing embedded tracker and bounded browser-peer sharing. Native interop must prove actual peer transport and privacy; remote-control listener requires own explicit opt-in/auth/revocation and ordinary exact-operation authority. No general remote privilege inferred from sharing and no hosted relay mandate.
+
 **Status:** Binding product design. Basic and advanced production paths exist: checked Local creation/seeding, foreground LAN tracker O107, native browser bridge O108, hosted Atom delivery/compare O109 and authenticated Gitea publishing O161. Verified Create on a connected client O160 covers v1 torrents over SFTP. Its remaining breadth, exact reviewed sharing O162 and remaining variant/evidence boundaries are open as specified in the [December 22 reconciliation](audits/ANDROID-V1-CLOSURE-AUDIT-2026-12-09.md#december-22-post-semantic-reconciliation--exact-client-variants-and-dispatch-residuals). Complete end-to-end acceptance remains separate. Applies to local-only, remote-only, and combined Chunks configurations. See [PRODUCT](PRODUCT.md), [UNIFIED-ENVIRONMENTS](UNIFIED-ENVIRONMENTS.md), [SECURITY](SECURITY.md), and [SPEC-COVERAGE](SPEC-COVERAGE.md).
 
 ## Goal and modes

@@ -1,5 +1,7 @@
 # Files, swarm controls, diagnostics and network privacy
 
+**Owner-approved extension 2027-01-01 (FI10/FI11/FI14/FI18):** [specialist and contextual diagnostics criteria](FUNCTIONAL-COMPLETENESS-AND-INTELLIGENT-USABILITY.md) adds point-of-need explanations/routes into existing diagnosis, feasible opt-in distributed related-content discovery and native WebTorrent interop via existing protocol/route owners; actual observed evidence, not inferred compatible bytes or new per-row polling. Preserve privacy and fail-closed routing; examine proven residual active-move and other parity needs without reimplementing equivalent controls.
+
 > **Authority:** feature-level contract for high-safety file, protocol and diagnostic details inadequately pinned down in the ecosystem comparison. Read with [PRODUCT](PRODUCT.md), [STORAGE-AND-EXTRACTION](STORAGE-AND-EXTRACTION.md), [TRANSFER-FILE-RECOVERY](TRANSFER-FILE-RECOVERY.md), [EXTERNAL-FILE-ACCESS](EXTERNAL-FILE-ACCESS.md), [SECURITY](SECURITY.md) and [CREATE-AND-SHARE](CREATE-AND-SHARE.md). **Status: planned specification, not evidence of implementation.** Fxx.yy IDs refer to [research PR #537](https://github.com/gamesbyian/Chunks/pull/537).
 
 ## Scope, exclusions and identity
