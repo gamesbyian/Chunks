@@ -898,9 +898,9 @@
     {
       "id": "local-delete-accepts-stale-review",
       "invariant": "Local Remove-with-data acts only on the exact reviewed identity (name, save path, native review token)",
-      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "            current.nativeReviewToken != expectedReviewToken)\n            return",
-      "new": "            false)\n            return",
+      "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalDeleteAdmission.kt",
+      "old": "now.savePath == review.savePath && now.token == review.token) null",
+      "new": "now.savePath == review.savePath) null",
       "tests": [
         "*LocalTorrentEngineTest",
         "*LocalDetailsOperations*",
@@ -2701,8 +2701,8 @@
       "id": "promoting-registration-can-be-removed",
       "invariant": "A registration whose promoted record is not yet durable cannot be removed or retired",
       "file": "app/src/main/java/io/github/gamesbyian/chunks/engine/LocalTorrentEngine.kt",
-      "old": "        if (layouts.isUnsettled(key)) return LocalDeleteDataDispatch.REFUSED",
-      "new": "        if (layouts.isIndeterminate(key)) return LocalDeleteDataDispatch.REFUSED",
+      "old": "        if (layouts.isUnsettled(key) || store?.uncertain == true) return LocalDeleteDataDispatch.REFUSED",
+      "new": "        if (layouts.isIndeterminate(key) || store?.uncertain == true) return LocalDeleteDataDispatch.REFUSED",
       "tests": ["*LocalFileRelinkEngineTest.aConfirmedCheckIsNotReportedVerifiedUntilItsPromotedRecordIsDurable"]
     },
     {

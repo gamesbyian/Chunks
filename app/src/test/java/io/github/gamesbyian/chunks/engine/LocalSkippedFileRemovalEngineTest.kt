@@ -131,9 +131,9 @@ class LocalSkippedFileRemovalEngineTest {
         val device = engine(state)
         val key = stoppedSeed(device, f)
         assertTrue(device.saveResumeDataFor(key))
-        val store = LocalTorrentEngine::class.java.getDeclaredField("resumeEvents").apply {
+        val store = LocalTorrentEngine::class.java.getDeclaredField("checkpoints").apply {
             isAccessible = true
-        }.get(device) as LocalResumeStore
+        }.get(device).let { requireNotNull((it as LocalResumeCheckpoints).store) }
         val wanted = requireNotNull(store.current(key))
         val skipped = skipArchive(device, key)
         val volumes = identities(f, skipped)

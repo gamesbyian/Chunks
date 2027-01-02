@@ -129,6 +129,19 @@ class LocalSavingRecoveryEngineTest {
         assertEquals(LocalSavingProblem(null, retrying = false, needRestart = 1), engine.savingProblem)
     }
 
+    /** Stopping the engine joins the alert thread while it holds the engine's lock, so a save may never want that lock. */
+    @Test fun aSaveIsStoredWhileAnotherCommandHoldsTheEngine() {
+        val engine = engine()
+        val hash = engine.add(torrent("first.bin", 1)).infoHash
+        assertEquals(1, engine.saveResumeData())
+        val before = stored(hash)!!.second
+        synchronized(engine) {
+            engine.recheckRegistration(engine.status(hash)!!)
+            assertTrue("nothing to save", engine.saveResumeDataFor(hash, 10_000))
+        }
+        assertTrue(stored(hash)!!.second > before)
+    }
+
     @Test fun anInterruptedRetirementIsFinishedOnceAndItsNeighbourKeepsSaving() {
         engine().also { engine ->
             val removed = engine.add(torrent("removed.bin", 1)).infoHash
