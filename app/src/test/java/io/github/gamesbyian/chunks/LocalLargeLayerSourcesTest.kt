@@ -127,7 +127,7 @@ class LocalLargeLayerSourcesTest {
                     val set = File(place, "set-$seed-$half").apply { check(mkdir()) }
                     val file = File(set, "a.bin").also { File(folder, "$seed.bin").copyTo(it) }
                     if (sibling) File(set, "b.bin").writeText("other $half")
-                    val meta = TorrentBuilder().path(if (sibling) set else file).pieceSize(16384)
+                    val meta = if (sibling) v1FolderDefinition(set, 16384) else TorrentBuilder().path(file).pieceSize(16384)
                         .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
                     if (half == 0) erase(file, size / 2, size) else erase(file, 0, size / 2)
                     // The two single-file definitions would otherwise be one torrent.

@@ -1094,7 +1094,7 @@ class LocalDonorGroupTest {
         val file = File(targetRoot, "wanted.bin").apply { writeBytes(bytes.copyOf(32768)) }
         fun definition(path: File) = TorrentBuilder().path(path).pieceSize(16384)
             .flags(TorrentBuilder.V1_ONLY).generate().entry().bencode()
-        val donor = definition(folder)
+        val donor = v1FolderDefinition(folder, 16384)
         val receiver = definition(file)
         val partial = bytes.copyOf(32768).apply { fill(0, 0, 16384) }
         file.writeBytes(partial)

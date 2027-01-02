@@ -47,7 +47,7 @@ What changed and who owns it now: [result](V1-ENGINEERING-CONSOLIDATION.md#post-
 
 **Open**
 - `RemoteCreateSeedTest.delugeSeedsTheUploadAndAnswersAsAPeer` failed twice on a hosted runner (53235564961), then passed there on main and on #4891, and passes locally. Cause unknown; the log now names what Deluge answered.
-- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once more on a hosted runner (#4888). They pass locally, in the full run too. Cause unknown.
+- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` failed together on four hosted runs, two before this programme. Explained and fixed: both built a torrent from a folder in the order the disk lists files, which differs between machines. tmpfs reproduced both failures. The app was right each time.
 - `LocalStoppedSwarmInstrumentedTest.reorderedV1DonorRepairs…` failed once on a hosted emulator (53254530968): the second peer did not finish within 30 seconds. The same app code had passed there an hour before. The same exchange on a desktop took at most half a second in 82 and 83 tries, on main and on #4895. Cause unknown; the test now reports both sides when it times out.
 - A hosted JVM run (53264615663, first attempt) was stopped at the 45-minute limit without a failure; passing runs take 29 to 37. Cause unknown. The second attempt finished, and no test stalled locally. CI now prints where test threads stand after 40 minutes (`tools/ci_stalled_test_stacks.sh`).
 - `LocalRequiredRouteEngineTest` failed once on a hosted runner and 1 of 16 times locally, because the file could arrive between two looks at the connected addresses. It did not show use of a wrong route. The test now slows that transfer down, as its earlier steps do.
@@ -89,7 +89,7 @@ The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrate
 **CI:** eight finished one-off workflows are archived (114 to 106) and one unused script is removed. The native lane runs in three shards, because two needed more than their 15 minutes and were cut off. The device log names every failed test. No test was removed, skipped or loosened, and no timeout or heap was raised to hide a failure.
 
 **Open**
-- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once on a hosted runner (`1470050`). Seen again on 2027-01-02 (above). Cause unknown.
+- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` failures: explained and fixed on 2027-01-02 (above).
 - Android's LAN tracker test and `ClearableTransferSearchFieldInstrumentedTest` each failed once in the native runs of this assignment. The tracker test now names the missing condition by line.
 - The second-Add media check (`InstalledSecondAddMediaConsentInstrumentedTest`) failed once, in 53137967388: the write probe of public Downloads stopped at `EXCLUSIVE_PUBLICATION`, so Chunks refused the Add and created no job. It passed on the same app code in 53134930974. The probe drops the underlying error, so the failing step is unknown. If it recurs, record the step and errno category first.
 - Magnet metadata from public peers was not received on the runner, whose rTorrent has DHT off. Only controlled peers prove that journey.
