@@ -6,14 +6,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,55 +94,57 @@ fun TransferMediaIdentifyRoute(key: MediaTransferKey, originalName: String, file
     LaunchedEffect(groups, assignmentRevision) {
         if (groups.isNotEmpty()) savedGroups = withContext(Dispatchers.IO) { controller.groupImages().map { it.group.ref.id }.toSet() }
     }
-    MediaIdentifyPanel(state, settings,
-        onEnableLookup = {
-            scope.launch { media.enableOnlineLookup() }
-        },
-        onLookup = { controller.lookup(key) },
-        onSearch = { kind, text, year -> controller.search(key, kind, text, year) },
-        onChoose = { controller.choose(key, it) },
-        onReset = { controller.reset(key) },
-        modifier = modifier,
-        thumbnail = { controller.candidateThumbnail(key, it) },
-        related = related,
-        groupImages = groups.map { it to controller.groupPreview(key, it) },
-        savedGroups = savedGroups,
-        onApplyGroupImage = { group, reviewed, targets ->
-            controller.applyImageToGroup(key, group, targets, reviewed, chosen, ::currentReview)
-        },
-        onSaveGroupImage = { group -> controller.saveGroupImage(key, group) },
-        relatedKept = remember(key, chosen, visible, foreground, policy) { controller.relatedKeptCount(key) },
-        onApplyToRelated = { targets, withPoster ->
-            controller.applyChoiceTo(key, targets, withPoster, related, chosen, ::currentReview)
-        },
-        onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
-        ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
-            (r.season?.let { tr("ui.transfer_media_routes.future_season_transfers", "Future season {value} transfers", it) } ?: tr("ui.transfer_media_routes.future_transfers_with_this_name",
-                "Future transfers with this name")) + " use “${r.candidate.title}”" +
-                (ruleImageNames(r)?.let { tr("ui.transfer_media_routes.with_your_chosen", " with your chosen {value}.", it) } ?: ".") } },
-        onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
-        onRefreshDetails = if (canRefresh && !refreshAnswered) ({
-            refreshing = true
-            scope.launch {
-                val outcome = controller.refreshDetails(key)
-                refreshAnswered = outcome != null
-                refreshMessage = when (outcome) {
-                    true -> tr("ui.transfer_media_routes.details_updated", "Details updated.")
-                    false -> tr("ui.transfer_media_routes.no_newer_details_were_found", "No newer details were found.")
-                    null -> tr("ui.transfer_media_routes.could_not_reach_right_now_try_again",
-                        "Could not reach {providerName} right now. Try again later.",
-                        state.match?.attribution?.providerName ?: tr("ui.transfer_media_routes.the_provider",
-                        "the provider"))
+    Column(modifier) {
+        UnsavedMediaSettingsNotice(media)
+        MediaIdentifyPanel(state, settings,
+            onEnableLookup = {
+                scope.launch { media.enableOnlineLookup() }
+            },
+            onLookup = { controller.lookup(key) },
+            onSearch = { kind, text, year -> controller.search(key, kind, text, year) },
+            onChoose = { controller.choose(key, it) },
+            onReset = { controller.reset(key) },
+            thumbnail = { controller.candidateThumbnail(key, it) },
+            related = related,
+            groupImages = groups.map { it to controller.groupPreview(key, it) },
+            savedGroups = savedGroups,
+            onApplyGroupImage = { group, reviewed, targets ->
+                controller.applyImageToGroup(key, group, targets, reviewed, chosen, ::currentReview)
+            },
+            onSaveGroupImage = { group -> controller.saveGroupImage(key, group) },
+            relatedKept = remember(key, chosen, visible, foreground, policy) { controller.relatedKeptCount(key) },
+            onApplyToRelated = { targets, withPoster ->
+                controller.applyChoiceTo(key, targets, withPoster, related, chosen, ::currentReview)
+            },
+            onSaveRule = { seasonOnly -> controller.saveRuleFrom(key, seasonOnly); ruleVersion++ },
+            ruleSummary = remember(state.assignment, ruleVersion) { controller.ruleFor(key)?.let { r ->
+                (r.season?.let { tr("ui.transfer_media_routes.future_season_transfers", "Future season {value} transfers", it) } ?: tr("ui.transfer_media_routes.future_transfers_with_this_name",
+                    "Future transfers with this name")) + " use “${r.candidate.title}”" +
+                    (ruleImageNames(r)?.let { tr("ui.transfer_media_routes.with_your_chosen", " with your chosen {value}.", it) } ?: ".") } },
+            onRemoveRule = { controller.ruleFor(key)?.let { controller.removeRule(it.id) }; ruleVersion++ },
+            onRefreshDetails = if (canRefresh && !refreshAnswered) ({
+                refreshing = true
+                scope.launch {
+                    val outcome = controller.refreshDetails(key)
+                    refreshAnswered = outcome != null
+                    refreshMessage = when (outcome) {
+                        true -> tr("ui.transfer_media_routes.details_updated", "Details updated.")
+                        false -> tr("ui.transfer_media_routes.no_newer_details_were_found", "No newer details were found.")
+                        null -> tr("ui.transfer_media_routes.could_not_reach_right_now_try_again",
+                            "Could not reach {providerName} right now. Try again later.",
+                            state.match?.attribution?.providerName ?: tr("ui.transfer_media_routes.the_provider",
+                            "the provider"))
+                    }
+                    refreshing = false
                 }
-                refreshing = false
-            }
-        }) else null,
-        refreshingDetails = refreshing, refreshDetailsMessage = refreshMessage,
-        onDetailFocus = controller::setDetailFocus,
-        onSquareCrop = { controller.setSquareCrop(key, it) },
-        appliedUndoCount = remember(key, assignmentRevision, state.assignment, visible, foreground, policy) { controller.appliedUndoCount(key) },
-        onUndoApplied = { controller.undoApplied(key, ::currentReview) },
-        onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null)
+            }) else null,
+            refreshingDetails = refreshing, refreshDetailsMessage = refreshMessage,
+            onDetailFocus = controller::setDetailFocus,
+            onSquareCrop = { controller.setSquareCrop(key, it) },
+            appliedUndoCount = remember(key, assignmentRevision, state.assignment, visible, foreground, policy) { controller.appliedUndoCount(key) },
+            onUndoApplied = { controller.undoApplied(key, ::currentReview) },
+            onUndo = if (remember(state.assignment) { controller.canUndo(key) }) ({ controller.undo(key) }) else null)
+    }
 }
 
 /**
@@ -228,6 +237,27 @@ fun TransferMediaSummaryRoute(key: MediaTransferKey, originalName: String, files
         onEditArtwork = onEditArtwork, visibleName = visibleName)
 }
 
+/** Storage did not confirm the last change. Anything it turned off stays off now, but a restart would bring it back. */
+@Composable
+internal fun UnsavedMediaSettingsNotice(media: ChunksMedia, onSaved: () -> Unit = {}) {
+    val unsaved by media.settingsUnsaved.collectAsState()
+    if (!unsaved) return
+    val scope = rememberCoroutineScope()
+    var trying by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(tr("ui.transfer_media_routes.the_last_lookup_or_artwork_change_could",
+            "The last lookup or artwork change could not be saved. Anything it turned on is still off. Anything it turned off or " +
+            "removed stays that way until Chunks closes, and would then come back."),
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        OutlinedButton({
+            trying = true
+            scope.launch { try { if (media.retryUnsavedSettings()) onSaved() } finally { trying = false } }
+        }, Modifier.heightIn(min = 48.dp), enabled = !trying) {
+            Text(tr("ui.transfer_media_routes.save_this_change_again", "Save this change again"))
+        }
+    }
+}
+
 /** Options → Media artwork & info, wired to [ChunksMedia]. */
 @Composable
 fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = true) {
@@ -237,6 +267,7 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
     var summary by remember { mutableStateOf("") }
     val storageMessage by media.controller.assignmentStorageMessage.collectAsState()
     var keySet by remember { mutableStateOf(false) }
+    var keyForThisRunOnly by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(media, generation) {
@@ -248,10 +279,18 @@ fun MediaSettingsRoute(modifier: Modifier = Modifier, showHeading: Boolean = tru
     }
     // Render nothing editable until stored preferences are loaded, so no default can overwrite them.
     val settings = loaded ?: return
+    UnsavedMediaSettingsNotice(media) { generation++ }
+    if (keyForThisRunOnly) Text(tr("ui.transfer_media_routes.this_device_could_not_store_the_key",
+        "This device could not store the key securely, so it works only until Chunks closes."),
+        modifier.semantics { liveRegion = LiveRegionMode.Polite })
     MediaPrivacySettingsPanel(settings, media.providers.map { it.info },
         configured = { id -> id == TmdbProvider.ID && keySet },
         onChange = { media.submitOptionsSettings(it) },
-        onSetProviderKey = { id, value -> scope.launch(Dispatchers.IO) { media.setProviderKey(id, value); generation++ } },
+        onSetProviderKey = { id, value -> scope.launch(Dispatchers.IO) {
+            val saved = media.setProviderKey(id, value)
+            keyForThisRunOnly = value != null && !saved && !media.settingsUnsaved.value
+            generation++
+        } },
         cacheSummary = storageMessage ?: summary,
         onClearData = { scope.launch { media.clearAllMediaData().join(); generation++ } },
         modifier = modifier, showHeading = showHeading)

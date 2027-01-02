@@ -1,6 +1,8 @@
 package io.github.gamesbyian.chunks.seeding
 
 import android.content.Context
+import android.content.SharedPreferences
+import io.github.gamesbyian.chunks.ConfirmedPreferenceEdits
 import java.math.BigDecimal
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,7 +41,25 @@ class SeedingRuleStore(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("chunks_seeding_rules", Context.MODE_PRIVATE)
 
-    fun load(): Snapshot {
+    /** The last rules known to be saved: what a person may edit. A failed save changes nothing here. */
+    fun load(): Snapshot = checkNotNull(edits.read(prefs, ::decode))
+
+    /**
+     * The rules that may act now, or null when none may. While a save is unconfirmed the stored rules can be either
+     * version, so nothing acts on a limit the person may just have changed or deleted.
+     */
+    fun forAutomation(): Snapshot? = load().takeUnless { it.unreadable || unconfirmed() }
+
+    /** True while storage has not confirmed the last save: [forAutomation] holds until [retry] or another save succeeds. */
+    fun unconfirmed(): Boolean = edits.unconfirmed(prefs) != null
+
+    /** Blocking. Tries once more to save exactly the rules last asked for. */
+    fun retry(): Boolean {
+        val wanted = edits.unconfirmed(prefs)?.wanted ?: return true
+        return save(wanted, replaceUnreadable = true)
+    }
+
+    private fun decode(prefs: SharedPreferences): Snapshot {
         // An occupied preference of the wrong type is an unreadable record,
         // NOT an empty ruleset. Turning it into an empty, writable snapshot
         // would allow a routine Save to destroy the user's original policy.
@@ -49,13 +69,17 @@ class SeedingRuleStore(context: Context) {
         return try { decode(raw) } catch (_: Exception) { Snapshot(emptyList(), emptyMap(), unreadable = true) }
     }
 
-    /** Refuses to overwrite an unreadable record; the caller must ask the user first. */
-    fun save(snapshot: Snapshot, replaceUnreadable: Boolean = false): Boolean {
-        if (!replaceUnreadable && load().unreadable) return false
-        return try { prefs.edit().putString(KEY, encode(snapshot)).commit() } catch (_: RuntimeException) { false }
-    }
+    /** Blocking. Refuses to overwrite an unreadable record; the caller must ask the user first. */
+    fun save(snapshot: Snapshot, replaceUnreadable: Boolean = false): Boolean =
+        update { saved -> snapshot.takeIf { replaceUnreadable || !saved.unreadable } }
+
+    /** Blocking. Applies one change to the rules saved by then, so that two quick edits never undo each other. */
+    fun update(change: (Snapshot) -> Snapshot?): Boolean = edits.edit(prefs, ::decode, { saved ->
+        change(saved)?.copy(unreadable = false)
+    }, rewriteUnchanged = true) { _, next -> putString(KEY, encode(next)) }.saved
 
     companion object {
+        private val edits = ConfirmedPreferenceEdits<Snapshot>()
         private const val KEY = "rules"
         const val VERSION = 1
         /** Explicit identity scheme marker added after remote principal v1 trimming was retired. */

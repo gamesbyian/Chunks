@@ -44,6 +44,8 @@ import org.robolectric.annotation.Config
 class RemoteSeedingTickTest {
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
 
+    private fun activation(environment: String) = requireNotNull(RemoteSeeding.EnforcementSwitch(context).activation(environment))
+
     private fun orderRecord() = FinishInOrderRecord(FinishInOrderPlanner.Policy(
         FinishInOrderPlanner.Mode.BALANCED,
         listOf(FinishInOrderPlanner.OrderedFile(0, "series/01.mkv", 100L),
@@ -71,7 +73,7 @@ class RemoteSeedingTickTest {
                 assertEquals(RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 2_000))
             }
             assertEquals(1, client.reads)
-            assertTrue(PreferencesAssignmentStore(context, environment).remoteBaselineComplete())
+            assertTrue(PreferencesAssignmentStore(context, environment).remoteBaselineComplete(activation(environment)))
             repeat(2) {
                 assertEquals(RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickProtocol(context, profile, ops, nowMs = 3_000))
             }
@@ -248,7 +250,7 @@ class RemoteSeedingTickTest {
             mapOf(environment to SeedingPolicy(ratioGoal = BigDecimal.ONE)))))
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
         // Activated before this job was added, so it is managed once its own facts are known.
-        assertTrue(store.establishRemoteBaseline(1_000, emptyList()) { true })
+        assertTrue(store.establishRemoteBaseline(1_000, emptyList(), activation(environment)) { true })
         RemoteSeeding.tickProtocol(context, profile, operations, nowMs = 2_000)
         RemoteSeeding.tickProtocol(context, profile, operations, nowMs = 3_000)
         assertNull("nothing is frozen while metadata is pending", store.get(new))
@@ -266,8 +268,8 @@ class RemoteSeedingTickTest {
         val profile = "readded-pending-magnet"
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val store = PreferencesAssignmentStore(context, environment)
-        assertTrue(store.establishRemoteBaseline(1000, emptyList()) { true })
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
+        assertTrue(store.establishRemoteBaseline(1000, emptyList(), activation(environment)) { true })
         val policy = SeedingPolicy(ratioGoal = BigDecimal.ONE, uploadLimit = RateLimit(128_000, RateLimit.Unit.KB))
         val assignment = SeedingController.Assignment(policy, SeedingResolution.Source.DEFAULT, null)
         assertTrue(store.put(new, assignment))
@@ -313,7 +315,7 @@ class RemoteSeedingTickTest {
         val unchanged = prefs.getString("a:$old", null)
         assertEquals(RemoteSeeding.Tick.NO_WRITE, RemoteSeeding.tickProtocol(context, profile,
             ClientOperations(client, 2, 1), nowMs = 2_000))
-        assertTrue(store.remoteBaselineComplete())
+        assertTrue(store.remoteBaselineComplete(activation(environment)))
         assertEquals(1_000L, store.epoch())
         assertEquals(unchanged, prefs.getString("a:$old", null))
         assertEquals(journal, store.get(old))
@@ -329,7 +331,7 @@ class RemoteSeedingTickTest {
         val environment = RemoteSeeding.protocolEnvironment(profile)
         val store = PreferencesAssignmentStore(context, environment)
         assertTrue(RemoteSeeding.EnforcementSwitch(context).set(environment, true))
-        assertTrue(store.establishRemoteBaseline(1_000, emptyList()) { true })
+        assertTrue(store.establishRemoteBaseline(1_000, emptyList(), activation(environment)) { true })
         val keepSeeding = SeedingController.Assignment(SeedingPolicy(), SeedingResolution.Source.DEFAULT, null)
         val ratio = keepSeeding.copy(policy = SeedingPolicy(ratioGoal = BigDecimal.ONE))
         val interrupted = ratio.copy(stopAttemptedReason = "ratio", note = "An unresolved earlier Stop")
@@ -509,7 +511,7 @@ class RemoteSeedingTickTest {
             inventoryReleased.await()
             tick.join()
         }
-        assertFalse(PreferencesAssignmentStore(context, environment).remoteBaselineComplete())
+        assertFalse(PreferencesAssignmentStore(context, environment).remoteBaselineComplete(activation(environment)))
         assertEquals(0, fake.stops)
         assertEquals(0, client.capWrites)
     }

@@ -66,6 +66,7 @@ class PortableSeedingTemplateTest {
         assertTrue(store.load().rules.isEmpty())
         rule.onNodeWithText(remote.label).performScrollTo().performClick()
         rule.onNodeWithText("Save rule").performScrollTo().assertIsEnabled().performClick()
+        rule.waitUntil(5_000) { store.load().rules.isNotEmpty() }
         val stored = store.load().rules.single()
         assertEquals(setOf(remote.id), stored.environments)
         assertFalse(stored.includeFutureEnvironments)

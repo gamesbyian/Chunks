@@ -101,6 +101,7 @@ internal fun SeedingRulesScreen(
     val source = dryRun ?: remember { LocalOnlySeedingDryRunSource(context) }
     val store = remember { SeedingRuleStore(context) }
     var snapshot by remember { mutableStateOf(store.load()) }
+    var unconfirmed by remember { mutableStateOf(store.unconfirmed()) }
     var editing by remember { mutableStateOf<SeedingRule?>(null) }
     var editingDefault by remember { mutableStateOf<SeedingEnvironment?>(null) }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
@@ -115,13 +116,19 @@ internal fun SeedingRulesScreen(
     val labels = environments.associate { it.id to it.label }
     val screenScope = rememberCoroutineScope()
 
-    fun persist(next: SeedingRuleStore.Snapshot, replaceUnreadable: Boolean = false): Boolean {
-        val ok = store.save(next, replaceUnreadable)
-        if (ok) snapshot = next.copy(unreadable = false)
-        message = if (ok) tr("common.saved", "Saved.") else tr("seeding_rules_screen.the_rules_could_not_be_saved_nothing",
-            "The rules could not be saved. Nothing changed.")
-        return ok
+    /** Saves off the main thread and finishes even when this screen is left; [then] runs only after a confirmed save. */
+    fun persist(save: () -> Boolean, then: suspend () -> Unit = {}) {
+        screenScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val saved = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { save() }
+            snapshot = store.load()
+            unconfirmed = store.unconfirmed()
+            message = if (saved) tr("common.saved", "Saved.") else tr("seeding_rules_screen.the_rules_could_not_be_saved_nothing",
+                "The rules could not be saved. Nothing changed.")
+            if (saved) then()
+        }
     }
+    fun change(then: suspend () -> Unit = {}, edit: (SeedingRuleStore.Snapshot) -> SeedingRuleStore.Snapshot) =
+        persist({ store.update { saved -> saved.takeUnless { it.unreadable }?.let(edit) } }, then)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -164,9 +171,18 @@ internal fun SeedingRulesScreen(
             ChunksBanner(tr("seeding_rules_screen.saved_rules_could_not_be_read", "Saved rules could not be read"),
                 tr("seeding_rules_screen.your_saved_rules_are_unchanged_starting_over",
                     "Your saved rules are unchanged. Starting over will replace them."), ChunksTone.ERROR)
-            OutlinedButton(onClick = { persist(SeedingRuleStore.Snapshot(emptyList(), emptyMap()), replaceUnreadable = true) },
+            OutlinedButton(onClick = { persist({ store.save(SeedingRuleStore.Snapshot(emptyList(), emptyMap()), replaceUnreadable = true) }) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("seeding_rules_screen.start_over_with_no_rules",
                     "Start over with no rules")) }
+        }
+        if (unconfirmed) {
+            ChunksBanner(tr("seeding_rules_screen.rules_are_waiting", "Rules are waiting"),
+                tr("seeding_rules_screen.the_last_change_could_not_be_saved",
+                    "The last change could not be saved, so no rule acts on any transfer until it is. Closing Chunks could keep " +
+                    "either version."), ChunksTone.ERROR)
+            OutlinedButton(onClick = { persist(store::retry) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(tr("seeding_rules_screen.save_the_last_change_again", "Save the last change again"))
+            }
         }
         val rule = editing
         val defaultFor = editingDefault
@@ -177,30 +193,27 @@ internal fun SeedingRulesScreen(
                 snapshot.defaults, source, colours, onCancel = { editing = null },
                 onSaveAndApply = { saved, plan, assignments ->
                     // Save first: the existing transfers are changed only to a rule that is saved.
-                    if (persist(snapshot.copy(rules = saved.inSavedOrder(snapshot.rules)))) {
+                    change(then = {
                         editing = null
                         val where = labels[plan.environment] ?: plan.environment
-                        screenScope.launch {
-                            val receipt = try {
-                                withContext(Dispatchers.IO) {
-                                    // The rule as stored now; a different one means the preview is stale.
-                                    val stored = SeedingRuleStore(context).load().takeUnless { it.unreadable }
-                                        ?.rules?.firstOrNull { it.id == saved.id }
-                                    SeedingRuleApply.apply(plan, stored, assignments)
-                                }
-                            } catch (e: CancellationException) { throw e
-                            } catch (_: Exception) { null }
-                            message = applyReceiptMessage(receipt, plan.changes.size, where)
-                        }
-                    }
+                        val receipt = try {
+                            withContext(Dispatchers.IO) {
+                                // The rule as stored now; a different one means the preview is stale.
+                                val stored = store.load().takeUnless { it.unreadable }
+                                    ?.rules?.firstOrNull { it.id == saved.id }
+                                SeedingRuleApply.apply(plan, stored, assignments)
+                            }
+                        } catch (e: CancellationException) { throw e
+                        } catch (_: Exception) { null }
+                        message = applyReceiptMessage(receipt, plan.changes.size, where)
+                    }) { it.copy(rules = saved.inSavedOrder(it.rules)) }
                 }) { saved ->
-                val rules = saved.inSavedOrder(snapshot.rules)
-                if (persist(snapshot.copy(rules = rules))) editing = null
+                change(then = { editing = null }) { it.copy(rules = saved.inSavedOrder(it.rules)) }
             }
             defaultFor != null -> {
                 Text(tr("seeding_rules_screen.when_no_rule_matches_on", "When no rule matches on {defaultForLabel}", defaultFor.label), fontWeight = FontWeight.Bold)
                 SeedingPolicyEditor(snapshot.defaults[defaultFor.id] ?: SeedingPolicy(), onCancel = { editingDefault = null }) { policy ->
-                    if (persist(snapshot.copy(defaults = snapshot.defaults + (defaultFor.id to policy)))) editingDefault = null
+                    change(then = { editingDefault = null }) { it.copy(defaults = it.defaults + (defaultFor.id to policy)) }
                 }
             }
             else -> {
@@ -254,7 +267,7 @@ internal fun SeedingRulesScreen(
                             Text(r.policy.describe(), style = MaterialTheme.typography.bodySmall)
                             ExportSeedingRuleTemplate(r)
                             if (pendingDelete == r.id) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { pendingDelete = null; persist(snapshot.copy(rules = snapshot.rules - r)) },
+                                OutlinedButton(onClick = { pendingDelete = null; change { it.copy(rules = it.rules - r) } },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(tr("seeding_rules_screen.delete_rule",
                                         "Delete rule")) }
                                 OutlinedButton(onClick = { pendingDelete = null },
@@ -278,15 +291,19 @@ internal fun SeedingRulesScreen(
                 }, Modifier.fillMaxWidth(), icon = R.drawable.chunks_glyph_add, stacked = false)
                 ExportSeedingRules(snapshot.rules)
                 ImportSeedingRules(enabled = !snapshot.unreadable, saved = snapshot.rules) { entries ->
-                    val current = store.load()
                     val known = environments.map { it.id }.toSet()
-                    val added = entries.filterNot { entry -> current.rules.any(entry::matches) }.map {
-                        it.rule(known).copy(environments = emptySet(), includeFutureEnvironments = false)
-                    }
-                    if (persist(current.copy(rules = current.rules + added)))
+                    var added = 0
+                    change(then = {
                         message = tr("seeding_rules_screen.added_rules_edit_each_one_to_choose",
                             "Added {addedCount} rules. Edit each one to choose its clients.",
-                            added.size)
+                            added)
+                    }) { current ->
+                        val new = entries.filterNot { entry -> current.rules.any(entry::matches) }.map {
+                            it.rule(known).copy(environments = emptySet(), includeFutureEnvironments = false)
+                        }
+                        added = new.size
+                        current.copy(rules = current.rules + new)
+                    }
                 }
                 ConfigureWithAgent(tr("common.smart_seeding", "Smart Seeding"), "Write seeding rules for Chunks. Ask which trackers and what limits I want.",
                     tr("agent.rules", "Write rules with your agent"))
@@ -364,7 +381,7 @@ internal fun SeedingRulesScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = {
                                         pendingResetDefault = null
-                                        persist(snapshot.copy(defaults = snapshot.defaults - env.id))
+                                        change { it.copy(defaults = it.defaults - env.id) }
                                     }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                         Text(tr("seeding_rules_screen.confirm_reset", "Confirm reset"))
                                     }
@@ -934,47 +951,25 @@ private fun SeedingPolicyEditor(
     }
 }
 
-/**
- * The explicit per-server opt-in for remote Smart Seeding (default off). The
- * switch shows only the saved value; a failed save is reported, never assumed.
- */
+/** The explicit per-server opt-in for remote Smart Seeding (default off). */
 @Composable
 private fun RemoteSeedingEnforcementRow(
     env: SeedingEnvironment,
     enforcement: io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch
 ) {
-    var on by remember(env.id) { mutableStateOf(enforcement.enabled(env.id)) }
-    var failed by remember(env.id) { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .toggleable(value = on, role = Role.Switch) { wanted ->
-                failed = !enforcement.set(env.id, wanted)
-                on = enforcement.enabled(env.id)
-            }
-            .testTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(tr("seeding_rules_screen.apply_while_chunks_is_open", "Apply while Chunks is open"), modifier = Modifier.weight(1f))
-        ChunksSwitch(identity = "seeding-remote", checked = on, onCheckedChange = null)
+    EnforcementToggle(env.id, tr("seeding_rules_screen.apply_while_chunks_is_open", "Apply while Chunks is open"), "seeding-remote",
+        enforcement, { enforcement.enabled(env.id) }, { enforcement.set(env.id, it) }) { on ->
+        Text(if (on) tr("seeding_rules_screen.transfers_added_to_this_remote_client_from",
+            "Transfers added to this remote client from now on follow these rules while Chunks is open and connected. Chunks stops a " +
+            "transfer at most once and never deletes anything.")
+            else tr("seeding_rules_screen.off_nothing_is_sent_to_this_remote", "Off: nothing is sent to this remote client."), style = MaterialTheme.typography.bodySmall)
     }
-    Text(if (on) tr("seeding_rules_screen.transfers_added_to_this_remote_client_from",
-        "Transfers added to this remote client from now on follow these rules while Chunks is open and connected. Chunks stops a " +
-        "transfer at most once and never deletes anything.")
-        else tr("seeding_rules_screen.off_nothing_is_sent_to_this_remote", "Off: nothing is sent to this remote client."), style = MaterialTheme.typography.bodySmall)
-    if (failed) Text(tr("seeding_rules_screen.the_setting_could_not_be_saved_it", "The setting could not be saved; it is unchanged."),
-        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
 private fun AriaLimitEnforcement(
     authority: String, enforcement: io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch
 ) {
-    val scope = rememberCoroutineScope()
-    var on by remember(authority) { mutableStateOf<Boolean?>(null) }
-    var failed by remember(authority) { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(authority) {
-        on = withContext(Dispatchers.IO) { (enforcement.ariaActivation(authority) != null) }
-    }
     Text(tr("seeding_rules_screen.after_the_first_inventory_each_time_you",
         "After the first inventory each time you enable this, matching tracker rules can set upload limits on new aria2 transfers " +
         "while Chunks is open. A changed limit can be set again. Turning this off leaves current limits in place. No automatic Stop " +
@@ -982,22 +977,49 @@ private fun AriaLimitEnforcement(
     Text(tr("seeding_rules_screen.a_daemon_restart_needs_a_new_baseline",
         "A daemon restart needs a new baseline. Rules wait for pending magnets. For resolved magnets only the linked payload can " +
         "receive a limit. Rules requiring a private or public flag cannot be confirmed."))
-    val active = on
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .toggleable(value = active == true, enabled = active != null, role = Role.Switch) { wanted ->
-            if (on == null) return@toggleable
-            on = null
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    enforcement.setAriaCaps(authority, wanted) to (enforcement.ariaActivation(authority) != null)
-                }
-                failed = !result.first || result.second != wanted
-                on = result.second
-            }
-        }.testTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT), verticalAlignment = Alignment.CenterVertically) {
-        Text(tr("seeding_rules_screen.apply_aria2_upload_limits_while_chunks_is", "Apply aria2 upload limits while Chunks is open"), modifier = Modifier.weight(1f))
-        ChunksSwitch(identity = "seeding-aria2", checked = active == true, enabled = active != null, onCheckedChange = null)
+    EnforcementToggle(authority, tr("seeding_rules_screen.apply_aria2_upload_limits_while_chunks_is", "Apply aria2 upload limits while Chunks is open"),
+        "seeding-aria2", enforcement, { enforcement.ariaActivation(authority) != null }, { enforcement.setAriaCaps(authority, it) })
+}
+
+/** One client's enforcement switch. It shows what applies now, and says so when storage did not confirm that. */
+@Composable
+private fun EnforcementToggle(
+    client: String, label: String, identity: String,
+    enforcement: io.github.gamesbyian.chunks.seeding.RemoteSeeding.EnforcementSwitch,
+    read: () -> Boolean, write: (Boolean) -> Boolean, about: @Composable (Boolean) -> Unit = {}
+) {
+    val scope = rememberCoroutineScope()
+    var shown by remember(client) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(client) { mutableStateOf(true) }
+    var unconfirmed by remember(client) { mutableStateOf(false) }
+    suspend fun refresh() {
+        val (on, unsaved) = withContext(Dispatchers.IO) { read() to enforcement.unconfirmed() }
+        shown = on
+        unconfirmed = unsaved
+        busy = false
     }
-    if (failed) Text(tr("seeding_rules_screen.could_not_confirm_the_saved_switch_check",
-        "Could not confirm the saved switch. Check it again."), color = MaterialTheme.colorScheme.error)
+    fun save(wanted: Boolean) {
+        busy = true
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { write(wanted) }
+            refresh()
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(client) { refresh() }
+    val on = shown == true
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(value = on, enabled = !busy, role = Role.Switch, onValueChange = ::save)
+        .testTag(ChunksSemantics.SEEDING_REMOTE_ENFORCEMENT), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f))
+        ChunksSwitch(identity = identity, checked = on, enabled = !busy, onCheckedChange = null)
+    }
+    if (shown != null) about(on)
+    if (unconfirmed) {
+        Text(tr("seeding_rules_screen.the_last_switch_change_could_not_be",
+            "The last switch change could not be saved. This switch shows what applies now, but it could be different after Chunks " +
+            "restarts."), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { save(on) }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(tr("seeding_rules_screen.save_it_as_shown", "Save it as shown"))
+        }
+    }
 }
