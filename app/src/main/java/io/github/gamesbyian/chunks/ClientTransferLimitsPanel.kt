@@ -62,8 +62,8 @@ internal fun ClientTransferLimitsPanel(client: TorrentClient, version: String?, 
                     } finally { reading = false }
                 }
             }) { Text(if (reading) tr("client_transfer_limits_panel.checking_transfer_settings", "Checking transfer settings…")
-                else if (priorityOnly) tr("client_transfer_limits_panel.review_bandwidth_priority", "Review bandwidth priority") else tr("client_transfer_limits_panel.review_transfer_settings",
-                    "Review transfer settings")) }
+                else if (priorityOnly) tr("client_transfer_limits_panel.review_bandwidth_priority", "Review bandwidth priority") else tr("client_transfer_limits_panel.review_transfer_speed_limits",
+                    "Change this transfer’s speed limits")) }
             if (failed) Text(tr("client_transfer_limits_panel.couldnt_verify_both_limits_check_this_v1",
                 "Couldn’t verify both limits. Check this v1 transfer on {label}.{value, select, yes { Deluge needs a dedicated Web UI " +
                 "and whole KiB/s rates.} other {}}",

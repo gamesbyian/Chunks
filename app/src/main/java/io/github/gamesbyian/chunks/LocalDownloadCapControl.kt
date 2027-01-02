@@ -20,12 +20,19 @@ import io.github.gamesbyian.chunks.l10n.tr
 
 @Composable
 internal fun LocalDownloadCapControl(expected: UnifiedTransferObservation, detail: DetailCopyOwner) {
-    if (expected.key.environment != EnvironmentSnapshots.LOCAL || expected.localIdentityUnresolved ||
-        expected.metadataPending == true) return
-    val token = expected.localRegistration?.takeIf { it.isNotBlank() } ?: return
-    val place = expected.reportedSaveFolder?.takeIf { it.startsWith("/") } ?: return
+    if (expected.key.environment != EnvironmentSnapshots.LOCAL) return
+    val token = expected.localRegistration?.takeIf { it.isNotBlank() }
+    val place = expected.reportedSaveFolder?.takeIf { it.startsWith("/") }
+    val engine = LocalEngineHolder.current()
+    if (expected.metadataPending == true || expected.localIdentityUnresolved || token == null || place == null || engine == null) {
+        Text(if (expected.metadataPending == true)
+            tr("local_download_cap_control.wait_for_metadata_before_changing_limits",
+                "You can change speed limits after this transfer gets its file list.")
+        else tr("local_download_cap_control.confirm_transfer_before_changing_limits",
+            "Chunks needs to confirm this transfer before you can change its speed limits."))
+        return
+    }
     val owner = LocalFolderOwner(expected.key.identity, token, place)
-    val engine = LocalEngineHolder.current() ?: return
     key(owner, engine, detail.generation) {
         TransferCapEditor(expected, owner, engine, detail, upload = false)
         TransferCapEditor(expected, owner, engine, detail, upload = true)
