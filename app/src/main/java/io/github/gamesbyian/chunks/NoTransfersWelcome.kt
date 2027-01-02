@@ -43,8 +43,8 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(tr("no_transfers_welcome.welcome_to_chunks", "Welcome to Chunks"), style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.testTag(ChunksSemantics.WELCOME_HEADING).semantics { heading() })
-                Text(tr("no_transfers_welcome.start_a_download_on_this_device_or",
-                    "Start a download on this device, or connect a remote BitTorrent client. You can use Chunks with either, or both."),
+                Text(tr("no_transfers_welcome.download_here_or_connect",
+                    "Download here on this device, or connect to a torrent app on another machine and manage its downloads from here."),
                     style = MaterialTheme.typography.bodyMedium)
                 val add: @Composable (Modifier) -> Unit = { each ->
                     ActionTile(tr("common.add_a_torrent", "Add a torrent"), ChunksColors.PurpleLight, onAdd,
@@ -62,6 +62,7 @@ internal fun NoTransfersWelcome(onAdd: () -> Unit, onConnections: (() -> Unit)?)
                 else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     add(Modifier.weight(1f)); connect?.invoke(Modifier.weight(1f))
                 }
+                ExploreChunksEntry()
             }
         }
         io.github.gamesbyian.chunks.privacy.FirstRunLockOffer()

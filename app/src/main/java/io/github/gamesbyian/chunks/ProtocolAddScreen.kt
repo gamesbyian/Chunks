@@ -248,8 +248,8 @@ internal fun ProtocolAddScreen(
         } }
     }
     var folderShortcutRevision by remember(operations) { mutableStateOf(0) }
-    var recentFolders by remember(operations) { mutableStateOf<List<String>>(emptyList()) }
-    var favoriteFolder by remember(operations) { mutableStateOf<String?>(null) }
+    var recentFolders by remember(operations, placeShortcutScope, placeOwner.generation) { mutableStateOf<List<String>>(emptyList()) }
+    var favoriteFolder by remember(operations, placeShortcutScope, placeOwner.generation) { mutableStateOf<String?>(null) }
     var showFolderShortcuts by remember(operations) { mutableStateOf(false) }
     LaunchedEffect(operations, placeShortcutScope, folderShortcutRevision, placeOwner.generation) {
         val shortcutScope = placeShortcutScope ?: return@LaunchedEffect
@@ -626,6 +626,23 @@ internal fun ProtocolAddScreen(
                 clientLabel))
         },
         changePlace = {
+        if (capabilities.customFolder && session != null && !attempt.busy && mine && !unresolved && placeOwner.current()) {
+            val preview = torrent?.preview?.takeIf { draft.isBlank() }
+            val suggestions = remember(preview, folder, defaultFolder, favoriteFolder, recentFolders) {
+                AddFolderSuggestions.rank(preview, folder ?: defaultFolder, favoriteFolder, recentFolders)
+            }
+            SuggestedRemoteAddFolders(suggestions, placeOwner, Triple(folder, draft, preview),
+                verify = if (session?.browsesDirectories == true) ({ path ->
+                    val parent = parentFolder(path)
+                    parent != null && path in operations.client.childDirectories(parent)
+                }) else null) { path ->
+                if (placeOwner.current() && !attempt.busy && mine && !unresolved) {
+                    customFolder = path
+                    useCustom = true
+                    disclosures?.place?.value = false
+                }
+            }
+        }
         if (capabilities.customFolder || useCustom) OutlinedTextField(
             value = if (useCustom) customFolder else "",
             onValueChange = { customFolder = it; useCustom = pausedBigly || it.isNotEmpty() },
