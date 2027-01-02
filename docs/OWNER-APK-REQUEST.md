@@ -7,3 +7,5 @@ Request: 2026-12-31, third build — community language packs, assistant handoff
 Request: 2027-01-01, fourth build — all ten Batch 11 items including SFTP setup from the moved-file search (#4855, #4856), with all current integrated fixes. Artifact only. Owner-requested build.
 
 Request: 2027-01-01, fifth build — both Batch 12 recovery items (#4863, #4866), with all current integrated fixes. Artifact only. Owner-requested build.
+
+Request: 2027-01-02, sixth build — the remaining Batch 12 items: guided file recovery (#4877), compact Details media identity (#4881) and the swipe grid with Pin (#4882), with all current integrated fixes. Artifact only. Owner-requested build.
