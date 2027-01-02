@@ -1275,7 +1275,8 @@ internal fun ChunksApp(
         } else if (section == Section.DISCOVER) {
             // A chosen result enters the one Add intake exactly like an Android share.
             io.github.gamesbyian.chunks.discovery.DiscoverScreen(onBack = { leaveTool() },
-                onReviewAdd = retainedAddOwner::offerAdd)
+                onReviewAdd = retainedAddOwner::offerAdd,
+                qBittorrentProfiles = savedProtocolProfiles.filter { it.backend == RemoteBackendKind.QBITTORRENT })
         } else if (section == Section.CREATE) {
             val shownCreateRequest = createRequest
             io.github.gamesbyian.chunks.create.CreateTorrentScreen(

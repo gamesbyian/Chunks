@@ -1,0 +1,61 @@
+package io.github.gamesbyian.chunks.rpc
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class QBittorrentNativeDiscoveryTest {
+    private val login = RemoteCredentials("https://box.example/qbit/", "fixture", "test")
+    private val plugins = """[{"name":"public","fullName":"Public fixtures","enabled":true},{"name":"off","fullName":"Inactive","enabled":false}]"""
+    private val feeds = """{"Public":"https://example.org/feed?access=concealed","Folder":{"New":"https://example.org/new"}}"""
+    private val rules = """{"Review":{"enabled":false,"unknownNativeField":true}}"""
+    private fun response(body: String = "", status: Int = 200) = QBittorrentReadOnlyRpc.Response(status, body)
+    private val signedIn = QBittorrentReadOnlyRpc.Response(200, "Ok.",
+        mapOf("Set-Cookie" to listOf("SID=fixture-session; Path=/; HttpOnly")))
+
+    @Test fun readsOnlyNativePluginFeedAndRuleSettingsOnTheExistingExactMount() = runBlocking {
+        val requests = mutableListOf<Pair<String, String>>()
+        val client = QBittorrentClient(login) { request ->
+            requests += request.method to request.url.rawPath
+            assertEquals("box.example", request.url.host)
+            when (request.url.rawPath.substringAfter("/api/v2/")) {
+                "auth/login" -> signedIn
+                "search/plugins" -> response(plugins)
+                "rss/items" -> {
+                    assertEquals("withData=false", request.url.rawQuery)
+                    response(feeds)
+                }
+                "rss/rules" -> response(rules)
+                else -> error("Unexpected request")
+            }
+        }
+        val report = client.nativeDiscovery { true }
+        assertEquals(listOf("POST", "GET", "GET", "GET"), requests.map { it.first })
+        assertTrue(requests.all { it.second.startsWith("/qbit/api/v2/") })
+        assertEquals(listOf("Folder / New", "Public"), report.feeds)
+        assertEquals(listOf(true, false), report.plugins?.map { it.enabled })
+        assertEquals(listOf("Review"), report.rules?.map { it.name })
+        assertFalse(report.toString().contains("Public"))
+    }
+
+    @Test fun revocationStopsBeforeTheNextSectionAndBadSignInIsAttemptedOnce() = runBlocking {
+        var allowed = true
+        val requested = mutableListOf<String>()
+        val client = QBittorrentClient(login) { request ->
+            val path = request.url.rawPath.substringAfter("/api/v2/")
+            requested += path
+            if (path == "auth/login") signedIn else {
+                allowed = false
+                response(plugins)
+            }
+        }
+        assertTrue(runCatching { client.nativeDiscovery { allowed } }.exceptionOrNull() is RemoteWriteOwnerFence.OwnerChanged)
+        assertEquals(listOf("auth/login", "search/plugins"), requested)
+        var attempts = 0
+        val denied = QBittorrentClient(login) { attempts++; response("Fails.") }
+        assertTrue(runCatching { denied.nativeDiscovery { true } }.isFailure)
+        assertEquals(1, attempts)
+    }
+}
