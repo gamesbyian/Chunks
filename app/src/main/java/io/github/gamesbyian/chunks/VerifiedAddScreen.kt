@@ -844,7 +844,12 @@ internal fun VerifiedAddScreen(
                     AddFolderSuggestions.rank(preview, destination.ifBlank { savedDefaultPlace ?: configuredDefault.orEmpty() },
                         pinnedPlace, recentPlaces, observedPlaces, namedObservedPlaces)
                 }
-                SuggestedRemoteAddFolders(suggestions) { path ->
+                SuggestedRemoteAddFolders(suggestions, placeCopy, sourceText to preview, verify = { path ->
+                    val parent = parentFolder(path)
+                    val listing = parent?.let { remote.browseDirectories(it) }
+                    listing is io.github.gamesbyian.chunks.rpc.RemoteDirectoryLookup.Ready &&
+                        listing.page.path == parent && path in listing.page.folders
+                }) { path ->
                     if (placeCopy.current() && !submitting && !alreadyAttempted) {
                         onDestination(path)
                         awaitingConfirmation = false

@@ -631,7 +631,11 @@ internal fun ProtocolAddScreen(
             val suggestions = remember(preview, folder, defaultFolder, favoriteFolder, recentFolders) {
                 AddFolderSuggestions.rank(preview, folder ?: defaultFolder, favoriteFolder, recentFolders)
             }
-            SuggestedRemoteAddFolders(suggestions) { path ->
+            SuggestedRemoteAddFolders(suggestions, placeOwner, Triple(folder, draft, preview),
+                verify = if (session?.browsesDirectories == true) ({ path ->
+                    val parent = parentFolder(path)
+                    parent != null && path in operations.client.childDirectories(parent)
+                }) else null) { path ->
                 if (placeOwner.current() && !attempt.busy && mine && !unresolved) {
                     customFolder = path
                     useCustom = true
