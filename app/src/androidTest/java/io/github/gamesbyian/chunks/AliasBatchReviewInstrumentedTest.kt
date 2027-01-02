@@ -72,7 +72,8 @@ class AliasBatchReviewInstrumentedTest {
                 )
             }
         }
-        rule.waitUntil(5_000) {
+        // The first screen after a fresh emulator boot can take longer than five seconds to open.
+        rule.waitUntil(20_000) {
             rule.onAllNodesWithText("2 suggestions ready for review").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithContentDescription(
@@ -124,7 +125,7 @@ class AliasBatchReviewInstrumentedTest {
                 )
             }
         }
-        rule.waitUntil(5_000) {
+        rule.waitUntil(20_000) {
             rule.onAllNodesWithText("1 suggestions ready for review").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Select shown").performClick()
