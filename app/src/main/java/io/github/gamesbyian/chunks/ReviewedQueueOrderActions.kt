@@ -1,6 +1,9 @@
 package io.github.gamesbyian.chunks
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -9,12 +12,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -28,6 +34,7 @@ import io.github.gamesbyian.chunks.rpc.NumberedQueueClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import io.github.gamesbyian.chunks.l10n.tr
+import kotlin.math.roundToInt
 
 internal fun runningQueueNote(running: Int) =
     tr("reviewed_queue_order_actions.not_stopped_a_move_can_let_this",
@@ -126,6 +133,9 @@ internal fun ReviewedQueueOrderActions(
             clipboard.copy(if (proposed == null) summary else "$summary\n$proposed")
         }) { Text(tr("reviewed_queue_order_actions.copy_reviewed_queue_order", "Copy reviewed queue order")) }
         if (target == null) {
+            if (client is NumberedQueueClient) {
+                QueueOrderDrag(reviewed, position, currentOwner) { chosenMove = it }
+            }
             if (client is NumberedQueueClient && reviewed.size > 3) {
                 var input by remember(reviewed) { mutableStateOf("") }
                 val destination = input.toIntOrNull()?.takeIf { it in 1..reviewed.size && it != position }
@@ -162,5 +172,50 @@ internal fun ReviewedQueueOrderActions(
         }
         OutlinedButton(modifier = touch, onClick = { queue = null; chosenMove = null }) { Text(tr("reviewed_queue_order_actions.cancel_queue_review",
             "Cancel queue review")) }
+    }
+}
+
+/** The handle proposes a position in this complete native queue. Only the separate confirmation can send it. */
+@Composable
+private fun QueueOrderDrag(
+    queue: ReviewedQueueRoster,
+    position: Int,
+    ownerCurrent: () -> Boolean,
+    propose: (QueuePositionTarget) -> Unit
+) {
+    val mayPropose by rememberUpdatedState(ownerCurrent)
+    val latestPropose by rememberUpdatedState(propose)
+    var distance by remember(queue, position) { mutableFloatStateOf(0f) }
+    var proposed by remember(queue, position) { mutableStateOf<Int?>(null) }
+    SettingsCard(Modifier.fillMaxWidth()
+        .testTag("reviewed-queue-drag")
+        .pointerInput(queue, position) {
+            val step = 48.dp.toPx()
+            detectVerticalDragGestures(
+                onDragStart = {
+                    distance = 0f
+                    proposed = position
+                },
+                onVerticalDrag = { change, delta ->
+                    change.consume()
+                    distance = (distance + delta).coerceIn((1 - position) * step, (queue.size - position) * step)
+                    proposed = (position + (distance / step).roundToInt()).coerceIn(1, queue.size)
+                },
+                onDragCancel = { proposed = null },
+                onDragEnd = {
+                    val target = proposed
+                    proposed = null
+                    if (target != null && target != position && mayPropose()) latestPropose(QueuePositionTarget(target))
+                }
+            )
+        }) {
+        Column(Modifier.heightIn(min = 48.dp).padding(vertical = 6.dp)) {
+            GlyphLabel(R.drawable.chunks_glyph_queue,
+                tr("reviewed_queue_order_actions.drag_transfer_position", "Drag up or down to move this transfer"))
+            Text(if (proposed == null)
+                tr("reviewed_queue_order_actions.drag_current_position", "Current position {position} of {count}", position, queue.size)
+            else tr("reviewed_queue_order_actions.drag_proposed_position", "Proposed position {position} of {count}", proposed, queue.size),
+                style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
