@@ -90,10 +90,10 @@ Start once the affected corrective changes in A are integrated or safely isolate
 | Item | What changed | Where | Limit that remains |
 | --- | --- | --- | --- |
 | A1 keep-files and Move | One erase guard for every path, with or without method discovery. No erase while a deletion mark cannot be ruled out | #4888 | A mark set by another program between the check and the erase is outside Chunks |
-| A2 Local saving | The store keeps one doubtful transaction, reopens, and accepts writes only when every record matches the last confirmed state. The list names the problem, the last confirmed save and a way to retry | PR_A | A transfer whose file layout is indeterminate waits for a restart, and says so. A magnet without metadata whose Remove was not confirmed has no durable record until its metadata arrives |
-| A3 choices and credentials | Withdrawals apply at once; grants wait until storage confirms them; an unconfirmed change is shown with its restart risk and a retry | PR_A | A failed disk write cannot be made durable |
-| A4 remote seeding | Each time enforcement is turned on it records the jobs already there, so jobs added while it was off are not managed | PR_A | None known |
-| A5 signal and resilience | See the [verification record](DEVELOPMENT-HANDOFF.md#post-review-programme-2027-01-02) | PR_A | See the same record |
+| A2 Local saving | The store keeps one doubtful transaction, reopens, and accepts writes only when every record matches the last confirmed state. The list names the problem, the last confirmed save and a way to retry | #4891 | A transfer whose file layout is indeterminate waits for a restart, and says so. A magnet without metadata whose Remove was not confirmed has no durable record until its metadata arrives |
+| A3 choices and credentials | Withdrawals apply at once; grants wait until storage confirms them; an unconfirmed change is shown with its restart risk and a retry | #4891 | A failed disk write cannot be made durable |
+| A4 remote seeding | Each time enforcement is turned on it records the jobs already there, so jobs added while it was off are not managed | #4891 | None known |
+| A5 signal and resilience | See the [verification record](DEVELOPMENT-HANDOFF.md#post-review-programme-2027-01-02) | #4891 | See the same record |
 
 **Package B: who owns what, before and after**
 
@@ -105,10 +105,10 @@ Start once the affected corrective changes in A are integrated or safely isolate
 | How long saved-list refreshes live | Effects spread through the same screen | `rememberCombinedInventoryReads` |
 | What the on-device list can do | Closures in `LocalEngineScreen` | `LocalListCommands`; five file edits share one path |
 | Move follow-up on the on-device list | The same screen | `LocalMoveFollowUp`, `LocalMoveControl` |
-| Rules used by the engine and models | Five types in the package that draws the screens | `storage`, `model` and `engine` |
+| Rules used by the engine and models | Five types and two functions in the package that draws the screens | `storage`, `model` and `engine` |
 
-- Engine and model imports of the package that draws the screens: five before, none now. `tests/test_package_directions.py` keeps it so.
-- `CombinedTransfersScreen.kt` went from 2,226 to 1,646 lines and `LocalEngineScreen.kt` from 1,705 to 1,187. The engine is 115 lines shorter; its gain is ownership, not size.
+- Engine and model imports of the package that draws the screens: seven before, none now. `tests/test_package_directions.py` keeps it so. `storage` still has such imports; they were not part of this work.
+- `CombinedTransfersScreen.kt` went from 2,226 to 1,646 lines and `LocalEngineScreen.kt` from 1,705 to 1,187. The engine is about 110 lines shorter; its gain is ownership, not size.
 - DEX guards on both builds: no method over its limit and no null-check suspect. The largest release method, `LocalEngineScreen`, uses 220 registers.
 - **One change that now touches less:** a new action on the combined list is a function in `CombinedListCommands` that gets its session, lock and freshness checks from `CombinedReviewedView`. It no longer adds state or checks to the screen.
 

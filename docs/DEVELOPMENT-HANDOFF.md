@@ -23,7 +23,33 @@ Follow [AGENTS](../AGENTS.md) and the relevant [active work package](WORK-QUEUE.
 - **Batch 12 item 5 is in source:** the swipe shows Move and Pin above Remove and Share, and Remove asks in the same room ([result](design/TRANSFERS-COMPACT-LIST-FIRST.md#batch-12-swipe-action-grid-result)). First in alpha.9.
 - **Roadmap item 3:** one order for client automation and one owner for the engine's per-transfer state ([slices and what is left](V1-ENGINEERING-CONSOLIDATION.md#ordered-implementation-roadmap)).
 - **Roadmap item 4:** a bounded [review](audits/ENGINEERING-REVIEW-2027-01-01.md), four defects corrected, seven ranked follow-ups. A4, A6 and A7 are done: one disk look per list for upload-only choices, translatable joined phrases, and a named list of device-test skips in place of a count. A1 to A3 are done as far as the review says: the Transfers screen's rules and Details, the engine's file layouts, and client features each have one owner. A5 is done: a Gradle wrapper, required checksums for every build download, and a weekly Android Lint run ([how to update them](CI-POLICY.md#build-inputs)). All seven are merged (#4869, #4870, #4874 to #4876, #4878).
-- **Next:** the two independent reviews are delivered ([#4885](https://github.com/gamesbyian/Chunks/pull/4885), [#4886](https://github.com/gamesbyian/Chunks/pull/4886)). The [post-review programme](V1-ENGINEERING-CONSOLIDATION.md#owner-approved-post-review-corrective-and-structural-programme--2027-01-01) awaits dispatch: correct safety/persistence/regression issues, then deliberately extract meaningful engine, presentation and dependency responsibilities. Alpha.9 contains all five original Batch 12 source slices, but item 3 UX is explicitly rejected/reopened; prioritize that corrective assignment when dispatched, alongside existing ordered work. Handset/commercial-provider recheck, physical profiling, release qualification and any further signed APK remain separate.
+- **Post-review programme:** both independent reviews ([#4885](https://github.com/gamesbyian/Chunks/pull/4885), [#4886](https://github.com/gamesbyian/Chunks/pull/4886)) and the work they led to are in source ([result](V1-ENGINEERING-CONSOLIDATION.md#post-review-programme-result), [checks and open items](#post-review-programme-2027-01-02)). Not in alpha.9. Alpha.9 contains all five original Batch 12 source slices, but item 3 UX is explicitly rejected/reopened; prioritize that corrective assignment when dispatched, alongside existing ordered work. Handset/commercial-provider recheck, physical profiling, release qualification and any further signed APK remain separate.
+
+<a id="post-review-programme-2027-01-02"></a>
+### Post-review programme: checks and open items (2027-01-02, #4888, #4891, PR_B)
+
+What changed and who owns it now: [result](V1-ENGINEERING-CONSOLIDATION.md#post-review-programme-result).
+
+| Check | Source | Result |
+| --- | --- | --- |
+| Full JVM suite, local, in two halves | packages A and B assembled, before PR_B's last fixes | 7,381 tests: 7,038 passed, 6 failed, 337 skipped by their own conditions. The six are below |
+| Keep-files removal on real rTorrent with a real erase hook | `2a5515c` | passed: a marked job is refused and keeps its files; a cleared one is erased once and keeps its bytes |
+| Hosted real clients 53245751325 | `6c6232b` (#4891) | passed |
+| Installed protocol lanes 53245749153 | `6c6232b` (#4891) | all three passed, including the Deluge journey that failed on main in 53168542497 |
+| DEX register and null-check guards, debug and release | PR_B | no method over its limit, no suspect |
+
+**The six failures**
+- `CreateSeedCopyAcquisitionRaceTest` (two) needs Java 17; the container has 21. Hosted runs use 17.
+- `LocalTorrentClientTest.replacingAnIdenticalStoppedJob…` also failed on a hosted runner. Its fixture added a job again before libtorrent had let go of the removed one. Fixed in the test. It also showed that Add gave the wrong reason at that moment; that is corrected.
+- `LocalZipPasswordPanelTest.aFoldersZipsCanBeOpenedAsOneArchive` did not wait for the second ZIP's review. Fixed in the test.
+- `LateRouteFullIdentityTest` takes about 17 seconds for each metadata exchange, on main too, against a 30-second limit, so a busy machine can exceed it. Not changed; the cause of the 17 seconds is unknown.
+- `RemoteFilesOnThisDeviceTest.aFolderIsSavedOnlyAfterItsPiecesMatchAndEachFindChecksAgain` timed out once under load and passes alone. Cause unknown.
+
+**Open**
+- `RemoteCreateSeedTest.delugeSeedsTheUploadAndAnswersAsAPeer` failed twice on a hosted runner (53235564961), then passed there on main and on #4891, and passes locally. Cause unknown; the log now names what Deluge answered.
+- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once more on a hosted runner (#4888). They pass locally, in the full run too. Cause unknown.
+- 96 of the 300 anchors in `tools/invariant_controls.json` no longer match the source. None were broken by this work, and those controls do not run until they are repaired.
+- Measured profiling comes first for screen-off work (I5), rTorrent sign-in round trips (I6), language start-up (I11) and RPC cancellation and first frame (F).
 
 <a id="regression-feedback-2027-01-01"></a>
 ### Regression feedback, diagnostics and CI result (2027-01-01, #4862)
@@ -58,7 +84,7 @@ The bounded roadmap item 2 is delivered. Baseline main: `53b595a`. The integrate
 **CI:** eight finished one-off workflows are archived (114 to 106) and one unused script is removed. The native lane runs in three shards, because two needed more than their 15 minutes and were cut off. The device log names every failed test. No test was removed, skipped or loosened, and no timeout or heap was raised to hide a failure.
 
 **Open**
-- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once on a hosted runner (`1470050`) and never locally or since. Cause unknown.
+- `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once on a hosted runner (`1470050`). Seen again on 2027-01-02 (above). Cause unknown.
 - Android's LAN tracker test and `ClearableTransferSearchFieldInstrumentedTest` each failed once in the native runs of this assignment. The tracker test now names the missing condition by line.
 - The second-Add media check (`InstalledSecondAddMediaConsentInstrumentedTest`) failed once, in 53137967388: the write probe of public Downloads stopped at `EXCLUSIVE_PUBLICATION`, so Chunks refused the Add and created no job. It passed on the same app code in 53134930974. The probe drops the underlying error, so the failing step is unknown. If it recurs, record the step and errno category first.
 - Magnet metadata from public peers was not received on the runner, whose rTorrent has DHT off. Only controlled peers prove that journey.
