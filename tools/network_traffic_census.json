@@ -6,6 +6,7 @@
     "LocalPeerProxySettings.kt": "PROXY_PROBE",
     "PeerPortCheck.kt": "REMOTE_CLIENTS",
     "LanClientDiscovery.kt": "REMOTE_CLIENTS",
+    "ClientWake.kt": "REMOTE_CLIENTS",
     "PinnedTorrentLinkTransport.kt": "LINKS",
     "TorrentLinkRoute.kt": "LINKS",
     "LocalToClientFill.kt": "REMOTE_CLIENTS",

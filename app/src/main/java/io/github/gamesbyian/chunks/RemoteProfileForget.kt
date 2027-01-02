@@ -34,11 +34,16 @@ internal object RemoteProfileForget {
         val clients = roster.list()
         val others = protocols.list()
         if (!vault.setRememberingEnabled(false)) return@synchronized false
-        for (profile in clients) RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials).let {
-            keepNothing(context, it, EnvironmentSnapshots.serverIdOfAliasScope(it))
+        for (profile in clients) {
+            ClientWake.save(context, profile.id, null)
+            val account = RemoteVerifiedUiIdentity.aliasScopeOf(profile.credentials)
+            keepNothing(context, account, EnvironmentSnapshots.serverIdOfAliasScope(account))
         }
-        for (profile in others) keepNothing(context,
-            CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id), EnvironmentId(profile.id))
+        for (profile in others) {
+            ClientWake.save(context, profile.id, null)
+            keepNothing(context, CombinedReadOnlyProtocolAdmission.accountPrivacyScope(profile.backend, profile.id),
+                EnvironmentId(profile.id))
+        }
         true
     }
 
