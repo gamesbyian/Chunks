@@ -85,10 +85,10 @@ class LocalSkippedFileRemovalEngineTest {
         assertTrue(File(f.root, "Release/release.part1.rar").exists())
 
         val skipped = skipArchive(device, hash)
-        // A volume changed since it was checked keeps every file.
+        // A later volume changed since review must keep even the earlier unchanged volume.
         val part1 = File(f.root, "Release/release.part1.rar")
         val changed = volumes.mapValues { (index, identity) ->
-            if (skipped.files.single { it.index == index }.path.endsWith("part1.rar"))
+            if (skipped.files.single { it.index == index }.path.endsWith("part2.rar"))
                 identity.copy(modified = identity.modified - 60_000) else identity
         }
         val refused = device.removeSkippedStoppedFiles(hash, skipped.registration, skipped.place, changed)
