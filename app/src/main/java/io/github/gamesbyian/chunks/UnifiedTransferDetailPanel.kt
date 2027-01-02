@@ -148,9 +148,7 @@ internal fun UnifiedTransferDetailPanel(
                 DetailsMoreActions(nav)
                 startStopResult.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                if (transfer.hasError) Text(tr("unified_transfer_detail_panel.an_error_was_reported_inspect_the_owning",
-                    "An error was reported. Inspect the owning engine for its cause."),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                ContextualTransferDiagnosis(detail) { nav.show(DetailsSection.DIAGNOSTICS) }
                 if (current && copyOwner != null && transfer.metadataPending == true &&
                     transfer.key.environment == EnvironmentSnapshots.LOCAL) LocalPendingRequestReview(transfer, copyOwner)
             }
