@@ -369,7 +369,7 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, action: String? 
                                /** This client's own saved password, where the provider documents it for this server. Never shown. */
                                offered: (() -> String?)? = null,
                                /** Signs in, asks the server, and keeps the password if chosen. Null only signs in. */
-                               attempt: ((password: String, keep: Boolean) -> Unit)? = null) {
+                               attempt: ((password: String, keep: Boolean) -> Unit)? = null, passwordLabel: String? = null) {
     val label = serverRouteLabel(route) ?: return
     val web = WebFolder.of(route)
     if (web?.needsSecret == false) return
@@ -400,7 +400,7 @@ internal fun ServerRouteSignIn(route: String, enabled: Boolean, action: String? 
         TextButton(onClick = { own = false }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(tr("file_access_editor.use_a_different_password", "Use a different password"))
         }
-    } else SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = when {
+    } else SecurePasswordInput(password, { if (it.length <= 512) password = it }, label = passwordLabel ?: when {
         web?.keyed == true -> tr("web_folder_read_routes.access_key_the_part_after_in_the", "Access key (the part after ? in the address)")
         web != null -> tr("common.password", "Password")
         SftpReadRoutes.isSftp(route) -> tr("common.sftp_password", "SFTP password")

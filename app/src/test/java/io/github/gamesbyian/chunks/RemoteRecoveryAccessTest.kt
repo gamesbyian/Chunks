@@ -10,7 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -47,7 +47,7 @@ class RemoteRecoveryAccessTest {
         assertEquals("/home2/alice/downloads", route.root)
         assertEquals("ds1.seedhost.eu:22", route.sftp.server)
         assertEquals("alice", route.sftp.user)
-        assertTrue(route.sharesClientSignIn)
+        assertTrue(!route.sharesClientSignIn)
         val ultra = SeedboxFileAccess.recoveryRoute(
             RemoteCredentials("https://alice.host.usbx.me/RPC2", "alice", "x"), "/home/alice/downloads/rtorrent")!!
         assertEquals("/home/alice/downloads", ultra.root)
@@ -55,6 +55,24 @@ class RemoteRecoveryAccessTest {
         assertNull(SeedboxFileAccess.recoveryRoute(seedhost, "/srv/elsewhere/downloads"))
         assertNull(SeedboxFileAccess.recoveryRoute(
             RemoteCredentials("https://box.example/RPC2", "alice", "x"), "/home2/alice/downloads"))
+    }
+
+    @Test fun anExistingPinIsReusedOnlyForTheExactServerPortAndAccount() {
+        val suggested = SeedboxFileAccess.recoveryRoute(seedhost, "/home2/alice/downloads")!!.sftp
+        val root = "/home2/alice/downloads"
+        fun verified(server: String, user: String, fingerprint: String = pin): RemotePathRule {
+            val otherRoot = "/home2/alice/archive"
+            return RemotePathRule(otherRoot, SftpReadRoutes.encode(SftpReadPlace.of(server, user, fingerprint, otherRoot)!!),
+                RemotePathRule.Proof("a".repeat(40), 3, 1, 1L))
+        }
+        val exact = verified(suggested.server, suggested.user)
+        assertEquals(root, savedSftpIdentity(listOf(exact), suggested, root)?.root)
+        assertEquals(pin, savedSftpIdentity(listOf(exact), suggested, root)?.pin)
+        assertNull(savedSftpIdentity(listOf(verified("elsewhere.example:22", suggested.user)), suggested, root))
+        assertNull(savedSftpIdentity(listOf(verified("ds1.seedhost.eu:2222", suggested.user)), suggested, root))
+        assertNull(savedSftpIdentity(listOf(verified(suggested.server, "other")), suggested, root))
+        assertNull(savedSftpIdentity(listOf(exact, verified(suggested.server, suggested.user, "SHA256:" + "B".repeat(43))),
+            suggested, root))
     }
 
     @Test fun theSavedSignInIsOfferedWithoutBeingShownAndOnlyForTheDocumentedServerAndAccount() {

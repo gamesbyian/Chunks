@@ -6,10 +6,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.RadioButton
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +38,7 @@ import io.github.gamesbyian.chunks.rpc.RTorrentClientAdapter
 import io.github.gamesbyian.chunks.rpc.RTorrentRemote
 import io.github.gamesbyian.chunks.rpc.RemoteCredentials
 import io.github.gamesbyian.chunks.rpc.TorrentClient
+import io.github.gamesbyian.chunks.storage.SftpReadPlace
 import kotlinx.coroutines.CancellationException
 import io.github.gamesbyian.chunks.privacy.RemoteTransferPrivacyScope
 import io.github.gamesbyian.chunks.privacy.TransferPrivacyPolicyStore
@@ -546,18 +544,24 @@ internal fun FileAccessEditor(
                 "Checking file access options…"), style = MaterialTheme.typography.bodySmall)
         } else if (searchRoute != null) key(searchRoute) {
             if (serverSignedIn(searchRoute.treeUri)) {
-                Text(tr("file_access_editor.search_route_signed_in", "Signed in to {server} for {root}.",
-                    serverRouteLabel(searchRoute.treeUri).orEmpty(), searchRoute.remoteRoot), style = MaterialTheme.typography.bodySmall)
+                Text(tr("recovery_file_access.check_saved_access", "Check your saved file access and continue the search."),
+                    style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { signInAgain(searchRoute, null, false) }, enabled = enabled, modifier = button) {
-                    Text(tr("file_access_editor.reconnect", "Reconnect and continue"))
+                    Text(tr("recovery_file_access.connect_and_search", "Connect and search"))
                 }
                 FileAccessProgress(access)
             } else {
-                Text(tr("file_access_editor.search_route_signed_out", "Sign in to {server} to search {root}.",
-                    serverRouteLabel(searchRoute.treeUri).orEmpty(), searchRoute.remoteRoot), style = MaterialTheme.typography.bodySmall)
-                SftpPasswordHelp(provider)
-                ServerRouteSignIn(searchRoute.treeUri, enabled, action = tr("file_access_editor.sign_in_and_continue", "Sign in and continue"),
-                    offered = offered, attempt = { password, keep -> signInAgain(searchRoute, password, keep) })
+                Text(tr("recovery_file_access.sign_in_to_search", "Sign in to give Chunks access to your downloads folder."),
+                    style = MaterialTheme.typography.bodySmall)
+                RecoveryPasswordHelp(provider)
+                val exactOffered = offered.takeIf { recovery?.sftp?.let { suggested ->
+                    val place = SftpReadRoutes.place(searchRoute.treeUri)
+                    place != null && !suggested.needsPort &&
+                        SftpReadPlace.of(suggested.server, suggested.user, place.pin, place.root) == place
+                } == true }
+                ServerRouteSignIn(searchRoute.treeUri, enabled, action = tr("recovery_file_access.connect_and_search", "Connect and search"),
+                    offered = exactOffered, attempt = { password, keep -> signInAgain(searchRoute, password, keep) },
+                    passwordLabel = tr("recovery_file_access.file_access_password", "File access password"))
                 FileAccessProgress(access)
             }
             TextButton(onClick = {
@@ -566,49 +570,31 @@ internal fun FileAccessEditor(
                 Text(tr("file_access_editor.change_this_connection", "Change this connection"))
             }
         } else {
-            Text(if (recovery == null) tr("file_access_editor.sftp_access_to_search", "Set up SFTP to search for moved files")
-                else tr("file_access_editor.sftp_access_for_this_search", "{providerName} SFTP access for this search", recovery.provider),
-                style = MaterialTheme.typography.titleSmall)
-            if (saved.isNotEmpty()) Text(tr("file_access_editor.search_needs_listing",
-                "The file access already saved opens and streams files but cannot look through folders. It stays as it is."),
-                style = MaterialTheme.typography.bodySmall)
-            // A folder that is saved for streaming already fits, and never crosses itself.
+            // Keep a verified streaming mapping when it covers the same folder.
             val known = (recovery?.roots.orEmpty() + saved.filter { !SftpReadRoutes.isSftp(it.treeUri) }.map { it.remoteRoot })
                 .filter { RemotePaths.contains(it, recoveryDirectory) }.distinct()
-                .ifEmpty { listOfNotNull(RemotePaths.normalRoot(recoveryDirectory.trimEnd('/').substringBeforeLast('/')) ?: RemotePaths.normalRoot(recoveryDirectory)) }
-            val crossing = { root: String -> saved.firstOrNull { !compatibleFileAccessRoutes(it, root, SFTP_ROUTE_KIND) } }
-            // Start on a folder that does not cross a saved route's folder; saving a crossing one is refused.
-            var folder by remember(known, saved) { mutableStateOf(known.firstOrNull { crossing(it) == null } ?: known.firstOrNull().orEmpty()) }
-            if (known.size > 1) {
-                Text(tr("file_access_editor.folder_to_allow_for_searching", "Folder to allow for searching"),
-                    style = MaterialTheme.typography.labelLarge)
-                for (root in known) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .selectable(root == folder, enabled, Role.RadioButton) { folder = root },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RadioButton(root == folder, onClick = null, enabled = enabled)
-                    Text(root)
-                }
-            } else Text(tr("file_access_editor.folder_searched", "Folder to search: {root}", folder), style = MaterialTheme.typography.bodySmall)
-            val conflict = crossing(folder)
-            if (conflict != null) Text(tr("file_access_editor.folder_crosses",
-                "{root} overlaps {savedRoot}, which is already saved with another connection. Choose the same folder, or change the saved " +
-                "one in Connections.", folder, conflict.remoteRoot), style = MaterialTheme.typography.bodySmall)
-            SftpReadSetup(folder, enabled && conflict == null, null, suggested = recovery?.sftp, opened = true, brief = true,
-                action = tr("file_access_editor.connect_and_continue", "Connect and continue"),
-                passwordHelp = { SftpPasswordHelp(provider) },
-                beforeAction = { KeepPasswordChoice(keepPassword, enabled) { keepPassword = it } },
-                afterAction = { FileAccessProgress(access) },
-                savedSignIn = offered) { route, password ->
-                if (own == null || !recoveryRouteFits(own, folder, route, recoveryDirectory)) {
-                    SftpReadRoutes.signOut(route)
-                    access.status = tr("file_access_editor.search_own_server_only",
-                        "A moved-file search uses only this client’s own server and account. Nothing was sent or saved.")
-                } else {
-                    draft.remoteRoot = folder
-                    testAndSave(route, password)
+                .ifEmpty { listOfNotNull(RemotePaths.normalRoot(recoveryDirectory.trimEnd('/').substringBeforeLast('/'))
+                    ?: RemotePaths.normalRoot(recoveryDirectory)) }
+            val folder = known.firstOrNull { root -> saved.all { compatibleFileAccessRoutes(it, root, SFTP_ROUTE_KIND) } }
+            if (folder == null) {
+                Text(tr("recovery_file_access.overlapping_folder",
+                    "The search folder overlaps a folder already saved for this client. Review File access in Connections."))
+            } else {
+                val suggested = own?.takeIf(discoveryAllowed)?.let { SeedboxFileAccess.sftp(it, folder) }
+                val trusted = savedSftpIdentity(saved, suggested, folder)
+                RecoveryFileAccessSetup(folder, enabled, provider, suggested, trusted, offered,
+                    keepPassword, { keepPassword = it }, access, lease) { route, password ->
+                    if (own == null || !mayDiscover(own) || !recoveryRouteFits(own, folder, route, recoveryDirectory)) {
+                        SftpReadRoutes.signOut(route)
+                        access.status = tr("file_access_editor.search_own_server_only",
+                            "A moved-file search uses only this client’s own server and account. Nothing was sent or saved.")
+                    } else {
+                        draft.remoteRoot = folder
+                        testAndSave(route, password)
+                    }
                 }
             }
-            TextButton(onClick = ::start, enabled = current) { Text(tr("file_access_editor.manual_setup", "Manual setup")) }
+
         }
     }
     val shownDiscovery = !shownRecovery && loaded && !draft.expanded && proposed != null &&

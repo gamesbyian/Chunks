@@ -120,8 +120,8 @@ internal data class SeedboxFileAccess(
         }
 
         /**
-         * The highest documented folder above [directory] that this provider serves over SFTP. Only SeedHost and
-         * Whatbox document one sign-in for the client and its files; elsewhere the file password is asked for.
+         * The highest documented folder above [directory] that this provider serves over SFTP. Whatbox
+         * documents one sign-in for the client and files. SeedHost's app password can be different.
          */
         fun recoveryRoute(login: RemoteCredentials, directory: String): RecoveryRoute? {
             val endpoint = endpointUri(login.endpoint) ?: return null
@@ -133,7 +133,7 @@ internal data class SeedboxFileAccess(
                 // Or only a folder further down, never the transfer's own: moved files would be outside it.
                 val narrower = (depth + 1 until path.size).take(3).map { "/" + path.take(it).joinToString("/") }
                 return RecoveryRoute(listOf(root) + narrower.filter { sftp(login, it) == sftp }, sftp, provider.name,
-                    sharesClientSignIn = provider.id in setOf("seedhost", "whatbox") && sftp.user == login.username)
+                    sharesClientSignIn = provider.id == "whatbox" && sftp.user == login.username)
             }
             return null
         }

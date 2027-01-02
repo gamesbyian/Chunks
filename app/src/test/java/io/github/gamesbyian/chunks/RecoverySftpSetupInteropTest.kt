@@ -6,9 +6,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -118,12 +119,18 @@ class RecoverySftpSetupInteropTest {
             } } } }
 
             rule.onNodeWithText("Find moved or renamed files…").performScrollTo().performClick()
-            until("the SFTP setup is in the same window") { shown(pinField) }
+            until("the setup action is visible") { rule.onAllNodesWithText("Set up and search").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Set up and search").performClick()
+            until("the setup is in the same window") { rule.onAllNodesWithText("Advanced manual setup").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Advanced manual setup").performScrollTo().performClick()
+            until("manual identity entry is visible") { shown(pinField) }
             // Nothing has been searched, so nothing says so.
             assertTrue("$strip", strip.filterNotNull().isEmpty())
             val first = strip.toList()
             assertEquals(saved.username, env("USER"))
             rule.onNodeWithText(env("PASS")).assertDoesNotExist()
+            rule.onNodeWithTag("$REMOTE_PATHS_TAG.sftp.password").performScrollTo()
+                .performTextInput(env("PASS"))
             if (wrongPinFirst) {
                 rule.onNodeWithTag(pinField).performScrollTo().performTextInput("SHA256:" + "A".repeat(43))
                 rule.onNodeWithTag(testButton).performScrollTo().performClick()

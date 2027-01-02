@@ -1,12 +1,7 @@
 package io.github.gamesbyian.chunks
 
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.Alignment
 import androidx.compose.runtime.produceState
-import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -131,6 +126,8 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
     var route by remember(binding, transfer.hash, transfer.directory, privacy) { mutableStateOf<ReviewedRecoveryRoute?>(null) }
     var extended by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
     var asking by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
+    var settingUp by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
+    var deeperAvailable by remember(binding, transfer.hash, privacy) { mutableStateOf(false) }
     var access by remember(binding, transfer.hash, privacy) { mutableStateOf<SearchAccess>(SearchAccess.Checking) }
     var accessCheck by remember(binding, transfer.hash, privacy) { mutableIntStateOf(0) }
     /** Names the one search that setting up access may continue. Used up by starting it, and by closing the window. */
@@ -196,7 +193,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
     }
 
     /** [visited]: the server has just been asked and answered. */
-    fun find(visited: Boolean = false) {
+    fun find(visited: Boolean = false, thorough: Boolean = false) {
         if (active != null) return
         // A refused tap says why. Without authority the transfer is not named.
         val refusal = when {
@@ -213,10 +210,13 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             return
         }
         terminalPublished = false
+        deeperAvailable = false
+        settingUp = false
+        extended = thorough
         plans = emptyList()
         route = null
         message = tr("remote_moved_file_recovery_panel.checking_the_reported_location", "Checking the reported location…")
-        val budget = if (extended) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
+        val budget = if (thorough) RemoteMovedFileRecovery.Budget.EXTENDED else RemoteMovedFileRecovery.Budget.STANDARD
         var missingAccess = false
         begin {
             val job = coroutineContext[Job]
@@ -263,6 +263,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                 if (authorized()) {
                     route = found?.first
                     plans = found?.second?.plans.orEmpty()
+                    deeperAvailable = !thorough && plans.isEmpty() && (found == null || found.second.moreDataMayHelp)
                     message = found?.second?.message ?: if (found == null)
                         tr("remote_moved_file_recovery_panel.the_search_timed_out_some_possible_matches",
                             "The search timed out. Some possible matches remain unchecked.")
@@ -290,7 +291,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
 
     /** The route just connected from this window. Any other route, such as one for streaming, starts nothing. */
     fun connected(tree: String) {
-        if (!asking || active != null || access !is SearchAccess.Connect) return
+        if (!asking || !settingUp || active != null || access !is SearchAccess.Connect) return
         val asked = request.get()
         scope.launch {
             val usable = withContext(Dispatchers.IO) { login(app)?.takeIf(accountMatches)?.let { account ->
@@ -298,7 +299,7 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
                 recoveryRule(saved, account, transfer.directory)?.treeUri == tree && serverSignedIn(tree)
             } == true }
             // The window stays the permission to go on. Closing it, or a second report, ends that.
-            if (usable && asking && active == null && request.compareAndSet(asked, asked + 1)) {
+            if (usable && asking && settingUp && active == null && request.compareAndSet(asked, asked + 1)) {
                 // The setup that reported this has done its part. Another report needs the setup to be asked for again.
                 access = SearchAccess.Checking
                 find(visited = true)
@@ -386,8 +387,11 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (asking) RecoveryWindow(transfer, files, engine = binding.engineName, active != null, applying, message, plans, access, extended,
-        current, choose = { extended = it }, close = { asking = false; request.incrementAndGet() }, search = { find() }, again = { plans = emptyList(); message = null },
+    if (asking) RecoveryWindow(transfer, files, engine = binding.engineName, active != null, applying, message, plans, access,
+        settingUp, deeperAvailable, current,
+        close = { asking = false; settingUp = false; request.incrementAndGet() },
+        startSetup = { settingUp = true }, search = { find(thorough = it) },
+        again = { plans = emptyList(); message = null },
         cancel = { active?.cancel() }, restore = ::restore, setup = { setup(::connected) })
 }
 
@@ -395,19 +399,26 @@ internal fun RecoveryReviewPanel(binding: RemoteRecoveryBinding, transfer: Remot
 @Composable
 private fun RecoveryWindow(
     transfer: RemoteTransfer, files: RemoteFilesOwner, engine: String, working: Boolean, applying: Boolean, message: String?,
-    plans: List<RemoteMovedFileRecovery.Plan>, access: SearchAccess, extended: Boolean, current: Boolean,
-    choose: (Boolean) -> Unit, close: () -> Unit, search: () -> Unit, again: () -> Unit, cancel: () -> Unit,
+    plans: List<RemoteMovedFileRecovery.Plan>, access: SearchAccess, settingUp: Boolean, deeperAvailable: Boolean,
+    current: Boolean, close: () -> Unit, startSetup: () -> Unit, search: (thorough: Boolean) -> Unit,
+    again: () -> Unit, cancel: () -> Unit,
     restore: (RemoteMovedFileRecovery.Plan, Boolean) -> Unit, setup: @Composable () -> Unit
 ) {
     val verifying = applying && message?.startsWith(RecoveryVerificationWatch.PREFIX) == true
     val reviewing = !working && plans.isNotEmpty()
-    ChunksModal(tr("common.find_moved_or_renamed_files", "Find moved or renamed files…"), close, tall = false, footer = {
+    ChunksModal(tr("remote_moved_file_recovery_panel.find_missing_files", "Find missing files"), close, tall = false, footer = {
         val closing = tr("common.close", "Close")
         when {
             working && !applying -> ModalActions(closing, close, tr("common.cancel_search", "Cancel search"), true, cancel)
             reviewing -> ModalActions(closing, close, tr("remote_moved_file_recovery_panel.search_again", "Search again"), true, again)
             !working && access is SearchAccess.Ready -> ModalActions(tr("common.cancel", "Cancel"), close,
-                tr("remote_moved_file_recovery_panel.search", "Search"), true, search)
+                if (deeperAvailable) tr("remote_moved_file_recovery_panel.search_more_thoroughly", "Search more thoroughly")
+                else tr("remote_moved_file_recovery_panel.search", "Search"), true) { search(deeperAvailable) }
+            !working && access is SearchAccess.Connect && !settingUp -> ModalActions(tr("common.cancel", "Cancel"), close,
+                tr("remote_moved_file_recovery_panel.set_up_and_search", "Set up and search"), current, startSetup)
+            !working && access is SearchAccess.Connect -> OutlinedButton(close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(tr("common.cancel", "Cancel"))
+            }
             else -> OutlinedButton(close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(closing) }
         }
     }) { place ->
@@ -437,21 +448,22 @@ private fun RecoveryWindow(
                 SearchAccess.Checking -> Text(tr("remote_moved_file_recovery_panel.checking_search_access", "Checking search access…"),
                     style = MaterialTheme.typography.bodySmall)
                 is SearchAccess.Unavailable -> Text(access.why)
-                is SearchAccess.Ready -> Text(tr("remote_moved_file_recovery_panel.search_access_signed_in",
-                    "Search access: signed in. Searches under {root}", access.root), style = MaterialTheme.typography.bodySmall)
-                SearchAccess.Connect -> Text(tr("remote_moved_file_recovery_panel.search_access_needed",
-                    "Search access: not connected. Looking through folders needs SFTP, even when streaming already works. " +
-                    "After it connects, the search you choose here begins by itself."), style = MaterialTheme.typography.bodySmall)
+                is SearchAccess.Ready -> {
+                    Text(tr("remote_moved_file_recovery_panel.ready_to_search", "Ready to search your downloads folder."))
+                    var details by remember(access.root) { mutableStateOf(false) }
+                    DisclosureHeading(tr("remote_moved_file_recovery_panel.search_folder", "Search folder"), details) { details = !details }
+                    if (details) Text(access.root, style = MaterialTheme.typography.bodySmall)
+                }
+                SearchAccess.Connect -> if (!settingUp) Text(tr("remote_moved_file_recovery_panel.permission_to_search",
+                    "Chunks needs permission to look through your downloads folder. The search only reads files."))
             }
-            if (access is SearchAccess.Ready || access is SearchAccess.Connect) {
-                SearchBudgetChoice(!extended, tr("remote_moved_file_recovery_panel.standard_search", "Standard search"),
-                    tr("remote_moved_file_recovery_panel.search_can_read_up_to_8_gib",
-                        "Search can read up to 8 GiB over SFTP for up to 3 minutes.")) { choose(false) }
-                SearchBudgetChoice(extended, tr("remote_moved_file_recovery_panel.extended_search", "Extended search"),
-                    tr("remote_moved_file_recovery_panel.extended_search_can_read_up_to_32",
-                        "Extended search can read up to 32 GiB over SFTP for up to 30 minutes.")) { choose(true) }
+            if (access is SearchAccess.Ready || access is SearchAccess.Connect && !settingUp) {
+                Text(if (deeperAvailable && access is SearchAccess.Ready)
+                    tr("remote_moved_file_recovery_panel.thorough_cost", "A longer search can read about 34 GB of file data and take up to 30 minutes.")
+                else tr("remote_moved_file_recovery_panel.standard_cost", "The search can read about 9 GB of file data and take up to 3 minutes."),
+                    style = MaterialTheme.typography.bodySmall)
             }
-            if (access is SearchAccess.Connect) setup()
+            if (access is SearchAccess.Connect && settingUp) setup()
         }
     }
 }
@@ -489,18 +501,6 @@ private fun RecoveryPlans(plans: List<RemoteMovedFileRecovery.Plan>, engine: Str
                 Text(if (plan.copyPaths.isEmpty()) tr("remote_moved_file_recovery_panel.restore_and_start", "Restore and start") else tr("remote_moved_file_recovery_panel.copy_restore_and_start",
                     "Copy, restore and start"))
             }
-        }
-    }
-}
-
-@Composable
-private fun SearchBudgetChoice(chosen: Boolean, name: String, limits: String, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(chosen, role = Role.RadioButton, onClick = choose),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RadioButton(chosen, onClick = null)
-        Column {
-            Text(name)
-            Text(limits, style = MaterialTheme.typography.bodySmall, color = ChunksColors.TextSecondary)
         }
     }
 }

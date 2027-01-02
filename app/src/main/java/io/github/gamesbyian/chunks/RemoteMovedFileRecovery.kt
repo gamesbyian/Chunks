@@ -58,7 +58,7 @@ internal class RemoteMovedFileRecovery(
 
     internal data class MemberCopy(val stagingRoot: String, val members: List<RecoveryMember>)
 
-    data class Search(val plans: List<Plan>, val message: String?)
+    data class Search(val plans: List<Plan>, val message: String?, val moreDataMayHelp: Boolean = false)
     data class RestoreResult(val message: String, val complete: Boolean = false, val partial: Boolean = false)
 
     suspend fun search(progress: (String) -> Unit = {}): Search = withContext(Dispatchers.IO) {
@@ -127,7 +127,7 @@ internal class RemoteMovedFileRecovery(
         val limitNotice = tr("remote_moved_file_recovery.the_search_reached_its_limits_some_possible",
             "The search reached its limits. Some possible matches remain unchecked.")
         if (plans.isNotEmpty() || exhausted)
-            return@withContext Search(plans, limitNotice.takeIf { exhausted || scan.limitReached })
+            return@withContext Search(plans, limitNotice.takeIf { exhausted || scan.limitReached }, moreDataMayHelp = exhausted)
 
         val choices = RecoveryMemberChoices(layout, scan.members(), ranking)
         // Every file was seen before the limit, so they can be proven. Less than that says nothing about the rest.
@@ -161,7 +161,7 @@ internal class RemoteMovedFileRecovery(
                 if (exhausted) limitNotice else
                     tr("remote_moved_file_recovery.no_independently_verified_file_can_be_restored",
                         "No independently verified file can be restored. Missing size matches: {missing}.",
-                        choices.missing.take(5).joinToString()))
+                        choices.missing.take(5).joinToString()), moreDataMayHelp = exhausted)
             val restored = good.mapTo(hashSetOf()) { it.relative }
             val missingFiles = layout.filter { it.first !in restored }.map { it.first.joinToString("/") }
             return@withContext copyPlan(stopped, definition, good, pieces, missingFiles)
@@ -170,7 +170,10 @@ internal class RemoteMovedFileRecovery(
         progress(tr("remote_moved_file_recovery.screening_files", "Checking which same-size files belong to this transfer"))
         choices.screen { member ->
             val cost = minOf(reviewed.pieceLength, sizeBytes)
-            if (cost > proofBudget) return@screen null
+            if (cost > proofBudget) {
+                exhausted = true
+                return@screen null
+            }
             proofBudget -= cost
             when (val one = verifyMember(stopped, reviewed.pieces, member)) {
                 is MappingCheck.Verified -> true
@@ -180,12 +183,18 @@ internal class RemoteMovedFileRecovery(
         var attempt = 0
         var verifiedPieces = 0
         val checked = choices.search searchCandidates@{ members ->
-            if (sampleCost > proofBudget) return@searchCandidates null
+            if (sampleCost > proofBudget) {
+                exhausted = true
+                return@searchCandidates null
+            }
             progress(tr("remote_moved_file_recovery.screening_file_combination", "Screening file combination {attempt}", ++attempt))
             proofBudget -= sampleCost
             val sample = verifyMembers(stopped, reviewed.pieces, members, full = false)
             if (sample is MappingCheck.Refused && sample.reason == MappingCheck.Reason.HASH_DIFFERS) return@searchCandidates false
-            if (proofBudget < sizeBytes) return@searchCandidates null
+            if (proofBudget < sizeBytes) {
+                exhausted = true
+                return@searchCandidates null
+            }
             proofBudget -= sizeBytes
             progress(tr("remote_moved_file_recovery.verifying_file_combination_over_sftp",
                 "Verifying file combination {attempt} over SFTP",
@@ -197,7 +206,8 @@ internal class RemoteMovedFileRecovery(
         if (checked.matches.size > 1) return@withContext Search(emptyList(),
             tr("remote_moved_file_recovery.more_than_one_complete_layout_passed_verification",
                 "More than one complete layout passed verification. Narrow the search folder before restoring."))
-        if (checked.exhausted || checked.matches.isEmpty() && scan.limitReached) return@withContext Search(emptyList(), limitNotice)
+        if (checked.exhausted || checked.matches.isEmpty() && scan.limitReached)
+            return@withContext Search(emptyList(), limitNotice, moreDataMayHelp = exhausted)
         val matched = checked.matches.singleOrNull() ?: return@withContext Search(emptyList(),
             tr("remote_moved_file_recovery.no_complete_file_combination_matched_the_torrent",
                 "No complete file combination matched the torrent. The size matches could not prove a restore."))

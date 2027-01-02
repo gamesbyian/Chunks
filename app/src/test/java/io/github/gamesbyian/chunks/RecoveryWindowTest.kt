@@ -11,7 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -89,10 +89,12 @@ class RecoveryWindowTest {
             androidx.compose.material3.TextButton({ connected(route); connected(route) }) { androidx.compose.material3.Text("SFTP ready") }
         }
         rule.onNodeWithText("Find moved or renamed files…").performClick()
+        until { shown("Set up and search") }
+        rule.onNodeWithText("Web ready").assertDoesNotExist()
+        rule.onNodeWithText("Set up and search").performClick()
         until { shown("Web ready") }
         // Nothing can be searched yet, so nothing offers to, and no activity claims that it is.
         rule.onNodeWithText("Search").assertDoesNotExist()
-        rule.onNodeWithText("Extended search").performClick()
         connectForSearch()
         rule.onNodeWithText("Web ready").performScrollTo().performClick()
         repeat(10) { Thread.sleep(20); rule.waitForIdle() }
@@ -108,9 +110,11 @@ class RecoveryWindowTest {
         var report: ((String) -> Unit)? = null
         window { connected -> report = connected; androidx.compose.material3.Text("Setup") }
         rule.onNodeWithText("Find moved or renamed files…").performClick()
+        until { shown("Set up and search") }
+        rule.onNodeWithText("Set up and search").performClick()
         until { shown("Setup") }
         connectForSearch()
-        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithTag(ChunksSemantics.MODAL_CLOSE).performClick()
         rule.runOnIdle { report!!(route) }
         repeat(10) { Thread.sleep(20); rule.waitForIdle() }
         assertTrue("$strip", strip.filterNotNull().isEmpty())
@@ -121,7 +125,7 @@ class RecoveryWindowTest {
         SftpReadRoutes.visit = { _, _, _ -> FileAccessRefusal(FileAccessStep.SIGN_IN, "The password was refused.", signIn = true) }
         window { androidx.compose.material3.Text("Setup") }
         rule.onNodeWithText("Find moved or renamed files…").performClick()
-        until { shown("Search access: signed in") }
+        until { shown("Ready to search your downloads folder.") }
         rule.onNodeWithText("Search").performClick()
         until { strip.lastOrNull()?.running == false }
         // Even a search that ends at once leaves its explanation: no late progress covers it, and nothing clears it.
@@ -129,12 +133,12 @@ class RecoveryWindowTest {
         val last = strip.last()!!
         assertEquals("The password was refused.", last.text)
         assertTrue(last.problem && !SftpReadRoutes.signedIn(route))
-        until { shown("Setup") }
+        until { shown("Set up and search") }
         // The strip leads back to the same window.
-        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithTag(ChunksSemantics.MODAL_CLOSE).performClick()
         rule.onNodeWithText("Setup").assertDoesNotExist()
         assertTrue(last.open!!.usable())
         rule.runOnIdle { last.open!!.run() }
-        until { shown("Setup") }
+        until { shown("Set up and search") }
     }
 }

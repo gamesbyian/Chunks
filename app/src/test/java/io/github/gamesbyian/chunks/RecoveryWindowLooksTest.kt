@@ -12,7 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -78,10 +78,12 @@ class RecoveryWindowLooksTest {
                 })
         } } } }
         rule.onNodeWithText("Find moved or renamed files…").performClick()
-        until { shown("Connect and continue") }
+        until { shown("Set up and search") }
+        rule.onNodeWithText("Set up and search").assertIsDisplayed().performClick()
+        until { shown("Contact SeedHost support") }
         rule.onNodeWithText("client-secret").assertDoesNotExist()
-        rule.onNodeWithText("SeedHost’s SSH instructions", substring = true).assertExists()
-        for (part in listOf("Extended search", "Information", "SHA256", "Connect and continue")) {
+        rule.onNodeWithText("SHA256", substring = true).assertDoesNotExist()
+        for (part in listOf("Confirm this is your server", "Contact SeedHost support", "Advanced manual setup")) {
             rule.onAllNodesWithText(part, substring = true)[0].performScrollTo().assertIsDisplayed()
             rule.onNodeWithTag(ChunksSemantics.MODAL).captureRoboImage("build/chunks-visual/recovery-$name-${part.take(4)}.png")
         }
