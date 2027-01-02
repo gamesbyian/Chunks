@@ -48,6 +48,8 @@ What changed and who owns it now: [result](V1-ENGINEERING-CONSOLIDATION.md#post-
 **Open**
 - `RemoteCreateSeedTest.delugeSeedsTheUploadAndAnswersAsAPeer` failed twice on a hosted runner (53235564961), then passed there on main and on #4891, and passes locally. Cause unknown; the log now names what Deluge answered.
 - `LocalDonorGroupTest` and `LocalLargeLayerSourcesTest` each failed once more on a hosted runner (#4888). They pass locally, in the full run too. Cause unknown.
+- `LocalStoppedSwarmInstrumentedTest.reorderedV1DonorRepairs…` failed once on a hosted emulator (53254530968): the second peer did not finish within 30 seconds. The same app code had passed there an hour before. The same exchange on a desktop took at most half a second in 82 and 83 tries, on main and on #4895. Cause unknown; the test now reports both sides when it times out.
+- 88 test files still use Compose's older test rule. It can resume a coroutine on a network thread, which the app never does. That made `RememberedReconnectTest` fail (4 of 40 fresh starts; none of 60 with the newer rule). Move others when they are touched or fail the same way.
 - 96 of the 300 anchors in `tools/invariant_controls.json` no longer match the source. None were broken by this work, and those controls do not run until they are repaired.
 - Measured profiling comes first for screen-off work (I5), rTorrent sign-in round trips (I6), language start-up (I11) and RPC cancellation and first frame (F).
 

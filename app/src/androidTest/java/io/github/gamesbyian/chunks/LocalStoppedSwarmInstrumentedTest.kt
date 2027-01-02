@@ -510,7 +510,11 @@ class LocalStoppedSwarmInstrumentedTest {
                     val end = System.nanoTime() + 30_000_000_000L
                     while (receiver.status(hash)?.progressPpm != 1_000_000 ||
                         (seed.status(hash)?.payloadUploadedBytes ?: 0) < bytes.size) {
-                        check(System.nanoTime() < end) { "No independent peer transfer" }
+                        check(System.nanoTime() < end) {
+                            val got = receiver.status(hash); val gave = seed.status(hash)
+                            "No independent peer transfer: receiver ${got?.state} ${got?.progressPpm} ppm, received " +
+                                "${got?.payloadDownloadedBytes}; seed ${gave?.state} stopped=${gave?.stopped}, sent ${gave?.payloadUploadedBytes}"
+                        }
                         Thread.sleep(80)
                     }
                     assertTrue(receiver.flushCompletedForLibraryRead(hash))
