@@ -40,6 +40,12 @@ internal object RuTorrentDeleteData {
             finish.contains("is_multi_file=")
     }
 
+    /** What rTorrent itself runs when a job is erased. Neither command reads `custom5` or touches payload files. */
+    private val builtInErasedHooks = setOf("ui.unfocus_download=", "d.delete_tied=")
+
+    /** Any other command could reach a script, so only these prove that a mark is ignored. */
+    fun onlyBuiltInErasedHooks(value: Any?): Boolean = value is Map<*, *> && value.values.all { it in builtInErasedHooks }
+
     fun legacyBrowserAdapter(script: String): Boolean = script.length <= 150_000 &&
         script.contains("rTorrentStub.prototype.removewithdata") &&
         listOf("d.set_custom5", "d.delete_tied", "d.erase").all(script::contains)

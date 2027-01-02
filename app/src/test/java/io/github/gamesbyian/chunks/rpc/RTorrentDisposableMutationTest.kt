@@ -464,7 +464,7 @@ class RTorrentDisposableMutationTest {
         val allowed = setOf(
             "system.client_version", "d.multicall2", "d.name", "d.hash",
             "d.directory", "d.is_multi_file", "d.state", "d.is_active", "dht.statistics",
-            "load.raw_verbose", "d.erase"
+            "load.raw_verbose", "d.custom5", "d.erase"
         )
         val methods = Collections.synchronizedList(mutableListOf<String>())
         val accepted = Collections.synchronizedList(mutableListOf<String>())

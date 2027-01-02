@@ -1,4 +1,4 @@
-{"catalog":"en-88cd4c9045f1","messages":{
+{"catalog":"en-77bfb255c580","messages":{
 "activity_strip.1_list_could_not_be_refreshed":["1 list could not be refreshed","ActivityStrip",3],
 "activity_strip.add":["add {rowKeyText}","ActivityStrip",3,1],
 "activity_strip.artwork":["Artwork: {parts}","ActivityStrip",3,1],
@@ -9602,6 +9602,7 @@
 "model.batch_local_copy.skipped_no_matching_v1_only_magnet":["skipped: no matching v1-only magnet","model/BatchLocalCopy",0],
 "model.batch_move_removal.duplicate_move":["Duplicate move","model/BatchMoveRemoval",0],
 "model.batch_move_removal.kept_original_source_identity_requires_a_new":["kept: original source identity requires a new Move review","model/BatchMoveRemoval",0],
+"model.batch_move_removal.kept_the_client_refused_before_anything":["kept: the client would not remove it safely, so nothing was sent","model/BatchMoveRemoval",0],
 "model.batch_move_removal.kept_the_move_journal_could_not_be":["kept: the Move journal could not be saved","model/BatchMoveRemoval",0],
 "model.batch_move_removal.kept_the_new_job_is_no_longer":["kept: the new job is no longer confirmed on the destination","model/BatchMoveRemoval",0],
 "model.batch_move_removal.only_verified_moves_can_be_completed":["Only verified moves can be completed","model/BatchMoveRemoval",0],
@@ -14464,6 +14465,7 @@
 "rpc.r_torrent_remote.ambiguous_or_unsafe_rtorrent_rpc_path_use":["Ambiguous or unsafe rTorrent RPC path; use an exact unencoded server mount","rpc/RTorrentRemote",3],
 "rpc.r_torrent_remote.ambiguous_torrent_identity":["Ambiguous torrent identity","rpc/RTorrentRemote",3],
 "rpc.r_torrent_remote.bytes_left":["bytes left","rpc/RTorrentRemote",3],
+"rpc.r_torrent_remote.chunks_could_not_check_whether_this_client":["Chunks could not check whether this client has this transfer's files marked for deletion. Nothing was removed.","rpc/RTorrentRemote",3],
 "rpc.r_torrent_remote.download_rate":["download rate","rpc/RTorrentRemote",3],
 "rpc.r_torrent_remote.exactly_one_rtorrent_disk_value":["Exactly one rTorrent disk value","rpc/RTorrentRemote",3],
 "rpc.r_torrent_remote.exactly_one_rtorrent_network_value":["Exactly one rTorrent network value","rpc/RTorrentRemote",3],

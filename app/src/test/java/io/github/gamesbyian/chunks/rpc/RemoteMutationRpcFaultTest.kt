@@ -61,6 +61,7 @@ class RemoteMutationRpcFaultTest {
                         else rpcFault(-501, "Could not find info-hash.")
                     "d.directory" -> if (existingForErase) value("<string>$destination</string>")
                         else rpcFault(-501, "Could not find info-hash.")
+                    "d.custom5" -> value("<string></string>")
                     "load.verbose", "load.raw_verbose", "d.erase" -> {
                         writeApplied = true
                         rpcFault(-503, "Backend reported fault after submitting write")
@@ -108,7 +109,7 @@ class RemoteMutationRpcFaultTest {
             assertEquals(SessionEraseOutcome.Uncertain(hash),
                 remote.eraseFromSession(hash, name, destination))
             assertTrue(gateway.writeApplied)
-            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.erase"), gateway.calls)
+            assertEquals(listOf("d.multicall2", "d.hash", "d.name", "d.directory", "d.hash", "d.custom5", "d.erase"), gateway.calls)
         }
     }
 }

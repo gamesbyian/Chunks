@@ -253,6 +253,10 @@ internal class TransferMoveStore(context: Context) {
     }
 }
 
+/** Why the source client would not take the removal, only when nothing was sent. Null: it may have been. */
+internal fun unsentRemovalReason(failure: Exception): String? =
+    (failure as? io.github.gamesbyian.chunks.rpc.ClientRefusedException)?.message?.takeIf(String::isNotBlank)
+
 /** What one side of a Move can do; each call is a fresh observation or one request. */
 internal class TransferMovePorts(
     /** Present/Absent/Unknown for the job on the destination. Read-only. */
@@ -478,11 +482,14 @@ internal fun TransferMoveControl(
                                     if (apply(TransferMove.beginRemoval(current, target)) &&
                                         record?.stage == Stage.SOURCE_REMOVAL_REQUESTED) {
                                         val requested = record!!
-                                        try { ports.removeSource() } catch (cancel: kotlinx.coroutines.CancellationException) {
-                                            throw cancel
-                                        } catch (_: Exception) {}
-                                        val after = try { ports.observeSource() } catch (_: Exception) { Observation.Unknown }
-                                        apply(TransferMove.onRemovalResult(requested, after))
+                                        val refusal = try { ports.removeSource(); null }
+                                            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                                            catch (failure: Exception) { unsentRemovalReason(failure) }
+                                        if (refusal != null) apply(TransferMove.onRemovalRefused(requested, refusal))
+                                        else {
+                                            val after = try { ports.observeSource() } catch (_: Exception) { Observation.Unknown }
+                                            apply(TransferMove.onRemovalResult(requested, after))
+                                        }
                                     }
                                 }
                             }, enabled = !busy && !working && canRetire && observeTarget != null,

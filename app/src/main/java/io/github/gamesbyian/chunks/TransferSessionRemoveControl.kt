@@ -341,6 +341,9 @@ fun TransferSessionRemoveControl(
                                         feedback = tr("transfer_session_remove_control.removal_was_interrupted_check_the_current_session_2",
                                             "Removal was interrupted. Check the current session; no automatic retry.")
                                         throw cancel
+                                    } catch (refused: io.github.gamesbyian.chunks.rpc.ClientRefusedException) {
+                                        verified = false
+                                        feedback = refused.message
                                     } catch (_: Exception) {
                                         verified = false
                                         feedback = tr("transfer_session_remove_control.removal_could_not_be_verified_nothing_will",

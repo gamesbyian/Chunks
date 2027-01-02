@@ -143,6 +143,7 @@ internal class FakeRTorrent(
                 }
                 num(0)
             }
+            "d.custom5" -> job()?.let { str("") } ?: return fault(-501, "Could not find info-hash.")
             "d.erase" -> { jobs.remove(p.firstOrNull()?.lowercase()); num(0) }
             "f.multicall", "t.multicall" -> array(emptyList())
             "load.start", "load.verbose", "load.raw_start", "load.raw_verbose" -> {

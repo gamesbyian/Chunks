@@ -1547,13 +1547,7 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
         check(sessionContainsExactHash(hash)) { tr("rpc.r_torrent_remote.torrent_disappeared_before_removal_refresh",
             "Torrent disappeared before removal; refresh") }
-        if (deletionCapability?.adapter == RemoteDeleteAdapter.REGISTERED_ERASE_HOOKS) {
-            val marker = call("d.custom5", listOf(hash))
-            check(marker == "" || marker == "0" || marker == 0L) {
-                tr("rpc.r_torrent_remote.this_session_already_has_a_pending_data",
-                    "This session already has a pending data-deletion flag. Inspect its cleanup before session-only removal.")
-            }
-        }
+        requireNoPendingDataDeletion(hash)
         try {
             call("d.erase", listOf(hash)) {
                 beforeWrite()
@@ -1579,6 +1573,40 @@ class RTorrentRemote(private val auth: RemoteCredentials) {
         }
     }
 
+
+    /**
+     * ruTorrent's erasedata marks a job in `d.custom5`, and a hook then deletes the files of any marked job that is
+     * erased, whoever erases it. So what the client holds now decides, never what capability discovery found or whether
+     * it ran: a clear mark, a client known to have no mark, or hooks known to ignore it. Other programs keep labels in
+     * `custom5`, so a set mark matters only while something could act on it. Every refusal here means nothing was sent.
+     */
+    private suspend fun requireNoPendingDataDeletion(hash: String) {
+        val marker = try { call("d.custom5", listOf(hash)) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (failure: Exception) {
+            if (failure is RpcFault && failure.isUnsupportedOptionalGetter() && listsNoDeletionMarker()) return
+            throw uninspectedDeletionMarker()
+        }
+        if (marker == "" || marker == "0" || marker == 0L) return
+        if (marker !is String && marker !is Long) throw uninspectedDeletionMarker()
+        val hooks = try { call("method.get", listOf("", "event.download.erased")) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { throw uninspectedDeletionMarker() }
+        if (!RuTorrentDeleteData.onlyBuiltInErasedHooks(hooks))
+            throw ClientRefusedException(tr("rpc.r_torrent_remote.this_session_already_has_a_pending_data",
+                "This session already has a pending data-deletion flag. Inspect its cleanup before session-only removal."))
+    }
+
+    /** A bare unknown-method fault can equally be a denial, so the client's own list has to agree. */
+    private suspend fun listsNoDeletionMarker(): Boolean {
+        val methods = try { listedMethods() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null } ?: return false
+        return "d.erase" in methods && methods.none { it == "d.custom5" || it == "d.get_custom5" }
+    }
+
+    private fun uninspectedDeletionMarker() = ClientRefusedException(tr("rpc.r_torrent_remote.chunks_could_not_check_whether_this_client",
+        "Chunks could not check whether this client has this transfer's files marked for deletion. Nothing was removed."))
 
     @Volatile private var deletionCapability: RemoteDeleteCapability? = null
 

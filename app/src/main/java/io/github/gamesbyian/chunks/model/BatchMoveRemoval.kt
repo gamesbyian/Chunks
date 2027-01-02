@@ -25,6 +25,8 @@ internal object BatchMoveRemoval {
             "kept: the new job is no longer confirmed on the destination")),
         UNCONFIRMED(message("model.batch_move_removal.removal_not_confirmed_check_the_original_job",
             "removal not confirmed; check the original job (not retried)")),
+        REFUSED(message("model.batch_move_removal.kept_the_client_refused_before_anything",
+            "kept: the client would not remove it safely, so nothing was sent")),
         JOURNAL_FAILED(message("model.batch_move_removal.kept_the_move_journal_could_not_be", "kept: the Move journal could not be saved")),
         SOURCE_REVIEW_REQUIRED(message("model.batch_move_removal.kept_original_source_identity_requires_a_new",
             "kept: original source identity requires a new Move review")),
@@ -48,7 +50,9 @@ internal object BatchMoveRemoval {
         removeSource: suspend (String) -> Unit,
         observeSource: suspend (String) -> Observation,
         save: (TransferMove.Record) -> Boolean,
-        forget: (TransferMove.Record) -> Boolean
+        forget: (TransferMove.Record) -> Boolean,
+        /** Why nothing was sent, or null when the request may have been. */
+        unsent: (Exception) -> String? = { null }
     ): Report {
         require(moves.all { it.stage == Stage.TARGET_VERIFIED }) { tr("model.batch_move_removal.only_verified_moves_can_be_completed",
             "Only verified moves can be completed") }
@@ -71,8 +75,14 @@ internal object BatchMoveRemoval {
                 results += move to Result.TARGET_NOT_CONFIRMED; continue
             }
             if (!save(begin.record)) { results += move to Result.JOURNAL_FAILED; stopped = true; continue }
-            try { removeSource(move.infoHash) } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) {}
+            val refusal = try { removeSource(move.infoHash); null } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { unsent(failure) }
+            if (refusal != null) {
+                val kept = TransferMove.onRemovalRefused(begin.record, refusal) as Next.Save
+                results += move to Result.REFUSED
+                if (!save(kept.record)) stopped = true
+                continue
+            }
             when (val after = TransferMove.onRemovalResult(begin.record, safely { observeSource(move.infoHash) })) {
                 is Next.Done -> {
                     val cleared = try { forget(begin.record) }

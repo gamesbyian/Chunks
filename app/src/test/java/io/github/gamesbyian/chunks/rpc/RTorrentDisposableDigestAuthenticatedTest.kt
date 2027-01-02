@@ -32,7 +32,7 @@ class RTorrentDisposableDigestAuthenticatedTest {
     private val allowed = setOf(
         "system.client_version", "d.multicall2", "d.hash", "d.name",
         "d.directory", "d.is_multi_file", "d.state", "d.is_active",
-        "dht.statistics", "load.raw_verbose", "d.erase")
+        "dht.statistics", "load.raw_verbose", "d.custom5", "d.erase")
     private val source = ("d4:infod6:lengthi5e4:name15:digest-real.bin12:piece lengthi16384e6:pieces20:" +
         "01234567890123456789ee").toByteArray(Charsets.UTF_8)
     private val hash by lazy { TorrentMetainfoReader.preview(source).infoHashV1 }
