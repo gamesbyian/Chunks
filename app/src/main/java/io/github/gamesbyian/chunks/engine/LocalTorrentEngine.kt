@@ -7951,23 +7951,28 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      * False also includes unavailable native snapshots. It never retries,
      * writes payload files or claims persistence after an uncertain result.
      */
-    @Synchronized
     fun removeKeepingDataIfMatching(
         infoHash: String, expectedName: String, expectedSavePath: String,
         expectedReviewToken: String
-    ): Boolean {
+    ): Boolean = removeKeepingDataReviewed(infoHash, expectedName, expectedSavePath, expectedReviewToken) ==
+        LocalDeleteDataDispatch.REQUESTED
+
+    @Synchronized
+    internal fun removeKeepingDataReviewed(
+        infoHash: String, expectedName: String, expectedSavePath: String,
+        expectedReviewToken: String
+    ): LocalDeleteDataDispatch {
         // A magnet link without a name has none until its metadata arrives. The token still proves the job.
-        if (!expectedSavePath.startsWith("/") || expectedReviewToken.isBlank()) return false
+        if (!expectedSavePath.startsWith("/") || expectedReviewToken.isBlank()) return LocalDeleteDataDispatch.REFUSED
         val key = normal(infoHash)
-        val current = try {
-            val handle = handles[key] ?: return false
-            snapshot(key, handle)
-        } catch (_: Exception) { null } ?: return false
+        val handle = handles[key] ?: return LocalDeleteDataDispatch.NOT_FOUND
+        val current = try { snapshot(key, handle) } catch (_: Exception) { null }
+            ?: return LocalDeleteDataDispatch.REFUSED
         if (current.infoHash != key ||
             current.name != expectedName ||
             current.savePath != expectedSavePath ||
-            current.nativeReviewToken != expectedReviewToken) return false
-        return removeKeepingData(key)
+            current.nativeReviewToken != expectedReviewToken) return LocalDeleteDataDispatch.REFUSED
+        return retireNativeTransfer(key, handle, deletePayload = false)
     }
 
     /**
@@ -8244,10 +8249,21 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
      */
     private fun retireNativeTransfer(
         key: String, handle: TorrentHandle, deletePayload: Boolean
-    ): LocalDeleteDataDispatch =
-        recorded(key, if (deletePayload) TransferActionKind.REMOVE_DATA else TransferActionKind.REMOVE, LocalDeleteDataDispatch::recorded) {
-            retireNativeTransferNow(key, handle, deletePayload)
-        }
+    ): LocalDeleteDataDispatch = TransferActionLog.blocking(
+        EnvironmentSnapshots.LOCAL.value,
+        if (deletePayload) TransferActionKind.REMOVE_DATA else TransferActionKind.REMOVE,
+        identity = {
+            val row = snapshot(key, handle)
+            when {
+                row == null -> null
+                row.metadataKnown && !row.identityUnresolved -> row.localRecordIdentity()
+                !deletePayload && !row.metadataKnown ->
+                    pendingRequest(key, row.nativeReviewToken, row.savePath)?.takeIf { it.proposedV2 == null }?.v1
+                else -> null
+            }
+        },
+        result = LocalDeleteDataDispatch::recorded
+    ) { retireNativeTransferNow(key, handle, deletePayload) }
 
     private fun retireNativeTransferNow(
         key: String, handle: TorrentHandle, deletePayload: Boolean
@@ -8263,13 +8279,14 @@ class LocalTorrentEngine(private val config: LocalEngineConfig = LocalEngineConf
                 pendingMagnets.clearMatching(key, LocalResumeIdentity.read(handle.status(TorrentHandle.QUERY_NAME).infoHashes),
                     File(handle.savePath()), pendingRequestWitnesses[key])
             } catch (_: Exception) { false }
-            if (!cleared) return LocalDeleteDataDispatch.REFUSED
+            if (!cleared) return if (currentMagnetRequest(key, handle)) LocalDeleteDataDispatch.REFUSED
+                else LocalDeleteDataDispatch.UNCERTAIN
         }
         val uploadOwner = try {
             if (uploadOnlyIntents.present(key)) snapshot(key, handle)?.uploadOwner() else null
         } catch (_: Exception) { null }
         try { store?.removeIntent(key) } catch (_: Exception) {
-            return LocalDeleteDataDispatch.REFUSED
+            return if (store?.uncertain == true) LocalDeleteDataDispatch.UNCERTAIN else LocalDeleteDataDispatch.REFUSED
         }
         try {
             if (deletePayload) session.remove(handle, session_handle.delete_files)
