@@ -388,3 +388,7 @@ These are outside v1. Take one up only if its condition comes true:
 ## Verification and closeout
 
 Follow [AGENTS](../AGENTS.md) and the active queue. Preserve consequential proof and integrate safe slices. Earlier handoffs and exact historical evidence are available in the [immutable previous document](https://github.com/gamesbyian/Chunks/blob/f788594532ab16098f891f323c02a4bd55a4e0ce/docs/NEXT-PUSH-HANDOFF-2026-11-08.md).
+
+## Batch 12 actionable speed and limits (owner approved 2027-01-02)
+
+Apply the [binding item 6 workflow, investigation and acceptance](WORK-QUEUE.md#batch-12-item-6-actionable-transfer-speed-and-seeding-limits-owner-approved-2027-01-02): supported individual speed and seeding controls directly in Details, native controls independent of Smart Seeding, truthful unsupported/inherited states, exact-client global settings shortcut, compact history and no raw endpoint prose. Preserve existing capability, scope, rule precedence and independent readback. Source investigation and corrective implementation await dispatch; no new acceptance credit.
