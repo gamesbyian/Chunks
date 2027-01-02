@@ -47,8 +47,7 @@ internal data class ProtocolSeedingFacts(
  */
 @Composable
 internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accountScope: String, load: suspend () -> ProtocolSeedingFacts?) {
-    val startOpen = startsOpen()
-    var open by remember(hash, accountScope) { mutableStateOf(startOpen) }
+    var open by remember(hash, accountScope) { mutableStateOf(false) }
     var loading by remember(hash, accountScope) { mutableStateOf(false) }
     var facts by remember(hash, accountScope) { mutableStateOf<ProtocolSeedingFacts?>(null) }
     var failed by remember(hash, accountScope) { mutableStateOf(false) }
@@ -68,11 +67,13 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
         loading = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PartRead(tr("protocol_seeding_explanation.seeding_limits", "Seeding limits"), if (startOpen) tr("common.refresh_seeding_limits", "Refresh seeding limits") else if (open) tr("protocol_seeding_explanation.hide_seeding_limits",
-            "Hide seeding limits")
-            else tr("protocol_seeding_explanation.why_these_seeding_limits", "Why these seeding limits?"), enabled = !startOpen || !loading, tag = null) {
+        OutlinedButton(onClick = {
             facts = null
-            if (startOpen) { loading = true; revision++ } else { failed = false; open = !open }
+            failed = false
+            open = !open
+        }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (open) tr("protocol_seeding_explanation.hide_seeding_limits", "Hide seeding limits")
+            else tr("protocol_seeding_explanation.why_these_seeding_limits", "Why these seeding limits?"))
         }
         if (!open) return@Column
         Text(when {
@@ -83,7 +84,7 @@ internal fun ProtocolSeedingExplanation(hash: String, clientLabel: String, accou
                 "Seeding limits for this transfer on {clientLabel}.",
                 clientLabel)
         }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        if (!startOpen) OutlinedButton(onClick = {
+        OutlinedButton(onClick = {
             facts = null
             loading = true
             revision++

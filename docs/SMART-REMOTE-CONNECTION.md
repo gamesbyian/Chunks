@@ -118,6 +118,12 @@ proxy SSO session handling. The default catalog is intentionally small;
 unknown domains may need to paste the provider's exact URL. Discovery
 must not inspect torrent content, trackers or filenames.
 
+### Find clients on my network
+
+Connections can look for advertised HTTPS endpoints on the current Wi-Fi or Ethernet link on Android 14 and later. Network discovery never sends the client's login. Select a result to open the ordinary Connect form, where Chunks verifies the secure connection and signs in after you review it. If nothing appears or the certificate expects a different host name, enter the client's secure address directly.
+
+For a locally administered service, advertise an HTTPS listener using DNS-SD service type `_https._tcp` and TXT attribute `chunks-client=transmission` or `chunks-client=qbittorrent`. An optional `path` attribute supplies the exact mount, for example `/another/transmission/rpc`. The defaults are `/transmission/rpc` and `/` respectively. The reported address must be a private on-link IPv4 address, and a certificate valid for that address or the app's independently reviewed exact-endpoint trust is still required. Discovery observes the current direct network and does not traverse a VPN. Existing clients need not announce themselves to use manual setup.
+
 ## Next implementation stages
 
 **P1: guided server identification.** Detect common provider URL

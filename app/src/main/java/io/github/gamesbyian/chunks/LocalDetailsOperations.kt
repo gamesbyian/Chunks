@@ -506,8 +506,15 @@ internal fun LocalDetailsOperations(
                 LocalCandidateCopyProgress(reviewedRegistration)
                 if (!locked && copyOwner != null) LocalCandidateSeedReview(reviewedRegistration, copyOwner)
             }
-            if (!locked && copyOwner != null) InSection(DetailsSection.SPEED) {
-                LocalDownloadCapControl(reviewedRegistration, copyOwner)
+            InSection(DetailsSection.SPEED) {
+                if (!locked && copyOwner != null) {
+                    LocalDownloadCapControl(reviewedRegistration, copyOwner)
+                    LocalTransferSeedingSummary(reviewedRegistration.key.storedIdentity())
+                } else {
+                    Text(tr("local_details_operations.speed_changes_unavailable",
+                        "Speed changes are unavailable while Chunks checks or updates this transfer."),
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
         if (current && reviewedRegistration != null && reviewedRegistration.key.identity.v1 == null) {

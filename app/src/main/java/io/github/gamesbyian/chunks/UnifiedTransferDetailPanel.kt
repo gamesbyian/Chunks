@@ -98,7 +98,8 @@ internal fun UnifiedTransferDetailPanel(
     removal: (@Composable (UnifiedTransferObservation, Modifier) -> Unit)? = null,
     removing: Boolean = false,
     /** Exact owner for device-local Details preferences, authorized by the caller. */
-    privateOwnerScope: String? = null
+    privateOwnerScope: String? = null,
+    limitOptions: (@Composable () -> Unit)? = null
 ) = androidx.compose.runtime.key(detail.key) {
     // Binding a pending Local row starts a new review, including every remembered dialog.
     val hidden = detail.readState == TransferDetailReadState.LOCKED
@@ -148,9 +149,7 @@ internal fun UnifiedTransferDetailPanel(
                 DetailsMoreActions(nav)
                 startStopResult.forEach { Text(it, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                if (transfer.hasError) Text(tr("unified_transfer_detail_panel.an_error_was_reported_inspect_the_owning",
-                    "An error was reported. Inspect the owning engine for its cause."),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                ContextualTransferDiagnosis(detail) { nav.show(DetailsSection.DIAGNOSTICS) }
                 if (current && copyOwner != null && transfer.metadataPending == true &&
                     transfer.key.environment == EnvironmentSnapshots.LOCAL) LocalPendingRequestReview(transfer, copyOwner)
             }
@@ -173,9 +172,16 @@ internal fun UnifiedTransferDetailPanel(
                 TransferStallCheck(detail, environmentLabel, copyOwner, onInspectStall, stallCheckInProgress, stallReport, stallCheckError)
             }
             // A file list those controls read for this exact job also informs its media type (on device only).
+            if (transfer != null && !current) InSection(DetailsSection.SPEED) {
+                Text(tr("unified_transfer_detail_panel.refresh_before_changing_limits",
+                    "Refresh this transfer before changing its limits."),
+                    style = MaterialTheme.typography.bodySmall)
+                OwningListActions(environmentLabel, onOpenOwningList, onRefreshOwningList)
+            }
             if (!hidden && exactServerOperations != null) io.github.gamesbyian.chunks.media.ProvideDetailFileEvidence(
                 detail.observation?.key, detail.observation?.originalName, exactServerOperations)
             if (!hidden) localOperations?.invoke()
+            if (transfer != null && limitOptions != null) InSection(DetailsSection.SPEED) { limitOptions() }
             // Below the limits, which are what a person comes to this view to change. Observed whichever view is shown.
             if (transfer != null) InSection(DetailsSection.SPEED, always = true) {
                 TransferSpeedHistorySection(detail, privateOwnerScope, copyOwner)
