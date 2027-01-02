@@ -286,7 +286,8 @@ private fun SampleAdd(goBack: () -> Unit, submit: (Boolean) -> Unit) {
         options = {},
         submit = UniversalAddAction(true, { submit(start) }),
         status = {},
-        onBack = goBack
+        onBack = goBack,
+        simulated = true
     )
 }
 
